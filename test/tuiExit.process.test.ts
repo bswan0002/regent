@@ -53,11 +53,12 @@ describe("regent tui's terminal", () => {
       const start = run.output.length;
       run.child.stdin.write("columns 32\n");
       const resized = () => NodeUtil.stripVTControlCharacters(run.output.slice(start));
-      yield* waitOutsideDaemon("the 32-column footer", () => resized().includes("p scope  q quit"));
       // Ink can render the old 40-cell rules on the narrower terminal before
       // useWindowSize commits. They wrap, so skipping unchanged rows leaves
       // rule fragments in place of the connection status or approval details.
-      expect(resized()).toMatch(/(?:^|[^─])─{32}\r?\n +◌ Connecting to the Daemon…/);
+      yield* waitOutsideDaemon("the 32-column frame", () =>
+        /(?:^|[^─])─{32}\r?\n +◌ Connecting to the Daemon…/.test(resized()),
+      );
       type(run, "q");
       yield* waitOutsideDaemon("the resized TUI exits", () => run.closed, { timeoutMs: 15_000 });
     }).pipe(Effect.scoped),

@@ -11,9 +11,10 @@
  */
 import type { HeaderView } from "./header.ts";
 
-/** What the pointer is over: a header tab, a list line by its key, or a menu item. */
+/** What the pointer is over: a header tab, the palette's hint, a list line, or a menu item. */
 export type HoverTarget =
   | { readonly kind: "tab"; readonly view: HeaderView }
+  | { readonly kind: "palette" }
   | { readonly kind: "line"; readonly key: string }
   | { readonly kind: "menu"; readonly box: "main" | "sub"; readonly index: number };
 
@@ -27,6 +28,8 @@ const sameTarget = (a: HoverTarget, b: HoverTarget): boolean => {
   switch (a.kind) {
     case "tab":
       return b.kind === "tab" && a.view === b.view;
+    case "palette":
+      return b.kind === "palette";
     case "line":
       return b.kind === "line" && a.key === b.key;
     case "menu":

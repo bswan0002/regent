@@ -27,7 +27,6 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | `turn_silent_tool_after_seconds`   | `1800`                   | The same, while a tool runs                                                                                                                             |
 | `resume_after_usage_limit`         | `true`                   | Whether a Thread cut off by its account's usage limit continues by itself once the limit resets                                                         |
 | `usage_limit_fallback_seconds`     | `1800`                   | How long an account waits at its usage limit when its harness gives no reset time. It grows if the limit holds                                          |
-| `peek_layout`                      | a float                  | The command that places [peek](glossary.md#peek) when you press `v` in `regent tui`. See [peek](#peek)                                                  |
 | `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, commands to run when chat opens and closes, and colours. See [TUI](#tui)                                            |
 | `[layouts]`                        | none                     | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
 
@@ -39,7 +38,7 @@ wake_budget = 10
 
 ### `[tui]` {#tui}
 
-`open` sets what Enter does on a Thread or its inbox item. Choose `"chat"` (the default), `"attach"` for its native TUI, or `"peek"` for a read-only view. `click` follows `open` unless you set it separately. It also accepts `"select"` to move the selection without opening anything.
+`open` sets what Enter does on a Thread or its inbox item. Choose `"chat"` (the default) or `"attach"` for its native TUI. `click` follows `open` unless you set it separately. It also accepts `"select"` to move the selection without opening anything.
 
 ```toml
 [tui]
@@ -322,12 +321,6 @@ float = "layouts/float.sh"
 ```
 
 A role's `layout` can name one too: `layout = "float"`. A name that names no layout fails, and the message lists the names. In `regent tui`, Open in ▸ in a Thread's menu lists them all.
-
-### Peek
-
-`v` in `regent tui` opens `regent peek <thread>` in a large floating layer over the TUI's own tab. Press Ctrl-C to close it.
-
-To place peek yourself, set `peek_layout` in `config.toml`, written as a `layout` is. A path is absolute, `~/`, or relative to the config directory. Regent runs it with a JSON request on stdin that names the Thread, its project and Rex session (`null` outside any project), the TUI's Rex block (`origin`, `null` outside Rex), and the `regent peek` `command`. Start `command` in the block you choose, as is, with no shell, and exit. If it exits with an error, the TUI's status line shows why.
 
 ## `.regent.toml`
 

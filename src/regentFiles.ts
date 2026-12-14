@@ -23,7 +23,7 @@ export const LAYOUT: Layout = EXTENSION === ".js" ? "package" : "checkout";
  * an extension. They are the build's entries: the build emits these and what they import.
  */
 export const ENTRIES = {
-  /** The CLI, which attach's wrapper and peek run. */
+  /** The CLI, which attach's wrapper runs. */
   cli: "bin/regent",
   daemon: "src/daemon/main",
   /** The Claude channel server, which the adapter plugin's launcher runs. */

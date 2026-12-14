@@ -190,20 +190,17 @@ describe("scrolling the Fleet", () => {
     Effect.gen(function* () {
       const tui = yield* longTree();
       expect(tui.footer()).toContain("⏎ open");
-      for (const key of [KEYS.enter, "o", "C", "v", "m", "X", " "]) {
+      for (const key of [KEYS.enter, "o", "C", "m", "X", " "]) {
         yield* tui.press(KEYS.end);
         yield* tui.renders("the end", () => tui.shown().at(-1) === "t-29");
-        yield* tui.renders("the hint", () => tui.footer().includes("⏎ show selection"));
-        expect(tui.footer()).not.toMatch(/open|peek/);
+        yield* tui.renders("the hint", () => tui.footer().includes("⏎ show"));
+        expect(tui.footer()).not.toMatch(/open/);
         yield* tui.press(key);
         yield* tui.top("t-00");
       }
       expect(tui.selectedLine()).toContain("t-00");
       expect(tui.lines().join("\n")).not.toMatch(/Archive/);
-      expect([tui.attached, tui.peeked, tui.archived]).toEqual([[], [], []]);
-      yield* tui.press("v");
-      yield* tui.renders("the peek", () => tui.peeked.length === 1);
-      expect(tui.peeked).toEqual(["t-00"]);
+      expect([tui.attached, tui.archived]).toEqual([[], []]);
       yield* tui.press(KEYS.enter);
       yield* tui.renders("the attach", () => tui.attached.length === 1);
       expect(tui.attached).toEqual(["t-00"]);
@@ -213,7 +210,7 @@ describe("scrolling the Fleet", () => {
   it.effect("acts on nothing until the selection is drawn, however fast the keys come", () =>
     Effect.gen(function* () {
       const tui = yield* longTree();
-      for (const keys of [KEYS.enter + KEYS.enter, `${KEYS.enter}v`, `j${KEYS.enter}`]) {
+      for (const keys of [KEYS.enter + KEYS.enter, `${KEYS.enter}o`, `j${KEYS.enter}`]) {
         yield* tui.press(KEYS.end);
         yield* tui.renders("the end", () => tui.shown().at(-1) === "t-29");
         // One write a key, all before React draws a frame.
@@ -225,12 +222,12 @@ describe("scrolling the Fleet", () => {
       yield* tui.renders("no rows", () => tui.footer().includes("⏎ show"));
       expect(tui.lines()).toHaveLength(4);
       yield* tui.press(KEYS.enter);
-      yield* tui.press("v");
+      yield* tui.press("o");
       yield* tui.resize(80, 17);
       yield* tui.renders("the tree", () => tui.selectedLine() !== undefined);
-      expect([tui.attached, tui.peeked]).toEqual([[], []]);
-      yield* tui.press("v");
-      yield* tui.renders("the peek", () => tui.peeked.length === 1);
+      expect(tui.attached).toEqual([]);
+      yield* tui.press("o");
+      yield* tui.renders("the attach", () => tui.attached.length === 1);
     }).pipe(Effect.scoped),
   );
 
@@ -253,7 +250,7 @@ describe("scrolling the Fleet", () => {
       yield* tui.update({ threads: children });
       yield* tui.renders("the children", () => tui.shown().includes("y"));
       expect(tui.shown()[0]).toBe(first);
-      yield* tui.renders("the hint", () => tui.footer().includes("⏎ show selection"));
+      yield* tui.renders("the hint", () => tui.footer().includes("⏎ show"));
       // The rows below the new ones moved, and a click finds them where they are.
       yield* tui.click(8, tui.rowOf("t-22"));
       yield* tui.renders("the attach", () => tui.attached.length === 1);
@@ -267,7 +264,7 @@ describe("scrolling the Fleet", () => {
       yield* tui.wheel("down", 4);
       yield* tui.top("t-12");
       yield* tui.click(8, tui.rowOf("t-14"), "right");
-      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Peek")));
+      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Archive…")));
       // The open menu holds the tree still under it.
       const menu = tui.lines();
       yield* tui.wheel("down");
@@ -275,11 +272,11 @@ describe("scrolling the Fleet", () => {
       yield* tui.press(KEYS.down);
       yield* tui.press(KEYS.up);
       expect(tui.lines()).toEqual(menu);
-      const peek = tui.lines().findIndex((line) => line.includes("│ Peek")) + 1;
-      yield* tui.click(11, peek);
-      yield* tui.renders("the peek", () => tui.peeked.length === 1);
-      expect(tui.peeked).toEqual(["t-14"]);
-      yield* tui.renders("the menu closed", () => !tui.lines().join("").includes("│ Peek"));
+      const archive = tui.lines().findIndex((line) => line.includes("│ Archive…")) + 1;
+      yield* tui.click(11, archive);
+      yield* tui.renders("the question", () => tui.lines().join().includes("Archive t-14?"));
+      yield* tui.press("n");
+      yield* tui.renders("the menu closed", () => !tui.lines().join("").includes("│ Archive…"));
       expect(tui.shown()[0]).toBe("t-12");
       yield* tui.click(8, tui.rowOf("t-16"));
       yield* tui.renders("the attach", () => tui.attached.length === 1);

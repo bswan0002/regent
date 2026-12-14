@@ -1,8 +1,7 @@
 /**
  * The layout executor port, regent's one port onto Rex: how an attach opens the native TUI in
- * Rex, how a second attach focuses it (#1, "attach / detach and the attached-run wrapper"), and
- * how `regent tui` opens peek (#164). Tests swap in a fake that records the calls and plays
- * `regent attach --here`.
+ * Rex, and how a second attach focuses it (#1, "attach / detach and the attached-run wrapper").
+ * Tests swap in a fake that records the calls and plays `regent attach --here`.
  *
  * A layout is a command (ADR-0013): a role's or project's `layout`, an argv or a script path. It
  * gets the layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
@@ -37,7 +36,7 @@ import { REX_UPGRADE_FIX, rexCliVersion, rexServerVersion, rexTooOld } from "./r
 export type { LayoutRequest };
 
 /**
- * The project a Thread's TUI or peek opens for: null outside any project (ADR-0016), undefined
+ * The project a Thread's TUI opens for: null outside any project (ADR-0016), undefined
  * when the Thread's project is not declared now.
  */
 export const projectFor = (
@@ -57,7 +56,7 @@ export type LayoutCommand = ReadonlyArray<string>;
 
 /**
  * The named layouts Regent has built in (#782): `tab` is the default layout, a new Rex tab named
- * after the Thread; `float` a large floating layer over the origin's window, as peek opens. A
+ * after the Thread; `float` a large floating layer over the origin's window. A
  * `[layouts]` entry of the same name replaces one.
  */
 const BUILTIN_LAYOUTS = ["tab", "float"] as const;
@@ -149,18 +148,6 @@ export class RexTooOld extends Schema.TaggedError<RexTooOld>()("RexTooOld", {
   }
 }
 
-/**
- * What `config.toml`'s `peek_layout` gets on stdin when `v` in `regent tui` opens peek (#164): the
- * layout request's contract, for `regent peek`. Fields may be added.
- */
-export interface PeekRequest extends Pick<
-  LayoutRequest,
-  "version" | "thread" | "project" | "cwd" | "origin"
-> {
-  /** `regent peek <id>`, with absolute paths, to run as is, with no shell. */
-  readonly command: ReadonlyArray<string>;
-}
-
 export interface LayoutExecutor {
   /**
    * Runs the layout to its exit. `layout`: a layout command, `float` for a large floating layer
@@ -189,14 +176,6 @@ export interface LayoutExecutor {
    * #755). A success is kept for the executor's life; a failure is checked again next time.
    */
   readonly supported: Effect.Effect<void, LayoutFailed | RexTooOld>;
-  /**
-   * Opens peek: runs `peekLayout` to its exit, or, without one, starts `command` in a large
-   * floating layer over the origin's window, which Rex closes when peek exits.
-   */
-  readonly peek: (
-    request: PeekRequest,
-    peekLayout: LayoutCommand | undefined,
-  ) => Effect.Effect<void, LayoutFailed>;
 }
 
 /** Where the default layout opens a Thread outside any project that has no origin to sit beside. */
@@ -214,8 +193,8 @@ const REX_NOT_FOUND = 3;
  * block: an old Rex also exits 3, "not found", for a block ID it will not take as a session (#755).
  */
 const noOpenBlock = (block: string) => `no open block has ID ${JSON.stringify(block)}`;
-/** Peek's floating layer, and the `float` layout's, as `[x, y, w, h]` fractions of its window. */
-const PEEK_BOUNDS = [0.05, 0.05, 0.9, 0.9];
+/** The `float` layout's layer, as `[x, y, w, h]` fractions of its window. */
+const FLOAT_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
 /** `rex block inspect --json` prints its block's API, about 100 KB. */
 const STDOUT_MAX_CHARS = 1_000_000;
@@ -344,7 +323,7 @@ export interface RexLayoutOptions {
 }
 
 /** Runs a user layout command with `request` as one line of JSON on stdin. */
-const runCommand = (command: LayoutCommand, request: LayoutRequest | PeekRequest) =>
+const runCommand = (command: LayoutCommand, request: LayoutRequest) =>
   encodeJson(request).pipe(
     Effect.orDie,
     Effect.flatMap((json) => run(command[0]!, command.slice(1), `${json}\n`)),
@@ -534,32 +513,6 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
           : Effect.void,
       ),
     );
-  /**
-   * Starts `command` in a large floating layer over the window of the block `block`, which Rex
-   * closes when the command exits.
-   */
-  const floatOver = Effect.fn("RexLayout.floatOver")(function* (
-    block: string,
-    label: string,
-    command: ReadonlyArray<string>,
-    cwd: string,
-    focus: boolean,
-  ) {
-    const place = yield* placeOf(block);
-    const input = yield* encodeJson({
-      window_id: place.block.window_id,
-      bounds: PEEK_BOUNDS,
-      layout: {
-        block: {
-          flavor: "com.superlogical.terminal.shell",
-          label,
-          options: { command, cwd, shell: "none" },
-        },
-      },
-      focus,
-    }).pipe(Effect.orDie);
-    yield* run(rex, ["api", "call", "-s", block, "session.new_layer", "-"], input);
-  });
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout === "float") {
@@ -569,13 +522,23 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
               "The float layout floats over the Rex block the attach was asked from, and this attach names none. Attach from a Rex terminal, or pass --rex-block.",
           });
         }
-        return yield* floatOver(
-          request.origin.block,
-          request.thread.name,
-          request.command,
-          request.cwd,
-          request.focus,
-        );
+        // Rex closes the layer when the command exits.
+        const origin = request.origin.block;
+        const place = yield* placeOf(origin);
+        const input = yield* encodeJson({
+          window_id: place.block.window_id,
+          bounds: FLOAT_BOUNDS,
+          layout: {
+            block: {
+              flavor: "com.superlogical.terminal.shell",
+              label: request.thread.name,
+              options: { command: request.command, cwd: request.cwd, shell: "none" },
+            },
+          },
+          focus: request.focus,
+        }).pipe(Effect.orDie);
+        yield* run(rex, ["api", "call", "-s", origin, "session.new_layer", "-"], input);
+        return;
       }
       if (layout !== undefined) return yield* runCommand(layout, request);
       const place = request.origin === null ? undefined : yield* originPlace(request.origin.block);
@@ -643,18 +606,5 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       ),
       Effect.asVoid,
     ),
-    peek: Effect.fn("RexLayout.peek")(function* (request, peekLayout) {
-      if (peekLayout !== undefined) return yield* runCommand(peekLayout, request);
-      if (request.origin === null) {
-        return yield* new LayoutFailed({ detail: "Peek has no Rex block to float over." });
-      }
-      yield* floatOver(
-        request.origin.block,
-        `peek ${request.thread.name}`,
-        request.command,
-        request.cwd,
-        true,
-      );
-    }),
   };
 };

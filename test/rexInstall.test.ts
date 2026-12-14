@@ -62,7 +62,7 @@ describe("findRex", () => {
         directory: named,
         PATH: `/usr/bin:/bin:${named}`,
       });
-      // A CLI that runs rex itself, as `regent tui` does for peek, runs that one.
+      // A CLI that runs rex itself, as `regent doctor` does, runs that one.
       expect(rexCommand(search(env))).toBe(NodePath.join(named, "rex"));
       expect(rexCommand(search({ PATH: "/nowhere" }))).toBe(NodePath.join(bundle, "rex"));
     }).pipe(Effect.scoped),

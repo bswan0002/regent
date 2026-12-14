@@ -155,11 +155,11 @@ describe("hover in regent tui", () => {
       yield* tui.renders("another row hovered", hovered);
       // A menu item, and the menu opening clears the hovered row.
       yield* tui.press("m");
-      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Peek")));
+      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Archive…")));
       expect(hovered()).toBe(false);
-      const peek = rowWith(tui.lines(), "│ Peek");
-      yield* tui.move(columnOf(tui.lines(), "Peek"), peek);
-      yield* tui.renders("the item hovered", () => rawLine(tui.raw(), peek).includes(HOVER));
+      const archive = rowWith(tui.lines(), "│ Archive…");
+      yield* tui.move(columnOf(tui.lines(), "Archive…"), archive);
+      yield* tui.renders("the item hovered", () => rawLine(tui.raw(), archive).includes(HOVER));
       // The selected item keeps the selection's tint, not the hover's.
       const open = rowWith(tui.lines(), "│ Open ");
       expect(rawLine(tui.raw(), open)).toContain(SELECTION);
@@ -169,7 +169,7 @@ describe("hover in regent tui", () => {
       yield* tui.press("\u001B");
       yield* tui.renders(
         "the menu closed",
-        () => !tui.lines().some((line) => line.includes("│ Peek")),
+        () => !tui.lines().some((line) => line.includes("│ Archive…")),
       );
 
       // Clicking still works with motion reported: a left click on the row opens it.
@@ -242,24 +242,24 @@ describe("hover in regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("tints the help hint's own text, and clears off it and once the keys open", () =>
+  it.effect("tints the palette's hint, and clears off it and once the palette opens", () =>
     Effect.gen(function* () {
       const tui = yield* renderTui(60, 30, { chat: QUIET_CHAT });
       yield* tui.emit({ loaded: true, attention: [], threads: [thread("reader")] });
       yield* tui.press("C");
       yield* tui.renders("the Chat", () => tui.lines()[0]!.includes("‹ Fleet"));
-      const from = columnOf(tui.lines().slice(-1), "? help");
+      const from = columnOf(tui.lines().slice(-1), "ctrl+p commands");
       const tinted = () => hoverColumns(rawLine(tui.raw(), 30));
       expect(tinted()).toEqual([]);
       yield* tui.move(from, 30);
       yield* tui.renders("the hint hovered", () => tinted().length > 0);
-      expect(tinted()).toEqual(Array.from({ length: 6 }, (_, i) => from + i));
+      expect(tinted()).toEqual(Array.from({ length: 15 }, (_, i) => from + i));
       yield* tui.move(from - 1, 30);
       yield* tui.renders("no hover", () => tinted().length === 0);
       yield* tui.move(from + 5, 30);
       yield* tui.renders("the hover again", () => tinted().length > 0);
       yield* tui.click(from + 5, 30);
-      yield* tui.renders("the keys", () => tui.lines().join("\n").includes("Chat keys"));
+      yield* tui.renders("the palette", () => tui.lines().join("\n").includes("Find a Thread"));
       expect(tui.raw()).not.toContain(HOVER);
     }).pipe(Effect.scoped),
   );

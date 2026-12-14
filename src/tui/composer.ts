@@ -30,6 +30,8 @@ export interface Composing {
   readonly row: InboxRow;
   readonly purpose: ComposePurpose;
   readonly text: string;
+  /** The Question or approval it answers is no longer open, so it can't be sent. */
+  readonly closed?: boolean;
 }
 
 /** Whether ⏎ sends: every purpose needs text but a denial, whose reason is optional. */
@@ -93,6 +95,7 @@ export const composerLines = (
   const prompt: Line = [
     seg(" "),
     seg(PROMPTS[composing.purpose](composing.row.name), "muted"),
+    ...(composing.closed ? [seg(" · no longer open", "warn")] : []),
     seg(" "),
     seg("›", "accent", true),
     seg(" "),

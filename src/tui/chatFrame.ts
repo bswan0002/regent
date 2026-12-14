@@ -3,7 +3,8 @@ import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { safeChatText } from "./chatMarkdown.ts";
 import { cells, clipLine, clipMiddle, flat, type Line, type Seg, seg } from "./line.ts";
-import { HELP_HINT } from "./footer.ts";
+import { PALETTE_HINT, PALETTE_KEY } from "./footer.ts";
+import { chatHelpEntries } from "./bindings.ts";
 import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import { activeTab } from "./header.ts";
 import type { Role } from "./theme.ts";
@@ -159,7 +160,7 @@ const waitingLine = (room: number, { reason, glyph }: Waiting): Line => {
   return cells(short) <= room ? short : [];
 };
 
-/** Chat's last row: what it says now, and Fleet's `? help` flush right, which a click opens. */
+/** Chat's last row: what it says now, and Fleet's `ctrl+p commands` flush right. */
 export const keyLine = (
   width: number,
   now: {
@@ -169,23 +170,29 @@ export const keyLine = (
     readonly status: Line;
     /** Null unless the Thread waits. It takes only the room every other part leaves. */
     readonly waiting: Waiting | null;
-    readonly help: { readonly hovered: boolean } | null;
+    /** The pointer is on the palette's hint. */
+    readonly hovered: boolean;
   },
 ) => {
   const needed = hintLine(width, now.hints, now.status);
-  const start = width - cells(HELP_HINT);
-  const help =
-    now.help && cells(needed) + (needed.length ? GAP.length : 0) <= start ? now.help : null;
+  // What Enter does comes before the hint, which shortens first.
+  const pin = [PALETTE_HINT, PALETTE_KEY].find(
+    (hint) => cells(needed) + (needed.length ? GAP.length : 0) <= width - cells(hint),
+  );
+  const start = width - (pin ? cells(pin) : 0);
   const roomBeside = (line: Line) =>
-    (help ? start - GAP.length : width) - cells(line) - (line.length ? GAP.length : 0);
+    (pin ? start - GAP.length : width) - cells(line) - (line.length ? GAP.length : 0);
   const newline = now.newline ? hintLine(width, ["^J newline"], []) : [];
   const keys = cells(newline) <= roomBeside(needed) ? beside(needed, newline) : needed;
   const left = beside(now.waiting ? waitingLine(roomBeside(keys), now.waiting) : [], keys);
-  if (!help) return { line: left, help: null };
-  const hint = HELP_HINT.map((part) => (help.hovered ? { ...part, tint: "hover" as const } : part));
+  if (!pin) return { line: left, palette: null };
   return {
-    line: [...left, seg(" ".repeat(start - cells(left))), ...hint],
-    help: { start, end: width },
+    line: [
+      ...left,
+      seg(" ".repeat(start - cells(left))),
+      ...pin.map((part) => (now.hovered ? { ...part, tint: "hover" as const } : part)),
+    ],
+    palette: { start, end: width },
   };
 };
 
@@ -211,27 +218,25 @@ export const approvalLine = (width: number, decision: "once" | "session" | null)
 };
 
 /** The keys that work here and now. Only some terminals tell Shift+Enter from Enter. */
-export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: boolean }) => [
-  "Enter       Send or confirm",
-  ...(now.shiftEnter ? ["Shift+Enter New line"] : []),
-  "Ctrl+J      New line",
-  "Alt+Enter   New line",
-  now.targets
-    ? "Tab         Next question, approval or Message"
-    : "Tab         Indent. Switches when something waits",
-  "@           Mention a file or directory",
-  "y / Y / d   Allow once, session / deny",
-  "PgUp/Dn     Scroll history",
-  "Ctrl+↑/↓    Scroll one line",
-  "Ctrl+L      Jump to latest",
-  "Ctrl+End    Jump to latest",
-  "Ctrl+R      Retry all failed, or reconnect",
-  "↑           Edit a Message that failed",
-  "Shift+←/→   Select draft text",
-  "Ctrl+Z/Y    Undo / redo",
-  "Drag        Select visible text",
-  "Ctrl+G      Copy via OSC 52",
-  "Ctrl+T      Toggle mouse",
-  "Esc         Back one level",
-  "Ctrl+O      Open or close these keys",
-];
+export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: boolean }) => {
+  const line = (keys: string, text: string) => keys.padEnd(12) + text;
+  return [
+    line("Enter", "Send or confirm"),
+    ...(now.shiftEnter ? ["Shift+Enter New line"] : []),
+    line("Ctrl+J", "New line"),
+    line("Alt+Enter", "New line"),
+    ...(now.targets ? [] : [line("Tab", "Indent. Switches when something waits")]),
+    line("@", "Mention a file or directory"),
+    line("y / Y / d", "Allow once, session / deny"),
+    line("Ctrl+↑/↓", "Scroll one line"),
+    line("↑", "Edit a Message that failed"),
+    line("Shift+←/→", "Select draft text"),
+    line("Ctrl+Z/Y", "Undo / redo"),
+    line("Drag", "Select visible text"),
+    ...chatHelpEntries().flatMap(({ keys, text }) =>
+      keys === "Tab" && !now.targets
+        ? []
+        : [line(keys, text.slice(0, 1).toUpperCase() + text.slice(1))],
+    ),
+  ];
+};
