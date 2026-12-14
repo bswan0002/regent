@@ -8,6 +8,7 @@ A Thread is now **live** or **archived**. One that has replied stays in `regent 
 - **A full parent archives.** The refusal at `max_live_children` names its live children, and how to archive the finished ones.
 - **Policy stays in Hooks** (ADR-0013). A `post-request-end` Hook can run `regent archive --if-idle` for a role whose Threads are done once they reply.
 - **Old databases upgrade.** Migration 55 drops the settled time, so each settled Thread that is not archived becomes an ordinary live one. Its `thread.settled` and `thread.unsettled` events stay as history, which nothing reads any more.
+- **Rollback needs a copy.** The settled times and any queued unsettle are gone for good, and an older build refuses an upgraded database, with `--downgrade` too. Going back means restoring a copy of the database made before the upgrade, without what happened since.
 
 "Settled" now says only that a sent delivery's fate is known (ADR-0017).
 

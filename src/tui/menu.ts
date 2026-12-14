@@ -32,8 +32,9 @@ const OPEN_IN = "Open in";
 
 /**
  * The Thread's items, in order, each only where it applies: Open (Focus when attached), Open in ▸
- * while it is not attached, Peek, Refresh pull requests on the owner of an
- * isolated workspace (#798), and Archive. An archived Thread can only be peeked at.
+ * while it is not attached, Peek, Refresh pull requests on the owner of an isolated workspace
+ * (#798), and Archive. Chat comes first where the TUI has it, and Open is then Attach. An archived
+ * Thread has only Chat and Peek.
  */
 export const menuItems = (
   thread: FleetThread,

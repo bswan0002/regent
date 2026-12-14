@@ -127,7 +127,7 @@ A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](..
 
 The child's Reply wakes the orchestrator, which also gets a notice of who created the child. Any flag after the task goes to `regent create`, such as `--role`. To try it yourself, run `regent create-in <project> "<task>"`.
 
-Archive the implementor after you merge its branch. Until then, a follow-up Message wakes it.
+Archive the implementor after you merge its branch. Until then, a follow-up [Message](../reference/glossary.md#message) wakes it.
 
 ## 7. Nudge a stalled Request
 

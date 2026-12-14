@@ -122,7 +122,7 @@ Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layo
 
 ### Act from the menu
 
-Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Open, Open in ▸, Peek, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Peek, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
 Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
 

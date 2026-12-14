@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import * as Config from "../config/Config.ts";
 import { eventDefinition } from "../engine/Event.ts";
 
 export const HookRunView = Schema.Struct({
@@ -21,23 +22,29 @@ export const HookRunView = Schema.Struct({
 });
 export type HookRunView = typeof HookRunView.Type;
 
+const HookRunFields = {
+  name: Schema.String,
+  source: Schema.String,
+  /** Its dotted key in `source`; absent in a run enqueued before hook layers. */
+  key: Schema.optionalKey(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  label: Schema.String,
+  ok: Schema.Boolean,
+  detail: Schema.optionalKey(Schema.String),
+};
+
 /** The event a hook run's end records, ok or not: the `hook.finished` command's payload, unchanged. */
 export const HookFinished = eventDefinition("hook.finished", {
-  payload: Schema.Struct({
-    event: Schema.String,
-    name: Schema.String,
-    source: Schema.String,
-    /** Its dotted key in `source`; absent in a run enqueued before hook layers. */
-    key: Schema.optionalKey(Schema.String),
-    threadId: Schema.NullOr(Schema.String),
-    label: Schema.String,
-    ok: Schema.Boolean,
-    detail: Schema.optionalKey(Schema.String),
-  }),
+  payload: Schema.Struct({ event: Config.HookEvent, ...HookRunFields }),
 });
 
-/** A stored row this build cannot decode, such as one an older build wrote, is skipped. */
-const decodeFinished = Schema.decodeUnknownEffect(Schema.fromJsonString(HookFinished.payload));
+/**
+ * A stored run: its event may be one Regent no longer has. A row this build cannot decode, such as
+ * one an older build wrote, is skipped.
+ */
+const decodeFinished = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Struct({ event: Schema.String, ...HookRunFields })),
+);
 
 /** The Thread's last `limit` hook runs, newest first. */
 export const recentHookRuns = Effect.fn("hookHistory.recentHookRuns")(function* (

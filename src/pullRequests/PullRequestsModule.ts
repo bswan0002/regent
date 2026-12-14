@@ -147,13 +147,7 @@ export interface PullRequestsModuleOptions {
 
 type Owner = Pick<
   ThreadRow,
-  | "thread_id"
-  | "name"
-  | "project"
-  | "workspace_branch"
-  | "workspace_checkouts"
-  | "archived_at"
-  | "created_at"
+  "thread_id" | "name" | "project" | "workspace_branch" | "workspace_checkouts" | "created_at"
 >;
 
 interface Group {
@@ -255,8 +249,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
 
     /** Live, ready isolated workspaces with a branch: the Threads that own them. */
     const owners = sql<Owner>`
-      SELECT thread_id, name, project, workspace_branch, workspace_checkouts, archived_at,
-        created_at
+      SELECT thread_id, name, project, workspace_branch, workspace_checkouts, created_at
       FROM threads
       WHERE archived_at IS NULL AND workspace_provider IS NOT NULL
         AND workspace_provider != 'shared' AND workspace_state = 'ready'
@@ -397,13 +390,10 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       const found = yield* owners;
       const asked = new Map(requested);
       if (kind === "requested") requested.clear();
-      const stored = yield* storedPullRequests(
-        sql,
-        found.map((owner) => owner.thread_id),
-      );
+      const ownerIds = found.map((owner) => owner.thread_id);
+      const stored = yield* storedPullRequests(sql, ownerIds);
       const storedOf = (group: Group) => stored.get(group.owner.thread_id)?.get(group.checkout);
       const groups = found.flatMap(groupsOf);
-      const ownerIds = new Set(found.map((owner) => owner.thread_id));
 
       const reads: Array<{
         readonly group: Group;
@@ -416,7 +406,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           if (refresh !== undefined) reads.push({ group, refresh, scheduled: false });
         }
       } else {
-        const activity = yield* activityOf([...ownerIds]);
+        const activity = yield* activityOf(ownerIds);
         const activityAt = (owner: Owner) => activity.get(owner.thread_id) ?? owner.created_at;
         const scheduled = groups.filter((group) => storedOf(group) === undefined);
         const selected = rechecks.select(

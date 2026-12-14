@@ -70,18 +70,14 @@ export const scopeFleet = <T extends ScopedThread, I extends Pick<AttentionItemV
   fleet: { readonly threads: ReadonlyArray<T>; readonly attention: ReadonlyArray<I> },
   where: Where,
 ): Scoped<T, I> => {
+  if (where.kind === "every-project") return fleet;
   const threads =
-    where.kind === "every-project"
-      ? fleet.threads
-      : where.kind === "project"
-        ? fleet.threads.filter((thread) => thread.project === where.project)
-        : descendantsOf(fleet.threads, where.of);
+    where.kind === "project"
+      ? fleet.threads.filter((thread) => thread.project === where.project)
+      : descendantsOf(fleet.threads, where.of);
   const kept = new Set(threads.map((thread) => thread.id));
-  const known = new Set(fleet.threads.map((thread) => thread.id));
-  const attention = fleet.attention.filter((item) =>
-    item.threadId !== null && known.has(item.threadId)
-      ? kept.has(item.threadId)
-      : where.kind === "every-project",
-  );
-  return { threads, attention };
+  return {
+    threads,
+    attention: fleet.attention.filter((item) => item.threadId !== null && kept.has(item.threadId)),
+  };
 };

@@ -220,6 +220,9 @@ const noProjectHome = (directory: string): Home => ({
   directory,
 });
 
+/** How to get under `max_live_children`, in each refusal it causes. */
+const MAKE_ROOM = "Archive finished children (`regent archive <name>`) to make room.";
+
 /** Why a child outside any project shares its parent's directory (ADR-0016). */
 const NO_PROVIDER = "A Thread outside any project has no workspace provider";
 
@@ -1175,7 +1178,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         const live = yield* countedChildren(parent.thread_id, row.thread_id);
         if (live.length + 1 > limits.maxLiveChildren) {
           return yield* reject(
-            `max_live_children (${limits.maxLiveChildren}) refuses this move: ${into} already has ${live.length} live ${live.length === 1 ? "child" : "children"} (${live.join(", ")}). Archive finished children (\`regent archive <name>\`) to make room.`,
+            `max_live_children (${limits.maxLiveChildren}) refuses this move: ${into} already has ${live.length} live ${live.length === 1 ? "child" : "children"} (${live.join(", ")}). ${MAKE_ROOM}`,
           );
         }
       }
@@ -1969,7 +1972,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   ? `, and ${adding === plans.length ? "its" : `${adding} of its`} ${plans.length} targets would make ${live.length + adding}`
                   : "";
                 return yield* reject(
-                  `max_live_children (${limits.maxLiveChildren}) refuses this create: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live children${live.length === 0 ? "" : ` (${live.join(", ")})`}${asked}. Archive finished children (\`regent archive <name>\`) to make room.`,
+                  `max_live_children (${limits.maxLiveChildren}) refuses this create: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live children${live.length === 0 ? "" : ` (${live.join(", ")})`}${asked}. ${MAKE_ROOM}`,
                 );
               }
             }
