@@ -12,7 +12,8 @@
  * - From a daemon, headless or as a TUI in a Rex pane. Both get the daemon's PATH (#497), which
  *   starts with its login shell's (#480), so an entry on the PATH the daemon starts with would come
  *   after `/usr/bin`. `silentLoginShell` wraps that shell, and `outsideTerminalEnv` (`liveFixture.ts`)
- *   names the wrapper as `SHELL`.
+ *   names the wrapper as `SHELL`. The daemon keeps its starting PATH when that shell fails, so the
+ *   stand-in is first there too.
  *
  * It does not reach a sound played another way: `afplay` by its full path, a shell or role that puts
  * `/usr/bin` first on PATH again, a Harness's own notification, or the terminal's bell.

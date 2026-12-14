@@ -55,7 +55,7 @@ import {
   rexSessionIds,
   type ScratchRexSession,
 } from "./rexScratch.ts";
-import { silentSounds } from "./silentSounds.ts";
+import { silencePath, silentSounds } from "./silentSounds.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";
 
@@ -113,16 +113,21 @@ const SESSION_VARIABLES = [
  * PATH and session variables, and nothing a terminal or Rex pane added, such as `REX_BIN_DIR`'s
  * `rex` (#534). The daemon then puts its login shell's PATH first (#480). `REGENT_TEST_RUNNER_PID`
  * (`vite.config.ts`) goes too, so the daemon stops when the run does (#371). `SHELL` is the user's
- * login shell, wrapped so that PATH finds a silent `afplay` first (#905).
+ * login shell, wrapped so that PATH finds a silent `afplay` first (#905); PATH has it too, for a
+ * daemon whose login shell fails and which keeps the PATH it started with.
  */
-export const outsideTerminalEnv = (): Record<string, string> => {
-  const env: Record<string, string> = { PATH: LAUNCHD_PATH };
+export const outsideTerminalEnv = (
+  path = LAUNCHD_PATH,
+  sounds = silentSounds(),
+): Record<string, string> => {
+  const env: Record<string, string> = { PATH: path };
+  silencePath(env, sounds);
   for (const name of [...SESSION_VARIABLES, "REGENT_TEST_RUNNER_PID"]) {
     const value = process.env[name];
     if (value !== undefined && value !== "") env[name] = value;
   }
   const shell = userLoginShell();
-  if (shell !== undefined) env["SHELL"] = silentSounds().silentLoginShell(shell);
+  if (shell !== undefined) env["SHELL"] = sounds.silentLoginShell(shell);
   return env;
 };
 
@@ -494,14 +499,15 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   const piShim = piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-"));
   const piShimLaunchEnv = (role: string) =>
     `[roles.${role}.launch.env]\nPATH = ${JSON.stringify(piShim)}\n`;
+  const outside = outsideTerminalEnv();
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the daemon, which refuses them while it is busy (#193).
   const env: Record<string, string> = {
-    ...outsideTerminalEnv(),
+    ...outside,
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
-    PATH: [piShim, LAUNCHD_PATH].join(NodePath.delimiter),
+    PATH: [piShim, outside["PATH"]].join(NodePath.delimiter),
     ...worktrunk.env,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;

@@ -4,7 +4,8 @@
  * each hook still runs. Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
  * The project's own hooks stand in for the user's, and name a sound file that does not exist. The
- * user's hooks run too, so the test first checks the daemon's PATH, before any turn could play one.
+ * user's hooks run too, so before each kind of launch runs a turn, the test checks that launch's
+ * PATH: the daemon's log for headless, and a `SessionStart` hook's for the TUI.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes a project's real hooks and reads what they ran.
 import * as NodeChildProcess from "node:child_process";
@@ -57,7 +58,20 @@ describe.skipIf(!LIVE)("notification sounds, live (#905)", () => {
       NodeFS.writeFileSync(
         NodePath.join(root, ".claude", "settings.json"),
         JSON.stringify({
-          hooks: { Stop: hook("Stop"), PermissionRequest: hook("PermissionRequest") },
+          hooks: {
+            SessionStart: [
+              {
+                hooks: [
+                  {
+                    type: "command",
+                    command: `echo "SessionStart \${REGENT_HEADLESS:-attached} $(command -v afplay)" >> '${ran}'`,
+                  },
+                ],
+              },
+            ],
+            Stop: hook("Stop"),
+            PermissionRequest: hook("PermissionRequest"),
+          },
         }),
       );
       const hooksRan = () => (NodeFS.existsSync(ran) ? NodeFS.readFileSync(ran, "utf8") : "");
@@ -80,6 +94,10 @@ describe.skipIf(!LIVE)("notification sounds, live (#905)", () => {
 
       await live.regent("attach", ref);
       const block: string = (await live.attached(ref)).attach.block;
+      await expect.poll(hooksRan, POLL).toContain("SessionStart attached ");
+      expect(hooksRan()).toContain(
+        `SessionStart attached ${NodePath.join(silentSounds().bin, "afplay")}\n`,
+      );
       const born = await live.mark(ref);
       await live.regent("send", ref, "Reply with just: attached");
       expect(await live.turnEnded(ref, born)).toMatchObject({ status: "completed" });

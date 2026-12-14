@@ -13,6 +13,7 @@ import { hydratePathFromLoginShell } from "../src/daemon/loginShellPath.ts";
 import { scrubbedEnv } from "../src/env.ts";
 import { launchEnv, threadEnv } from "../src/headless/launchEnv.ts";
 import { tempStateDir } from "./harness.ts";
+import { outsideTerminalEnv } from "./liveFixture.ts";
 import { makeSilentSounds, silencePath } from "./silentSounds.ts";
 
 const SYSTEM_PATH = "/usr/bin:/bin";
@@ -59,6 +60,21 @@ describe("the live suite's silent afplay", () => {
         "ran in b\n",
       );
       expect(silent.played()).toEqual(["headless.aiff", "attached.aiff"]);
+      expect(loud.played()).toEqual([]);
+    }),
+  );
+
+  it.live("wins when the login shell fails, as the daemon keeps the PATH it started with", () =>
+    Effect.gen(function* () {
+      const { dir, silent, loud } = yield* setup;
+      const broken = NodePath.join(dir, "sh");
+      NodeFS.writeFileSync(broken, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      const shell = silent.silentLoginShell(broken);
+      const outside = outsideTerminalEnv(`${loud.bin}:${SYSTEM_PATH}`, silent);
+      const daemon: NodeJS.ProcessEnv = { ...outside, SHELL: shell };
+      yield* hydratePathFromLoginShell(daemon);
+      runHook("afplay fallback.aiff", threadEnv({}, daemon));
+      expect(silent.played()).toEqual(["fallback.aiff"]);
       expect(loud.played()).toEqual([]);
     }),
   );
