@@ -56,7 +56,7 @@ describe("a delivery's identity", () => {
       yield* drain();
       expect(fake.latest.inputs).toEqual([
         expect.objectContaining({
-          text: "@review the diff",
+          text: expect.stringMatching(/^`review` the diff\n\n\[regent: `review` above is a skill/),
           skill: { name: "review", args: "the diff" },
         }),
       ]);
@@ -75,7 +75,10 @@ describe("a delivery's identity", () => {
       yield* ask("@review the diff", []);
       yield* drain();
       expect(fake.latest.inputs.map(({ text, skill }) => [text, skill])).toEqual([
-        ["Use @review here", undefined],
+        [
+          expect.stringMatching(/^Use `review` here\n\n\[regent: `review` above is a skill/),
+          undefined,
+        ],
         ["@review the diff", undefined],
       ]);
     }).pipe(Effect.scoped),

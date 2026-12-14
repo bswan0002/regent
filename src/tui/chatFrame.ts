@@ -258,7 +258,7 @@ export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: 
     line("Ctrl+J", "New line"),
     line("Alt+Enter", "New line"),
     ...(now.targets ? [] : [line("Tab", "Indent. Switches when something waits")]),
-    line("@", "Mention a file or directory"),
+    line("@", "Mention a skill, file or directory"),
     line("/", "Run a Regent command"),
     line("y / Y / d", "Allow once, session / deny"),
     line("Ctrl+↑/↓", "Scroll one line"),

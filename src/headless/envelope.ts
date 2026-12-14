@@ -324,6 +324,8 @@ export const formatSkill = (
   if (first === undefined || more.length > 0 || message.body.slice(0, first.start).trim() !== "") {
     return undefined;
   }
+  // A path says the harness has several skills of that name, which a name alone can't tell apart.
+  if (first.path !== undefined) return undefined;
   const command = `/${first.target}`;
   // The paths among the arguments are rendered here, since the command moves their positions.
   const rest = deliveredBody(

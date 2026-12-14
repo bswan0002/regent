@@ -234,6 +234,29 @@ export type EvidenceReader = (
   spec: EvidenceSpec,
 ) => Effect.Effect<Readonly<Record<string, DeliveryFinding>>, DriverError>;
 
+/** Where a Thread's harness runs, for the skills it has there. */
+export interface SkillSpec {
+  readonly cwd: string;
+  /** The launch env, for where the harness keeps its files. */
+  readonly env: Readonly<Record<string, string>>;
+  /** The role's `[launch] args`, which can add or drop skills. */
+  readonly launchArgs: ReadonlyArray<string>;
+}
+
+/** A skill a session of the harness has. */
+export interface HarnessSkill {
+  /** The harness's own name for it, which a prompt uses. */
+  readonly name: string;
+  readonly description?: string;
+  /** Its file. Only where the harness has several skills of this name. */
+  readonly path?: string;
+}
+
+/** Asks the harness for its skills, on a process of its own and without a turn (`./skills.ts`). */
+export type SkillReader = (
+  spec: SkillSpec,
+) => Effect.Effect<ReadonlyArray<HarnessSkill>, DriverError>;
+
 /**
  * The environment variables a harness sets in the shells its own tools run for the model, naming
  * its session (#234, `../cli/shellIdentity.ts`). The harness overwrites any value it inherited,
@@ -284,6 +307,8 @@ export interface HarnessDefinition {
    * is `unknown`.
    */
   readonly evidence: EvidenceReader | undefined;
+  /** The skills a session in a workspace has (#903). Undefined: regent cannot list them. */
+  readonly skills: SkillReader | undefined;
   /**
    * Whether the harness enforces permission modes. One that does not only records the mode, so
    * changing it restarts nothing.

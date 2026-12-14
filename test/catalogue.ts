@@ -72,6 +72,7 @@ const operations = [
   Threads.ThreadList,
   Threads.ThreadResolve,
   Threads.ThreadShow,
+  Threads.ThreadSkills,
   Threads.RoleList,
   Threads.Fleet,
   Workspaces.WorkspaceRemove,

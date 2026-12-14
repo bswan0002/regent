@@ -105,6 +105,19 @@ describe("a Message that opens with a skill (#900)", () => {
     expect(skill({ body: "@review and @tdd it", mentions: several })).toBeUndefined();
   });
 
+  it("stays as text, with the skill's file, when its harness has several of that name", () => {
+    const path = "/skills/b/SKILL.md";
+    const ambiguous = JSON.stringify([{ kind: "skill", target: "review", path, start: 0, end: 7 }]);
+    expect(skill({ mentions: ambiguous })).toBeUndefined();
+    expect(
+      formatPrompt(
+        [{ sender: "human", body: "@review the diff", mentions: ambiguous }],
+        senders,
+        "alpha",
+      ),
+    ).toContain(path);
+  });
+
   it("is no skill when its author selected none", () => {
     expect(skill({ mentions: null })).toBeUndefined();
   });

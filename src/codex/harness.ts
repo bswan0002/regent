@@ -11,7 +11,7 @@ import { buildAttachArgs, CODEX_ROLE_LAUNCH } from "./launch.ts";
 export interface CodexHarnessOptions {
   /** The `codex` CLI. Defaults to `codex` on PATH. */
   readonly command?: string;
-  /** Starts the app-server the evidence reader asks. Defaults to `codex app-server`. */
+  /** Starts the app-server the evidence and skill readers ask. Defaults to `codex app-server`. */
   readonly appServer?: AppServerFactory;
 }
 
@@ -44,6 +44,15 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
       Effect.promise(() => import("./evidence.ts")).pipe(
         Effect.flatMap((module) =>
           module.codexEvidence({
+            command,
+            ...(options.appServer === undefined ? {} : { appServer: options.appServer }),
+          })(spec),
+        ),
+      ),
+    skills: (spec) =>
+      Effect.promise(() => import("./skills.ts")).pipe(
+        Effect.flatMap((module) =>
+          module.codexSkills({
             command,
             ...(options.appServer === undefined ? {} : { appServer: options.appServer }),
           })(spec),

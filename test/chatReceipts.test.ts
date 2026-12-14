@@ -3,8 +3,15 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
-import { ChatReceipts, type ChatEvent, type Receipt } from "../src/chat/operations.ts";
-import { conversationRows, toLatest } from "../src/chat/conversation.ts";
+import {
+  ChatReceipts,
+  type ChatEntry,
+  type ChatEvent,
+  type Receipt,
+} from "../src/chat/operations.ts";
+import type { NativeHistoryItem } from "../src/harness/history.ts";
+import { MessageSend } from "../src/headless/operations.ts";
+import { type Conversation, conversationRows, toLatest } from "../src/chat/conversation.ts";
 import { useHistory } from "../src/tui/chatHistory.ts";
 import { makeChatSource, type ChatSource } from "../src/tui/chatSource.ts";
 import { piTurn, setupCreate } from "./createFixture.ts";
@@ -319,5 +326,290 @@ describe("Receipts outside the current Chat tail", () => {
         expect(first()?.id).toBe(anchor);
         expect(history().view.recorded?.items.filter((row) => row.unread)).toHaveLength(39);
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("An input id that comes after the Message reads delivered", () => {
+  const shown = (view: Conversation) =>
+    conversationRows(view)
+      .filter(({ kind }) => kind === "message" || kind === "user")
+      .map(({ id, text, status, aliases }) => ({ id, text: text.slice(0, 40), status, aliases }));
+
+  it.effect("folds the echo into its Message above the tail, as a fresh visit shows it", () =>
+    Effect.gen(function* () {
+      const saved: Array<NativeHistoryItem> = [];
+      const world = yield* makeWorld({
+        projects: { alpha: '[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n' },
+        drivers: ({ pi }) => ({ pi: pi.driver }),
+        definitions: (builtIn) =>
+          builtIn.map((definition) => ({
+            ...definition,
+            history: () => Effect.succeed({ items: [...saved] }),
+          })),
+      });
+      const { id } = (yield* world.verbs.human.create({ where: { project: "alpha" } })).thread;
+      const mentions = [{ kind: "skill" as const, target: "review", start: 0, end: 7 }];
+      yield* world.client.dispatch(
+        MessageSend,
+        { body: "@review the diff", mentions },
+        { threadId: id },
+      );
+      yield* world.drain();
+      const proc = world.pi.latest;
+      yield* proc.startTurn;
+      yield* proc.handled;
+      yield* world.drain();
+      const typed = { kind: "user" as const, text: "/skill:review the diff" };
+      saved.push({ id: "a", at: 60_000, ...typed, inputId: "pi:60" });
+      saved.push({ id: "b", at: 60_001, ...typed, inputId: "pi:61" });
+      const source = makeChatSource({
+        configDir: world.configDir,
+        current: () => world.client,
+        connect: connect(world.socketPath),
+        speaker: { kind: "human" },
+      });
+      const history = yield* mount(source, id);
+      for (const letter of ["b", "c", "d"]) {
+        yield* world.verbs.human.send({ to: { ref: id }, body: letter.repeat(32768) });
+        yield* world.drain();
+      }
+      const tail = () => history().view.latest.recorded?.items;
+      yield* waitOutsideDaemon(
+        "Ink renders the Messages that push the first out of the tail",
+        () => tail()?.at(-1)?.text.startsWith("d") ?? false,
+      );
+      expect(tail()?.some((row) => row.text === "@review the diff")).toBe(false);
+      const texts = () => shown(history().view).map(({ text }) => text);
+      const echoes = () => texts().filter((text) => text === typed.text).length;
+      yield* waitOutsideDaemon("Ink shows both saved prompts", () => echoes() === 2);
+      expect(texts()[0]).toBe("@review the diff");
+
+      yield* proc.showInput({ deliveryId: proc.inputs[0]!.deliveryId, inputId: "pi:60" });
+      yield* proc.handled;
+      yield* world.drain();
+      yield* waitOutsideDaemon("Ink folds the echo into its Message", () => echoes() === 1, {
+        timeoutMs: 2000,
+      });
+      // Nothing was sent again, and the prompt that was typed into pi stays.
+      expect(proc.inputs).toHaveLength(1);
+      const live = shown(history().view);
+      expect(live.find(({ text }) => text === "@review the diff")).toMatchObject({
+        status: "delivered",
+        aliases: [expect.any(String)],
+      });
+      const replay = yield* mount(source, id);
+      replay().load();
+      yield* waitOutsideDaemon(
+        "Ink loads the first Message on a fresh visit",
+        () => shown(replay().view).length === live.length,
+      );
+      expect(shown(replay().view)).toEqual(live);
+    }).pipe(Effect.scoped),
+  );
+
+  /** A visit whose server, and so every receipt, is the test's to play. */
+  const played = (...native: readonly ChatEntry[]) =>
+    Effect.gen(function* () {
+      const session = "late";
+      const asked: PromiseWithResolvers<readonly Receipt[]>[] = [];
+      let emit!: (event: ChatEvent) => void;
+      const history = yield* mount(
+        {
+          speaker: "human",
+          settings: () => ({ open: "chat", click: "chat", hints: true }),
+          prepare: () => {
+            throw new Error("read-only visit");
+          },
+          follow: (_, send) => {
+            emit = send;
+            send({
+              type: "recorded",
+              session,
+              previousSession: false,
+              items: [
+                {
+                  id: "message:m",
+                  receiptRow: 17,
+                  at: 1,
+                  kind: "message",
+                  text: "@review the diff",
+                  status: "delivered",
+                  deliveredAt: 1,
+                },
+                { id: "overlap", at: 1, kind: "assistant", text: "Earlier." },
+              ],
+            });
+            send({ type: "native", session, items: [...native] });
+            return {
+              stop: () => {},
+              page: () => Promise.resolve([]),
+              receipts: (keys) => {
+                expect(keys).toEqual([{ kind: "message", row: 17 }]);
+                const answer = Promise.withResolvers<readonly Receipt[]>();
+                asked.push(answer);
+                return answer.promise;
+              },
+            };
+          },
+        },
+        "thread-1",
+      );
+      const tail = (at: number) =>
+        Effect.gen(function* () {
+          emit({
+            type: "recorded",
+            previousSession: false,
+            session,
+            before: { at, source: 1, row: at },
+            items: [{ id: "tail:" + at, at, kind: "assistant", text: "tail" }],
+          });
+          yield* waitOutsideDaemon(
+            "Ink commits the newer tail",
+            () => history().view.latest.recorded?.before?.at === at,
+          );
+        });
+      return { history, asked, tail, emit, session };
+    });
+  const echo = (inputId?: string): ChatEntry => ({
+    id: "n",
+    at: 1,
+    kind: "user",
+    text: "/skill:review the diff",
+    ...(inputId === undefined ? {} : { inputId }),
+  });
+  const receipt = { row: 17, status: "delivered", repeat: true, deliveredAt: 1 };
+
+  it.effect("takes the id and the status with it, in a window detached from the tail", () =>
+    Effect.gen(function* () {
+      const { history, asked, tail } = yield* played(echo("pi:1"), {
+        ...echo("pi:2"),
+        id: "typed",
+        text: "Typed.",
+      });
+      yield* tail(2);
+      yield* waitOutsideDaemon("Ink asks for the late id", () => asked.length === 1);
+      asked[0]!.resolve([{ ...receipt, repeat: false }]);
+      expect(shown(history().view)).toHaveLength(3);
+      yield* tail(3);
+      yield* waitOutsideDaemon("Ink asks again on a commit", () => asked.length === 2);
+      asked[1]!.resolve([{ ...receipt, inputId: "pi:1" }]);
+      yield* waitOutsideDaemon(
+        "Ink folds the echo into its Message",
+        () => shown(history().view).length === 2,
+      );
+      expect(shown(history().view)).toEqual([
+        {
+          id: "message:m",
+          text: "@review the diff",
+          status: "delivered · possible repeat",
+          aliases: ["n"],
+        },
+        { id: "typed", text: "Typed.", status: undefined, aliases: undefined },
+      ]);
+      expect(history().view.until).toBe(1);
+      // The typed prompt has no Message, and every Message has its id: nothing is left to ask.
+      yield* tail(4);
+      expect(asked).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it("waits for the next commit to ask again after a receipt names only one Message", () => {
+    const message = (row: number): ChatEntry => ({
+      id: "message:" + row,
+      receiptRow: row,
+      at: row,
+      kind: "message",
+      text: "@review " + row,
+      status: "delivered",
+      deliveredAt: row,
+    });
+    const asked: (readonly number[])[] = [];
+    let emit!: (event: ChatEvent) => void;
+    const tail = (at: number) =>
+      emit({
+        type: "recorded",
+        session: "s",
+        previousSession: false,
+        before: { at, source: 1, row: at },
+        items: [{ id: "tail:" + at, at, kind: "assistant", text: "tail" }],
+      });
+    return Effect.gen(function* () {
+      const history = yield* mount(
+        {
+          speaker: "human",
+          settings: () => ({ open: "chat", click: "chat", hints: true }),
+          prepare: () => {
+            throw new Error("read-only visit");
+          },
+          follow: (_, send) => {
+            emit = send;
+            send({
+              type: "recorded",
+              session: "s",
+              previousSession: false,
+              items: [message(1), message(2)],
+            });
+            send({
+              type: "native",
+              session: "s",
+              items: [echo("pi:1"), { ...echo("pi:2"), id: "n2", at: 2 }],
+            });
+            return {
+              stop: () => {},
+              page: () => Promise.resolve([]),
+              receipts: (keys) => {
+                asked.push(keys.map(({ row }) => row));
+                return Promise.resolve([{ ...receipt, row: 1, inputId: "pi:1" }]);
+              },
+            };
+          },
+        },
+        "thread-1",
+      );
+      tail(3);
+      yield* waitOutsideDaemon(
+        "Ink folds the first echo",
+        () => shown(history().view).length === 3,
+      );
+      expect(asked).toEqual([[1, 2]]);
+      tail(4);
+      yield* waitOutsideDaemon("Ink asks on the next commit", () => asked.length > 1);
+      expect(asked).toEqual([[1, 2], [2]]);
+    }).pipe(Effect.scoped, Effect.runPromise);
+  });
+
+  it.effect("asks nothing for a Message while no prompt in the window has an unclaimed id", () =>
+    Effect.gen(function* () {
+      const { history, asked, tail } = yield* played(echo());
+      yield* tail(2);
+      yield* tail(3);
+      expect(asked).toHaveLength(0);
+      expect(shown(history().view)).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks when the echo itself comes after the last commit", () =>
+    Effect.gen(function* () {
+      const { history, asked, emit, session } = yield* played();
+      // Overlaps the window, so the window still follows the native tail.
+      emit({
+        type: "recorded",
+        session,
+        previousSession: false,
+        before: { at: 0, source: 1, row: 1 },
+        items: [
+          { id: "overlap", at: 1, kind: "assistant", text: "Earlier." },
+          { id: "tail", at: 2, kind: "assistant", text: "tail" },
+        ],
+      });
+      yield* waitOutsideDaemon(
+        "Ink commits the newer tail",
+        () => history().view.latest.recorded?.items.at(-1)?.id === "tail",
+      );
+      expect(history().view.until).toBeUndefined();
+      expect(asked).toHaveLength(0);
+      emit({ type: "native", session, items: [echo("pi:1")] });
+      yield* waitOutsideDaemon("Ink asks for the echo's Message", () => asked.length === 1);
+    }).pipe(Effect.scoped),
   );
 });

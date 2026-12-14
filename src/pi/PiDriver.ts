@@ -90,6 +90,18 @@ const ABORT_TIMEOUT_MS = 120_000;
 const TOOL_SUMMARY_MAX_CHARS = 200;
 const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 
+/** An extension's question that holds pi up, and the answer that cancels it. */
+export const blockingDialog = (record: PiRpcRecord) => {
+  const id = piRecordString(record, "id");
+  const method = piRecordString(record, "method");
+  return record["type"] !== "extension_ui_request" ||
+    id === undefined ||
+    method === undefined ||
+    !DIALOG_METHODS.has(method)
+    ? undefined
+    : { method, cancel: { type: "extension_ui_response", id, cancelled: true } };
+};
+
 const toDriverError = (operation: string) => (cause: { readonly message: string }) =>
   new DriverError({ operation, detail: cause.message });
 
@@ -404,16 +416,14 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
             if (inRun) yield* settle;
             return;
           case "extension_ui_request": {
-            const id = piRecordString(record, "id");
-            const method = piRecordString(record, "method");
-            if (id === undefined || method === undefined || !DIALOG_METHODS.has(method)) return;
+            const dialog = blockingDialog(record);
+            if (dialog === undefined) return;
+            const { method, cancel } = dialog;
             yield* Effect.logWarning("Cancelled a pi extension dialog in a headless Thread", {
               threadId: spec.threadId,
               method,
             });
-            yield* connection
-              .send({ type: "extension_ui_response", id, cancelled: true })
-              .pipe(Effect.ignore);
+            yield* connection.send(cancel).pipe(Effect.ignore);
             return yield* emit({
               type: "dialog-cancelled",
               method,

@@ -30,6 +30,7 @@ export const THREAD_LIST = "thread.list";
 /** `regent tui`'s stream: the fleet's snapshot, then its changes (#44). */
 export const FLEET = "fleet";
 export const THREAD_SHOW = "thread.show";
+export const THREAD_SKILLS = "thread.skills";
 export const THREAD_RESOLVE = "thread.resolve";
 /** `regent set`: change a Thread's model, effort, or permission mode. */
 export const THREAD_SET = "thread.set";
@@ -873,6 +874,24 @@ export const isAmbiguousNameReason = (ref: string, reason: string): boolean =>
   reason.startsWith(`"${ref}" ${AMBIGUOUS_NAME}: `);
 
 export const ThreadShow = queryOperation(THREAD_SHOW, { input: RefInput, result: ThreadDetail });
+
+/**
+ * The skills the Thread's harness has in its workspace (#903), in the harness's order. It is
+ * refused when the harness cannot be asked, which is not the same as having none.
+ */
+export const ThreadSkills = queryOperation(THREAD_SKILLS, {
+  input: Schema.Struct({ threadId: Schema.String }),
+  result: Schema.Array(
+    Schema.Struct({
+      /** The harness's own name for it. */
+      name: Schema.String,
+      description: Schema.optionalKey(Schema.String),
+      /** Its file, only where the harness has several skills of this name. */
+      path: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+export type ThreadSkill = (typeof ThreadSkills.result.Type)[number];
 
 const RoleListing = Schema.Struct({
   name: Schema.String,
