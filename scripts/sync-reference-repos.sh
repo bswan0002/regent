@@ -19,8 +19,7 @@
 #   reference file. The next sync also restores any edit.
 # - Shell, not Effect: three pinned repos need no CLI flags, version resolution, or typed errors.
 #
-# Overrides, for tests: REPOS_DIR (default: .repos at the repo root), T3CODE_URL, T3CODE_COMMIT,
-# WORKTRUNK_URL, WORKTRUNK_COMMIT, OPENCODE_URL, OPENCODE_COMMIT.
+# REPOS_DIR and each repo's _URL and _COMMIT variables are overrides for tests.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -50,7 +49,8 @@ chmod_files() {
 sync_repo() {
   local id="$1" url="$2" commit="$3"
   shift 3
-  # The rest are sparse-checkout patterns (non-cone), one per argument.
+  # The rest are paths to leave out, as sparse-checkout patterns (non-cone), one per argument.
+  set -- "/*" "$@" "!CLAUDE.md" "!.claude/"
   local dir="$repos_dir/$id"
 
   if [[ -d "$dir/.git" ]] &&
@@ -80,7 +80,6 @@ sync_repo() {
   echo "$id is at ${commit:0:12}."
 }
 
-sync_repo t3code "$t3code_url" "$t3code_commit" "/*" "!/.repos/" "!CLAUDE.md" "!.claude/"
-sync_repo worktrunk "$worktrunk_url" "$worktrunk_commit" "/*" "!CLAUDE.md" "!.claude/"
-sync_repo opencode "$opencode_url" "$opencode_commit" \
-  "/*" "!/packages/desktop/" "!/services/site/" "!CLAUDE.md" "!.claude/"
+sync_repo t3code "$t3code_url" "$t3code_commit" "!/.repos/"
+sync_repo worktrunk "$worktrunk_url" "$worktrunk_commit"
+sync_repo opencode "$opencode_url" "$opencode_commit" "!/packages/desktop/" "!/services/site/"

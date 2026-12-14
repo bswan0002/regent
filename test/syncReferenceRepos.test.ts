@@ -12,28 +12,24 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 const SCRIPT = NodePath.resolve(import.meta.dirname, "..", "scripts", "sync-reference-repos.sh");
 
+/** Upstream's Claude instructions, left out of every clone. */
+const CLAUDE_FILES = ["CLAUDE.md", ".claude", "app/CLAUDE.md", "app/.claude"] as const;
+
 const REPOS = [
   {
     id: "t3code",
     envPrefix: "T3CODE",
-    leftOut: [".repos", "CLAUDE.md", ".claude", "app/CLAUDE.md", "app/.claude"],
+    leftOut: [".repos", ...CLAUDE_FILES],
   },
   {
     id: "worktrunk",
     envPrefix: "WORKTRUNK",
-    leftOut: ["CLAUDE.md", ".claude", "app/CLAUDE.md", "app/.claude"],
+    leftOut: CLAUDE_FILES,
   },
   {
     id: "opencode",
     envPrefix: "OPENCODE",
-    leftOut: [
-      "packages/desktop",
-      "services/site",
-      "CLAUDE.md",
-      ".claude",
-      "app/CLAUDE.md",
-      "app/.claude",
-    ],
+    leftOut: ["packages/desktop", "services/site", ...CLAUDE_FILES],
   },
 ] as const;
 type Repo = (typeof REPOS)[number];
