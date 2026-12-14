@@ -25,7 +25,7 @@ import {
 } from "react";
 import { conversationRows } from "../chat/conversation.ts";
 import { deliberatePress } from "./bindings.ts";
-import { ActivityLine, activityOf } from "./chatActivity.ts";
+import { isWorking, waitingFor, WorkingLine } from "./chatActivity.ts";
 import { useDecision } from "./chatDecision.ts";
 import { type Drafts, isFailed, useField, useOutgoing } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
@@ -48,12 +48,12 @@ import {
   type Anchor,
   anchorAt,
   type ChatLine,
+  isBlank,
   makeTimeline,
   type Point,
   selectText,
   type TimelineRow,
   topIndex,
-  withoutBlankEnd,
 } from "./chatTimeline.ts";
 import { type FleetThread, isNew } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
@@ -93,7 +93,7 @@ interface Press {
   readonly from: Point;
   readonly start: Anchor;
   readonly session: string | undefined;
-  /** The conversation's rows then. Activity can take one since, or give one back. */
+  /** The conversation's rows then. Work can take some since, or give them back. */
   readonly height: number;
 }
 
@@ -225,13 +225,14 @@ export const Chat = ({
       : [];
   const room = Math.max(1, rows - (keys ? 3 : 4 + inputHeight + closing + problemLines.length));
   const asked = target.pending.some((item) => item.what === "question");
-  const activity = keys || !thread || offline || room < 2 ? null : activityOf(thread, asked);
-  const showsActivity = activity !== null;
-  // A blank row parts it from the conversation where that leaves two lines to read: an approval's
-  // operation and its directory.
-  const gap = showsActivity && room >= 4 ? 1 : 0;
-  // Both rows come out of the conversation, so the composer and the pointer's targets stay put.
-  const linesAvailable = room - (showsActivity ? 1 : 0) - gap;
+  const live = !keys && !offline ? thread : undefined;
+  const waiting = live ? waitingFor(live, asked) : null;
+  const working = !!live && isWorking(live) && room >= 2;
+  // Its rows come out of the conversation, so the composer and the pointer's targets stay put.
+  const aboveWork = room - (working ? 1 : 0);
+  // A blank row parts them where that leaves two lines to read: an approval's operation and its
+  // directory.
+  const parted = working && room >= 4;
   const [timeline] = useState(makeTimeline);
   // The Daemon's own row for a Message takes over from the one shown when it was sent. Older
   // pages can hold it too.
@@ -372,10 +373,8 @@ export const Chat = ({
         "",
         "markdown",
       );
-    const all = [...above, ...threadLines, ...add];
-    return showsActivity ? withoutBlankEnd(all) : all;
+    return [...above, ...threadLines, ...add];
   }, [
-    showsActivity,
     keys,
     shiftEnter,
     target.pending.length,
@@ -396,6 +395,9 @@ export const Chat = ({
     quote,
   ]);
   const session = view.recorded?.session;
+  const lastLine = lines.at(-1);
+  // A typed blank line at the very end already parts the work from what is above it.
+  const linesAvailable = aboveWork - (parted && !(lastLine && isBlank(lastLine)) ? 1 : 0);
   const end = Math.max(0, lines.length - linesAvailable);
   const held = selection?.session === session ? selection : null;
   const topOf = ({ start, height }: Press) =>
@@ -405,7 +407,10 @@ export const Chat = ({
     : held
       ? topOf(held)
       : topIndex(lines, linesAvailable, anchor);
-  const visible = lines.slice(start, start + linesAvailable);
+  const inView = lines.slice(start, start + linesAvailable);
+  // Further up, the line in that row is not blank, and gives way.
+  const touches = parted && inView.length === aboveWork && !isBlank(inView.at(-1)!);
+  const visible = touches ? inView.slice(0, -1) : inView;
   const detached = view.until !== undefined;
   const behind: Behind | undefined = detached
     ? { lines: null }
@@ -866,10 +871,11 @@ export const Chat = ({
     hints: keyHints,
     newline: !keys && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
     status: outcome && !keys ? [outcome] : [],
+    waiting,
     help: !keys && mouse ? { hovered: hovered === "help" } : null,
   });
-  const body = [...(highlight?.lines.slice(0, linesAvailable) ?? content)];
-  while (body.length < linesAvailable + gap) body.push(blank);
+  const body = [...(highlight?.lines.slice(0, visible.length) ?? content)];
+  while (body.length < aboveWork) body.push(blank);
   const upper: Line[] = keys
     ? [
         title.line,
@@ -914,10 +920,6 @@ export const Chat = ({
     { flexDirection: "column", height: rows, width: columns, overflow: "hidden" },
     ...(tiny
       ? [text([[seg(columns >= 18 ? "Resize · Esc back" : "Esc back", "muted")]])]
-      : [
-          text(upper),
-          activity && h(ActivityLine, { activity, width, padding, cursor }),
-          text(lower),
-        ]),
+      : [text(upper), working && h(WorkingLine, { width, padding, cursor }), text(lower)]),
   );
 };

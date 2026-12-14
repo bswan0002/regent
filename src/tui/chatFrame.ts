@@ -4,6 +4,7 @@ import type { FleetThread } from "./fleetModel.ts";
 import { safeChatText } from "./chatMarkdown.ts";
 import { cells, clipLine, clipMiddle, flat, type Line, type Seg, seg } from "./line.ts";
 import { HELP_HINT } from "./footer.ts";
+import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import { activeTab } from "./header.ts";
 import type { Role } from "./theme.ts";
 
@@ -132,6 +133,19 @@ const hintLine = (width: number, labels: readonly string[], status: Line) => {
   return clipLine(line, width);
 };
 
+/** The fewest cells that show a useful start of what a Thread waits for. */
+const REASON_MIN = 24;
+
+/** The still `◐ Waiting` and what for, as far as `room` allows. */
+const waitingLine = (room: number, reason: string): Line => {
+  const mark = [seg(STATE_GLYPHS.waiting, STATE_ROLES.waiting), seg(" ")];
+  const whole = [...mark, seg("Waiting" + (reason && " for " + reason), "muted")];
+  if (cells(whole) <= room) return whole;
+  if (room >= REASON_MIN) return clipLine(whole, room, { ellipsis: true });
+  const short = [...mark, seg("Waiting", "muted")];
+  return cells(short) <= room ? short : [];
+};
+
 /** Chat's last row: what it says now, and Fleet's `? help` flush right, which a click opens. */
 export const keyLine = (
   width: number,
@@ -140,6 +154,8 @@ export const keyLine = (
     /** Whether to offer a new line, where every other part leaves it room. */
     readonly newline: boolean;
     readonly status: Line;
+    /** What the Thread waits for, or null. It takes only the room every other part leaves. */
+    readonly waiting: string | null;
     readonly help: { readonly hovered: boolean } | null;
   },
 ) => {
@@ -149,10 +165,16 @@ export const keyLine = (
   const help = now.help && cells(needed) + gap <= start ? now.help : null;
   const room = (help ? start - 2 : width) - cells(needed) - gap;
   const newline = now.newline ? hintLine(width, ["^J newline"], []) : [];
-  const left = [
+  const keys = [
     ...needed,
     ...(newline.length && cells(newline) <= room ? [seg(" ".repeat(gap)), ...newline] : []),
   ];
+  const apart = keys.length ? 2 : 0;
+  const waiting =
+    now.waiting === null
+      ? []
+      : waitingLine((help ? start - 2 : width) - cells(keys) - apart, now.waiting);
+  const left = waiting.length ? [...waiting, seg(" ".repeat(apart)), ...keys] : keys;
   if (!help) return { line: left, help: null };
   const hint = HELP_HINT.map((part) => (help.hovered ? { ...part, tint: "hover" as const } : part));
   return {

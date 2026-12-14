@@ -33,7 +33,6 @@ const localTime = (hours: number, minutes: number) =>
   // @effect-diagnostics-next-line globalDate:off -- Chat shows the machine's own time zone, so this builds a time in it.
   new Date(2026, 11, 4, hours, minutes).getTime();
 
-/** What the first line of a typed Message shows. */
 const heading = (at: number, width: number) =>
   words(
     makeTimeline()(

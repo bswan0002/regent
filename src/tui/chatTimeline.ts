@@ -208,12 +208,7 @@ export const makeTimeline = () => {
   };
 };
 
-/** The activity row brings its own blank row, so one that ends the conversation would double it. */
-export const withoutBlankEnd = (lines: readonly ChatLine[]): readonly ChatLine[] =>
-  lines.slice(
-    0,
-    1 + lines.findLastIndex(({ line }) => line.some((part) => part.text.trim() !== "")),
-  );
+export const isBlank = ({ line }: ChatLine) => line.every((part) => part.text.trim() === "");
 
 export const anchorAt = (lines: readonly ChatLine[], index: number): Anchor | null => {
   const row = lines[Math.max(0, index)];
