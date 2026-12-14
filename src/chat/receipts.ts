@@ -14,14 +14,11 @@ export const deliveryFields = (
   ...(update.inputId === undefined ? {} : { inputId: update.inputId }),
 });
 
-/** The ids of native prompts in the window that no Message in it has, in one comparable string. */
-export const unclaimedInputs = ({ recorded, native }: Conversation): string => {
-  const claimed = new Set(recorded?.items.map((row) => row.inputId));
-  const ids = new Set<string>();
-  for (const { kind, inputId } of native?.items ?? [])
-    if (kind === "user" && inputId !== undefined && !claimed.has(inputId)) ids.add(inputId);
-  return [...ids].join("\n");
-};
+/** The harness's ids for the native prompts in the window. */
+export const promptIds = (native: Conversation["native"]): string[] =>
+  (native?.items ?? []).flatMap(({ kind, inputId }) =>
+    kind === "user" && inputId !== undefined ? [inputId] : [],
+  );
 
 /** Evidence can name a Message's prompt after its delivery settled (ADR-0028). */
 const settledUnnamed = ({ kind, pendingDelivery, inputId }: ChatEntry) =>
@@ -36,7 +33,8 @@ export const receiptKeys = (view: Conversation): ReceiptKey[] => {
     view.until === undefined ? view.latest.recorded?.items.map((row) => row.id) : [],
   );
   // Only a prompt that still lacks its Message gives a settled one something to wait for.
-  const unclaimed = unclaimedInputs(view) !== "";
+  const claimed = new Set(page.items.map((row) => row.inputId));
+  const unclaimed = promptIds(view.native).some((id) => !claimed.has(id));
   const keys: ReceiptKey[] = [];
   for (const row of page.items) {
     const { id, kind, receiptRow, unread, pendingDelivery } = row;

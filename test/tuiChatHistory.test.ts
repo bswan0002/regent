@@ -345,7 +345,18 @@ describe("a late input id while reading earlier rows", () => {
                 status: "delivered",
                 deliveredAt: 1,
               },
-              { id: "turn:t", at: 3, kind: "assistant", text: lines("Finding", 60) },
+              { id: "turn:t", at: 3, kind: "assistant", text: lines("Finding", 40) },
+              {
+                id: "message:q",
+                receiptRow: 18,
+                at: 4,
+                kind: "message",
+                author: "human",
+                text: "And this.",
+                status: "pending",
+                pendingDelivery: "bare",
+              },
+              { id: "turn:u", at: 5, kind: "assistant", text: lines("Later", 20) },
             ],
           });
           emit({
@@ -369,9 +380,9 @@ describe("a late input id while reading earlier rows", () => {
       const tui = yield* renderTui(80, 24, { chat });
       yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
       yield* tui.press(KEYS.enter);
-      yield* tui.renders("the end of the findings", () => tui.raw().includes("Finding 59."));
+      yield* tui.renders("the end of the findings", () => tui.raw().includes("Later 19."));
       yield* tui.press("\u001B[5~");
-      yield* tui.renders("earlier findings", () => !tui.raw().includes("Finding 59."));
+      yield* tui.renders("earlier findings", () => /Finding 39[^]*And this/.test(tui.raw()));
       const place = () => tui.raw().match(/Finding \d+\./g);
       const reading = place();
 
@@ -379,17 +390,15 @@ describe("a late input id while reading earlier rows", () => {
         type: "recorded",
         session,
         previousSession: false,
-        before: { at: 4, source: 2, row: 1 },
-        items: [{ id: "reply:r", at: 4, kind: "reply", text: "Unseen.", unread: "r" }],
+        before: { at: 6, source: 2, row: 1 },
+        items: [{ id: "reply:r", at: 6, kind: "reply", text: "Unseen.", unread: "r" }],
       });
       yield* tui.renders("the request for the late id", () => asked.length === 1);
       asked[0]!.resolve([
         { row: 17, status: "delivered", repeat: false, deliveredAt: 1, inputId: "pi:1" },
+        { row: 18, status: "failed", repeat: false, deliveredAt: null },
       ]);
-      // A commit asks for nothing more once the id is in, so this frame follows the fold.
-      yield* Effect.promise(() => asked[0]!.promise);
-      yield* tui.resize(80, 25);
-      yield* tui.resize(80, 24);
+      yield* tui.renders("the other receipt of that answer", () => tui.raw().includes("failed"));
       expect(place()).toEqual(reading);
 
       for (let i = 0; i < 6 && !tui.raw().includes("@review the diff"); i++)

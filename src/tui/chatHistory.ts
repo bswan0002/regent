@@ -2,7 +2,7 @@
  * bounded view. A slow page for a previous session never splices into a new one. */
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { emptyConversation, previousPage, receive, toLatest } from "../chat/conversation.ts";
-import { applyReceipts, receiptKeys, unclaimedInputs } from "../chat/receipts.ts";
+import { applyReceipts, promptIds, receiptKeys } from "../chat/receipts.ts";
 import type { ChatEvent, LiveEvent } from "../chat/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import type { ChatConnection, ChatSource } from "./chatSource.ts";
@@ -191,10 +191,12 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
         }
       });
   });
-  const unclaimed = useMemo(() => unclaimedInputs(view), [view]);
+  // Compared as one string, so neither a reread of the same prompts nor a receipt asks again.
+  const { native } = view;
+  const prompts = useMemo(() => promptIds(native).join("\n"), [native]);
   useEffect(() => {
     refreshReceipts();
-  }, [view.latest.recorded, view.recorded?.before, view.until, unclaimed, lost]);
+  }, [view.latest.recorded, view.recorded?.before, view.until, prompts, lost]);
   const acknowledge = useCallback((ids: readonly string[]) => {
     setView((current) => applyReceipts(current, [], ids));
   }, []);
