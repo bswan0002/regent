@@ -1463,6 +1463,12 @@ export const App = ({
           binding?.run(actions, on, name);
           return binding !== undefined;
         },
+        commands: () => paletteCommands(viewNow(), visitedNow(visit), chatContext()),
+        runCommand: (command) => {
+          // It was not found by a search, so there is none to go back to.
+          behind.current = null;
+          command.run(actions);
+        },
         openPalette: togglePalette,
         covered,
         reminders: preferences.hints,

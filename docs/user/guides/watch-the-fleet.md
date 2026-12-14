@@ -140,6 +140,7 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Shift+Enter, Ctrl+J | Add a line. You can also paste several lines.                           |
 | Tab                 | Go to the next question, approval or Message. Indent if none is waiting |
 | @                   | Find a file or directory to mention                                     |
+| /                   | Run a Regent command, at the start of a Message                         |
 | Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                                    |
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52                   |
 | Ctrl+T              | Toggle mouse handling to use your terminal's own selection              |
@@ -149,6 +150,14 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 To see every key, press Ctrl+P and choose Keyboard shortcuts. In chat, typing `?` adds it to your draft.
 
 Type `@` in a Message to find files and directories in that Thread's workspace, new files included. Use ↑ ↓ to choose, Enter or a click to insert, and Esc to close the list. Tab opens a directory to search inside it. Git-ignored files stay out unless you type the path of the directory that holds them, such as `@node_modules/`. The agent gets the path, not the contents. A path you select is colored. Change its text and it's plain text again, as is any `@` you type or paste yourself.
+
+Type `/` at the start of a Message for Regent's own commands:
+
+- `/attach` opens this Thread's native TUI.
+- `/settings` opens [Settings](#change-a-setting).
+- `/keys` lists every key.
+
+Tab completes the highlighted name without running it. Enter runs a full name, or a row you moved to with ↑ ↓, and so does a click. Esc closes the list and keeps your text. Anything else, such as `/compact` or a half-typed name, goes to the agent as you wrote it, and what that does depends on the harness. An answer to a question is always sent as text. These commands take no arguments. To send one of these names to the agent, put a space before it.
 
 Some terminals can't tell Shift+Enter from Enter. The key list shows Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
 
