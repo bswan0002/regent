@@ -449,7 +449,7 @@ export const threadRef = (thread: string, goneProject: Option.Option<string>) =>
 /** The human, which `--parent` refuses: it names a Thread, and the human is none (#771). */
 const HUMAN_PARENT = "human";
 
-/** `--parent` and `--no-parent` that name no one parent. */
+/** `--parent` and `--no-parent`, or `--before` and `--after`, that name no one place. */
 class InvalidParent extends Schema.TaggedError<InvalidParent>()("InvalidParent", {
   reason: Schema.String,
 }) {
@@ -478,6 +478,23 @@ const parentAsked = Effect.fn("cli/threads.parentAsked")(function* (
     });
   }
   return yield* threadIn(flags.parent.value, Option.none());
+});
+
+/** The sibling `--before` or `--after` names, with its side. */
+const placeAsked = Effect.fn("cli/threads.placeAsked")(function* (flags: {
+  readonly before: Option.Option<string>;
+  readonly after: Option.Option<string>;
+}) {
+  if (Option.isSome(flags.before) && Option.isSome(flags.after)) {
+    return yield* new InvalidParent({
+      reason: "--before and --after each name a place. Give one of them.",
+    });
+  }
+  const side = Option.isSome(flags.before) ? "before" : "after";
+  const sibling = Option.getOrUndefined(Option.orElse(flags.before, () => flags.after));
+  return sibling === undefined
+    ? undefined
+    : ({ side, sibling: yield* threadIn(sibling, Option.none()) } as const);
 });
 
 /** A move's outcome, as `regent set` prints it: `alpha:lead -> none`. */
@@ -1150,11 +1167,21 @@ const setCommand = Command.make("set", {
     Flag.withDescription("Move the Thread out from under its parent, to none. Off by default."),
     Flag.withDefault(false),
   ),
+  before: Flag.String("before").pipe(
+    Flag.withDescription(
+      "Place the Thread just before this live Thread (name, project:name, :name, or id), which must have the same parent, or the one --parent or --no-parent gives. Every client shows Threads in this order.",
+    ),
+    Flag.optional,
+  ),
+  after: Flag.String("after").pipe(
+    Flag.withDescription("Place the Thread just after this live Thread, as --before does."),
+    Flag.optional,
+  ),
   project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's harness, model, effort, permission mode, or parent. For the model, effort, and permission mode, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. Stopping or archiving the old parent no longer reaches it. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.",
+    "Change a Thread's harness, model, effort, permission mode, parent, or place among its siblings. For the model, effort, and permission mode, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. It goes last among its new siblings without --before or --after. Stopping or archiving the old parent no longer reaches it, unless that is still above its new one. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
@@ -1162,12 +1189,13 @@ const setCommand = Command.make("set", {
         Effect.andThen(refuseInHookShell("change a Thread's settings")),
       ),
       Effect.flatMap(
-        Effect.all([verbsOn(flags.thread, flags.project), parentAsked(flags)]),
-        ([[verbs, thread], parent]) =>
+        Effect.all([verbsOn(flags.thread, flags.project), parentAsked(flags), placeAsked(flags)]),
+        ([[verbs, thread], parent, place]) =>
           asCommand(
             verbs.set({
               thread,
               parent,
+              place,
               ...Option.match(flags.harness, {
                 onNone: () => ({}),
                 onSome: (harness) => ({ harness }),
@@ -1202,6 +1230,9 @@ const setCommand = Command.make("set", {
                 if (swap !== undefined) lines.push(`${name}: ${swapLine(result.thread, swap)}.`);
                 if (result.moved !== undefined) {
                   lines.push(`${name}: parent ${moveLabel(result.moved)}.`);
+                }
+                if (result.placed !== undefined) {
+                  lines.push(`${name}: now ${result.placed.side} ${result.placed.thread}.`);
                 }
                 yield* Console.log(
                   lines.length === 0 ? `${name} already has those settings.` : lines.join("\n"),

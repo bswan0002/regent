@@ -16,6 +16,7 @@ import {
   type FleetThread,
 } from "../src/tui/fleetModel.ts";
 import { type CreateFixture, piTurn, setupCreate, single } from "./createFixture.ts";
+import { tempStateDir } from "./harness.ts";
 
 const field = (text: string, key: string) =>
   text
@@ -116,6 +117,45 @@ describe("the fleet stream", () => {
         yield* listMatches(fixture, fleet);
         expect(fleet.thread("general-1")).toBeUndefined();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows every client one order as Threads are placed and moved, kept by a restart", () =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const names = (threads: ReadonlyArray<FleetThread>) => threads.map((thread) => thread.name);
+      const saved = yield* Effect.gen(function* () {
+        const fixture = yield* setupCreate(dirs);
+        const { human } = fixture.world.verbs;
+        for (const name of ["a", "b", "c"]) {
+          yield* human.create({ where: { project: "alpha" }, name });
+        }
+        const clients = [yield* watchFleet(fixture), yield* watchFleet(fixture)];
+        expect(names(clients[1]!.state().threads)).toEqual(["a", "b", "c"]);
+        yield* human.set({
+          thread: { ref: "c" },
+          place: { side: "before", sibling: { ref: "a" } },
+        });
+        // Two clients that asked from the same tree: both orders hold, the later one last.
+        yield* Effect.all(
+          [
+            human.set({ thread: { ref: "b" }, place: { side: "before", sibling: { ref: "c" } } }),
+            human.set({ thread: { ref: "a" }, parent: { ref: "c" } }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        for (const client of clients) {
+          yield* listMatches(fixture, client);
+          expect(names(client.state().threads)).toEqual(["b", "c", "a"]);
+        }
+        return clients[0]!.state().threads;
+      }).pipe(Effect.scoped);
+      const again = yield* setupCreate(dirs);
+      const fleet = yield* watchFleet(again);
+      expect(fleet.state().threads).toEqual(saved);
+      yield* again.world.verbs.human.create({ where: { project: "alpha" }, name: "d" });
+      yield* listMatches(again, fleet);
+      expect(names(fleet.state().threads)).toEqual(["b", "c", "a", "d"]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("shows archived Threads on request, and the open attention items", () =>
