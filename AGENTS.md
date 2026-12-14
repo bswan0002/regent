@@ -50,6 +50,7 @@ The public site at regent.benswanson.dev is built from `docs/user/` only. Before
 Before you design or build a component, find its counterpart in prior art. Read it in `.repos/`, where each reference repo is a read-only clone pinned to one commit:
 
 - Worktrunk (github.com/max-sixty/worktrunk), in `.repos/worktrunk`, for extension points, Hooks, configuration layering, and composing CLIs.
+- OpenCode (github.com/anomalyco/opencode), in `.repos/opencode`, the default for terminal interaction design and visual conventions: layout, keys, focus, dialogs, colour, and status display. Read `packages/tui`, the TUI it ships; `packages/cli-rs` is an unshipped Rust port of it.
 - t3code (github.com/pingdotgg/t3code), in `.repos/t3code`, for everything else. Its pin is the commit `docs/research/t3code-vs-regent.md` studied.
 
 Follow the counterpart, or record why regent deviates in the spec, the ticket, or an ADR. `vp run sync:repos` creates or updates the clones; run it in a fresh worktree. Never edit or import from `.repos/`. Copied code keeps its license notice: see `THIRD_PARTY_NOTICES.md`.
