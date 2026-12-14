@@ -16,6 +16,9 @@
  * Its daemon starts as one a Rex action starts (#556): the CLIs the fixture runs get
  * `outsideTerminalEnv`, not the environment of the pane or shell that runs the suite.
  *
+ * The user's notification sounds do not play: the daemon's PATH finds a silent `afplay` first
+ * (#905, `silentSounds.ts`).
+ *
  * Prior art: t3code has no live suite. It tests its provider adapters by replaying recorded
  * provider transcripts (`packages/provider-testing/src/replayTranscript.ts`, commit 73c1866).
  * regent's handoffs depend on the real TUIs and on Rex, which a recording cannot stand in for,
@@ -52,6 +55,7 @@ import {
   rexSessionIds,
   type ScratchRexSession,
 } from "./rexScratch.ts";
+import { silentSounds } from "./silentSounds.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";
 
@@ -108,7 +112,8 @@ const SESSION_VARIABLES = [
  * The environment of a CLI a Rex action starts (#556), and so of the daemon it starts: launchd's
  * PATH and session variables, and nothing a terminal or Rex pane added, such as `REX_BIN_DIR`'s
  * `rex` (#534). The daemon then puts its login shell's PATH first (#480). `REGENT_TEST_RUNNER_PID`
- * (`vite.config.ts`) goes too, so the daemon stops when the run does (#371).
+ * (`vite.config.ts`) goes too, so the daemon stops when the run does (#371). `SHELL` is the user's
+ * login shell, wrapped so that PATH finds a silent `afplay` first (#905).
  */
 export const outsideTerminalEnv = (): Record<string, string> => {
   const env: Record<string, string> = { PATH: LAUNCHD_PATH };
@@ -116,8 +121,18 @@ export const outsideTerminalEnv = (): Record<string, string> => {
     const value = process.env[name];
     if (value !== undefined && value !== "") env[name] = value;
   }
+  const shell = userLoginShell();
+  if (shell !== undefined) env["SHELL"] = silentSounds().silentLoginShell(shell);
   return env;
 };
+
+/** The user's login shell, as the daemon finds it. */
+const userLoginShell = (): string | undefined =>
+  loginShell(
+    Effect.runSync(Effect.service(HostProcess.Platform)),
+    process.env,
+    NodeOS.userInfo().shell ?? undefined,
+  );
 
 const rexLabels = () =>
   rex("ls")
@@ -325,7 +340,8 @@ export interface LiveFixture {
   readonly daemonLog: () => string;
   /**
    * Stops the daemon, so the next one reads its PATH from a scripted login shell that prints
-   * `path`, then Node's and launchd's, instead of the user's (`../src/daemon/loginShellPath.ts`).
+   * the silent `afplay`'s folder (#905), then `path`, Node's and launchd's, instead of the user's
+   * (`../src/daemon/loginShellPath.ts`).
    */
   readonly restartDaemonWithLoginPath: (path: ReadonlyArray<string>) => Promise<void>;
   /** Adds TOML to a project's file, after its `[defaults]` table. */
@@ -408,8 +424,7 @@ const piWithRegentOnly = (dir: string): string => {
  * (`../src/daemon/loginShellPath.ts`), or undefined when the shell fails or prints none.
  */
 const loginShellPath = (): string | undefined => {
-  const platform = Effect.runSync(Effect.service(HostProcess.Platform));
-  const shell = loginShell(platform, process.env, NodeOS.userInfo().shell ?? undefined);
+  const shell = userLoginShell();
   if (shell === undefined) return undefined;
   try {
     const output = NodeChildProcess.execFileSync(
@@ -628,7 +643,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       // Node by itself, for pi's launcher: its folder may hold other tools.
       const node = mkdir(NodeOS.tmpdir(), "rgln-");
       NodeFS.symlinkSync(process.execPath, NodePath.join(node, "node"));
-      const loginPath = [...path, node, LAUNCHD_PATH].join(NodePath.delimiter);
+      const loginPath = [silentSounds().bin, ...path, node, LAUNCHD_PATH].join(NodePath.delimiter);
       // Named `sh`, so the daemon captures its PATH the POSIX way.
       const shell = NodePath.join(mkdir(NodeOS.tmpdir(), "rgls-"), "sh");
       NodeFS.writeFileSync(
