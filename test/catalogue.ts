@@ -68,8 +68,6 @@ const operations = [
   Threads.ThreadRename,
   Threads.ThreadSet,
   Threads.ThreadArchive,
-  Threads.ThreadSettle,
-  Threads.ThreadUnsettle,
   Threads.ThreadUnarchive,
   Threads.ThreadList,
   Threads.ThreadResolve,

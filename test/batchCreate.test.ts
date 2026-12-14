@@ -260,7 +260,7 @@ describe("a create with several targets", () => {
       const refused = yield* parent.link.create({ task: "More.", targets: [{}, {}] });
       expect(refused).toEqual({
         isError: true,
-        text: "max_live_children (2) refuses this create: you already have 1 live children (general-1), and its 2 targets would make 3. Settle or archive finished children (`regent settle <name>` or `regent archive <name>`) to make room.",
+        text: "max_live_children (2) refuses this create: you already have 1 live children (general-1), and its 2 targets would make 3. Archive finished children (`regent archive <name>`) to make room.",
       });
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual([
         "lead",

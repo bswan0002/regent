@@ -5,12 +5,10 @@
  */
 import { causeIdOf, type AttentionItemView } from "../attention/attention.ts";
 import { ageOf } from "../fleet/age.ts";
-import { isArchived, isSettled } from "../fleet/scope.ts";
+import { isArchived } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
-import { projectHeading } from "../threads/vocabulary.ts";
 import { commandLine, durationText } from "../waits/waits.ts";
-import type { FleetSelected } from "./bindings.ts";
-import { attachStatusOf, type FleetThread, isNew, type SettledRow } from "./fleetModel.ts";
+import { attachStatusOf, type FleetThread, isNew, type ThreadRow } from "./fleetModel.ts";
 import {
   breakingWords,
   cells,
@@ -23,7 +21,7 @@ import {
   wrapText,
 } from "./line.ts";
 import { type GlyphStyle, linkedSeg, numberSeg, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
-import { NEW_MARK, SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
+import { NEW_MARK, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
 const PANE_FROM = 120;
 const STRIP_FROM = 72;
@@ -78,8 +76,6 @@ export interface DetailContext {
   readonly now: number;
   /** Every open attention item; a Thread's are those with its id. */
   readonly attention: ReadonlyArray<AttentionItemView>;
-  /** The fleet's Threads, for a fold's parent's name. */
-  readonly threads: ReadonlyArray<FleetThread>;
   /** How a pull request's state is drawn. Defaults to its Nerd Font glyph. */
   readonly glyphs?: GlyphStyle;
   /** A prompt can be reviewed here, even when its CLI command would be cut short. */
@@ -96,16 +92,14 @@ const STATE_WORDS: Readonly<Record<TurnState, string>> = {
 
 /** The Thread's name in bold, then its state's glyph and word in the state's colour. */
 const nameLine = (thread: FleetThread): Line => {
-  const state: Line = isSettled(thread)
-    ? [seg(`${SETTLED_GLYPH} settled`, "faint")]
-    : isArchived(thread)
-      ? [seg(`${STATE_GLYPHS[thread.turnState]} archived`, "faint")]
-      : [
-          seg(
-            `${STATE_GLYPHS[thread.turnState]} ${STATE_WORDS[thread.turnState]}`,
-            STATE_ROLES[thread.turnState],
-          ),
-        ];
+  const state: Line = isArchived(thread)
+    ? [seg(`${STATE_GLYPHS[thread.turnState]} archived`, "faint")]
+    : [
+        seg(
+          `${STATE_GLYPHS[thread.turnState]} ${STATE_WORDS[thread.turnState]}`,
+          STATE_ROLES[thread.turnState],
+        ),
+      ];
   return [seg(thread.name, undefined, true), seg("  "), ...state];
 };
 
@@ -146,27 +140,6 @@ const heading = (text: string): Line => [seg(text, "muted", true)];
 /** Each line after a one-space margin; a blank line stays empty. */
 const inPane = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> =>
   lines.map((line) => (line.length === 0 ? [] : [seg(" "), ...line]));
-
-/** A fold line's parent, by name, or its project for the project's settled roots. */
-const foldPlace = (row: SettledRow, context: DetailContext) => {
-  if (row.parent === null) return `in ${projectHeading(row.project)}`;
-  const parent = context.threads.find((each) => each.id === row.parent);
-  return `under ${parent?.name ?? row.parent}`;
-};
-
-const foldTitle = (row: SettledRow, context: DetailContext): Line => [
-  seg(`${row.collapsed ? "▸" : "▾"} ${row.count} settled`, undefined, true),
-  seg(` ${foldPlace(row, context)}`, "muted"),
-];
-
-const foldHint = (row: SettledRow): Line => [
-  seg(
-    row.collapsed
-      ? "Settled Threads are done for now. ⏎ shows them; u on one puts it back in play."
-      : "⏎ hides them; u on one puts it back in play.",
-    "muted",
-  ),
-];
 
 /**
  * How far the pane wraps: the spec's line counts, then without gaps and with one line of the
@@ -365,20 +338,13 @@ const threadPane = (
  * tall as the spec wraps them, they give way as `PaneForm` says, so what needs you still shows.
  */
 export const paneLines = (
-  selected: FleetSelected,
+  selected: ThreadRow,
   context: DetailContext,
   width: number,
   height = Number.POSITIVE_INFINITY,
 ): ReadonlyArray<Line> => {
   // A cell of margin each side.
   const room = Math.max(1, width - 2);
-  if (selected.kind === "settled") {
-    const title = wrapLine(foldTitle(selected, context), room, { maxLines: 2 });
-    return inPane([...title, [], ...wrapLine(foldHint(selected), room, { maxLines: 3 })]).slice(
-      0,
-      height,
-    );
-  }
   const count = itemsOf(selected.thread, context).length;
   const forms = [
     FULL,
@@ -401,15 +367,12 @@ export const paneLines = (
  * `role · harness · branch`, then the first item that needs you, or else the Request, if any.
  */
 export const stripLines = (
-  selected: FleetSelected,
+  selected: ThreadRow,
   context: DetailContext,
   width: number,
 ): ReadonlyArray<Line> => {
   const room = Math.max(0, width - 1);
   const fit = (line: Line): Line => clipLine([seg(" "), ...line], room, { ellipsis: true });
-  if (selected.kind === "settled") {
-    return [fit(foldTitle(selected, context)), fit(foldHint(selected))];
-  }
   const { thread } = selected;
   const facts = joined([thread.role, thread.harness, branchOf(thread)]);
   const first = fit([

@@ -48,8 +48,6 @@ export const HookEvent = Schema.Literals([
   "pre-start",
   "post-create",
   "post-archive",
-  "post-settle",
-  "post-unsettle",
   "post-request-start",
   "post-request-end",
   "post-pr-change",

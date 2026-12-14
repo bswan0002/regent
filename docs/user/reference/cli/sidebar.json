@@ -28,14 +28,6 @@
     "link": "/reference/cli/unarchive"
   },
   {
-    "text": "settle",
-    "link": "/reference/cli/settle"
-  },
-  {
-    "text": "unsettle",
-    "link": "/reference/cli/unsettle"
-  },
-  {
     "text": "stop",
     "link": "/reference/cli/stop"
   },

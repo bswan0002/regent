@@ -35,20 +35,19 @@ If a Thread can't continue on its own, Regent raises an [attention item](../refe
 | ------------------------------------------ | ------------------------------------------ |
 | Create a Thread, optionally with a task    | `regent create [task]`                     |
 | Create one and open it straight in its TUI | `regent create --attach`                   |
-| See every Thread in play                   | `regent list`                              |
+| See every live Thread                      | `regent list`                              |
 | Read one Thread's record                   | `regent show <thread>`                     |
 | See what a Thread is doing                 | `regent peek <thread>`                     |
 | Take over in the native TUI                | `regent attach <thread>`                   |
 | Hand it back                               | Close the TUI, or `regent detach <thread>` |
 | Stop it and every Thread below it          | `regent stop <thread>`                     |
-| Set it aside until you need it again       | `regent settle <thread>`                   |
 | Put it away                                | `regent archive <thread>`                  |
 
 To say something to a Thread you peek at, use `regent send`. See [Messages and Requests](./messages-and-requests.md).
 
 A stopped Thread is idle, not gone. Its [inbox](../reference/glossary.md#inbox) waits until you next message it.
 
-A [settled](../reference/glossary.md#settled) Thread is done for now. `regent list` leaves it out until you add `--settled`, but it keeps its name, workspace, and any open TUI. A [Message](../reference/glossary.md#message), your attach, or `regent unsettle` brings it back.
+A Thread that has replied stays in `regent list`, and a [Message](../reference/glossary.md#message) wakes it again, until you archive it.
 
 An archived Thread is never deleted, and its name is free for a new Thread. `regent unarchive <id>` restores it, with `--no-parent` if its [parent](../reference/glossary.md#parent) stays archived.
 

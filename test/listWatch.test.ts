@@ -70,7 +70,6 @@ describe("regent list --watch", () => {
           project: null,
           threads: [],
           problems: [],
-          settledHidden: 0,
         });
         // The CLI reads the daemon over its socket, so a line may come after a drain: read until
         // the one expected. The children's turns print lines of their own as their states change.
@@ -111,28 +110,8 @@ describe("regent list --watch", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves a Thread out once it is settled, and counts it", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupCreate();
-      const advisor = (yield* fixture.world.verbs.human.create({
-        where: { project: "alpha" },
-        name: "advisor",
-      })).thread;
-      const watch = yield* makeCli(fixture.world).start(["list", "--watch", "--project", "alpha"]);
-      expect((yield* watch.next).text).toMatch(/^NAME +PROJECT.*\nadvisor +alpha +pi /);
-
-      yield* fixture.world.verbs.human.settle({ thread: { ref: advisor.id } });
-      expect(yield* watch.next).toEqual({ to: "stdout", text: "" });
-      expect(yield* watch.next).toEqual({ to: "stdout", text: "No Threads in project alpha." });
-      expect(yield* watch.next).toEqual({
-        to: "stdout",
-        text: "1 settled Thread hidden; --settled lists it.",
-      });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect(
-    "with --descendants-of, as the Claude band runs it, drops a settled child and shows it again when a Message wakes it",
+    "with --descendants-of, as the Claude band runs it, keeps a child that replied until it is archived, and shows it again once unarchived",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupCreate();
@@ -155,10 +134,9 @@ describe("regent list --watch", () => {
           });
         yield* until(["child"]);
 
-        yield* fixture.world.verbs.human.settle({ thread: { ref: child } });
+        yield* fixture.world.regent.archive(child);
         yield* until([]);
-        yield* fixture.world.verbs.human.send({ to: { ref: child }, body: "One more thing." });
-        yield* fixture.world.drain();
+        yield* fixture.world.verbs.human.unarchive({ thread: { ref: child } });
         yield* until(["child"]);
       }).pipe(Effect.scoped),
   );

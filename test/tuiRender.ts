@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
-import { App, type AppProps, type FleetFeed } from "../src/tui/App.ts";
+import { App, type FleetFeed } from "../src/tui/App.ts";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
@@ -85,8 +85,6 @@ export interface RenderOptions {
   readonly failure?: string;
   readonly inbox?: InboxSource;
   readonly chat?: ChatSource;
-  /** How a settle ends: at once, done, unless set. */
-  readonly settle?: AppProps["settle"];
   /** `App`'s `seenAfterMs`. */
   readonly seenAfterMs?: number;
   readonly theme?: Theme;
@@ -127,8 +125,6 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
                 peeked.push(thread.name);
                 return Promise.resolve("Opened peek.");
               },
-              settle: options.settle ?? (() => Promise.resolve({ message: "", done: true })),
-              unsettle: () => Promise.resolve({ message: "", done: true }),
               cancelWait: () => Promise.resolve(err("unused")),
               refreshPullRequests: () => Promise.resolve(err("unused")),
               inbox: options.inbox ?? NO_INBOX,

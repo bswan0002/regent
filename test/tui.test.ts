@@ -372,133 +372,6 @@ describe("regent tui", () => {
   );
 
   it.effect(
-    "folds settled children into a line that expands, and u or a Message brings one back",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setupCreate();
-        const {
-          world: { verbs, pi, drain },
-        } = fixture;
-        const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
-          .thread;
-        const ids = new Map<string, string>();
-        for (const name of ["kid-1", "busy", "kid-2", "kid-3"]) {
-          const started = single(
-            yield* verbs.human.create({
-              where: { project: "alpha" },
-              task: `Task ${name}.`,
-              name,
-              parent: { ref: lead.id },
-            }),
-          );
-          ids.set(name, started.thread.id);
-        }
-        yield* drain();
-        for (const name of ["kid-1", "kid-2", "kid-3"]) {
-          yield* piTurn(yield* fixture.world.processOf(pi, ids.get(name)!), "Done.");
-          yield* drain();
-          yield* verbs.human.settle({ thread: { ref: ids.get(name)! } });
-        }
-        const tui = yield* renderTui(fixture.world);
-        const foldLine = () => tui.lines().find((line) => /\d+ settled/.test(line));
-        yield* tui.renders("the folded line", () => foldLine()?.includes("3 settled") === true);
-        expect(tui.row("busy")).toBeDefined();
-        for (const name of ["kid-1", "kid-2", "kid-3"]) expect(tui.row(name)).toBeUndefined();
-        // The footer offers settle on a Thread in play.
-        expect(tui.footer()).toContain("s settle");
-        expect(tui.footer()).not.toContain("u unsettle");
-        // The live child, then the fold, both under lead.
-        const lines = tui.lines();
-        const leadLine = lines.indexOf(tui.row("lead")!);
-        expect(lines[leadLine + 1]).toMatch(/^ {2}├ [●◐○◌■] busy\s/);
-        expect(lines[leadLine + 2]).toMatch(/^ {2}└ ▸ 3 settled$/);
-
-        // The line is selectable, and space expands it.
-        yield* tui.press(KEYS.down);
-        yield* tui.renders("busy selected", () => tui.row("busy")?.startsWith("▌") === true);
-        yield* tui.press(KEYS.down);
-        yield* tui.renders("the fold selected", () => foldLine()?.startsWith("▌") === true);
-        expect(tui.footer()).toMatch(/^ ⏎ show settled {2}←→ fold /);
-        yield* tui.press(" ");
-        yield* tui.renders("the settled children", () => tui.row("kid-1") !== undefined);
-        expect(foldLine()).toMatch(/^▌ └ ▾ 3 settled\s*$/);
-        expect(tui.row("kid-2")).toMatch(/^ {4}├ ✓ kid-2\s/);
-
-        // u on a settled child puts it back in the tree.
-        yield* tui.press(KEYS.down);
-        yield* tui.renders("kid-1 selected", () => tui.row("kid-1")?.startsWith("▌") === true);
-        // And unsettle, not settle, on a settled one.
-        expect(tui.footer()).toContain("u unsettle");
-        expect(tui.footer()).not.toContain("s settle");
-        yield* tui.press("u");
-        yield* tui.renders("kid-1 back in play", () => foldLine()?.includes("2 settled") === true);
-        expect(tui.row("kid-1")).toMatch(/^▌ ├ [●◐○◌■] kid-1\s/);
-        expect(tui.frame()).toContain("Unsettled kid-1.");
-        expect((yield* fixture.regent.show("kid-1")).settledAt).toBeNull();
-
-        // A Message that wakes a settled child unsettles it too.
-        yield* verbs.human.send({ to: { ref: ids.get("kid-2")! }, body: "One more thing." });
-        yield* drain();
-        yield* tui.renders("kid-2 back in play", () => foldLine()?.includes("1 settled") === true);
-        expect(tui.row("kid-2")).not.toContain("✓");
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
-    "s settles the selected Thread and moves on to the next one in play, wrapping, unless it is busy",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setupCreate();
-        const {
-          world: { verbs, drain },
-        } = fixture;
-        single(
-          yield* verbs.human.create({
-            where: { project: "alpha" },
-            task: "Look.",
-            name: "scout",
-          }),
-        );
-        for (const name of ["a", "b", "c"]) {
-          yield* verbs.human.create({ where: { project: "alpha" }, name });
-        }
-        yield* drain();
-        const tui = yield* renderTui(fixture.world);
-        yield* tui.renders("c's row", () => tui.row("c") !== undefined);
-        const selected = (name: string) => tui.row(name)?.startsWith("▌") === true;
-
-        yield* tui.press(KEYS.down);
-        yield* tui.renders("a selected", () => selected("a"));
-        yield* tui.press("s");
-        yield* tui.renders(
-          "b selected and a folded away",
-          () => selected("b") && tui.row("a") === undefined,
-        );
-        expect(tui.frame()).toContain("Settled a.");
-        expect(tui.frame()).toContain("▸ settled · 1");
-        expect((yield* fixture.regent.show("a")).settledAt).not.toBeNull();
-
-        // From the last live row, the selection wraps to the first.
-        yield* tui.press(KEYS.down);
-        yield* tui.renders("c selected", () => selected("c"));
-        yield* tui.press("s");
-        yield* tui.renders(
-          "scout selected and c folded away",
-          () => selected("scout") && tui.row("c") === undefined,
-        );
-        expect(tui.frame()).toContain("▸ settled · 2");
-
-        // scout serves an open Request, so it stays, and so does the selection.
-        yield* tui.press("s");
-        yield* tui.renders("why scout was left in play", () =>
-          /Left scout in play: .*alpha:scout has 1 open Request to answer\./.test(tui.text()),
-        );
-        expect(selected("scout")).toBe(true);
-        expect((yield* fixture.regent.show("scout")).settledAt).toBeNull();
-      }).pipe(Effect.scoped),
-  );
-
-  it.effect(
     "keeps an archived Thread whose workspace was kept in sight, with its attention marker",
     () =>
       Effect.gen(function* () {
@@ -1349,7 +1222,7 @@ describe("regent tui", () => {
       expect(tui.attaches).toEqual([]);
       expect(yield* drain()).toBe(0);
       const after = yield* regent.show(thread.id);
-      expect(after).toMatchObject({ archivedAt: null, settledAt: null, mode: "headless" });
+      expect(after).toMatchObject({ archivedAt: null, mode: "headless" });
       expect(layout.opens).toHaveLength(0);
       expect(layout.peeks).toHaveLength(0);
     }).pipe(Effect.scoped),
@@ -1559,7 +1432,7 @@ describe("regent tui", () => {
       yield* tui.renders("t0's row", () => tui.row("t0") !== undefined);
       expect(tui.lines()).toHaveLength(8);
       expect(tui.row("t5")).toBeUndefined();
-      expect(tui.lines().at(-1)).toMatch(/^ ⏎ open {2}v peek {2}s settle +\? help$/);
+      expect(tui.lines().at(-1)).toMatch(/^ ⏎ open {2}v peek {2}q quit +\? help$/);
 
       for (const name of names.slice(1)) {
         yield* tui.press(KEYS.down);
@@ -1642,8 +1515,8 @@ describe("regent tui", () => {
           () => !tui.frame().includes("? or Esc closes"),
         );
 
-        // Enter, v, and s act on nothing while help is open.
-        for (const key of [KEYS.enter, "v", "s"]) yield* tui.press(key);
+        // Enter and v act on nothing while help is open.
+        for (const key of [KEYS.enter, "v"]) yield* tui.press(key);
         yield* tui.press("?");
         yield* tui.renders(
           "help closed on ?",
@@ -1652,7 +1525,6 @@ describe("regent tui", () => {
         yield* fixture.world.drain();
         expect(tui.attaches).toEqual([]);
         expect(fixture.world.layout.peeks).toEqual([]);
-        expect((yield* fixture.world.regent.show(thread.id)).settledAt).toBeNull();
 
         // Esc closes help rather than quit; with nothing open, it quits.
         yield* tui.press("?");

@@ -153,7 +153,6 @@ import { withAttachEffort } from "../harness/effort.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
-import { unsettle } from "../threads/unsettled.ts";
 import { agentBlock } from "./agentAttach.ts";
 import * as Phase from "./phase.ts";
 import { isArchived, type ThreadRow } from "../threads/row.ts";
@@ -964,9 +963,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             const chosen = chooseLayout(thread, projectOf(thread) ?? null, payload.layout);
             if ("refused" in chosen) return yield* reject(chosen.refused);
           }
-          // The user's own attach puts a settled Thread back in play (#511); an agent's or a
-          // hook's does not, as only the user's makes the TUI theirs. A refusal below undoes it.
-          if (asked.requestedBy === "human") yield* stage(unsettle(thread, "attach"));
           const focus = asked.focus;
           const project = projectOf(thread);
           // Outside any project, the default layout opens beside the origin, in its session.

@@ -218,15 +218,14 @@ describe("the TUI's header", () => {
     expect(line.find((part) => part.text === "■")).toMatchObject({ role: "err" });
   });
 
-  it("tallies Threads in play by state, leaving out settled and archived ones", () => {
+  it("tallies live Threads by state, leaving out archived ones", () => {
     const thread = (turnState: string, fields: Partial<FleetThread> = {}) =>
-      ({ turnState, archivedAt: null, settledAt: null, ...fields }) as unknown as FleetThread;
+      ({ turnState, archivedAt: null, ...fields }) as unknown as FleetThread;
     expect(
       talliesOf([
         thread("working"),
         thread("working"),
         thread("waiting"),
-        thread("working", { settledAt: "2026-12-04T00:00:00Z" }),
         thread("cut-off", { archivedAt: "2026-12-04T00:00:00Z" }),
       ]),
     ).toEqual({ working: 2, waiting: 1 });

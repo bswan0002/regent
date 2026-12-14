@@ -28,7 +28,6 @@ const LEGEND: ReadonlyArray<LegendEntry> = [
   { glyph: "○", role: "muted", text: "idle" },
   { glyph: "◌", role: "warn", text: "cut off" },
   { glyph: "■", role: "err", text: "needs approval" },
-  { glyph: "✓", role: "faint", text: "settled" },
   { glyph: "◆", role: "accent", text: "attached in Rex" },
   { glyph: "!2", role: "warn", text: "open items in your inbox" },
   { glyph: NEW_MARK, role: "accent", text: "new: you have yet to see it" },

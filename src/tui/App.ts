@@ -40,11 +40,9 @@ import {
   needsYou,
   nextNeedingYou,
   isNew,
-  nextUnsettled,
   withNewItems,
   type Row,
-  rowKey,
-  type SettledRow,
+  type ThreadRow,
   treeRows,
 } from "./fleetModel.ts";
 import {
@@ -55,7 +53,6 @@ import {
   helpEntries,
   hintsFor,
   keyOf,
-  type FleetSelected,
 } from "./bindings.ts";
 import { Body, hoverKeyOf, ListBody, Pane } from "./body.ts";
 import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
@@ -94,7 +91,6 @@ import {
 import { currentViewport, type MouseHandlers, useMouse } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
-import type { SettleStatus } from "./settle.ts";
 import type { PendingWait } from "../waits/operations.ts";
 import { DaemonLost, type Lost, lostLines, noticeLines } from "./states.ts";
 import {
@@ -161,10 +157,6 @@ export interface AppProps {
   readonly layouts: () => ReadonlyArray<string>;
   /** Opens peek on the Thread. Resolves with a status line, or rejects with why it did not. */
   readonly peek: (thread: FleetThread) => Promise<string>;
-  /** Settles the Thread unless it is busy, resolving with what the status line says (`s`). */
-  readonly settle: (thread: FleetThread) => Promise<SettleStatus>;
-  /** Unsettles the Thread, resolving with what the status line says (`u`). */
-  readonly unsettle: (thread: FleetThread) => Promise<SettleStatus>;
   /**
    * Refreshes pull requests now, resolving with what the status line says (#798): the workspace of
    * a Thread, from its menu, or with `R` every workspace in a project, or with null in every one.
@@ -230,8 +222,6 @@ export const App = ({
   archive,
   layouts,
   peek,
-  settle,
-  unsettle,
   cancelWait,
   refreshPullRequests,
   inbox,
@@ -251,7 +241,6 @@ export const App = ({
   const [archived, setArchived] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(new Set());
-  const [expandedSettled, setExpandedSettled] = useState<ReadonlySet<string>>(new Set());
   const [everyProject, setEveryProject] = useState(all || home === null);
   const [selected, setSelected, selectedNow] = useInputState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -372,14 +361,10 @@ export const App = ({
   }, [opening, openingGraceMs]);
 
   const rows = useMemo(
-    () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
-    [fleet, collapsed, collapsedProjects, expandedSettled, project],
+    () => treeRows(fleet, { collapsed, collapsedProjects, project }),
+    [fleet, collapsed, collapsedProjects, project],
   );
-  // The TUI folds settled Threads rather than leaving them out (#514).
-  const shown = useMemo(
-    () => scopeFleet(fleet, { where: projectWhere(project), settled: true }),
-    [fleet, project],
-  );
+  const shown = useMemo(() => scopeFleet(fleet, projectWhere(project)), [fleet, project]);
   const items = useMemo(
     () =>
       inboxRows({
@@ -450,14 +435,12 @@ export const App = ({
     };
     // The items' ids say when the list changed; `items` itself changes with every query's answer.
   }, [visibleInbox, ids, missingOrigin, showRead, inbox, connected]);
-  // The rows the selection moves over: Threads and settled lines.
-  const selectable = rows.filter(
-    (row): row is FleetSelected => row.kind === "thread" || row.kind === "settled",
-  );
+  // The rows the selection moves over.
+  const selectable = rows.filter((row): row is ThreadRow => row.kind === "thread");
   const fleetIndex = (key: string | null) =>
     Math.max(
       0,
-      selectable.findIndex((row) => rowKey(row) === key),
+      selectable.findIndex((row) => row.thread.id === key),
     );
   const current = selectable[fleetIndex(selected)];
   const treeKeys = useMemo(() => rows.map(hoverKeyOf), [rows]);
@@ -488,7 +471,7 @@ export const App = ({
   /** The tree to scroll, with the row a selection is on: null when the row chosen has left it. */
   const treeAt = (key: string | null) => {
     const row = selectable[fleetIndex(key)];
-    const chosen = row !== undefined && (key === null || rowKey(row) === key);
+    const chosen = row !== undefined && (key === null || row.thread.id === key);
     return { keys: treeKeys, height: listHeight, selected: chosen ? rows.indexOf(row) : null };
   };
   const placed = placeScroll(scroll, treeAt(selected));
@@ -533,12 +516,6 @@ export const App = ({
     setStatus(asked);
     void write().then((result) => follow(asked, result));
   };
-  const settled = (result: SettleStatus) =>
-    result.done ? ok(result.message) : err(result.message);
-
-  const foldSettled = (row: SettledRow, collapse: boolean) =>
-    setExpandedSettled((set) => toggled(set, row.key, !collapse));
-
   const open = (thread: FleetThread, layout?: string) => {
     setOpening(null);
     const asked = busy(`Opening ${thread.name}${layout === undefined ? "" : ` in ${layout}`}…`);
@@ -558,7 +535,7 @@ export const App = ({
     });
   };
 
-  const treeView = { collapsed, collapsedProjects, expandedSettled, project };
+  const treeView = { collapsed, collapsedProjects, project };
 
   /** The menu's Thread, as the fleet has it now; undefined once it is gone. */
   const menuTarget = (open: Menu | null) =>
@@ -595,10 +572,6 @@ export const App = ({
         return open(thread, action.layout);
       case "peek":
         return actions.peek(thread);
-      case "settle":
-        return actions.settle(thread);
-      case "unsettle":
-        return actions.unsettle(thread);
       case "refresh-pull-requests":
         return actions.refreshPullRequests(thread);
       case "archive":
@@ -668,7 +641,7 @@ export const App = ({
         selectable[
           Math.min(selectable.length - 1, Math.max(0, fleetIndex(selectedNow.current) + by))
         ];
-      if (next !== undefined) choose(rowKey(next));
+      if (next !== undefined) choose(next.thread.id);
     },
     scroll: (to) => {
       // A page keeps two rows of the last one, as Chat's does.
@@ -677,7 +650,7 @@ export const App = ({
     },
     showSelection: () => {
       const row = selectable[fleetIndex(selectedNow.current)];
-      if (row !== undefined) choose(rowKey(row));
+      if (row !== undefined) choose(row.thread.id);
     },
     toggleArchived: () => {
       setArchived((shown) => !shown);
@@ -696,29 +669,9 @@ export const App = ({
     },
     select: choose,
     foldThread: (row, collapse) => setCollapsed((set) => toggled(set, row.thread.id, collapse)),
-    foldSettled,
     open: (thread) => visitThread(thread, "open", itemNow()),
     chat: (thread) => visitThread(thread, "chat", itemNow()),
     native: open,
-    settle: (thread) => {
-      // Planned before the settle, and followed only once it succeeds and only if the user has
-      // not moved meanwhile, as t3code's `attemptSettle` (`Sidebar.tsx:1693-1733`) does (#514).
-      const next = nextUnsettled(rows, thread.id);
-      // The view goes on to the next one, unless the user scrolls meanwhile.
-      choose(thread.id);
-      const from = selectedNow.current;
-      const asked = busy(`Settling ${thread.name}…`);
-      setStatus(asked);
-      void settle(thread).then((result) => {
-        follow(asked, settled(result));
-        if (result.done && next !== null && selectedNow.current === from) setSelected(next);
-      });
-    },
-    unsettle: (thread) => {
-      const asked = busy(`Unsettling ${thread.name}…`);
-      setStatus(asked);
-      void unsettle(thread).then((result) => follow(asked, settled(result)));
-    },
     toggleHelp: () => {
       setHelp(!helpNow.current);
       setHelpOffset(0);
@@ -734,13 +687,12 @@ export const App = ({
       const next = nextNeedingYou(
         fleet,
         treeView,
-        selectedNow.current ?? (current === undefined ? null : rowKey(current)),
+        selectedNow.current ?? (current === undefined ? null : current.thread.id),
         by,
       );
       if (next === null) return;
       setCollapsed(next.view.collapsed);
       setCollapsedProjects(next.view.collapsedProjects);
-      setExpandedSettled(next.view.expandedSettled);
       choose(next.key);
     },
     selectEnd: (end) => {
@@ -750,7 +702,7 @@ export const App = ({
         return;
       }
       const row = end === "last" ? selectable.at(-1) : selectable[0];
-      if (row !== undefined) choose(rowKey(row));
+      if (row !== undefined) choose(row.thread.id);
     },
     reconnect: () => following.current?.retry(),
     showInbox: (thread) => {
@@ -1187,7 +1139,7 @@ export const App = ({
       }
       if (button === "right") {
         if (target?.kind !== "row" || target.row.kind !== "thread") return;
-        choose(rowKey(target.row));
+        choose(target.row.thread.id);
         return openMenu(target.row.thread, { column, row: screenRow });
       }
       if (target === null) return;
@@ -1210,8 +1162,7 @@ export const App = ({
             if (!row.collapsed) setScroll({ ...scrollNow.current, follows: false });
             return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
           }
-          choose(rowKey(row));
-          if (row.kind === "settled") return foldSettled(row, !row.collapsed);
+          choose(row.thread.id);
           // Opening needs the Daemon, as Enter does.
           if (lost === null) visitThread(row.thread, "click");
           return;
@@ -1287,7 +1238,7 @@ export const App = ({
           firstShown,
           listHeight,
           thumb: scrollThumb(firstShown, listHeight, rows.length),
-          selected: current === undefined ? null : rowKey(current),
+          selected: current === undefined ? null : current.thread.id,
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,

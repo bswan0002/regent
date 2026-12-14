@@ -3,13 +3,13 @@ import * as Option from "effect/Option";
 
 import { getPropertyName, unwrapExpression } from "../utils.ts";
 
-/** A Thread's archived and settled times, in the row's spelling and the view's. */
-const TIMES = new Set(["archived_at", "settled_at", "archivedAt", "settledAt"]);
+/** A Thread's archived time, in the row's spelling and the view's. */
+const TIMES = new Set(["archived_at", "archivedAt"]);
 
 const EQUALITY = new Set(["==", "===", "!=", "!=="]);
 
 const MESSAGE =
-  "This tests a Thread's state by hand. Call `isLive`, `isArchived`, `isSettled` or `isInPlay`: from `src/fleet/scope.ts` for a view, from `src/threads/row.ts` for a row (#686). If this prints a time only when it is present, suppress the rule with the reason.";
+  "This tests a Thread's state by hand. Call `isLive` or `isArchived`: from `src/fleet/scope.ts` for a view, from `src/threads/row.ts` for a row (#686). If this prints a time only when it is present, suppress the rule with the reason.";
 
 /** `null`, `undefined` or `void 0`. */
 const isNullish = (node: ESTree.Node): boolean =>
@@ -21,7 +21,7 @@ const isNullish = (node: ESTree.Node): boolean =>
       (expression.type === "UnaryExpression" && expression.operator === "void"),
   });
 
-/** A member named for one of the times, or a variable so named, such as a destructured one. */
+/** A member named for the time, or a variable so named, such as a destructured one. */
 const isTime = (node: ESTree.Node): boolean =>
   Option.match(unwrapExpression(node), {
     onNone: () => false,
@@ -34,7 +34,7 @@ const isTime = (node: ESTree.Node): boolean =>
     },
   });
 
-// regent's own (#690, spec #686). A Thread's state is one of four predicates, which the row module
+// regent's own (#690, spec #686). A Thread's state is one of two predicates, which the row module
 // and the fleet scope module state; the lint config keeps the rule off in those two. Lint runs
 // without types, so the rule knows a time by its name.
 export default defineRule({
@@ -42,7 +42,7 @@ export default defineRule({
     type: "suggestion",
     docs: {
       description:
-        "Refuse a Thread's archived or settled time compared to null or undefined: call the state predicates.",
+        "Refuse a Thread's archived time compared to null or undefined: call the state predicates.",
     },
   },
   createOnce(context) {

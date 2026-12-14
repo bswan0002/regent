@@ -9,7 +9,7 @@
  */
 import { Box } from "ink";
 import { createElement as h, Fragment, type ReactElement } from "react";
-import { isInPlay, isLive, isSettled } from "../fleet/scope.ts";
+import { isLive } from "../fleet/scope.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { cells, padCells, seg, TextLine } from "./line.ts";
 
@@ -19,8 +19,6 @@ export type MenuAction =
   | { readonly kind: "open" }
   | { readonly kind: "open-in"; readonly layout: string }
   | { readonly kind: "peek" }
-  | { readonly kind: "settle" }
-  | { readonly kind: "unsettle" }
   | { readonly kind: "refresh-pull-requests" }
   | { readonly kind: "archive" };
 
@@ -34,8 +32,9 @@ const OPEN_IN = "Open in";
 
 /**
  * The Thread's items, in order, each only where it applies: Open (Focus when attached), Open in ▸
- * while it is not attached, Peek, Settle or Unsettle, Refresh pull requests on the owner of an
- * isolated workspace (#798), and Archive. An archived Thread can only be peeked at.
+ * while it is not attached, Peek, Refresh pull requests on the owner of an isolated workspace
+ * (#798), and Archive. Chat comes first where the TUI has it, and Open is then Attach. An archived
+ * Thread has only Chat and Peek.
  */
 export const menuItems = (
   thread: FleetThread,
@@ -60,8 +59,6 @@ export const menuItems = (
           },
         ]),
     { label: "Peek", action: { kind: "peek" } },
-    ...(isInPlay(thread) ? [{ label: "Settle", action: { kind: "settle" } } as const] : []),
-    ...(isSettled(thread) ? [{ label: "Unsettle", action: { kind: "unsettle" } } as const] : []),
     ...(thread.workspace.provider === "shared"
       ? []
       : [{ label: "Refresh pull requests", action: { kind: "refresh-pull-requests" } } as const]),

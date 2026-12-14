@@ -6,7 +6,7 @@ Build seven workflows from [roles](../reference/glossary.md#role), [hooks](../co
 - a Claude Code implementor that hands UI checks to several [headless](../reference/glossary.md#headless) Codex Threads at once
 - a skill that has Claude Code, Codex, and pi review the same pull request, then merges what they find
 - an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
-- an implementor that hands work in another [project](../reference/glossary.md#project) to that project's orchestrator, and is settled once it replies
+- an implementor that hands work in another [project](../reference/glossary.md#project) to that project's orchestrator
 - a [hook](../reference/glossary.md#hook) that nudges a stalled Thread once, then tells its [parent](../reference/glossary.md#parent)
 - a hook that has a small model sum up each new Thread's task, for `regent tui` to show
 
@@ -127,11 +127,7 @@ A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](..
 
 The child's Reply wakes the orchestrator, which also gets a notice of who created the child. Any flag after the task goes to `regent create`, such as `--role`. To try it yourself, run `regent create-in <project> "<task>"`.
 
-Hand a task to an implementor, as `regent create --role implementor "<task>"` does, and the role's `post-request-end` hook [settles](../reference/glossary.md#settled) it once it replies, so `regent list` leaves it out. If it still has work, such as an open Request of its own, it stays in play. A failed or cancelled Request leaves it in sight. A follow-up Message wakes it and brings it back:
-
-<<< @/examples/hooks/settle-when-replied.sh{sh}
-
-Archive the implementor after you merge its branch.
+Archive the implementor after you merge its branch. Until then, a follow-up [Message](../reference/glossary.md#message) wakes it.
 
 ## 7. Nudge a stalled Request
 

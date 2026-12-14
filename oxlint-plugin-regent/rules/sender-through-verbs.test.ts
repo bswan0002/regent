@@ -95,11 +95,11 @@ ruleTester.run("sender-through-verbs", rule, {
     {
       name: "reports a command that carries the sender on the plain client",
       code: `
-      import { ThreadSettle } from "../threads/operations.ts";
+      import { ThreadRename } from "../threads/operations.ts";
 
-      daemon.dispatch(ThreadSettle, {}, { threadId });
+      daemon.dispatch(ThreadRename, { name }, { threadId });
     `,
-      errors: [{ message: sentPlain("ThreadSettle") }],
+      errors: [{ message: sentPlain("ThreadRename") }],
     },
     {
       name: "reports a query and a stream that carry the sender on the plain client",

@@ -118,7 +118,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show the live tree of Threads, their Requests and open attention items. Select a Thread in the tree or Inbox and press Enter or click to chat here. PgUp loads earlier history, Ctrl J adds a line, Enter sends, Ctrl O shows the keys and Esc returns. Chat marks the Messages you see read. It leaves the harness running where it is. Configure open and click in [tui]. C always opens Chat, o attaches or focuses the native TUI and v peeks in Rex. Once the native TUI opens, all the Messages that Thread sent you are read. Right-click a Thread or press m for its menu, including named layouts. Click a project to fold it. The wheel, PgUp, PgDn, Home and End scroll the tree without moving the selection. Press p to switch between this project and all projects, n or N for the next or previous Thread that needs you, s to settle, u to unsettle, or c to cancel the oldest wait. X archives after confirmation. A Thread that owns an isolated workspace shows its branch's pull request. Cmd-click the number in a terminal such as Rex to open it. R refreshes every pull request in view. Press i or Tab for the Inbox, with approvals, questions and Messages first, then problems. There y allows, Y allows for the session, d denies with an optional reason, r answers or replies, x marks a Message read, a shows read Messages and b resets a spent Wake budget. If the daemon goes away, the tree stays dimmed while the TUI reconnects. Press r to retry or ? for help.",
+    "Show the live tree of Threads, their Requests and open attention items. Select a Thread in the tree or Inbox and press Enter or click to chat here. PgUp loads earlier history, Ctrl J adds a line, Enter sends, Ctrl O shows the keys and Esc returns. Chat marks the Messages you see read. It leaves the harness running where it is. Configure open and click in [tui]. C always opens Chat, o attaches or focuses the native TUI and v peeks in Rex. Once the native TUI opens, all the Messages that Thread sent you are read. Right-click a Thread or press m for its menu, including named layouts. Click a project to fold it. The wheel, PgUp, PgDn, Home and End scroll the tree without moving the selection. Press p to switch between this project and all projects, n or N for the next or previous Thread that needs you, or c to cancel the oldest wait. X archives after confirmation. A Thread that owns an isolated workspace shows its branch's pull request. Cmd-click the number in a terminal such as Rex to open it. R refreshes every pull request in view. Press i or Tab for the Inbox, with approvals, questions and Messages first, then problems. There y allows, Y allows for the session, d denies with an optional reason, r answers or replies, x marks a Message read, a shows read Messages and b resets a spent Wake budget. If the daemon goes away, the tree stays dimmed while the TUI reconnects. Press r to retry or ? for help.",
   ),
   Command.withHandler(({ project, all, ascii, json }) =>
     Effect.gen(function* () {
@@ -142,10 +142,10 @@ export const tuiCommand = Command.make("tui", {
         const first = yield* daemon.subscribe(Fleet, {}).pipe(Stream.runHead);
         if (first._tag === "None") return yield* printJson(null);
         const shown = all ? null : home;
-        const { threads, attention } = scopeFleet(applyFleetEvent(emptyFleet, first.value), {
-          where: projectWhere(shown),
-          settled: true,
-        });
+        const { threads, attention } = scopeFleet(
+          applyFleetEvent(emptyFleet, first.value),
+          projectWhere(shown),
+        );
         return yield* printJson({ project: shown, threads, attention });
       }
       // A Daemon restart drops the connection, so the TUI's commands go on whichever is open now.
@@ -185,12 +185,11 @@ export const tuiCommand = Command.make("tui", {
         lifecycle,
         speaker,
       });
-      const { attach, archive, settle, unsettle, cancelWait, refreshPullRequests, inbox } =
-        tuiDaemonCalls({
-          current: link.current,
-          origin: block,
-          speaker,
-        });
+      const { attach, archive, cancelWait, refreshPullRequests, inbox } = tuiDaemonCalls({
+        current: link.current,
+        origin: block,
+        speaker,
+      });
       // An invalid config.toml has already failed the command, at `homeProject`.
       const theme = themeFor(chat.settings()?.colors);
       yield* runFullScreen(
@@ -204,8 +203,6 @@ export const tuiCommand = Command.make("tui", {
             archive,
             layouts: () => layoutNamesIn(defaultConfigDir(env)),
             peek,
-            settle,
-            unsettle,
             cancelWait,
             refreshPullRequests,
             inbox,

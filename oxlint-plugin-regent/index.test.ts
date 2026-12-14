@@ -69,7 +69,7 @@ it.layer(NodeServices.layer)("oxlint-plugin-regent", (it) => {
         [
           `export const label = "Refresh failed — retry";`,
           `// oxlint-disable-next-line regent/no-hand-written-thread-state -- printed when present.`,
-          `export const settled = (view: { settledAt: string | null }) => view.settledAt == null ? [] : [view.settledAt];`,
+          `export const archived = (view: { archivedAt: string | null }) => view.archivedAt == null ? [] : [view.archivedAt];`,
           ``,
         ].join("\n"),
       );

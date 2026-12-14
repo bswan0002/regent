@@ -10,7 +10,7 @@
  * columns by predicate (`internal/ui/table.go`) rather than switching layouts.
  */
 import { ageOf } from "../fleet/age.ts";
-import { isArchived, isSettled } from "../fleet/scope.ts";
+import { isArchived } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import {
@@ -18,9 +18,6 @@ import {
   type FleetThread,
   type ProjectRow,
   type Row,
-  rowKey,
-  type SettledRow,
-  settledKeyOf,
   type ThreadRow,
 } from "./fleetModel.ts";
 import { cells, clipLine, type Line, padCells, type Seg, seg } from "./line.ts";
@@ -42,8 +39,6 @@ export const STATE_ROLES: Readonly<Record<TurnState, Role>> = {
   "cut-off": "warn",
   "blocked-on-approval": "err",
 };
-
-export const SETTLED_GLYPH = "✓";
 
 /** List widths from which the harness and the role are admitted, before checking they fit. */
 const HARNESS_FROM = 90;
@@ -88,8 +83,8 @@ const plus = (a: Attention, b: Attention): Attention => ({
 
 /**
  * The attention each row's badge counts. A Thread's own, plus, while its subtree is collapsed,
- * every hidden descendant's; a collapsed settled fold counts the Threads it holds. So a fold never
- * hides a request for input, as Agent Deck's tree and Herdr roll state up to a folded group.
+ * every hidden descendant's. So a fold never hides a request for input, as Agent Deck's tree and
+ * Herdr roll state up to a folded group.
  */
 const attentionOf = (
   rows: ReadonlyArray<Row>,
@@ -100,10 +95,9 @@ const attentionOf = (
   const shown = new Map(
     rows.flatMap((row) => (row.kind === "thread" ? [[row.thread.id, row] as const] : [])),
   );
-  const keys = new Set(rows.flatMap((row) => (row.kind === "project" ? [] : [rowKey(row)])));
   const result = new Map<string, Attention>();
   const add = (key: string, attention: Attention) => {
-    if (attention.count === 0 || !keys.has(key)) return;
+    if (attention.count === 0) return;
     result.set(key, plus(result.get(key) ?? NONE, attention));
   };
   for (const row of shown.values()) add(row.thread.id, own(row.thread, fresh));
@@ -113,16 +107,9 @@ const attentionOf = (
     let parent = thread.parent === null ? undefined : byId.get(thread.parent);
     while (parent !== undefined && parent.project === thread.project && !shown.has(parent.id))
       parent = parent.parent === null ? undefined : byId.get(parent.parent);
-    const holder =
-      parent === undefined || parent.project !== thread.project ? null : shown.get(parent.id)!;
-    add(
-      holder === null
-        ? settledKeyOf(thread.project, null)
-        : holder.collapsed
-          ? holder.thread.id
-          : settledKeyOf(thread.project, holder.thread.id),
-      own(thread, fresh),
-    );
+    // Behind its project's heading, which counts it itself.
+    if (parent === undefined || parent.project !== thread.project) continue;
+    add(parent.id, own(thread, fresh));
   }
   return result;
 };
@@ -221,7 +208,7 @@ export interface RowsOptions {
   readonly width: number;
   /** Epoch milliseconds, for the Requests' ages. */
   readonly now: number;
-  /** The selected row's key, from `rowKey`. */
+  /** The selected Thread's id. */
   readonly selected: string | null;
   /** The fleet's Threads, for what folds hide. */
   readonly threads: ReadonlyArray<FleetThread>;
@@ -254,20 +241,17 @@ const threadLine = (
   now: number,
 ): Line => {
   const { thread } = row;
-  const settled = isSettled(thread);
   const archived = isArchived(thread);
   const lead: Line = [
     ...barOf(selected),
     seg(guides, "faint"),
-    settled
-      ? seg(SETTLED_GLYPH, "faint")
-      : seg(STATE_GLYPHS[thread.turnState], archived ? "faint" : STATE_ROLES[thread.turnState]),
+    seg(STATE_GLYPHS[thread.turnState], archived ? "faint" : STATE_ROLES[thread.turnState]),
     seg(" "),
   ];
-  const nameRole = settled || archived ? "faint" : undefined;
+  const nameRole = archived ? "faint" : undefined;
   const badges = badgesOf(row, attention);
   const fixed = cells(lead) + cells(badges);
-  const pulls = pullRequestsFit(thread, room - fixed, widths.glyphs, settled || archived);
+  const pulls = pullRequestsFit(thread, room - fixed, widths.glyphs, archived);
   // A name too long for the row is cut, so glyph and badges still show.
   const name = clipLine(
     [seg(thread.name, nameRole, selected || attention.count > 0)],
@@ -320,23 +304,6 @@ const trimEnd = (line: Line): Line => {
   return kept;
 };
 
-/** A settled fold: `└ ▸ 2 settled` under a parent, `▸ settled · 2` at a project's bottom. */
-const foldLine = (
-  row: SettledRow,
-  guides: string,
-  attention: Attention,
-  selected: boolean,
-): Line => {
-  const label = `${row.collapsed ? "▸" : "▾"} ${row.parent === null ? `settled · ${row.count}` : `${row.count} settled`}`;
-  const badge = row.collapsed ? attentionBadge(attention) : [];
-  return [
-    ...barOf(selected),
-    seg(guides, "faint"),
-    { ...seg(label, "faint", selected), italic: true },
-    ...(badge.length === 0 ? [] : [seg(" "), ...badge]),
-  ];
-};
-
 /** A project's heading in the all-projects view: `▾ regent  7  ●3 !3`. */
 const projectLine = (
   row: ProjectRow,
@@ -345,9 +312,7 @@ const projectLine = (
   room: number,
 ): Line => {
   const mine = threads.filter((thread) => thread.project === row.project);
-  const working = mine.filter(
-    (thread) => !isSettled(thread) && thread.turnState === "working",
-  ).length;
+  const working = mine.filter((thread) => thread.turnState === "working").length;
   const attention = mine.map((thread) => own(thread, fresh)).reduce(plus, NONE);
   const tallies: Line = [
     ...(working === 0 ? [] : [seg(" "), seg(`●${working}`, "ok")]),
@@ -393,11 +358,6 @@ export const rowLines = (rows: ReadonlyArray<Row>, options: RowsOptions): Readon
     switch (row.kind) {
       case "project":
         return clipLine(projectLine(row, threads, fresh, room), room);
-      case "settled":
-        return clipLine(
-          foldLine(row, guides[at]!, attention.get(row.key) ?? NONE, row.key === selected),
-          room,
-        );
       case "thread":
         return clipLine(
           threadLine(

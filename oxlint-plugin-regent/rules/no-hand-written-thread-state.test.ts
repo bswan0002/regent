@@ -10,18 +10,18 @@ ruleTester.run("no-hand-written-thread-state", rule, {
     {
       name: "allows the predicates",
       code: `
-      import { isInPlay, isSettled } from "../fleet/scope.ts";
+      import { isArchived, isLive } from "../fleet/scope.ts";
 
-      const shown = threads.filter((thread) => isInPlay(thread));
-      if (isSettled(view)) count++;
+      const shown = threads.filter((thread) => isLive(thread));
+      if (isArchived(view)) count++;
     `,
     },
     {
       name: "allows a comparison to a value that is not null",
       code: `
-      const same = row.settled_at === payload.settledAt;
+      const same = row.archived_at === payload.archivedAt;
       const later = thread.archivedAt > since;
-      const stamped = view.settledAt !== "";
+      const stamped = view.archivedAt !== "";
     `,
     },
     {
@@ -29,7 +29,7 @@ ruleTester.run("no-hand-written-thread-state", rule, {
       code: `
       const titled = approval.title === null;
       const gone = thread.createdAt == null;
-      const read = row[settledAt] === null;
+      const read = row[archivedAt] === null;
     `,
     },
   ],
@@ -38,7 +38,7 @@ ruleTester.run("no-hand-written-thread-state", rule, {
       name: "reports the view's spelling compared to null",
       code: `
       const live = thread.archivedAt === null;
-      const settled = thread.settledAt != null;
+      const archived = thread.archivedAt != null;
     `,
       errors: [{ message: MESSAGE }, { message: MESSAGE }],
     },
@@ -46,17 +46,17 @@ ruleTester.run("no-hand-written-thread-state", rule, {
       name: "reports the row's spelling compared to null",
       code: `
       const live = row.archived_at === null;
-      const inPlay = row.settled_at == null;
+      const archived = row.archived_at != null;
     `,
       errors: [{ message: MESSAGE }, { message: MESSAGE }],
     },
     {
       name: "reports both spellings compared to undefined, on either side",
       code: `
-      const a = thread.settledAt === undefined;
+      const a = thread.archivedAt === undefined;
       const b = undefined !== row.archived_at;
       const c = void 0 == view.archivedAt;
-      const d = null !== row.settled_at;
+      const d = null !== row.archived_at;
     `,
       errors: [
         { message: MESSAGE },
@@ -68,10 +68,10 @@ ruleTester.run("no-hand-written-thread-state", rule, {
     {
       name: "reports one through optional chains, assertions, string keys and destructuring",
       code: `
-      const a = thread?.settledAt == null;
+      const a = thread?.archivedAt == null;
       const b = (thread as View).archivedAt !== null;
       const c = row["archived_at"] === null;
-      const d = ({ settledAt }: View) => settledAt === null;
+      const d = ({ archivedAt }: View) => archivedAt === null;
     `,
       errors: [
         { message: MESSAGE },

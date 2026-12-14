@@ -1,5 +1,7 @@
 # regent tui redesign
 
+> Since #891 there are no settled Threads, so the settled folds and the `s` and `u` keys below are gone. See [ADR-0027](../adr/0027-a-thread-is-live-until-it-is-archived.md). The rest is kept as written.
+
 Written 2026-12-04 by the `tui-design` worker. Ben approved the design and every recommendation in it on 2026-12-04. This is the spec that workers build from. The review page is at https://claude.ai/artifact/1D5BqKc39Aj2oMoPhJHQoM; it shows the same screens in colour.
 
 Every screen below is a frame rendered by Ink's test renderer. "Now" is regent's own `App` at `8935032`. "Proposed" is a throwaway Ink prototype that reuses regent's `treeRows` and uses only Ink 8 features: `Text` colour, background, bold, dim, and italic, `Box`, and absolute positioning. All frames draw the same sample fleet of 13 Threads in 2 projects. The fleet is invented. The frames are plain text here, so colour and the selected row's tint don't show; the `▌` at the left edge marks the selected row.

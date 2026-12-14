@@ -23,8 +23,6 @@ export interface ThreadRow {
   readonly cwd: string;
   readonly created_at: number;
   readonly archived_at: number | null;
-  /** When it was settled (#511); null while it is in play. An archived Thread keeps it. */
-  readonly settled_at: number | null;
   readonly session_ref: string | null;
   readonly session_ending: string | null;
   readonly session_ending_generation: string | null;
@@ -80,14 +78,11 @@ export const readThreads = (
     : sql<ThreadRow>`SELECT * FROM threads WHERE ${sql.in("thread_id", threadIds)}`;
 
 type ArchivedColumn = Pick<ThreadRow, "archived_at">;
-type TimeColumns = Pick<ThreadRow, "archived_at" | "settled_at">;
 
 /*
- * Each predicate's column test, the reference for SQL. A missing Thread is none of the four.
+ * Each predicate's column test, the reference for SQL. A missing Thread is neither.
  *   live      archived_at IS NULL
  *   archived  archived_at IS NOT NULL
- *   settled   archived_at IS NULL AND settled_at IS NOT NULL
- *   in play   archived_at IS NULL AND settled_at IS NULL
  */
 
 /** "Unknown or archived" is `!isLive`. */
@@ -100,14 +95,3 @@ export const isArchived = <T extends ArchivedColumn>(
   thread: T | undefined,
 ): thread is T & { readonly archived_at: number } =>
   thread !== undefined && thread.archived_at !== null;
-
-/** An archived Thread keeps its settled time, and is not settled. */
-export const isSettled = <T extends TimeColumns>(
-  thread: T | undefined,
-): thread is T & { readonly archived_at: null; readonly settled_at: number } =>
-  isLive(thread) && thread.settled_at !== null;
-
-export const isInPlay = <T extends TimeColumns>(
-  thread: T | undefined,
-): thread is T & { readonly archived_at: null; readonly settled_at: null } =>
-  isLive(thread) && thread.settled_at === null;

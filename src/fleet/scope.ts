@@ -3,8 +3,8 @@
  * shows. A leaf that imports only types, so the CLI, the TUI, the agent tools and the verbs can all
  * import it.
  *
- * The four predicates have the names and the meaning of the Thread row's (`../threads/row.ts`,
- * #612), read from a view's archived and settled times instead of a row's two columns. One table
+ * The two predicates have the names and the meaning of the Thread row's (`../threads/row.ts`,
+ * #612), read from a view's archived time instead of a row's column. One table
  * test runs every case through both, so they cannot drift.
  *
  * Prior art: t3code's clients each select from the shell stream with one shared predicate
@@ -15,8 +15,6 @@ import type { AttentionItemView } from "../attention/attention.ts";
 import type { ThreadView } from "../threads/operations.ts";
 
 type ArchivedTime = Pick<ThreadView, "archivedAt">;
-/** A view from an older Daemon has no settled time (#210), and reads as not settled. */
-type Times = Pick<ThreadView, "archivedAt" | "settledAt">;
 
 /** "Unknown or archived" is `!isLive`. */
 export const isLive = <T extends ArchivedTime>(
@@ -29,18 +27,7 @@ export const isArchived = <T extends ArchivedTime>(
 ): thread is T & { readonly archivedAt: string } =>
   thread !== undefined && thread.archivedAt !== null;
 
-/** An archived Thread keeps its settled time, and is not settled. */
-export const isSettled = <T extends Times>(
-  thread: T | undefined,
-): thread is T & { readonly archivedAt: null; readonly settledAt: string } =>
-  isLive(thread) && thread.settledAt != null;
-
-export const isInPlay = <T extends Times>(
-  thread: T | undefined,
-): thread is T & { readonly archivedAt: null; readonly settledAt?: null } =>
-  isLive(thread) && thread.settledAt == null;
-
-export type ScopedThread = Pick<ThreadView, "id" | "project" | "parent"> & Times;
+export type ScopedThread = Pick<ThreadView, "id" | "project" | "parent">;
 
 /** The Threads of `threads` below `ancestor`, at any depth, in `threads`' order, itself left out. */
 export const descendantsOf = <T extends Pick<ThreadView, "id" | "parent">>(
@@ -64,12 +51,6 @@ export type Where =
   | { readonly kind: "project"; readonly project: string }
   | { readonly kind: "descendants"; readonly of: string };
 
-export interface Scope {
-  readonly where: Where;
-  /** Whether settled Threads are shown. Archived ones are shown as the fleet holds them. */
-  readonly settled: boolean;
-}
-
 /** One project, or with null every project. */
 export const projectWhere = (project: string | null): Where =>
   project === null ? { kind: "every-project" } : { kind: "project", project };
@@ -82,29 +63,21 @@ export interface Scoped<T, I> {
    * fleet does not hold, as before #686.
    */
   readonly attention: ReadonlyArray<I>;
-  /** How many settled Threads in `where` were left out because `settled` is off. */
-  readonly settledHidden: number;
 }
 
 /** An item follows its Thread by id, not by its printed name's project. */
 export const scopeFleet = <T extends ScopedThread, I extends Pick<AttentionItemView, "threadId">>(
   fleet: { readonly threads: ReadonlyArray<T>; readonly attention: ReadonlyArray<I> },
-  scope: Scope,
+  where: Where,
 ): Scoped<T, I> => {
-  const { where } = scope;
-  const inWhere =
-    where.kind === "every-project"
-      ? fleet.threads
-      : where.kind === "project"
-        ? fleet.threads.filter((thread) => thread.project === where.project)
-        : descendantsOf(fleet.threads, where.of);
-  const threads = scope.settled ? inWhere : inWhere.filter((thread) => !isSettled(thread));
+  if (where.kind === "every-project") return fleet;
+  const threads =
+    where.kind === "project"
+      ? fleet.threads.filter((thread) => thread.project === where.project)
+      : descendantsOf(fleet.threads, where.of);
   const kept = new Set(threads.map((thread) => thread.id));
-  const known = new Set(fleet.threads.map((thread) => thread.id));
-  const attention = fleet.attention.filter((item) =>
-    item.threadId !== null && known.has(item.threadId)
-      ? kept.has(item.threadId)
-      : where.kind === "every-project",
-  );
-  return { threads, attention, settledHidden: inWhere.length - threads.length };
+  return {
+    threads,
+    attention: fleet.attention.filter((item) => item.threadId !== null && kept.has(item.threadId)),
+  };
 };

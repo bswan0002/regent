@@ -107,14 +107,13 @@ describe("the user's regent archive of an attached Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #689: the wait reads the fleet, and a settled Thread is live, so it stays in the wait.
-  it.effect("waits once for a settled child's TUI, and archives again only after it closes", () =>
+  it.effect("waits once for a child's TUI, and archives again only after it closes", () =>
     Effect.gen(function* () {
       const {
         fake,
         idleThread,
         attachRunning,
-        world: { client, verbs, processOf, drain },
+        world: { client, verbs, processOf },
       } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
@@ -127,10 +126,6 @@ describe("the user's regent archive of an attached Thread", () => {
       ).thread;
       yield* piTurn(yield* processOf(fake, kid.id), "Found it.");
       const { wrapper } = yield* attachRunning(kid.id);
-      expect((yield* verbs.human.settle({ thread: { ref: kid.id } })).settled.outcome).toBe(
-        "settled",
-      );
-      yield* drain();
 
       // The user's archive, on a connection that marks its second archive, and the second event
       // its first fleet subscription reads, which it reads only while it still waits.

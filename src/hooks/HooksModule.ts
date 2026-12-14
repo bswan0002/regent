@@ -77,8 +77,7 @@ import {
 } from "../pullRequests/stateChange.ts";
 import { RequestEnded, RequestOpened } from "../requests/requests.ts";
 import { ThreadArchived } from "../threads/archive.ts";
-import { ThreadCreated, ThreadSettled } from "../threads/ThreadsModule.ts";
-import { ThreadUnsettled } from "../threads/unsettled.ts";
+import { ThreadCreated } from "../threads/ThreadsModule.ts";
 import * as Row from "../threads/row.ts";
 import { PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
 import { WorkspaceReady } from "../workspaces/workspaces.ts";
@@ -536,18 +535,6 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       ),
       reaction(ThreadArchived, (event, cause) =>
         hooksFor("post-archive", event.threadId ?? null, event, cause),
-      ),
-      reaction(ThreadSettled, (event, cause) =>
-        hooksFor("post-settle", event.threadId ?? null, event, cause),
-      ),
-      // Only the user's own attach unsettles a Thread by attaching it, so the user caused that one.
-      // A prompt typed in its TUI may be a Claude wakeup that reads as typed (#526), so not that.
-      // An unarchive's is not either: an agent may unarchive too, and, as for an archive (ADR-0015),
-      // the event does not record who asked (#637).
-      reaction(ThreadUnsettled, (event, cause) =>
-        hooksFor("post-unsettle", event.threadId ?? null, event, cause, {
-          byHuman: event.payload.cause === "attach",
-        }),
       ),
       // As the Request opens, before its Message is delivered: the hook runs on the Thread's hook
       // queue, so its turn waits for nothing.

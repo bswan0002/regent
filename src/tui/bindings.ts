@@ -3,9 +3,9 @@
  * handling dispatches through it, the footer reads its hints from it, and help its entries.
  */
 import type { Key } from "ink";
-import { isInPlay, isLive, isSettled } from "../fleet/scope.ts";
+import { isLive } from "../fleet/scope.ts";
 import { type ComposePurpose, replyPurpose } from "./composer.ts";
-import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
+import type { FleetThread, ThreadRow } from "./fleetModel.ts";
 import { approvalOf, type InboxDetails, type InboxRow, unreadMessage } from "./inbox.ts";
 import type { ApprovalChoice } from "./inboxSource.ts";
 import type { MenuKey } from "./menu.ts";
@@ -72,11 +72,8 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
  */
 export type View = "fleet" | "inbox" | "help" | "compose" | "menu" | "confirm";
 
-/** The row the selection is on in the Fleet view: a Thread, or a settled fold line. */
-export type FleetSelected = ThreadRow | SettledRow;
-
-/** The row the selection is on: the Fleet view's, or in the Inbox an item. */
-export type Selected = FleetSelected | InboxRow;
+/** The row the selection is on: the Fleet view's Thread, or in the Inbox an item. */
+export type Selected = ThreadRow | InboxRow;
 
 /** Where a key scrolls the Fleet's tree to: a page up or down, or an end. */
 export type ScrollTo = "pageup" | "pagedown" | "home" | "end";
@@ -94,14 +91,10 @@ export interface FleetActions {
   readonly select: (key: string) => void;
   /** Collapses a Thread's subtree, or with false expands it. */
   readonly foldThread: (row: ThreadRow, collapse: boolean) => void;
-  /** Collapses a settled fold line, or with false expands it. */
-  readonly foldSettled: (row: SettledRow, collapse: boolean) => void;
   readonly open: (thread: FleetThread | null) => void;
   readonly chat: (thread: FleetThread) => void;
   readonly native: (thread: FleetThread) => void;
   readonly peek: (thread: FleetThread) => void;
-  readonly settle: (thread: FleetThread) => void;
-  readonly unsettle: (thread: FleetThread) => void;
   /** Cancels the Thread's oldest pending wait (`c`, #718). */
   readonly cancelWait: (thread: FleetThread) => void;
   /** Refreshes the pull requests of the Thread's workspace now: its menu's item (#798). */
@@ -221,9 +214,6 @@ const direction = (key: KeyName) => (key === "up" || key === "k" ? -1 : 1);
 const isThread = (selected: Selected | undefined): selected is ThreadRow =>
   selected?.kind === "thread";
 
-const isSettledRow = (selected: Selected | undefined): selected is SettledRow =>
-  selected?.kind === "settled";
-
 const isItem = (selected: Selected | undefined): selected is InboxRow => selected?.kind === "item";
 
 /** An Inbox item of a kind, as `y`, `d`, and `b` act on. */
@@ -262,13 +252,8 @@ const onItsThread = (
 const hasWait = (selected: Selected | undefined): selected is ThreadRow =>
   isThread(selected) && (selected.thread.waits?.length ?? 0) > 0;
 
-const inPlayRow = (selected: Selected | undefined) =>
-  isThread(selected) && isInPlay(selected.thread);
-
-/** A row with something under it to fold: a Thread's subtree, or a fold line's settled Threads. */
-const hasChildren = (selected: Selected | undefined) =>
-  selected !== undefined &&
-  (selected.kind === "settled" || (selected.kind === "thread" && selected.children > 0));
+/** A Thread with a subtree to fold. */
+const hasChildren = (selected: Selected | undefined) => isThread(selected) && selected.children > 0;
 
 /** A binding for the selected Thread. */
 const onThread = (
@@ -289,15 +274,6 @@ const fold = (actions: FleetActions, selected: Selected | undefined, key: KeyNam
   if (selected === undefined || selected.kind === "item") return;
   const left = key === "left" || key === "h";
   const right = key === "right" || key === "l";
-  if (selected.kind === "settled") {
-    if (left) {
-      if (!selected.collapsed) return actions.foldSettled(selected, true);
-      if (selected.parent !== null) actions.select(selected.parent);
-      return;
-    }
-    if (right) return actions.foldSettled(selected, false);
-    return actions.foldSettled(selected, !selected.collapsed);
-  }
   if (left) {
     if (selected.children > 0 && !selected.collapsed) return actions.foldThread(selected, true);
     if (selected.thread.parent !== null) actions.select(selected.thread.parent);
@@ -343,21 +319,6 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     run: (actions, row) => actions.open(row.thread),
   }),
   {
-    keys: ["return"],
-    hint: "⏎",
-    label: (selected) =>
-      isSettledRow(selected) && !selected.collapsed ? "hide settled" : "show settled",
-    short: (selected) => (isSettledRow(selected) && !selected.collapsed ? "hide" : "show"),
-    priority: 0,
-    view: "fleet",
-    whileLost: "run",
-    onSelection: true,
-    when: isSettledRow,
-    run: (actions, selected) => {
-      if (isSettledRow(selected)) actions.foldSettled(selected, !selected.collapsed);
-    },
-  },
-  {
     keys: ["i", "tab"],
     hint: "i",
     label: (_selected, { inbox }) => `inbox ${inbox}`,
@@ -401,30 +362,6 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     help: { group: "Act on the selected Thread", keys: "v", text: "peek at its live turns" },
     view: "fleet",
     run: (actions, row) => actions.peek(row.thread),
-  }),
-  onThread({
-    keys: ["s"],
-    hint: "s",
-    label: "settle",
-    priority: 2,
-    shown: inPlayRow,
-    help: {
-      group: "Act on the selected Thread",
-      keys: "s",
-      text: "settle; select the next in play",
-    },
-    view: "fleet",
-    run: (actions, row) => actions.settle(row.thread),
-  }),
-  onThread({
-    keys: ["u"],
-    hint: "u",
-    label: "unsettle",
-    priority: 1,
-    shown: (selected) => isThread(selected) && isSettled(selected.thread),
-    help: { group: "Act on the selected Thread", keys: "u", text: "unsettle" },
-    view: "fleet",
-    run: (actions, row) => actions.unsettle(row.thread),
   }),
   {
     keys: ["c"],

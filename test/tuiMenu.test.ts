@@ -26,21 +26,12 @@ describe("the menu's items", () => {
       "Open",
       "Open in",
       "Peek",
-      "Settle",
       "Archive…",
     ]);
     // An attached Thread is focused, not opened elsewhere.
     expect(labels(menuItems(thread("lead", { attach: "running" }), LAYOUTS))).toEqual([
       "Focus",
       "Peek",
-      "Settle",
-      "Archive…",
-    ]);
-    expect(labels(menuItems(thread("old", { settled: true }), LAYOUTS))).toEqual([
-      "Open",
-      "Open in",
-      "Peek",
-      "Unsettle",
       "Archive…",
     ]);
     // The owner of an isolated workspace refreshes its pull requests (#798).
@@ -48,7 +39,6 @@ describe("the menu's items", () => {
       "Open",
       "Open in",
       "Peek",
-      "Settle",
       "Refresh pull requests",
       "Archive…",
     ]);
@@ -72,7 +62,7 @@ describe("the menu's boxes", () => {
       columns: 80,
       rows: 24,
     }).main;
-    expect(corner).toMatchObject({ left: 66, top: 17 });
+    expect(corner).toMatchObject({ left: 66, top: 18 });
   });
 
   it("put the submenu beside its item, on the left when the right has no room", () => {
@@ -128,12 +118,12 @@ describe("moving through the menu", () => {
     });
     expect(menuKey(at, items, "back").menu!.sub).toBeNull();
     // Down stops at the last item.
-    expect(menuKey(menu({ index: 4 }), items, "down").menu!.index).toBe(4);
+    expect(menuKey(menu({ index: 3 }), items, "down").menu!.index).toBe(3);
     expect(menuKey(menu({ index: 2 }), items, "choose").run).toEqual({ kind: "peek" });
   });
 
   it("runs a clicked item, opens a clicked submenu, and closes on a click outside", () => {
-    expect(menuClick(menu(), items, { box: "main", index: 4 }).run).toEqual({ kind: "archive" });
+    expect(menuClick(menu(), items, { box: "main", index: 3 }).run).toEqual({ kind: "archive" });
     expect(menuClick(menu(), items, { box: "main", index: 1 }).menu).toMatchObject({
       index: 1,
       sub: 0,
@@ -165,7 +155,7 @@ describe("the menu in regent tui", () => {
       yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Open in")));
       expect(tui.selectedLine()).toContain("tui-design");
       expect(tui.lines()[row]).toContain("│ Open ");
-      expect(tui.lines().some((line) => line.includes("│ Settle"))).toBe(true);
+      expect(tui.lines().some((line) => line.includes("│ Archive…"))).toBe(true);
 
       // ↓ to Open in, → into the layouts, ↓ to float, ⏎.
       yield* tui.press("j");

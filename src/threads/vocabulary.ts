@@ -11,7 +11,7 @@
  * has no Thread names, so the name rules and suggestions follow #1's "Thread record".
  */
 import * as Schema from "effect/Schema";
-import { isLive, isSettled } from "../fleet/scope.ts";
+import { isLive } from "../fleet/scope.ts";
 import type { ThreadView } from "./operations.ts";
 
 /**
@@ -31,15 +31,12 @@ export type PermissionMode = typeof PermissionMode.Type;
 /**
  * A Thread's mode as `regent list` and `regent tui` show it. The fleet keeps an archived Thread
  * while it holds an attention item (#53), and a bare `archived` there reads as an archive that
- * failed (#512), so the mode says what waits on the user. A settled Thread (#511) shows `settled`.
+ * failed (#512), so the mode says what waits on the user.
  */
 export const modeLabel = (
-  thread: Pick<
-    ThreadView,
-    "mode" | "archivedAt" | "settledAt" | "attentionCount" | "attentionKinds"
-  >,
+  thread: Pick<ThreadView, "mode" | "archivedAt" | "attentionCount" | "attentionKinds">,
 ): string => {
-  if (isLive(thread)) return isSettled(thread) ? "settled" : thread.mode;
+  if (isLive(thread)) return thread.mode;
   if (thread.attentionCount === 0) return "archived";
   return thread.attentionKinds?.includes("workspace-kept") === true
     ? "archived · workspace kept"

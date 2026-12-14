@@ -133,21 +133,19 @@ describe("Attach for Codex", () => {
   );
 
   // #526: Codex tells a turn the user typed in its TUI from one a delivery started.
-  it.effect("puts a settled Thread back in play when the user types a prompt", () =>
+  it.effect("records a prompt the user types as the user's turn", () =>
     Effect.gen(function* () {
       const {
         thread,
         process,
-        world: { regent, verbs, drain },
+        world: { regent, drain },
       } = yield* attachedThread;
-      yield* verbs.human.settle({ thread: { ref: thread.id }, ifIdle: false });
       yield* process.startTurnByHuman;
       yield* process.handled;
       yield* drain();
-      expect(yield* regent.show(thread.id)).toMatchObject({
-        settledAt: null,
-        turnState: "working",
-      });
+      const detail = yield* regent.show(thread.id);
+      expect(detail).toMatchObject({ turnState: "working" });
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "human" });
     }).pipe(Effect.scoped),
   );
 

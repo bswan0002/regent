@@ -1,11 +1,11 @@
 /**
- * The TUI's body section: the fleet's tree, one glyph-first row per project heading, Thread, and
- * settled fold line (`rows.ts`), at every width. The selected row gets the accent bar and the
+ * The TUI's body section: the fleet's tree, one glyph-first row per project heading and Thread
+ * (`rows.ts`), at every width. The selected row gets the accent bar and the
  * selection tint across the list's width.
  */
 import { Box, type DOMElement } from "ink";
 import { createElement as h, type ReactElement, type Ref, useContext } from "react";
-import { type FleetThread, type Row, rowKey } from "./fleetModel.ts";
+import { type FleetThread, type Row } from "./fleetModel.ts";
 import type { ListLine } from "./inbox.ts";
 import { fitLine, type Line, seg, TextLine } from "./line.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
@@ -30,7 +30,7 @@ export interface BodyProps {
   readonly listHeight: number;
   /** The lines marked to say how far down the list is (#868), or null when every row shows. */
   readonly thumb: Thumb | null;
-  /** The selected row's key, from `rowKey`. */
+  /** The selected Thread's id. */
   readonly selected: string | null;
   /** The key, from `hoverKeyOf`, of the row under the pointer (#788). */
   readonly hovered: string | null;
@@ -47,9 +47,9 @@ export interface BodyProps {
   readonly listRef: Ref<DOMElement>;
 }
 
-/** A row's key for the hover: `rowKey`, or a project heading's, which a click folds. */
+/** A row's key for the hover: a Thread's id, or a project heading's, which a click folds. */
 export const hoverKeyOf = (row: Row): string =>
-  row.kind === "project" ? `project:${row.project}` : rowKey(row);
+  row.kind === "project" ? `project:${row.project}` : row.thread.id;
 
 export const Body = ({
   rows,
@@ -67,7 +67,7 @@ export const Body = ({
   return h(ListBody, {
     ...list,
     lines: rows.map((row, at) => ({
-      key: row.kind === "project" ? null : rowKey(row),
+      key: row.kind === "project" ? null : row.thread.id,
       line: lines[at]!,
     })),
     selected,
