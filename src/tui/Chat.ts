@@ -35,7 +35,7 @@ import {
 import { isWorking, waitingFor, WorkingLine } from "./chatActivity.ts";
 import { useDecision } from "./chatDecision.ts";
 import { type Drafts, isFailed, useField, useOutgoing } from "./chatDrafts.ts";
-import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
+import { clickDraft, type Draft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
 import {
   approvalLine,
   type Behind,
@@ -235,20 +235,16 @@ export const Chat = ({
   const showEditor = !approval || decision === "deny" || unsentReason;
   const editable = showEditor && !unsentReason && status?.kind !== "busy";
   const offline = !connected || !!history.lost;
-  const picker = usePicker({
-    source,
-    threadId: id,
+  const composer = {
     enabled: !selected && editable && !tiny && !keys,
     draft,
     current: () => drafts.get(field).draft,
-    edit: (change) => drafts.edit(field, change),
-  });
+    edit: (change: (draft: Draft) => Draft) => drafts.edit(field, change),
+  };
+  const picker = usePicker({ ...composer, source, threadId: id });
   const slash = useSlash({
-    enabled: !selected && editable && !tiny && !keys,
+    ...composer,
     enabledNow: () => !target.current() && !keysNow(),
-    draft,
-    current: () => drafts.get(field).draft,
-    edit: (change) => drafts.edit(field, change),
     commands,
     run: runCommand,
   });

@@ -18,8 +18,9 @@ import { cells, fitLine, type Line, seg } from "./line.ts";
 type SlashCommand = PaletteCommand & { readonly slash: string };
 
 interface SlashOptions {
-  /** Whether the composer holds a Message that can be edited now, as drawn and as keys left it. */
+  /** Whether the composer holds a Message that can be edited now, as drawn. */
   readonly enabled: boolean;
+  /** Whether it still does, as the keys read since have left it. */
   readonly enabledNow: () => boolean;
   /** The draft as drawn, and as the keys read since have left it. */
   readonly draft: Draft;
@@ -31,7 +32,7 @@ interface SlashOptions {
 }
 
 /** What follows the slash of a draft that is only a `/name`, or null for any other text. */
-const queryOf = ({ text }: Draft) => /^\/(\S*)\s*$/.exec(text)?.[1] ?? null;
+const queryOf = ({ text }: Draft) => /^\/(\S*)$/.exec(text)?.[1] ?? null;
 
 /** Those whose name starts with the query, then those another word for which does. */
 const matching = (commands: readonly PaletteCommand[], query: string) => {
@@ -61,10 +62,11 @@ export const useSlash = (options: SlashOptions) => {
     const exact = items.find(({ slash }) => slash === query);
     return { query, items, index: Math.max(0, at), runs: at < 0 ? exact : items[at] };
   };
-  const listNow = () => (enabledNow() ? listFor(current(), choiceNow.current) : null);
+  const listNow = () => (enabled && enabledNow() ? listFor(current(), choiceNow.current) : null);
   const start = (command: SlashCommand) => {
     edit((d) => writeDraft(d, ""));
     choose(null);
+    dismiss(false);
     run(command);
   };
 
@@ -72,6 +74,8 @@ export const useSlash = (options: SlashOptions) => {
     /** Follow the draft after a change to it. */
     track: () => {
       if (dismissedNow.current && !current().text.startsWith("/")) dismiss(false);
+      // Text typed again is not chosen again.
+      if (choiceNow.current && choiceNow.current.query !== queryOf(current())) choose(null);
     },
     /** Whether the key was the list's. Enter is not: Chat decides first if it can send. */
     onKey: (key: Key) => {

@@ -121,19 +121,26 @@ describe("the / list", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["fix /attach", " /attach", "/attach now", "/compact", "/src/tui", "a\n/keys"])(
-    "stays closed for %j, and Enter sends it as written",
-    (body) =>
-      Effect.gen(function* () {
-        const chat = yield* openChat();
-        yield* chat.press(paste(body));
-        yield* chat.shows(body.split("\n").at(-1)!.trim());
-        expect(chat.rows()).toEqual([]);
-        yield* chat.press(KEYS.enter);
-        yield* chat.renders("the send", () => chat.sent.length === 1);
-        expect(chat.sent).toEqual([{ kind: "message", body }]);
-        expect(chat.attached).toEqual([]);
-      }).pipe(Effect.scoped),
+  it.effect.each([
+    "fix /attach",
+    " /attach",
+    "/attach now",
+    "/compact",
+    "/src/tui",
+    "a\n/keys",
+    "/attach ",
+    "/attach\n",
+  ])("stays closed for %j, and Enter sends it as written", (body) =>
+    Effect.gen(function* () {
+      const chat = yield* openChat();
+      yield* chat.press(paste(body));
+      yield* chat.shows(body.trim().split("\n").at(-1)!);
+      expect(chat.rows()).toEqual([]);
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the send", () => chat.sent.length === 1);
+      expect(chat.sent).toEqual([{ kind: "message", body }]);
+      expect(chat.attached).toEqual([]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("completes with Tab without running, and then runs with Enter", () =>
@@ -179,6 +186,29 @@ describe("the / list", () => {
       yield* chat.press(KEYS.enter);
       yield* chat.renders("the attach", () => chat.attached.length === 1);
       expect(chat.sent).toHaveLength(1);
+      // The same text typed again is not chosen again.
+      yield* chat.type("/a");
+      yield* chat.press(KEYS.down);
+      yield* chat.hint("↵ run");
+      yield* chat.type(CTRL_U, "");
+      yield* chat.type("/a");
+      yield* chat.hint("↵ send");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the send", () => chat.sent.length === 2);
+      expect(chat.attached).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never completes an answer when Tab leaves the Question in the same read", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ fleet: INBOX_SAMPLE, on: "style-pass" });
+      yield* chat.shows("Answer question");
+      yield* chat.type("/at");
+      yield* chat.press(KITTY_TAB + KITTY_TAB + KITTY_TAB);
+      yield* chat.shows("Message · Tab for question");
+      yield* chat.press(KEYS.tab);
+      yield* chat.shows("Answer question");
+      expect(chat.draft()).toBe("/at");
     }).pipe(Effect.scoped),
   );
 
@@ -200,6 +230,11 @@ describe("the / list", () => {
       yield* chat.press(KEYS.enter);
       yield* chat.shows("Chat keys");
       expect(chat.sent).toEqual([]);
+      // The next slash is not the one that was dismissed.
+      yield* chat.press(KITTY_ESC);
+      yield* chat.lacks("Chat keys");
+      yield* chat.type("/");
+      expect(chat.rows()).toHaveLength(3);
     }).pipe(Effect.scoped),
   );
 
