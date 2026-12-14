@@ -4,7 +4,7 @@ import { vi } from "vite-plus/test";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import { KEYS, renderTui } from "./tuiRender.ts";
 import { thread } from "./tuiSample.ts";
-import type { ChatEvent, LiveEvent, RecordedEvent } from "../src/chat/operations.ts";
+import type { ChatEvent, LiveEvent, Receipt, RecordedEvent } from "../src/chat/operations.ts";
 import { coalesceStreamingText } from "../src/tui/chatHistory.ts";
 import { cells } from "../src/tui/line.ts";
 
@@ -310,5 +310,103 @@ describe("a long review in Chat", () => {
         yield* tui.renders("a receipt for the report", () => read.includes("new"));
         expect(read).not.toContain("old");
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("a late input id while reading earlier rows", () => {
+  it.effect("folds the echo above the reader's place, and reads nothing below it", () =>
+    Effect.gen(function* () {
+      const session = "late";
+      const read: string[] = [];
+      const asked: PromiseWithResolvers<readonly Receipt[]>[] = [];
+      let send!: (event: ChatEvent) => void;
+      const lines = (name: string, count: number) =>
+        Array.from({ length: count }, (_, i) => `${name} ${i}.`).join("\n");
+      const chat: ChatSource = {
+        ...readingOnly(session, {}),
+        read: (ids) => {
+          read.push(...ids);
+          return Promise.resolve();
+        },
+        follow: (_, emit) => {
+          send = emit;
+          emit({
+            type: "recorded",
+            session,
+            previousSession: false,
+            items: [
+              {
+                id: "message:m",
+                receiptRow: 17,
+                at: 1,
+                kind: "message",
+                author: "human",
+                text: "@review the diff",
+                status: "delivered",
+                deliveredAt: 1,
+              },
+              { id: "turn:t", at: 3, kind: "assistant", text: lines("Finding", 40) },
+              {
+                id: "message:q",
+                receiptRow: 18,
+                at: 4,
+                kind: "message",
+                author: "human",
+                text: "And this.",
+                status: "pending",
+                pendingDelivery: "bare",
+              },
+              { id: "turn:u", at: 5, kind: "assistant", text: lines("Later", 20) },
+            ],
+          });
+          emit({
+            type: "native",
+            session,
+            items: [
+              { id: "n", at: 2, kind: "user", text: "/skill:review the diff", inputId: "pi:1" },
+            ],
+          });
+          return {
+            stop: () => {},
+            page: () => Promise.resolve([]),
+            receipts: () => {
+              const answer = Promise.withResolvers<readonly Receipt[]>();
+              asked.push(answer);
+              return answer.promise;
+            },
+          };
+        },
+      };
+      const tui = yield* renderTui(80, 24, { chat });
+      yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the end of the findings", () => tui.raw().includes("Later 19."));
+      yield* tui.press("\u001B[5~");
+      yield* tui.renders("earlier findings", () => /Finding 39[^]*And this/.test(tui.raw()));
+      const place = () => tui.raw().match(/Finding \d+\./g);
+      const reading = place();
+
+      send({
+        type: "recorded",
+        session,
+        previousSession: false,
+        before: { at: 6, source: 2, row: 1 },
+        items: [{ id: "reply:r", at: 6, kind: "reply", text: "Unseen.", unread: "r" }],
+      });
+      yield* tui.renders("the request for the late id", () => asked.length === 1);
+      asked[0]!.resolve([
+        { row: 17, status: "delivered", repeat: false, deliveredAt: 1, inputId: "pi:1" },
+        { row: 18, status: "failed", repeat: false, deliveredAt: null },
+      ]);
+      yield* tui.renders("the other receipt of that answer", () => tui.raw().includes("failed"));
+      expect(place()).toEqual(reading);
+
+      for (let i = 0; i < 6 && !tui.raw().includes("@review the diff"); i++)
+        yield* tui.press("\u001B[5~");
+      yield* tui.renders("the authored Message", () => tui.raw().includes("@review the diff"));
+      expect(tui.raw()).not.toContain("/skill:review");
+      expect(read).toEqual([]);
+      expect(asked).toHaveLength(1);
+    }).pipe(Effect.scoped),
   );
 });
