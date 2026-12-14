@@ -219,6 +219,7 @@ export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: 
   now.targets
     ? "Tab         Next question, approval or Message"
     : "Tab         Indent. Switches when something waits",
+  "@           Mention a file or directory",
   "y / Y / d   Allow once, session / deny",
   "PgUp/Dn     Scroll history",
   "Ctrl+↑/↓    Scroll one line",

@@ -76,6 +76,7 @@ const operations = [
   Threads.Fleet,
   Workspaces.WorkspaceRemove,
   Workspaces.WorkspaceFind,
+  Workspaces.WorkspacePaths,
   Workspaces.WorkspaceSettled,
   Waits.WaitStart,
   Waits.WaitCancel,

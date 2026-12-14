@@ -5,14 +5,21 @@
  */
 import * as NodeUtil from "node:util";
 import type { Key } from "ink";
+import type { Mention } from "../headless/mentions.ts";
 import { cells, type Line, seg, type Seg } from "./line.ts";
+import type { Role } from "./theme.ts";
 
 /** Both ends of the selection are UTF-16 offsets on grapheme boundaries. */
 interface Snapshot {
   readonly text: string;
   readonly cursor: number;
   readonly anchor: number;
+  /** What the author accepted from the picker, in order. Only `acceptMention` makes one. */
+  readonly mentions: ReadonlyArray<Mention>;
 }
+
+/** Text with what was selected in it, as a Message keeps it. */
+export type Authored = Pick<Snapshot, "text" | "mentions">;
 
 export interface Draft extends Snapshot {
   readonly warning?: string;
@@ -23,15 +30,23 @@ export interface Draft extends Snapshot {
   readonly redo: ReadonlyArray<Snapshot>;
 }
 
-export const emptyDraft: Draft = { text: "", cursor: 0, anchor: 0, top: 0, undo: [], redo: [] };
+export const emptyDraft: Draft = {
+  text: "",
+  cursor: 0,
+  anchor: 0,
+  mentions: [],
+  top: 0,
+  undo: [],
+  redo: [],
+};
 
 const maxLength = 65_536;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 
 /** Keep at most 32 prior edits, without retaining their layout or undo history. */
-const remembering = (stack: Draft["undo"], { text, anchor, cursor }: Draft) => [
-  { text, anchor, cursor },
+const remembering = (stack: Draft["undo"], { text, anchor, cursor, mentions }: Draft) => [
+  { text, anchor, cursor, mentions },
   ...stack.slice(0, 31),
 ];
 
@@ -60,15 +75,103 @@ const boundary = (text: string, offset: number, left = false) => {
   return left ? glyph.index : glyph.index + glyph.segment.length;
 };
 
-const replace = (d: Draft, value: string, other = d.anchor): Draft => {
+/** Text right after a mention that makes it read as another name, such as `s` or `.bak`. */
+const EXTENDS = /^\.*(?:[\p{Script=Latin}\p{M}\p{N}_/\\-]|\u200D)/u;
+/** Text right before it that does, as in an email address. */
+const PRECEDES = /[\p{L}\p{N}_@/]$/u;
+
+/**
+ * The mentions left once `[start, end)` is replaced by `size` units. One whose own text was touched,
+ * or now runs into other text, is text again: what is sent is never other than what is read.
+ */
+const remaining = (d: Draft, start: number, end: number, size: number, text: string) => {
+  const by = size - (end - start);
+  return d.mentions.flatMap((mention) => {
+    if (start < mention.end && end > mention.start) return [];
+    const moved =
+      mention.start >= end
+        ? { ...mention, start: mention.start + by, end: mention.end + by }
+        : mention;
+    return EXTENDS.test(text.slice(moved.end, moved.end + 64)) ||
+      PRECEDES.test(text.slice(Math.max(0, moved.start - 2), moved.start))
+      ? []
+      : [moved];
+  });
+};
+
+const replace = (
+  d: Draft,
+  value: string,
+  other = d.anchor,
+  added: ReadonlyArray<Mention> = [],
+): Draft => {
   const start = Math.min(other, d.cursor);
   const end = Math.max(other, d.cursor);
   if (start === end && !value) return d;
   if (d.text.length - (end - start) + value.length > maxLength) return tooLong(d);
   const text = d.text.slice(0, start) + value + d.text.slice(end);
   const cursor = boundary(text, start + value.length);
-  return { text, cursor, anchor: cursor, top: d.top, undo: remembering(d.undo, d), redo: [] };
+  const placed = added.map((mention) => ({
+    ...mention,
+    start: mention.start + start,
+    end: mention.end + start,
+  }));
+  const mentions = [...remaining(d, start, end, value.length, text), ...placed].sort(
+    (a, b) => a.start - b.start,
+  );
+  return {
+    text,
+    cursor,
+    anchor: cursor,
+    mentions,
+    top: d.top,
+    undo: remembering(d.undo, d),
+    redo: [],
+  };
 };
+
+/** Put a Message taken back before what the draft holds now. */
+export const restoreDraft = ({ text, mentions }: Authored, d: Draft = emptyDraft): Draft =>
+  replace(replace(emptyDraft, text, 0, mentions), d.text, undefined, d.mentions);
+
+/** Where the `@` being completed stands, and what follows it up to the cursor. */
+export interface Trigger {
+  readonly at: number;
+  readonly query: string;
+}
+
+/**
+ * OpenCode's `mentionTriggerIndex`: the last `@` before the cursor that starts a word, with no
+ * space after it. `opened` is a directory the picker wrote there, whose name may hold spaces.
+ */
+export const triggerOf = (d: Draft, opened?: Trigger): Trigger | null => {
+  if (d.cursor !== d.anchor) return null;
+  const before = d.text.slice(0, d.cursor);
+  const unselected = (at: number) => !d.mentions.some(({ start, end }) => start <= at && at < end);
+  if (opened && before.startsWith("@" + opened.query, opened.at) && unselected(opened.at)) {
+    const query = before.slice(opened.at + 1);
+    if (!/\s/.test(query.slice(opened.query.length))) return { at: opened.at, query };
+  }
+  const at = before.lastIndexOf("@");
+  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]!)) || !unselected(at)) return null;
+  const query = before.slice(at + 1);
+  return /\s/.test(query) ? null : { at, query };
+};
+
+/** Replace what was typed with the selection, as one step to undo. */
+export const acceptMention = (
+  d: Draft,
+  { at }: Trigger,
+  { kind, target }: Pick<Mention, "kind" | "target">,
+): Draft => {
+  const name = "@" + target;
+  const space = /^\s/.test(d.text.slice(d.cursor)) ? "" : " ";
+  return replace(d, name + space, at, [{ kind, target, start: 0, end: name.length }]);
+};
+
+/** Write a directory's path, still as text, to go on searching inside it. */
+export const openDirectory = (d: Draft, { at }: Trigger, path: string): Draft =>
+  replace(d, "@" + path, at);
 
 /** A paste, including a lone Return, can only insert text. Never silently send a prefix. */
 export const pasteDraft = (d: Draft, input: string): Draft => {
@@ -164,10 +267,15 @@ const renderRow = (d: Draft, row: Row): Line => {
     if (!cursor && !selected && last && (offset === d.text.length || d.text[offset] === "\n"))
       break;
     const tint = selected ? "selection" : undefined;
-    if (!cursor && last && last.role !== "cursor" && last.tint === tint) {
+    const role: Role | undefined = cursor
+      ? "cursor"
+      : d.mentions.some((mention) => mention.start <= offset && offset < mention.end)
+        ? "link"
+        : undefined;
+    if (!cursor && last && last.role === role && last.tint === tint) {
       result[result.length - 1] = { ...last, text: last.text + text };
     } else {
-      const part = seg(text, cursor ? "cursor" : undefined);
+      const part = seg(text, role);
       result.push(tint ? { ...part, tint } : part);
     }
   }
@@ -197,6 +305,7 @@ const move = (
     ...emptyDraft,
     ...(d.warning ? { warning: d.warning } : {}),
     text: d.text,
+    mentions: d.mentions,
     undo: d.undo,
     redo: d.redo,
     anchor: extend ? d.anchor : cursor,

@@ -40,6 +40,7 @@ import {
   ruleLine,
 } from "./chatFrame.ts";
 import { useHistory, useReceipts } from "./chatHistory.ts";
+import { usePicker } from "./chatPicker.ts";
 import { approvalCard, cardContinues, operationEnd, showsOperation } from "./chatApproval.ts";
 import { chatMarkdown, showsText, type TextMode } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
@@ -192,6 +193,14 @@ export const Chat = ({
   const showEditor = !approval || decision === "deny" || unsentReason;
   const editable = showEditor && !unsentReason && status?.kind !== "busy";
   const offline = !connected || !!history.lost;
+  const picker = usePicker({
+    source,
+    threadId: id,
+    enabled: !selected && editable && !tiny && !keys,
+    draft,
+    current: () => drafts.get(field).draft,
+    edit: (change) => drafts.edit(field, change),
+  });
   const title = chatTitle(current, visit.from, width, offline, hovered === "back");
   const banner =
     history.lost ??
@@ -230,6 +239,9 @@ export const Chat = ({
   const working = !!reported && isWorking(reported) && room >= 2;
   // Its rows come out of the conversation, so the composer and the pointer's targets stay put.
   const aboveWork = room - (working ? 1 : 0);
+  // It covers the conversation's last rows, so nothing moves when it opens or its rows change.
+  const list = picker.view(width, aboveWork);
+  const uncovered = aboveWork - (list?.lines.length ?? 0);
   // A blank row parts them where that leaves two lines to read: an approval's operation and its
   // directory.
   const needsGap = working && room >= 4;
@@ -431,7 +443,7 @@ export const Chat = ({
     focus(true);
     if (index < start) setAnchor(anchorAt(lines, index));
   }, [originId, focused, view.native, lines, start, tiny, keys]);
-  const legible = !tiny && !keys && active ? visible.filter(showsText) : [];
+  const legible = !tiny && !keys && active ? visible.slice(0, uncovered).filter(showsText) : [];
   useReceipts(
     source.read,
     legible.flatMap(({ unread }) => (unread ? [unread] : [])),
@@ -583,7 +595,7 @@ export const Chat = ({
     notify("Sent selection to terminal clipboard");
     select(null);
   };
-  const textInput = (text: string) => {
+  const textInput = (text: string, pasted = false) => {
     if (
       closed.current ||
       tiny ||
@@ -602,6 +614,9 @@ export const Chat = ({
     drag.current = null;
     select(null);
     drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
+    if (next) return;
+    if (pasted) picker.pasted();
+    else picker.track(true);
   };
   const toggleKeys = () => {
     decide(null);
@@ -612,6 +627,7 @@ export const Chat = ({
     if (closed.current) return;
     // Only a terminal with the Kitty protocol reports the type of event.
     if (key.eventType !== undefined) setShiftEnter(true);
+    if (!tiny && currentViewport(stdout, columns, rows) && picker.onKey(key)) return;
     if (key.escape) {
       if (!keys && !showingKeys.current) {
         if (!permission.chosen()) return leaveChat();
@@ -707,7 +723,10 @@ export const Chat = ({
     }
     if (key.upArrow && !key.shift && editsFailed && outgoing.some(isFailed))
       return drafts.recall(field, id);
-    if (editable) drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
+    if (!editable) return;
+    const before = drafts.get(field).draft.text;
+    drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
+    picker.track(drafts.get(field).draft.text !== before);
   };
 
   const editorStart = 3 + room;
@@ -715,7 +734,7 @@ export const Chat = ({
     col: Math.max(0, column - padding - 1),
     row: Math.max(0, Math.min(content.length - 1, row - 3)),
   });
-  const moveCaret = ({ column, row }: Motion, extend: boolean) =>
+  const moveCaret = ({ column, row }: Motion, extend: boolean) => {
     drafts.edit(field, (d) =>
       clickDraft(
         d,
@@ -726,6 +745,8 @@ export const Chat = ({
         extend,
       ),
     );
+    picker.track(false);
+  };
   const dragTo = (pos: Motion) => {
     if (drag.current === "draft") moveCaret(pos, true);
     else if (drag.current) {
@@ -770,6 +791,8 @@ export const Chat = ({
         confirm(null);
         return toggleKeys();
       }
+      if (list && pos.row >= 3 + uncovered && pos.row < 3 + aboveWork)
+        return list.click(pos.row - 3 - uncovered);
       if (pos.row >= 3 && pos.row < 3 + content.length) {
         const top = anchorAt(lines, start);
         drag.current = top && { from: point(pos), start: top, session, height: linesAvailable };
@@ -792,7 +815,7 @@ export const Chat = ({
   useTerminalSelection(!mouse || tiny);
   useImperativeHandle(controls, () => ({
     onInput,
-    onPaste: textInput,
+    onPaste: (text) => textInput(text, true),
     mouse: mouse && !tiny ? pointer : null,
   }));
 
@@ -801,21 +824,23 @@ export const Chat = ({
     ? ["Esc close", "↑↓ scroll"]
     : !mouse
       ? ["^T resume mouse"]
-      : highlight || draft.anchor !== draft.cursor
-        ? ["^G copy", "^T terminal select"]
-        : !target.ready
-          ? [tab]
-          : approval && !decision
-            ? [...(moreAbove ? ["PgUp review"] : []), tab]
-            : approval
-              ? [
-                  decision === "deny" ? "↵ deny" : "↵ confirm",
-                  ...(moreAbove ? ["PgUp review"] : []),
-                  "Esc cancel",
-                ]
-              : selected
-                ? ["↵ answer"]
-                : [];
+      : list
+        ? list.hints
+        : highlight || draft.anchor !== draft.cursor
+          ? ["^G copy", "^T terminal select"]
+          : !target.ready
+            ? [tab]
+            : approval && !decision
+              ? [...(moreAbove ? ["PgUp review"] : []), tab]
+              : approval
+                ? [
+                    decision === "deny" ? "↵ deny" : "↵ confirm",
+                    ...(moreAbove ? ["PgUp review"] : []),
+                    "Esc cancel",
+                  ]
+                : selected
+                  ? ["↵ answer"]
+                  : [];
   // Scrolled back, the composer still says which Question it is about.
   const excerpt =
     questionKey && !visible.some((line) => line.id === questionKey)
@@ -882,13 +907,15 @@ export const Chat = ({
   const nothingSelected = draft.anchor === draft.cursor && !highlight;
   const foot = keyLine(width, {
     hints: keyHints,
-    newline: !keys && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
+    newline:
+      !keys && !list && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
     status: outcome && !keys ? [outcome] : [],
     waiting: waiting === null ? null : { reason: waiting, glyph: !plain },
     help: !keys && mouse ? { hovered: hovered === "help" } : null,
   });
   const body = [...(highlight?.lines.slice(0, visible.length) ?? content)];
   while (body.length < aboveWork) body.push(blank);
+  if (list) body.splice(uncovered, aboveWork - uncovered, ...list.lines);
   const upper: Line[] = keys
     ? [
         title.line,

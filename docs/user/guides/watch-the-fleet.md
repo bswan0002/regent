@@ -98,6 +98,7 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Enter               | Send, or answer the question                                            |
 | Shift+Enter, Ctrl+J | Add a line. You can also paste several lines.                           |
 | Tab                 | Go to the next question, approval or Message. Indent if none is waiting |
+| @                   | Find a file or directory to mention                                     |
 | Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                                    |
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52                   |
 | Ctrl+T              | Toggle mouse handling to use your terminal's own selection              |
@@ -105,6 +106,8 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Ctrl+O              | Open or close the scrollable key list without losing your place         |
 
 Click `? help` at the bottom right to open the same key list. In Chat, typing `?` adds it to your draft.
+
+Type `@` in a Message to find files and directories in that Thread's workspace, new files included. Use ↑ ↓ to choose, Enter or a click to insert, and Esc to close the list. Tab opens a directory to search inside it. Git-ignored files stay out unless you type the path of the directory that holds them, such as `@node_modules/`. The agent gets the path, not the contents. A path you select is colored. Change its text and it's plain text again, as is any `@` you type or paste yourself.
 
 Some terminals can't tell Shift+Enter from Enter. Ctrl+O lists Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
 

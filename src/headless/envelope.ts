@@ -38,6 +38,7 @@ import { firstLine } from "../requests/requests.ts";
 import { REPLY_HOLD_GUIDANCE } from "../requests/guidance.ts";
 import { hookNameOf, isHookSender, UNIDENTIFIED_AGENT } from "../engine/Module.ts";
 import { isWaitSender } from "../waits/waits.ts";
+import { deliveredBody, storedMentions } from "./mentions.ts";
 import { isQuiet } from "./operations.ts";
 import type { ThreadRow } from "../threads/row.ts";
 import { listed, nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
@@ -105,6 +106,8 @@ export interface EnvelopeMessage {
   readonly request_part?: "request" | "ending" | null;
   /** 1: it may already have reached the agent (#413). */
   readonly possible_repeat?: number;
+  /** What its author selected in `body`, as its row stores it (#900). */
+  readonly mentions?: string | null;
 }
 
 /** What the envelope of a Request or its ending names. */
@@ -283,11 +286,15 @@ const REPEAT_NOTE =
 const isRepeat = (message: EnvelopeMessage) => message.possible_repeat === 1;
 
 export const formatPrompt = (
-  sent: ReadonlyArray<EnvelopeMessage>,
+  authored: ReadonlyArray<EnvelopeMessage>,
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
   requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
 ): string => {
+  const sent = authored.map((message) => ({
+    ...message,
+    body: deliveredBody(message.body, storedMentions(message.mentions)),
+  }));
   const prompt = formatMessages(sent, senders, recipientProject, requests);
   if (sent.length !== 1 || !isRepeat(sent[0]!)) return prompt;
   // A leading slash command or skill stays first, so the harness still parses it.
