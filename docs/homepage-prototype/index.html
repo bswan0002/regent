@@ -1,0 +1,659 @@
+<!doctype html>
+<!-- Throwaway, Engraved: compare the same hero on paper and ink via ?theme=light or ?theme=dark. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Regent — Coding agents, in conversation</title>
+    <script>
+      const systemDark = matchMedia("(prefers-color-scheme: dark)");
+      function applyTheme() {
+        const theme = new URLSearchParams(location.search).get("theme");
+        const dark = theme === "dark" || (theme !== "light" && systemDark.matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.querySelector("#theme")?.setAttribute("aria-pressed", dark);
+      }
+      applyTheme();
+      systemDark.addEventListener("change", applyTheme);
+      window.addEventListener("popstate", applyTheme);
+    </script>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="hero.css" />
+    <script type="module">
+      const $ = (selector) => document.querySelector(selector);
+      const all = (selector) => [...document.querySelectorAll(selector)];
+      applyTheme();
+      $("#theme").onclick = () => {
+        const url = new URL(location.href);
+        url.searchParams.set(
+          "theme",
+          document.documentElement.dataset.theme === "dark" ? "light" : "dark",
+        );
+        history.replaceState(null, "", url);
+        applyTheme();
+      };
+      const range = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+      const frames = [
+        [
+          " Regent · regent   Fleet  Inbox                                                                 ● 2 working  ◐ 1 waiting",
+          "────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────",
+          "  ◐ lead O #42 ◆                             lead      claude       │ check-api  ● working",
+          "▌ ├ ● check-api  Check API compatibility     reviewer  codex     2m │ reviewer · codex",
+          "  └ ● check-tests  Check timezone coverage   reviewer  Pi        2m │ headless",
+          "                                                                    │ Request  from lead · 2m",
+          "                                                                    │ Check API compatibility",
+          "────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────────",
+          " ⏎ open  v peek  s settle  p all projects                                                                         ? help",
+        ],
+        [
+          " Regent · regent   Fleet  Inbox 1                                                    1 Message",
+          "───────────────────────────────────────────────────────────────────────────────────────────────",
+          " For you · 1",
+          "▌ »  lead  Both reviews are in. Shall I add a test for midnight UTC?                        5m",
+          "───────────────────────────────────────────────────────────────────────────────────────────────",
+          " » lead  Message · 5m ago",
+          " Both reviews are in. Shall I add a test for midnight UTC?",
+          "───────────────────────────────────────────────────────────────────────────────────────────────",
+          " r reply  x mark read  o open Thread  i fleet  a read Messages  q quit                  ? help",
+        ],
+      ];
+
+      // Ink fixture frames, cropped through blank columns and rows; ANSI colours restyled for the page.
+      function render(index) {
+        const lines = [...frames[index]];
+
+        return lines
+          .map((line, i) => {
+            const text = line.replace(/Regent|[◆◐▌]|●|O #42|Fleet|Inbox|[─┬┴│]+/g, (token) => {
+              if (token === "Fleet" || token === "Inbox")
+                return (token === "Inbox") === (index === 1) ? `<u>${token}</u>` : token;
+              if (token === "●" || token.startsWith("O")) return `<strong>${token}</strong>`;
+              if (/[─┬┴│]/.test(token)) return `<small>${token}</small>`;
+              return `<b>${token}</b>`;
+            });
+            return `<span class="${line.startsWith("▌") ? "selected" : i === lines.length - 1 ? "keys" : ""}">${text}</span>`;
+          })
+          .join("\n");
+      }
+
+      const wave = range(154, (i) => {
+        const t = i / 153;
+        return `<path d="M-50 ${-280 + 1430 * t} C180 ${280 + 920 * t} 380 ${-410 + 1460 * t} 760 ${40 + 1070 * t}"/>`;
+      });
+      all(".field").forEach((svg) => (svg.innerHTML = wave));
+      // A rose engine: shift the cutter's phase between passes to braid the lines.
+      function band(count, radius, spacing, amplitude, lobes, twist) {
+        return range(count, (i) => {
+          const points = range(901, (j) => {
+            const a = (j * Math.PI) / 450;
+            const r =
+              radius +
+              spacing * i +
+              amplitude * Math.cos(lobes * a + twist * i) +
+              13 * Math.cos(8 * a);
+            return (r * Math.cos(a)).toFixed(2) + "," + (r * Math.sin(a)).toFixed(2) + " ";
+          });
+          return '<polygon points="' + points + '"/>';
+        });
+      }
+      $("#lace").innerHTML =
+        band(28, 294, 3.8, 30, 32, 0.12) +
+        band(29, 390, 1.25, 26, 48, -0.216) +
+        band(4, 443, 3, 6, 48, 0);
+      const home = $("#home");
+      const rows = all("[data-worker]");
+      function show(panel, tab) {
+        all(".workspace > *").forEach((el) => el.setAttribute("aria-hidden", el !== panel));
+        all(".chrome [aria-pressed]").forEach((el) => el.setAttribute("aria-pressed", el === tab));
+        tab.focus({ preventScroll: true });
+      }
+      home.onclick = () => show($("#lead"), home);
+      for (const pane of all("#lead > *")) {
+        function focusPane() {
+          $(".rex").dataset.focus = pane.classList.contains("monitor") ? "fleet" : "claude";
+        }
+        pane.addEventListener("pointerenter", focusPane);
+        pane.addEventListener("pointerdown", focusPane);
+        pane.addEventListener("focusin", focusPane);
+      }
+      for (const title of all(".pane")) {
+        title.insertAdjacentHTML(
+          "beforeend",
+          '<svg class="tools" aria-hidden="true" viewBox="0 0 114 16"><use href="#pane-tools"/></svg>',
+        );
+      }
+
+      function highlight(row) {
+        rows.forEach((el) => el.classList.toggle("current", el === row));
+        $("#hint").textContent = row.querySelector("b").hidden ? "attach in new tab" : "focus tab";
+      }
+      highlight(rows[1]);
+      for (const row of rows) {
+        const name = row.dataset.worker;
+        const panel = document.getElementById(name);
+        const marker = row.querySelector("b");
+        const result = panel.querySelector(".result");
+        const slot = document.createElement("div");
+        slot.className = "slot";
+        slot.innerHTML =
+          '<button aria-pressed="false"><span>' +
+          name +
+          '</span></button><button class="dismiss" aria-label="Close ' +
+          name +
+          ' tab">×</button>';
+        const tab = slot.firstElementChild;
+        tab.prepend(panel.querySelector(".tile").cloneNode(true));
+        let tests;
+        function finishTests() {
+          result.previousElementSibling.textContent =
+            name === "frontend" ? "• Ran pnpm test checkout" : "✓ pnpm test Button";
+          result.textContent =
+            name === "frontend"
+              ? "8 passed · Keyboard navigation verified."
+              : "12 passed · All button variants covered.";
+          result.classList.add("passed");
+          row.querySelector("strong").textContent = "○";
+        }
+        function attached(open) {
+          slot.inert = marker.hidden = !open;
+          row.setAttribute(
+            "aria-label",
+            open ? "Focus " + name + " tab" : "Attach " + name + " in new tab",
+          );
+        }
+        attached(false);
+        $(".track").append(slot);
+        row.onpointerenter = row.onfocus = () => highlight(row);
+        row.onclick = () => {
+          tests ??= setTimeout(finishTests, 8000);
+          attached(true);
+          highlight(row);
+          show(panel, tab);
+        };
+        tab.onclick = () => show(panel, tab);
+        slot.lastElementChild.onclick = () => {
+          if (tab.getAttribute("aria-pressed") === "true") {
+            home.click();
+            row.focus({ preventScroll: true });
+          } else {
+            $('.track [aria-pressed="true"]').focus({ preventScroll: true });
+          }
+          attached(false);
+          highlight($(".thread.current"));
+          if (!result.classList.contains("passed")) {
+            clearTimeout(tests);
+            tests = setTimeout(finishTests, 1100);
+          }
+        };
+      }
+      function select(selector, fn) {
+        const buttons = all(selector);
+        buttons.forEach(
+          (button, i) =>
+            (button.onclick = () => {
+              buttons.forEach((el) => el.setAttribute("aria-pressed", el === button));
+              fn(i);
+            }),
+        );
+        buttons[0].click();
+      }
+      select(".switch button", (i) => {
+        $("#zoom").innerHTML = render(i);
+        $("#detail").textContent = i
+          ? "Questions, approvals and messages land in one place. Reply here without opening a single agent."
+          : "Follow the tree from a lead to its reviewers. Select a Thread to see its request, harness and state.";
+        $(".screen").scrollLeft = 0;
+      });
+
+      const pieces = [
+        [
+          "Create a Thread",
+          "Give a task its own conversation. Add an isolated worktree if it needs to edit files.",
+          'regent create --name audit "Check PR #42"',
+          ["You", "audit"],
+          ["New Thread"],
+        ],
+        [
+          "Send a message",
+          "An idle Thread wakes up with its history intact. No need to explain the PR again.",
+          'regent send audit "Look at UTC dates too"',
+          ["You", "audit"],
+          ["Message"],
+        ],
+        [
+          "Ask for an answer",
+          "A task sent as a Request expects a Reply. The agent’s final message becomes the answer.",
+          'regent create --role reviewer "Check the API"',
+          ["You", "reviewer"],
+          ["Request"],
+        ],
+        [
+          "Wait for a reply",
+          "Pass the Request ID to a script and wait for the answer. An agent can end its turn and wake on the Reply.",
+          'regent wait "$request" --timeout 2h',
+          ["reviewer", "You"],
+          ["Reply"],
+        ],
+        [
+          "Work across projects",
+          "Start a Thread in another registered project. Let the SDK agent check what the API change means for its callers.",
+          'regent create --project sdk "Check API PR #42"',
+          ["API", "SDK"],
+          ["Request"],
+        ],
+        [
+          "Compose a workflow",
+          "Have a lead ask two reviewers in parallel, then wake it with both answers. Choose your own roles and tools.",
+          'regent create --role reviewer "Check API" "Check tests"',
+          ["lead", "check-api", "check-tests", "lead"],
+          ["Requests", "Replies"],
+        ],
+      ];
+      $("#list").innerHTML = pieces
+        .map(([name, body]) => `<button aria-expanded="false">${name}<span>${body}</span></button>`)
+        .join("");
+      function diagram(i) {
+        const [, , command, names, labels] = pieces[i];
+        const fan = i === 5;
+        const points = fan
+          ? [
+              [240, 40],
+              [120, 170],
+              [360, 170],
+              [240, 300],
+            ]
+          : [
+              [240, 80],
+              [240, 260],
+            ];
+        const edges = fan
+          ? [
+              [0, 1],
+              [0, 2],
+              [1, 3],
+              [2, 3],
+            ]
+          : [[0, 1]];
+        $("#graph").innerHTML =
+          edges
+            .map(([a, b]) => {
+              const [x, y] = points[a],
+                [u, v] = points[b];
+              return `<path class="signal" d="M${x} ${y} C${x} ${(v + y) / 2} ${u} ${(v + y) / 2} ${u} ${v}"/><path fill="#c5a567" d="M${u - 6} ${v - 37}h12l-6 10z"/>`;
+            })
+            .join("") +
+          names
+            .map(
+              (name, n) =>
+                `<g transform="translate(${points[n].join(" ")})"><rect x="-84" y="-24" width="168" height="48" rx="24"/><text y="6">${name}</text></g>`,
+            )
+            .join("") +
+          labels
+            .map(
+              (l, n) =>
+                `<text class="label" x="${fan ? 240 : 310}" y="${fan ? 112 + n * 130 : 175}">${l}</text>`,
+            )
+            .join("");
+        $("#command").textContent = command;
+        all("#list button").forEach((el, n) => el.setAttribute("aria-expanded", i === n));
+      }
+      select("#list button", diagram);
+
+      const workflows = [
+        [
+          "Second opinion",
+          "A fresh pair of eyes",
+          "Get a critique from a different harness before you commit.",
+          "Use Regent to ask a different coding agent to review my diff. Have it report one risk and the smallest test that would expose it. Don’t change files.",
+        ],
+        [
+          "Implementation",
+          "One change, two reviews",
+          "Keep the implementation on its own branch. Let reviewers disagree before you decide.",
+          "Use Regent to put a date filter on its own branch. Ask one reviewer to check API compatibility and another to check time zones. Bring me both replies before merging.",
+        ],
+        [
+          "Advisor",
+          "A sounding board on call",
+          "Give design questions a home outside the implementation conversation.",
+          "Set up a Regent advisor Thread for this project. Give it a floating Rex layout. Ask it to challenge my plan before I start coding, without editing files.",
+        ],
+        [
+          "Cross-repo",
+          "Check both ends of the API",
+          "Give the SDK project a say before changing the server contract.",
+          "Use Regent to ask a Thread in the SDK project which callers rely on the old date format. Send the findings back to the API Thread before proposing a migration.",
+        ],
+        [
+          "Parallel research",
+          "Compare the evidence",
+          "Send independent readers into the code, the docs and the issue history.",
+          "Use three Regent Threads to trace our slow builds. Check CI logs, recent dependency changes and cache settings separately. Compare the evidence and suggest one experiment.",
+        ],
+        [
+          "Overnight",
+          "Come back to a diagnosis",
+          "Let the agent wait for CI instead of watching a progress bar yourself.",
+          "Use Regent to wait on tonight’s CI run. If it fails, investigate the first failing test. Send me a morning summary in my Inbox. Don’t push or merge.",
+        ],
+      ];
+      $("#gallery").innerHTML = workflows.map(([title]) => `<button>${title}</button>`).join("");
+      select("#gallery button", (i) => {
+        const [, title, body, prompt] = workflows[i];
+        $("#example").textContent = title;
+        $("#benefit").textContent = body;
+        $("#workflow").textContent = prompt;
+        $("#workflow").nextElementSibling.textContent = "Copy prompt";
+      });
+      $("#tools").innerHTML = ["Claude Code", "Codex", "OpenCode", "Pi"]
+        .map((name) => `<button aria-pressed="false">${name}</button>`)
+        .join("");
+      function personalize() {
+        const tools = all("#tools [aria-pressed=true]").map((el) => el.textContent);
+        $("#install").nextElementSibling.textContent = "Copy prompt";
+        const list = new Intl.ListFormat("en-GB").format(tools);
+        $("#install").textContent =
+          `Set up Regent for me. ${list ? "I use " + list + ". " : ""}Follow https://regent.benswanson.dev/get-started/install`;
+      }
+      all("#tools button").forEach(
+        (el) =>
+          (el.onclick = () => {
+            el.setAttribute("aria-pressed", el.getAttribute("aria-pressed") !== "true");
+            personalize();
+          }),
+      );
+      personalize();
+      all(".copy").forEach((button) => {
+        let reset;
+        button.setAttribute("aria-live", "polite");
+        button.onclick = async () => {
+          const code = button.previousElementSibling;
+          try {
+            await navigator.clipboard.writeText(code.textContent);
+            button.textContent = "Copied ✓";
+          } catch {
+            window.getSelection().selectAllChildren(code);
+            button.textContent = "Selected · copy manually";
+          }
+          clearTimeout(reset);
+          reset = setTimeout(() => (button.textContent = "Copy prompt"), 1700);
+        };
+      });
+    </script>
+  </head>
+  <body>
+    <header id="top">
+      <button id="theme" aria-label="Dark mode" title="Toggle dark mode">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+          <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <path fill="currentColor" d="M10 2a8 8 0 0 1 0 16Z" />
+        </svg>
+      </button>
+      <div class="spread">
+        <div class="intro">
+          <h1>Regent</h1>
+          <p class="definition">A programmable orchestration layer for coding agents.</p>
+          <p>
+            Run Claude Code, Codex, OpenCode and Pi as durable threads. Let them communicate,
+            delegate work and run in the background. Open any conversation in Rex whenever you need
+            it.
+          </p>
+          <div class="actions">
+            <a class="primary" href="#setup">Set up Regent</a
+            ><a class="secondary" href="https://regent.benswanson.dev/concepts/threads-and-modes"
+              >Documentation</a
+            >
+          </div>
+          <div class="requirements">
+            <a href="https://www.superlogical.com/rex">Requires Rex</a> and any one of
+            <div>Claude Code <span>✦</span> Codex <span>✦</span> OpenCode <span>✦</span> Pi</div>
+          </div>
+        </div>
+        <div class="study">
+          <div class="mount">
+            <svg
+              id="lace"
+              viewBox="-500 -480 1000 960"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            ></svg>
+            <div class="rex" data-focus="claude">
+              <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+                <symbol
+                  id="pane-tools"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <rect x="1" y="3" width="12" height="10" rx="1" />
+                  <rect x="26" y="3" width="12" height="10" rx="1" />
+                  <path
+                    d="M7 3v10M26 8h12M54 11h-3V2h11v3M54 5h11v9H54zM80 7l-5-5h4m-4 0v4m7 3 5 5h-4m4 0v-4M103 4l8 8m0-8-8 8"
+                  />
+                </symbol>
+              </svg>
+              <div class="chrome">
+                <span class="lights" aria-hidden="true"></span>
+                <svg
+                  class="sessions"
+                  aria-hidden="true"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                >
+                  <path d="M3 4h10M5 2h6" />
+                  <rect x="2" y="6" width="12" height="9" rx="2" />
+                </svg>
+                <div class="track">
+                  <button id="home" aria-pressed="true">
+                    <span class="stack" aria-hidden="true">
+                      <span class="tile cube"></span><span class="tile burst"></span> </span
+                    ><span>lead</span>
+                  </button>
+                </div>
+              </div>
+              <div class="workspace">
+                <div id="lead">
+                  <div class="monitor" tabindex="0" role="group" aria-label="Fleet">
+                    <div class="pane">
+                      <span><i class="tile cube" aria-hidden="true"></i>regent</span>
+                    </div>
+                    <pre
+                      class="scope"
+                    ><span> <b>Regent</b> · all projects   <u>Fleet</u>  <span class="inactive">Inbox</span></span></pre>
+                    <div>▾ <b>storefront</b> 2</div>
+                    <div class="thread">
+                      <span>○ lead <b>◆</b></span>
+                      <span class="role">lead</span><span>Claude Code</span>
+                    </div>
+                    <button class="thread" data-worker="frontend" aria-description="Worker, Codex">
+                      <span><strong>●</strong> frontend <b hidden>◆</b></span>
+                      <span class="role">worker</span><span>Codex</span>
+                    </button>
+                    <div>▾ <b>design-system</b> 1</div>
+                    <button class="thread" data-worker="components" aria-description="Worker, Pi">
+                      <span><strong>●</strong> components <b hidden>◆</b></span>
+                      <span class="role">worker</span><span>Pi</span>
+                    </button>
+                    <div class="keys">
+                      <span
+                        ><b>⏎</b> <span id="hint">attach in new tab</span> <b>v</b> peek<span
+                          class="more"
+                        >
+                          <b>s</b> settle <b>p</b> scope</span
+                        ></span
+                      ><span><b>?</b> help</span>
+                    </div>
+                  </div>
+
+                  <div class="conversation" tabindex="0" role="group" aria-label="Claude Code">
+                    <div class="pane">
+                      <span><i class="tile burst" aria-hidden="true"></i>Claude Code</span>Checkout
+                      buttons
+                    </div>
+                    <div class="ask">❯ Can we try the new buttons in checkout?</div>
+                    <div class="answer">● I’ll ask components to publish a snapshot.</div>
+                    <div class="tool">
+                      <strong>●</strong> regent_send <b>design-system:components</b>
+                    </div>
+                    <div class="message">
+                      Publish a snapshot of @shop/ui and send the exact version to frontend in
+                      storefront.
+                    </div>
+                    <div class="answer">
+                      ● Frontend installed <b>@shop/ui@2.4.0-dev.38</b>. The diff from Vercel’s
+                      agent-browser shows only the new button corners.
+                    </div>
+                    <div class="input">❯ ▊</div>
+                    <div class="status"><b>~/storefront</b> main · <mark>Opus</mark></div>
+                  </div>
+                </div>
+                <div class="conversation pi" id="components" aria-hidden="true">
+                  <div class="pane">
+                    <span><i class="tile pixel" aria-hidden="true"></i>Pi</span>Snapshot build<span
+                      class="working"
+                      aria-hidden="true"
+                      ><i></i><i></i><i></i
+                    ></span>
+                  </div>
+                  <div class="ask">
+                    lead: Publish a snapshot of @shop/ui and send the exact version to frontend in
+                    storefront.
+                  </div>
+                  <div class="tool"><strong>$</strong> pnpm publish --tag snapshot</div>
+                  <div class="message">+ @shop/ui@2.4.0-dev.38</div>
+                  <div class="tool"><strong>✓</strong> regent_send <b>storefront:frontend</b></div>
+                  <div class="message">
+                    Try @shop/ui@2.4.0-dev.38 in checkout. Check for visual regressions with
+                    Vercel’s agent-browser.
+                  </div>
+                  <div class="tool">$ pnpm test Button</div>
+                  <div class="message result">Running button tests…</div>
+                  <div class="input">▊</div>
+                  <div class="status">~/design-system (main)</div>
+                </div>
+                <div class="conversation codex" id="frontend" aria-hidden="true">
+                  <div class="pane">
+                    <span><i class="tile chevron" aria-hidden="true"></i>Codex</span>Checkout
+                    comparison<span class="working" aria-hidden="true"><i></i><i></i><i></i></span>
+                  </div>
+                  <div class="ask">
+                    › components: Try @shop/ui@2.4.0-dev.38 in checkout. Check for visual
+                    regressions with Vercel’s agent-browser.
+                  </div>
+                  <div class="tool">
+                    • Ran pnpm add @shop/ui@2.4.0-dev.38<br />• Ran agent-browser diff screenshot
+                    --baseline before.png
+                  </div>
+                  <div class="answer">
+                    • Only the button corners changed. I sent lead the comparison.
+                  </div>
+                  <div class="tool">• Running pnpm test checkout</div>
+                  <div class="message result">Checking keyboard navigation…</div>
+                  <div class="input">› ▊</div>
+                  <div class="status">~/storefront · main</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+    <nav>
+      <a class="brand" href="#top"><span class="seal">R</span> Regent</a
+      ><a href="#pieces">How it works</a><a href="#workflows">Workflows</a
+      ><a href="https://regent.benswanson.dev/concepts/threads-and-modes">Docs ↗</a
+      ><a class="primary" href="#setup">Set up</a>
+    </nav>
+    <main>
+      <section class="philosophy">
+        <h2>
+          Stop carrying messages<br />
+          <em>between agents.</em>
+        </h2>
+        <p>
+          When Claude needs a second opinion, let it ask Codex directly. Regent gives each agent a
+          conversation that lasts, called a Thread. Threads can pass work back and forth even when
+          they use different harnesses.
+        </p>
+      </section>
+      <section class="panel closeup">
+        <div>
+          <div class="eyebrow">Inside Regent</div>
+          <h2>See who’s waiting <em>on whom.</em></h2>
+          <div class="switch">
+            <button aria-pressed="true">Fleet</button><button aria-pressed="false">Inbox</button>
+          </div>
+          <p id="detail"></p>
+        </div>
+        <div class="screen" tabindex="0" aria-label="Scrollable terminal close-up">
+          <pre id="zoom"></pre>
+        </div>
+      </section>
+      <section class="panel split" id="pieces">
+        <div>
+          <div class="eyebrow">The building blocks</div>
+          <h2>Program the way <em>you work.</em></h2>
+          <p>Use the CLI yourself, or ask an agent to put the pieces together for you.</p>
+          <div id="list"></div>
+        </div>
+        <div class="diagram">
+          <svg viewBox="0 0 480 340" id="graph" aria-hidden="true"></svg><code id="command"></code>
+        </div>
+      </section>
+      <section id="workflows">
+        <div class="eyebrow">A few starting points</div>
+        <h2>What would <em>you</em> delegate?</h2>
+        <p>Choose an example. Copy the prompt into an agent with Regent set up.</p>
+        <div id="gallery"></div>
+        <div class="panel example">
+          <div>
+            <h3 id="example"></h3>
+            <p id="benefit"></p>
+            <a class="inline" href="https://regent.benswanson.dev/guides/compose-workflows"
+              >Read the workflow guide ↗</a
+            >
+          </div>
+          <div class="prompt">
+            <code id="workflow"></code><button class="copy">Copy prompt</button>
+          </div>
+        </div>
+      </section>
+      <section class="continuity panel">
+        <div class="eyebrow">In and out of the terminal</div>
+        <h2>Close the pane.<br /><em>Keep the Thread.</em></h2>
+        <p>
+          Press Enter in Fleet to open the agent’s own terminal UI in Rex. Talk to it there. Close
+          it and the agent can keep working in the background.
+        </p>
+        <a class="inline" href="https://regent.benswanson.dev/guides/watch-the-fleet"
+          >Explore Fleet and Inbox ↗</a
+        >
+        <svg
+          class="field"
+          aria-hidden="true"
+          viewBox="0 0 700 900"
+          preserveAspectRatio="none"
+        ></svg>
+      </section>
+      <section id="setup">
+        <div class="brand"><span class="seal">R</span> Regent</div>
+        <h2>Ask an agent <em>to set it up.</em></h2>
+        <p>Which coding agents do you use? Choose any, or skip this.</p>
+        <div id="tools"></div>
+        <div class="prompt">
+          <code id="install"></code><button class="copy">Copy prompt</button>
+        </div>
+        <p>Requires Node 24.15+, Rex 1.0+ and at least one of the agents above.</p>
+        <a class="inline" href="https://regent.benswanson.dev/get-started/install"
+          >Install manually ↗</a
+        >
+      </section>
+    </main>
+    <footer>
+      <a href="#top">Regent ↑</a><a href="https://github.com/bswan0002/regent">GitHub ↗</a
+      ><a href="https://www.superlogical.com/rex">Design inspired by Rex ↗</a>
+    </footer>
+  </body>
+</html>
