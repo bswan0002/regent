@@ -13,6 +13,7 @@ import { eventDefinition } from "../engine/Event.ts";
 import type { NewEffect } from "../engine/Module.ts";
 import * as Row from "../threads/row.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
+import { Mentions } from "./mentions.ts";
 import * as ReadModel from "./readModel.ts";
 import { TurnFailure } from "./turnFailure.ts";
 
@@ -73,6 +74,8 @@ export const MessageQueued = eventDefinition("message.queued", {
     /** How peek names the sender. */
     senderName: Schema.String,
     body: Schema.String,
+    /** What its author selected in `body` (#900). Absent: nothing. */
+    mentions: Schema.optionalKey(Mentions),
     /** A send's `DeliveryMode`, or `quiet`. */
     deliveryMode: Schema.String,
     outcome: SendOutcome,

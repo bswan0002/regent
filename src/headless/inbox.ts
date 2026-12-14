@@ -82,6 +82,7 @@ import { threadRoleBlock } from "../roles/Roles.ts";
 import { isLive, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, nameSeenFrom } from "../threads/vocabulary.ts";
 import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
+import type { Mention } from "./mentions.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as WakeBudget from "./wakeBudget.ts";
@@ -591,6 +592,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       readonly sender: string;
       readonly senderName: string;
       readonly body: string;
+      readonly mentions?: ReadonlyArray<Mention>;
       readonly deliveryMode: DeliveryMode;
       readonly delayed?: { readonly ms: number; readonly dueAt: number };
     },
@@ -620,6 +622,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
           sender,
           senderName: message.senderName,
           body: message.body,
+          ...(message.mentions === undefined || message.mentions.length === 0
+            ? {}
+            : { mentions: message.mentions }),
           deliveryMode,
           outcome: routed.outcome,
           ...(delayed === undefined ? {} : { notBefore: delayed.dueAt }),
