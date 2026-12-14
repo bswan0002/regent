@@ -51,6 +51,8 @@ Before you run them, set up your machine:
 
 Each live test file uses its own temp state and config directories, so it doesn't touch your daemon. Its daemon starts as one started from a Rex action does: with your login shell's PATH, not the PATH of the shell you run the tests from, and with none of that shell's Rex or Regent variables. Each file also opens its own scratch Rex sessions and kills them at the end. To run one file, run `REGENT_LIVE=1 vp test run test/pi.live.test.ts`.
 
+The live tests don't play your notification sounds. Everything they start finds a silent `afplay` first on its PATH, so a hook that runs `afplay` by name makes no sound, and the rest of your hooks run as usual. Your own sessions, settings, and system volume don't change. A hook that runs `/usr/bin/afplay` by its full path, a terminal bell, or a harness's own notification can still make a sound. `test/silentSounds.ts` explains how it works.
+
 To run the live tests against the package instead of the checkout, run `vp run build:package`, then `vp run test:live:package`. The script installs the tarball into a temp npm prefix, and the tests run that install's CLI, daemon, and adapters. To run one file, run `scripts/live-package.sh test/pi.live.test.ts`. Claude Code still runs the Regent plugin from the marketplace you added, which may be your checkout.
 
 ### Run the daemon
