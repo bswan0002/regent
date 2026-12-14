@@ -151,7 +151,7 @@ To see every key, press Ctrl+P and choose Keyboard shortcuts. In chat, typing `?
 
 Type `@` in a Message to find files and directories in that Thread's workspace, new files included, and the skills its harness has there. Use ↑ ↓ to choose, Enter or a click to insert, and Esc to close the list. Tab opens a directory to search inside it. Git-ignored files stay out unless you type the path of the directory that holds them, such as `@node_modules/`.
 
-The agent gets a path, not the contents. Selecting a skill asks the agent to use it where your Message names it, so `Use @diagnosing-bugs to investigate, then @tdd to fix it` works as it reads. Skills come first and match on their names. They can take a few seconds to appear, and files keep working if the harness can't list them.
+The agent gets a path, not the contents. A skill you select is started the harness's own way where that fits your Message. Otherwise the agent is asked to load it. Either way, `Use @diagnosing-bugs to investigate, then @tdd to fix it` works as it reads. In Claude Code, a skill that only you can start works only as the first thing in a Message, with no other skill, while the Thread is [headless](../reference/glossary.md#headless) and between turns. Skills come first and match on their names. They can take a few seconds to appear, and files keep working if the harness can't list them.
 
 What you select is colored. Change its text and it's plain text again, as is any `@` you type or paste yourself.
 
@@ -175,7 +175,7 @@ A Message you send appears in the conversation at once. It can wake the Thread o
 
 ### Attach
 
-Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layouts) usually opens a new Rex tab after the tree's tab. If the TUI is already open, it gets focus. The status line shows progress or explains a failure. Closing the native TUI returns the Thread to [headless](../reference/glossary.md#headless).
+Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layouts) usually opens a new Rex tab after the tree's tab. If the TUI is already open, it gets focus. The status line shows progress or explains a failure. Closing the native TUI returns the Thread to headless.
 
 ### Act from the menu
 

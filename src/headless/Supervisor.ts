@@ -156,7 +156,7 @@ interface Silence {
 }
 
 /** What a delivery says, before its driver chooses how to say it to the harness. */
-export type Prompt = Pick<PromptInput, "text" | "skill">;
+export type Prompt = Pick<PromptInput, "text" | "skill" | "skills">;
 
 interface Live {
   readonly chat: ReturnType<typeof turnActivity>;

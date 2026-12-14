@@ -638,6 +638,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     }
 
     let inTurn = false;
+    /** The skills the latest turn opened with, once one has. */
+    let sessionSkills: ReadonlyArray<string> | undefined;
     let stopping = false;
     /** Steers Claude holds for the running turn and has not started. */
     const pendingSteers = new Set<string>();
@@ -766,6 +768,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         case "system": {
           if (message.subtype === "init") {
             yield* emit({ type: "model-reported", model: message.model });
+            sessionSkills = message.skills;
             if (message.session_id !== currentSession) {
               partial = undefined;
               pendingText.clear();
@@ -924,15 +927,32 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         Effect.map((exit) => exit._tag === "Some"),
       );
 
-    /** Whether Claude takes `/name`: one it does not list would answer with an error, unread. */
-    const listsCommand = (name: string) =>
+    /**
+     * Whether `/name` runs the skill of that name: Claude would answer one it does not list with
+     * an error, unread. A skill from claude.ai has a command of a shorter name, and its own full
+     * name as an alias (#904).
+     *
+     * A command can also be no skill, or another one, once the selected skill is gone. So the skill
+     * must be one the session has. Claude says that only as a turn opens: before the first, its own
+     * commands go as text, since `/clear` looks the same as a skill it comes with. A name with
+     * several commands, and a plain name that is only an alias, can be another's too.
+     */
+    const runsAsCommand = (skill: string) =>
       Effect.tryPromise({
         try: () => running.supportedCommands(),
         catch: (cause) =>
           new DriverError({ operation: "list Claude's commands", detail: String(cause) }),
       }).pipe(
         Effect.timeout(COMMANDS_TIMEOUT),
-        Effect.map((commands) => commands.some((command) => command.name === name)),
+        Effect.map((commands) => {
+          const named = commands.filter(({ name }) => name === skill);
+          const found =
+            named.length > 0 || !skill.includes(":")
+              ? named
+              : commands.filter(({ aliases }) => aliases?.includes(skill) === true);
+          if (found.length !== 1 || /\s/.test(skill)) return false;
+          return sessionSkills?.includes(skill) ?? found[0]!.builtin !== true;
+        }),
         Effect.orElseSucceed(() => false),
       );
 
@@ -952,7 +972,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       // Claude takes no command into a running turn: a steered one would wait for the next (#900).
       const steers = priority === "next" && inTurn;
       const text =
-        skill !== undefined && !steers && (yield* listsCommand(skill.name))
+        skill !== undefined && !steers && (yield* runsAsCommand(skill.name))
           ? `/${skill.name} ${skill.args}`.trimEnd()
           : readable;
       // The send is recorded just before the offer onto the input stream (#412). It can take a

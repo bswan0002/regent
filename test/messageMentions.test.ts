@@ -139,7 +139,7 @@ describe("a mentioned skill", () => {
       ]),
     ).toBe(
       "Use `diagnosing-bugs` to investigate, then `tdd` to fix `src/tui/Chat.ts`, not @land\n\n" +
-        "[regent: `diagnosing-bugs`, `tdd` above are skills of yours that the author of this Message selected. Load each one and use it where the Message names it, in the Message's order.]",
+        "[regent: `diagnosing-bugs`, `tdd` above are skills of yours that the author of this Message selected. Load each one and use it where the Message names it, in the Message's order. If you can't load one, say so.]",
     );
   });
 

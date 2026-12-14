@@ -34,12 +34,12 @@
  *   channel content in `<channel>` and never parses a command in it.
  */
 
-import type { SkillInvocation } from "./Driver.ts";
+import type { SkillInvocation, SkillSelection } from "./Driver.ts";
 import { firstLine } from "../requests/requests.ts";
 import { REPLY_HOLD_GUIDANCE } from "../requests/guidance.ts";
 import { hookNameOf, isHookSender, UNIDENTIFIED_AGENT } from "../engine/Module.ts";
 import { isWaitSender } from "../waits/waits.ts";
-import { deliveredBody, storedMentions } from "./mentions.ts";
+import { deliveredBody, selectedSkills, type SkillForm, storedMentions } from "./mentions.ts";
 import { isQuiet } from "./operations.ts";
 import type { ThreadRow } from "../threads/row.ts";
 import { listed, nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
@@ -291,10 +291,11 @@ export const formatPrompt = (
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
   requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
+  form: SkillForm = {},
 ): string => {
   const sent = authored.map((message) => ({
     ...message,
-    body: deliveredBody(message.body, storedMentions(message.mentions)),
+    body: deliveredBody(message.body, storedMentions(message.mentions), form),
   }));
   const prompt = formatMessages(sent, senders, recipientProject, requests);
   if (sent.length !== 1 || !isRepeat(sent[0]!)) return prompt;
@@ -302,6 +303,26 @@ export const formatPrompt = (
   return LEADING_COMMAND.test(prompt)
     ? `${prompt}\n\n${REPEAT_NOTE}`
     : `${REPEAT_NOTE}\n\n${prompt}`;
+};
+
+/**
+ * The skills the authors of these Messages selected, and the same prompt with them written as a
+ * Driver asks (#904), or undefined when there are none. Unlike `formatSkill`, this fits a harness
+ * that takes skills beside the text: any number of them, in any place, with the text whole.
+ */
+export const formatSkills = (
+  sent: ReadonlyArray<EnvelopeMessage>,
+  senders: ReadonlyMap<string, SenderLabel>,
+  recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
+): SkillSelection | undefined => {
+  const selected = selectedSkills(sent.flatMap(({ mentions }) => storedMentions(mentions)));
+  return selected.length === 0
+    ? undefined
+    : {
+        selected,
+        write: (form) => formatPrompt(sent, senders, recipientProject, requests, form),
+      };
 };
 
 /**

@@ -21,7 +21,7 @@ import { rejected } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 import { mergePathEntries } from "../src/env.ts";
 import { LAUNCH_VARIABLES } from "../src/headless/launchEnv.ts";
-import type { PeekEvent } from "../src/headless/operations.ts";
+import { MessageSend, type PeekEvent } from "../src/headless/operations.ts";
 import { ADAPTER_DELIVERIES } from "../src/attach/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, makeLineSplitter, PROTOCOL_VERSION } from "../src/protocol.ts";
@@ -593,6 +593,35 @@ describe("Messages to an attached pi Thread", () => {
       expect(adapter.events).toHaveLength(pushed);
       const prompts = adapter.events.map((event) => event.prompt ?? "").join("\n");
       for (let i = 1; i <= count; i++) expect(prompts).toContain(`Steer ${i}. `);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reach a TUI's adapter with their skills asked for as text, whole and in order", () =>
+    Effect.gen(function* () {
+      const { world, idleThread, attachRunning } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { wrapper, tui } = yield* attachRunning(thread.id);
+      const adapter = yield* rawAdapter(wrapper.env.REGENT_SOCKET, {
+        threadId: thread.id,
+        token: wrapper.env.REGENT_TOKEN,
+        session: tui.args[1]!,
+      });
+      const skill = (target: string, start: number) => ({
+        kind: "skill" as const,
+        target,
+        start,
+        end: start + target.length + 1,
+      });
+      yield* world.client.dispatch(
+        MessageSend,
+        { body: "@review it, then @tdd the fix", mentions: [skill("review", 0), skill("tdd", 17)] },
+        { threadId: thread.id },
+      );
+      yield* world.drain();
+      yield* adapter.received(1);
+      expect(adapter.events[0]?.prompt).toMatch(
+        /^`review` it, then `tdd` the fix\n\n\[regent: `review`, `tdd` above are skills .* Load each one/,
+      );
     }).pipe(Effect.scoped),
   );
 

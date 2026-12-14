@@ -411,8 +411,9 @@ describe("Chat on an existing attached Thread", () => {
         expect(yield* world.regent.show(thread.id)).toEqual(before);
         expect(fake.processes).toHaveLength(shared ? 1 : 0);
 
-        const body = "Which platform?";
-        const send = chat.prepare(thread.id, { kind: "message", body });
+        const body = "Ask @trains which platform.";
+        const mentions = [{ kind: "skill" as const, target: "trains", start: 4, end: 11 }];
+        const send = chat.prepare(thread.id, { kind: "message", body, mentions });
         expect((yield* Effect.promise(send)).kind).toBe("ok");
         yield* world.drain();
         expect((yield* Effect.promise(send)).kind).toBe("ok");
@@ -428,6 +429,8 @@ describe("Chat on an existing attached Thread", () => {
         expect(detached).toMatchObject({ mode: "headless", session: before.session });
         expect(fake.prompts).toHaveLength(1);
         expect(fake.processes).toHaveLength(1);
+        // Beside a shared TUI too, the Driver chooses how to give the skill.
+        expect(fake.latest.inputs[0]?.skills?.selected).toEqual([{ name: "trains" }]);
         const reopened = yield* snapshot;
         expect(reopened[0]).toMatchObject({
           type: "recorded",
