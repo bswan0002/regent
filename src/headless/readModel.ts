@@ -41,6 +41,8 @@ export interface MessageRow {
   readonly not_before: number | null;
   /** 1 once settling could not tell whether the harness read it (#413): it may be a repeat. */
   readonly possible_repeat: number;
+  /** What its author selected in `body`, as JSON (#900); null for nothing. */
+  readonly mentions: string | null;
 }
 
 export interface TurnRow {

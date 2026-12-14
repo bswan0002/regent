@@ -1351,6 +1351,15 @@ const dropSettled = Effect.gen(function* () {
   `;
 });
 
+/**
+ * A Message keeps what its author selected in its text (#900), as JSON. Null, as for every Message
+ * sent before this: it is text alone.
+ */
+const messageMentions = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE messages ADD COLUMN mentions TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1407,4 +1416,5 @@ export const migrations = {
   "53_chat_final_items": chatFinalItems,
   "54_attention_seen": attentionSeen,
   "55_drop_settled": dropSettled,
+  "56_message_mentions": messageMentions,
 };

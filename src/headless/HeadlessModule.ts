@@ -169,6 +169,7 @@ import { AttachAdapter, detach } from "../attach/detach.ts";
 import * as Phase from "../attach/phase.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
+import { encodeMentions, mentionsProblem } from "./mentions.ts";
 import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
 import { AttachSignal } from "./Interrupter.ts";
 import { makeAttachedRecovery } from "./attachedRecovery.ts";
@@ -1468,6 +1469,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               `Thread ${qualifiedName(thread)} is archived, so a Message to it would never be delivered.`,
             );
           }
+          const mentions = payload.mentions ?? [];
+          const misplaced = mentionsProblem(payload.body, mentions);
+          if (misplaced !== undefined) return yield* reject(misplaced);
           const deliveryMode = payload.deliveryMode ?? "queue";
           if (options.harnesses.driver(thread.harness) === undefined) {
             return yield* reject(
@@ -1517,6 +1521,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             sender: actor,
             senderName: sender === undefined ? actor : qualifiedName(sender),
             body: payload.body,
+            mentions,
             deliveryMode,
             ...(delayed === undefined ? {} : { delayed }),
           });
@@ -2214,11 +2219,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         return sql`
             INSERT INTO messages (
               message_id, thread_id, sender, body, requested_mode, outcome, status, created_at,
-              budget_spent, request_id, request_part, not_before
+              budget_spent, request_id, request_part, not_before, mentions
             ) VALUES (
               ${p.messageId}, ${event.threadId!}, ${p.sender}, ${p.body}, ${p.deliveryMode}, ${p.outcome},
               'pending', ${event.occurredAt}, ${p.free === true ? 1 : 0}, ${p.requestId ?? null},
-              ${p.requestPart ?? null}, ${p.notBefore ?? null}
+              ${p.requestPart ?? null}, ${p.notBefore ?? null},
+              ${p.mentions === undefined ? null : encodeMentions(p.mentions)}
             )
           `.pipe(Effect.asVoid);
       }),
