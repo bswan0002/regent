@@ -24,7 +24,13 @@ import {
   type RefObject,
 } from "react";
 import { conversationRows } from "../chat/conversation.ts";
-import { deliberatePress } from "./bindings.ts";
+import {
+  type ChatActions,
+  type ChatState,
+  deliberatePress,
+  type KeyName,
+  keyOf,
+} from "./bindings.ts";
 import { isWorking, waitingFor, WorkingLine } from "./chatActivity.ts";
 import { useDecision } from "./chatDecision.ts";
 import { type Drafts, isFailed, useField, useOutgoing } from "./chatDrafts.ts";
@@ -58,7 +64,7 @@ import {
 import { type FleetThread, isNew } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
-import { useInputState } from "./inputState.ts";
+import type { Status } from "./statusLine.ts";
 import { breakingWords, type Line, seg, formattedLine, clipLine, wrapLine } from "./line.ts";
 import { currentViewport, type MouseHandlers, useTerminalSelection, type Motion } from "./mouse.ts";
 import { ThemeContext } from "./theme.ts";
@@ -68,6 +74,10 @@ export interface ChatControls {
   readonly onInput: (input: string, key: Key) => void;
   readonly onPaste: (text: string) => void;
   readonly mouse: MouseHandlers | null;
+  readonly actions: ChatActions;
+  readonly state: ChatState;
+  /** A choice on an approval waits for Enter. */
+  readonly confirming: () => boolean;
 }
 
 interface ChatProps {
@@ -85,6 +95,18 @@ interface ChatProps {
   readonly connected: boolean;
   readonly reconnect: () => void;
   readonly close: () => void;
+  /** Runs the binding of a key here (`bindings.ts`), if one applies. */
+  readonly runKey: (key: KeyName) => boolean;
+  /** Opens the palette. */
+  readonly openPalette: () => void;
+  /** The palette is over Chat and takes every event. */
+  readonly covered: boolean;
+  /** Chat's keys are shown in place of the conversation. */
+  readonly keys: boolean;
+  /** `keys`, as the latest key left it. */
+  readonly keysNow: () => boolean;
+  /** The app's status, which Chat has no line of its own for. */
+  readonly status: Status | null;
   readonly onError: (message: string) => void;
 }
 
@@ -120,6 +142,12 @@ export const Chat = ({
   connected,
   reconnect,
   close,
+  runKey,
+  openPalette,
+  covered,
+  keys,
+  keysNow,
+  status: appStatus,
   onError,
 }: ChatProps) => {
   const { columns, rows } = useWindowSize();
@@ -150,10 +178,10 @@ export const Chat = ({
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [selection, select] = useState<Selection | null>(null);
   const drag = useRef<"draft" | Press | null>(null);
-  const [keys, setKeys, showingKeys] = useInputState(false);
   const [keysTop, setKeysTop] = useState(0);
   const [shiftEnter, setShiftEnter] = useState(false);
-  const [hovered, setHovered] = useState<"back" | "help" | null>(null);
+  const [pointed, setHovered] = useState<"back" | "palette" | null>(null);
+  const hovered = covered ? null : pointed;
   const closed = useRef(false);
   const leaveChat = () => {
     if (closed.current) return;
@@ -202,6 +230,7 @@ export const Chat = ({
         : thread.archivedAt
           ? "Archived · read only"
           : (notice ??
+            (appStatus ? oneLine(appStatus.text) : null) ??
             history.error ??
             (history.loading
               ? "Loading older history…"
@@ -431,7 +460,7 @@ export const Chat = ({
     focus(true);
     if (index < start) setAnchor(anchorAt(lines, index));
   }, [originId, focused, view.native, lines, start, tiny, keys]);
-  const legible = !tiny && !keys && active ? visible.filter(showsText) : [];
+  const legible = !tiny && !keys && !covered && active ? visible.filter(showsText) : [];
   useReceipts(
     source.read,
     legible.flatMap(({ unread }) => (unread ? [unread] : [])),
@@ -471,7 +500,11 @@ export const Chat = ({
     drag.current = null;
     select(null);
   }, [columns, rows, session, selected, target.stale, room]);
-  useEffect(() => setHovered(null), [columns, rows]);
+  useEffect(() => setHovered(null), [columns, rows, covered]);
+  useLayoutEffect(() => {
+    drag.current = null;
+  }, [covered]);
+  useLayoutEffect(() => setKeysTop(0), [keys]);
   history.reading.current = (!!anchor && (keys || !!behind)) || !!selection;
   const latest = () => {
     focus(true);
@@ -584,13 +617,7 @@ export const Chat = ({
     select(null);
   };
   const textInput = (text: string) => {
-    if (
-      closed.current ||
-      tiny ||
-      showingKeys.current ||
-      !text ||
-      !currentViewport(stdout, columns, rows)
-    )
+    if (closed.current || tiny || keysNow() || !text || !currentViewport(stdout, columns, rows))
       return;
     const next = target.current();
     if (next?.what === "approval" && !permission.denying()) {
@@ -603,61 +630,51 @@ export const Chat = ({
     select(null);
     drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
   };
-  const toggleKeys = () => {
-    decide(null);
-    setKeysTop(0);
-    setKeys(!showingKeys.current);
-  };
-  const onInput = (input: string, key: Key) => {
-    if (closed.current) return;
-    // Only a terminal with the Kitty protocol reports the type of event.
-    if (key.eventType !== undefined) setShiftEnter(true);
-    if (key.escape) {
-      if (!keys && !showingKeys.current) {
-        if (!permission.chosen()) return leaveChat();
-        notify(null);
-        return decide(null);
-      }
-      drag.current = null;
-      select(null);
-      return setKeys(false);
-    }
-    if (tiny || !currentViewport(stdout, columns, rows)) return;
-    drag.current = null;
-    const ctrl = (char: string) => key.ctrl && input === char;
-    if (ctrl("g") && (!keys || highlight)) return copy();
-    select(null);
-    notify(null);
-    confirm(null);
-    if (ctrl("o")) return toggleKeys();
-    if (ctrl("r")) {
-      decide(null);
-      if (active && drafts.retry(source, id)) return latest();
-      if (!connected) reconnect();
-      history.reconnect();
-      target.refresh();
-      return;
-    }
-    if (ctrl("t")) {
-      setHovered(null);
-      setMouse((value) => !value);
-      return;
-    }
-    if (keys !== showingKeys.current) return;
-    if (key.pageUp || key.pageDown)
-      return scroll((key.pageUp ? -1 : 1) * Math.max(1, linesAvailable - 2));
-    if ((keys || key.ctrl || key.meta) && (key.upArrow || key.downArrow))
-      return scroll(key.upArrow ? -1 : 1);
-    if (keys) return;
-    if (ctrl("l") || (key.end && behind)) return latest();
-    if (key.tab && (target.current() || target.pending.length)) {
+  /** Chat's part of its bindings. */
+  const chatActions: ChatActions = {
+    page: (by) => scroll(by * Math.max(1, linesAvailable - 2)),
+    latest,
+    nextTarget: () => {
       if (status?.kind === "busy") return;
       sentence.current = null;
       target.cycle();
       decide(null);
       latest();
-      return;
-    }
+    },
+    retry: () => {
+      decide(null);
+      if (active && drafts.retry(source, id)) return latest();
+      if (!connected) reconnect();
+      history.reconnect();
+      target.refresh();
+    },
+    copy,
+    toggleMouse: () => {
+      setHovered(null);
+      setMouse((value) => !value);
+    },
+    leave: () => {
+      if (!permission.chosen()) return leaveChat();
+      notify(null);
+      decide(null);
+    },
+  };
+  const onInput = (input: string, key: Key) => {
+    if (closed.current) return;
+    // Only a terminal with the Kitty protocol reports the type of event.
+    if (key.eventType !== undefined) setShiftEnter(true);
+    const name = keyOf(input, key);
+    if (key.escape) return void runKey("escape");
+    if (tiny || !currentViewport(stdout, columns, rows)) return;
+    drag.current = null;
+    select(null);
+    notify(null);
+    confirm(null);
+    if (keys !== keysNow()) return;
+    if (name !== undefined && runKey(name)) return;
+    if ((keys || key.ctrl || key.meta) && (key.upArrow || key.downArrow))
+      return scroll(key.upArrow ? -1 : 1);
+    if (keys) return;
     // A withdrawal can invalidate a pending confirmation in the same
     // frame. Refuse the closed target even while that choice is clearing.
     if (target.stale && key.return && !key.shift && deliberatePress(key)) {
@@ -680,7 +697,7 @@ export const Chat = ({
         if (
           closed.current ||
           selected !== target.current() ||
-          showingKeys.current ||
+          keysNow() ||
           !permission.current() ||
           drafts.get(field) !== initial
         )
@@ -754,22 +771,18 @@ export const Chat = ({
     row === 1 && within(column, { start: 0, end: title.back });
   const onJump = ({ column, row }: Motion) =>
     !keys && row === editorStart && within(column, rule.jump);
-  const onHelp = ({ column, row }: Motion) => row === rows && within(column, foot.help);
+  const onHint = ({ column, row }: Motion) => row === rows && within(column, foot.palette);
   const pointer: MouseHandlers = {
     viewport: { columns, rows },
     onWheel: (direction) => scroll(3 * direction),
-    onMotion: (pos) => setHovered(onBack(pos) ? "back" : onHelp(pos) ? "help" : null),
+    onMotion: (pos) => setHovered(onBack(pos) ? "back" : onHint(pos) ? "palette" : null),
     onClick: (pos) => {
       if (closed.current || pos.button !== "left") return;
       drag.current = null;
       select(null);
       if (onBack(pos)) return leaveChat();
       if (onJump(pos)) return latest();
-      if (onHelp(pos)) {
-        notify(null);
-        confirm(null);
-        return toggleKeys();
-      }
+      if (onHint(pos)) return openPalette();
       if (pos.row >= 3 && pos.row < 3 + content.length) {
         const top = anchorAt(lines, start);
         drag.current = top && { from: point(pos), start: top, session, height: linesAvailable };
@@ -794,6 +807,14 @@ export const Chat = ({
     onInput,
     onPaste: textInput,
     mouse: mouse && !tiny ? pointer : null,
+    actions: chatActions,
+    state: {
+      behind: !!behind,
+      targets: !!selected || target.pending.length > 0,
+      selection: !!highlight || draft.anchor !== draft.cursor,
+      mouse,
+    },
+    confirming: permission.chosen,
   }));
 
   const moreAbove = selected && lines[start]?.id === selected.key && cardContinues(lines[start]!);
@@ -885,7 +906,7 @@ export const Chat = ({
     newline: !keys && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
     status: outcome && !keys ? [outcome] : [],
     waiting: waiting === null ? null : { reason: waiting, glyph: !plain },
-    help: !keys && mouse ? { hovered: hovered === "help" } : null,
+    hovered: hovered === "palette",
   });
   const body = [...(highlight?.lines.slice(0, visible.length) ?? content)];
   while (body.length < aboveWork) body.push(blank);
@@ -912,7 +933,7 @@ export const Chat = ({
     foot.line,
   ];
   const cursor =
-    !tiny && editable && !keys && !highlight
+    !tiny && editable && !keys && !covered && !highlight
       ? { x: padding + 2 + editor.cursorColumn, y: editorStart + editor.cursorRow }
       : undefined;
   setCursorPosition(cursor);

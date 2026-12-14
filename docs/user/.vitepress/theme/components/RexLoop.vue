@@ -347,7 +347,7 @@ const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
                   <span class="t-dim rx-serving">{{ r.serving }}</span>
                 </div>
               </TransitionGroup>
-              <div class="rx-foot t-dim">Attention: 0 open · ↑↓ move ⏎ open v peek q quit</div>
+              <div class="rx-foot t-dim">Attention: 0 open · ↑↓ move ⏎ chat ctrl+p commands</div>
               <div class="rx-status">{{ s.status }}</div>
             </div>
           </section>

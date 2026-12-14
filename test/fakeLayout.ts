@@ -2,13 +2,11 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
-  type LayoutCommand,
   type LayoutExecutor,
   type OpenLayout,
   LayoutFailed,
   RexTooOld,
   type LayoutRequest,
-  type PeekRequest,
 } from "../src/attach/Layout.ts";
 
 export interface FakeLayout {
@@ -35,13 +33,9 @@ export interface FakeLayout {
   blockOpenFails: boolean;
   /** Set to make `supported` fail with it, as a Rex older than regent's floor does (#755). */
   rexTooOld: string | undefined;
-  readonly peeks: Array<{
-    readonly request: PeekRequest;
-    readonly layout: LayoutCommand | undefined;
-  }>;
   /** Runs at each open, before it returns, to look at the world as the layout sees it. */
   onOpen: (() => void) | undefined;
-  /** Set to make each open and peek fail as a layout that exits with an error does. */
+  /** Set to make each open fail as a layout that exits with an error does. */
   failWith: string | undefined;
   /** Runs inside each open, before it fails or returns: a layout starting its `command`. */
   whileOpen: ((request: LayoutRequest) => Effect.Effect<void>) | undefined;
@@ -71,7 +65,6 @@ export const makeFakeLayout = (): FakeLayout => {
     closedBlocks: new Set(),
     blockOpenFails: false,
     rexTooOld: undefined,
-    peeks: [],
     onOpen: undefined,
     failWith: undefined,
     whileOpen: undefined,
@@ -115,14 +108,6 @@ export const makeFakeLayout = (): FakeLayout => {
             ? Effect.fail(new LayoutFailed({ detail: "no Rex server is running" }))
             : Effect.succeed(!fake.closedBlocks.has(block)),
         ),
-      peek: (request, layout) =>
-        Effect.suspend(() => {
-          fake.peeks.push({ request, layout });
-          const failWith = fake.failWith;
-          return failWith === undefined
-            ? Effect.void
-            : Effect.fail(new LayoutFailed({ detail: failWith }));
-        }),
     },
   };
   return fake;

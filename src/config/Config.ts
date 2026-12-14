@@ -62,7 +62,7 @@ export type HookEvent = typeof HookEvent.Type;
 /** A `layout` as written: a script path, or an argv. */
 export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
 
-const OpenAction = Schema.Literals(["chat", "attach", "peek"]);
+const OpenAction = Schema.Literals(["chat", "attach"]);
 const HexColour = Schema.String.pipe(
   Schema.refine((value): value is `#${string}` => /^#[0-9a-f]{6}$/i.test(value), {
     message: 'Use # and six hex digits, such as "#ce9178".',
@@ -108,7 +108,6 @@ const SettingsFile = Schema.Struct({
   wake_budget: Schema.optionalKey(PositiveInt),
   headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
   hooks: Schema.optionalKey(Schema.Unknown),
-  peek_layout: Schema.optionalKey(LayoutValue),
   layouts: Schema.optionalKey(Schema.Record(NonEmptyString, LayoutValue)),
   max_child_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
@@ -132,8 +131,6 @@ export interface DaemonSettings {
    * entry disables only itself, never `config.toml`.
    */
   readonly hooks: unknown;
-  /** The command that places peek for `regent tui` (#164), or undefined for a floating layer. */
-  readonly peekLayout: ReadonlyArray<string> | undefined;
   /**
    * The `[layouts]` table (#782): named layout commands, as argvs, which `regent attach --layout`
    * and a role's `layout` name. An entry named `tab` or `float` replaces that built-in layout.
@@ -174,7 +171,6 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
   hooks: undefined,
-  peekLayout: undefined,
   layouts: {},
   limits: { maxChildDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
@@ -377,7 +373,7 @@ export const layoutPath = (value: string | ReadonlyArray<string>): string | unde
 
 /**
  * A `layout` value as an argv, its path resolved against `base`, whether or not it exists. A
- * missing `peek_layout` script fails when peek runs it, as a hook's does.
+ * missing script fails when it runs, as a hook's does.
  */
 const commandArgv = (
   value: string | ReadonlyArray<string>,
@@ -428,10 +424,6 @@ export const loadSettings = (configDir: string): DaemonSettings | ConfigProblem 
     headlessIdleTimeoutSeconds:
       decoded.value.headless_idle_timeout_seconds ?? DEFAULT_SETTINGS.headlessIdleTimeoutSeconds,
     hooks: decoded.value.hooks,
-    peekLayout:
-      decoded.value.peek_layout === undefined
-        ? undefined
-        : commandArgv(decoded.value.peek_layout, configDir),
     layouts: Object.fromEntries(
       Object.entries(decoded.value.layouts ?? {}).map(([name, value]) => [
         name,

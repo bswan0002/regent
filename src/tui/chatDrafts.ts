@@ -4,6 +4,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useSyncExternalStore } from "react";
 import { emptyDraft, type Draft, pasteDraft } from "./chatEditor.ts";
 import type { ChatSource, Submission, Submitted } from "./chatSource.ts";
+import type { InboxRow } from "./inboxRows.ts";
 import { busy, err, type Status } from "./statusLine.ts";
 
 const UNCERTAIN = "Delivery uncertain. Retry unchanged to check.";
@@ -77,6 +78,7 @@ const run = (command: Prepared) =>
 export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
   const fields = new Map<string, Field>();
   const outboxes = new Map<string, readonly Outgoing[]>();
+  const addressees = new Map<string, InboxRow>();
   const visiting = new Set<string>();
   const sending = new Set<string>();
   const listeners = new Set<() => void>();
@@ -90,7 +92,8 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     // Don't retain a transcript of submitted drafts or a growing undo stack per visit.
     if (fields.size > 12) {
       for (const [id, field] of fields) {
-        if (id === key || field.status?.kind === "busy") continue;
+        // Text that was never sent is the user's, however many Threads they visit.
+        if (id === key || field.status?.kind === "busy" || field.draft.text) continue;
         fields.delete(id);
         break;
       }
@@ -148,6 +151,12 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
   };
   return {
     get,
+    /** What the composer answered when the Thread's Chat last closed, or null for a Message. */
+    addressee: (threadId: string) => addressees.get(threadId) ?? null,
+    address: (threadId: string, target: InboxRow | null) => {
+      if (target) addressees.set(threadId, target);
+      else addressees.delete(threadId);
+    },
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {

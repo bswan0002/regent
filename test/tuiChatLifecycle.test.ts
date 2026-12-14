@@ -22,20 +22,21 @@ describe("the user's [tui] settings", () => {
       });
       expect(
         settings(
-          'open = "peek"\nclick = "select"\nchat_enter = "on entry"\nchat_leave = ["./restore", "--back"]',
+          'open = "attach"\nclick = "select"\nchat_enter = "on entry"\nchat_leave = ["./restore", "--back"]',
         ),
       ).toMatchObject({
         tui: {
-          open: "peek",
+          open: "attach",
           click: "select",
           chatEnter: [NodePath.join(dir, "on entry")],
           chatLeave: [NodePath.join(dir, "restore"), "--back"],
         },
       });
-      expect(settings('click = "peek"\nchat_enter = ["on-path", "one argument"]')).toMatchObject({
-        tui: { open: "chat", click: "peek", chatEnter: ["on-path", "one argument"] },
+      expect(settings('click = "attach"\nchat_enter = ["on-path", "one argument"]')).toMatchObject({
+        tui: { open: "chat", click: "attach", chatEnter: ["on-path", "one argument"] },
       });
       expect(settings('open = "select"')).toMatchObject({ key: "tui.open" });
+      expect(settings('open = "peek"')).toMatchObject({ key: "tui.open" });
       expect(settings('click = "typo"')).toMatchObject({ key: "tui.click" });
       expect(settings("chat_enter = []")).toMatchObject({ key: "tui.chat_enter.0" });
       expect(settings('chat_exit = "x"')).toMatchObject({ key: "tui.chat_exit" });

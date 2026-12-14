@@ -28,7 +28,8 @@ export type KeyName =
   | "pagedown"
   | "home"
   | "end"
-  | "ctrl+c"
+  /** Ctrl with a letter, which is never that letter. */
+  | `ctrl+${string}`
   | (string & {});
 
 /** Shift distinguishes allow once from allow for the session. A stale
@@ -46,9 +47,9 @@ export const deliberatePress = (key: Key) =>
  * `return` must not open a Thread.
  */
 export const keyOf = (input: string, key: Key): KeyName | undefined => {
-  if (key.ctrl && input === "c") return "ctrl+c";
   if ((input === "y" || input === "Y" || input === "d" || key.return) && !deliberatePress(key))
     return;
+  if (key.ctrl && /^[a-z]$/i.test(input)) return `ctrl+${input.toLowerCase()}`;
   // A newline key, which nothing but Chat has a use for. It must never send.
   if (key.return) return key.shift ? undefined : "return";
   if (key.escape) return "escape";
@@ -68,12 +69,52 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
 /**
  * The view a binding belongs to: the fleet, the Inbox (#547), the help overlay over either, the
  * Inbox's composer (#548), which takes every other key as text, the Fleet's context menu (#782),
- * or the status line's question before an archive.
+ * the status line's question before an archive, Chat, or the key list over Chat.
  */
-export type View = "fleet" | "inbox" | "help" | "compose" | "menu" | "confirm";
+export type View =
+  | "fleet"
+  | "inbox"
+  | "help"
+  | "compose"
+  | "menu"
+  | "confirm"
+  | "chat"
+  | "chat-keys";
 
-/** The row the selection is on: the Fleet view's Thread, or in the Inbox an item. */
-export type Selected = ThreadRow | InboxRow;
+/** The Thread that Chat shows. */
+interface Visited {
+  readonly kind: "visited";
+  readonly thread: FleetThread;
+}
+
+/** What actions are for: the Fleet's selected Thread, the Inbox's item, or Chat's Thread. */
+export type Selected = ThreadRow | InboxRow | Visited;
+
+/** What a binding can do inside Chat. */
+export interface ChatActions {
+  /** Scrolls the conversation, or the key list over it, by a page. */
+  readonly page: (by: 1 | -1) => void;
+  /** Jumps to the newest line and follows it. */
+  readonly latest: () => void;
+  /** Moves the composer to the next Question, approval, or the Message. */
+  readonly nextTarget: () => void;
+  readonly retry: () => void;
+  readonly copy: () => void;
+  readonly toggleMouse: () => void;
+  readonly leave: () => void;
+}
+
+/** What Chat's bindings depend on. */
+export interface ChatState {
+  /** There are lines below the last one shown. */
+  readonly behind: boolean;
+  /** A Question or an approval waits, or the composer answers one. */
+  readonly targets: boolean;
+  /** Conversation or draft text is selected. */
+  readonly selection: boolean;
+  /** Regent reads the mouse, so the terminal's own selection is off. */
+  readonly mouse: boolean;
+}
 
 /** Where a key scrolls the Fleet's tree to: a page up or down, or an end. */
 export type ScrollTo = "pageup" | "pagedown" | "home" | "end";
@@ -94,7 +135,6 @@ export interface FleetActions {
   readonly open: (thread: FleetThread | null) => void;
   readonly chat: (thread: FleetThread) => void;
   readonly native: (thread: FleetThread) => void;
-  readonly peek: (thread: FleetThread) => void;
   /** Cancels the Thread's oldest pending wait (`c`, #718). */
   readonly cancelWait: (thread: FleetThread) => void;
   /** Refreshes the pull requests of the Thread's workspace now: its menu's item (#798). */
@@ -137,13 +177,17 @@ export interface FleetActions {
   readonly send: () => void;
   /** Closes the composer, sending nothing (`Esc`). */
   readonly cancelCompose: () => void;
+  /** Opens the palette, or closes it. */
+  readonly togglePalette: () => void;
+  /** Chat's own actions, while it is open. */
+  readonly conversation: ChatActions | null;
 }
 
 /** What a binding may depend on beside the selected row. */
 export interface BindingContext {
   /** Allow shortcuts require the selected approval's details. Denial still works without them. */
   readonly approvals?: InboxDetails["approvals"];
-  readonly open?: "chat" | "attach" | "peek";
+  readonly open?: "chat" | "attach";
   /** Every project is shown, not only the TUI's own. */
   readonly everyProject: boolean;
   /** A Thread shown has open attention items. */
@@ -156,6 +200,9 @@ export interface BindingContext {
   readonly showRead: boolean;
   /** The Fleet's tree is scrolled off the selected row (#868). */
   readonly outOfSight?: boolean;
+  /** The Fleet follows archived Threads too. */
+  readonly archived?: boolean;
+  readonly conversation?: ChatState;
 }
 
 /** A label, fixed or read from the selection and the view's state. */
@@ -164,8 +211,8 @@ type Label = string | ((selected: Selected | undefined, context: BindingContext)
 /** The help overlay's groups, in its order. */
 export const HELP_GROUPS = ["Move", "Act on the selected Thread", "Menu", "View", "Inbox"] as const;
 
-/** A group of the help overlay. */
-export type HelpGroup = (typeof HELP_GROUPS)[number];
+/** A group of the help overlay, or Chat's own list. */
+type HelpGroup = (typeof HELP_GROUPS)[number] | "Chat";
 
 /** A binding's line in the help overlay. */
 export interface HelpEntry {
@@ -173,6 +220,19 @@ export interface HelpEntry {
   /** The keys as help shows them: every key the binding takes, not only the hinted ones. */
   readonly keys: string;
   readonly text: string;
+}
+
+/** How the palette finds and shows a binding. */
+interface Command {
+  /** Its identity, with that of what it acts on (`PaletteCommand.id`). */
+  readonly id: string;
+  readonly title: Label;
+  /** Other words that find it. */
+  readonly aliases: ReadonlyArray<string>;
+  /** It acts on the selection, which the palette names beside it. */
+  readonly onSelection?: boolean;
+  /** Whether it is offered, beside its binding's own `when`. */
+  readonly when?: (selected: Selected | undefined, context: BindingContext) => boolean;
 }
 
 export interface Binding {
@@ -201,6 +261,8 @@ export interface Binding {
   readonly whileLost?: "hint" | "run";
   /** It acts on the selected row, so in the Fleet it runs only while that is in sight (#868). */
   readonly onSelection?: boolean;
+  /** Its entry in the palette. Without it, it is only a key, such as a move of the selection. */
+  readonly command?: Command;
   readonly when: (selected: Selected | undefined, context: BindingContext) => boolean;
   readonly run: (actions: FleetActions, selected: Selected | undefined, key: KeyName) => void;
 }
@@ -242,11 +304,50 @@ const repliable = (selected: Selected | undefined): selected is InboxRow =>
   selected.what !== "approval" &&
   (selected.what !== "question" || selected.questionId !== null);
 
-/** An Inbox item about a Thread the fleet shows, so `o` and `v` can reach it. */
+/** An Inbox item about a Thread the fleet shows, so `o` can reach it. */
 const onItsThread = (
   selected: Selected | undefined,
 ): selected is InboxRow & { readonly thread: FleetThread } =>
   isItem(selected) && selected.thread !== null;
+
+const isVisited = (selected: Selected | undefined): selected is Visited =>
+  selected?.kind === "visited";
+
+/** The Thread an action on the selection is for, while the fleet shows it. */
+const threadOf = (selected: Selected | undefined): FleetThread | null => selected?.thread ?? null;
+
+/** Attach, or for a Thread that is attached, focus. */
+const attachTitle = (selected: Selected | undefined) =>
+  threadOf(selected)?.mode === "attached" ? "Focus native TUI" : "Attach native TUI";
+const ATTACH: Command = {
+  id: "attach",
+  title: attachTitle,
+  aliases: ["open", "tui", "attach", "focus", "terminal"],
+  onSelection: true,
+};
+const KEYS: Command = {
+  id: "keys",
+  title: "Keyboard shortcuts",
+  aliases: ["keys", "help", "shortcuts", "bindings"],
+};
+const QUIT: Command = { id: "quit", title: "Quit", aliases: ["exit", "close"] };
+
+/** Chat's own action, which needs no Daemon. */
+const inChat = (
+  binding: Omit<Binding, "view" | "whileLost" | "when" | "run"> & {
+    readonly when?: Binding["when"];
+    readonly view?: Binding["view"];
+    readonly run: (chat: ChatActions, key: KeyName) => void;
+  },
+): Binding => ({
+  view: "chat",
+  when: always,
+  ...binding,
+  whileLost: "run",
+  run: ({ conversation }, _selected, key) => {
+    if (conversation) binding.run(conversation, key);
+  },
+});
 
 /** A Thread with a pending wait, which `c` cancels. */
 const hasWait = (selected: Selected | undefined): selected is ThreadRow =>
@@ -271,7 +372,7 @@ const onThread = (
 
 /** ← and h fold, or go to the parent; → and l unfold; space toggles. */
 const fold = (actions: FleetActions, selected: Selected | undefined, key: KeyName) => {
-  if (selected === undefined || selected.kind === "item") return;
+  if (!isThread(selected)) return;
   const left = key === "left" || key === "h";
   const right = key === "right" || key === "l";
   if (left) {
@@ -308,11 +409,9 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: (selected, context) =>
       context.open === "chat"
         ? "chat"
-        : context.open === "peek"
-          ? "peek"
-          : isThread(selected) && selected.thread.mode === "attached"
-            ? "focus"
-            : "open",
+        : isThread(selected) && selected.thread.mode === "attached"
+          ? "focus"
+          : "open",
     priority: 0,
     help: { group: "Act on the selected Thread", keys: "⏎", text: "open Thread (Chat by default)" },
     view: "fleet",
@@ -328,6 +427,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "fleet",
     whileLost: "run",
     when: always,
+    command: { id: "inbox", title: "Open Inbox", aliases: ["approvals", "questions", "messages"] },
     run: (actions, selected) => actions.showInbox(isThread(selected) ? selected.thread : null),
   },
   onThread({
@@ -338,6 +438,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     shown: (_, context) => context.open !== undefined && context.open !== "attach",
     help: { group: "Act on the selected Thread", keys: "o", text: "attach or focus native TUI" },
     view: "fleet",
+    command: ATTACH,
     run: (actions, row) => actions.native(row.thread),
   }),
   {
@@ -350,19 +451,17 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     onSelection: true,
     when: (selected) => isThread(selected) || onItsThread(selected),
     shown: (_, context) => context.open !== undefined && context.open !== "chat",
+    command: {
+      id: "chat",
+      title: "Open Chat",
+      aliases: ["message", "reply", "conversation"],
+      onSelection: true,
+      when: (_, context) => context.open !== undefined,
+    },
     run: (actions, selected) => {
       if (isThread(selected) || onItsThread(selected)) actions.chat(selected.thread);
     },
   },
-  onThread({
-    keys: ["v"],
-    hint: "v",
-    label: "peek",
-    priority: 1,
-    help: { group: "Act on the selected Thread", keys: "v", text: "peek at its live turns" },
-    view: "fleet",
-    run: (actions, row) => actions.peek(row.thread),
-  }),
   {
     keys: ["c"],
     hint: "c",
@@ -373,6 +472,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "fleet",
     onSelection: true,
     when: hasWait,
+    command: {
+      id: "cancel-wait",
+      title: "Cancel oldest wait",
+      aliases: ["stop"],
+      onSelection: true,
+    },
     run: (actions, selected) => {
       if (hasWait(selected)) actions.cancelWait(selected.thread);
     },
@@ -397,6 +502,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "fleet",
     onSelection: true,
     when: (selected) => isThread(selected) && isLive(selected.thread),
+    command: {
+      id: "archive",
+      title: "Archive…",
+      aliases: ["remove", "delete", "done"],
+      onSelection: true,
+    },
     run: (actions, selected) => {
       if (isThread(selected)) actions.askArchive(selected.thread);
     },
@@ -514,6 +625,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "fleet",
     whileLost: "run",
     when: always,
+    command: {
+      id: "next",
+      title: "Select next Thread that needs you",
+      aliases: ["attention", "waiting"],
+      when: (_selected, { needsYou }) => needsYou,
+    },
     run: (actions, _selected, key) => actions.nextNeedingYou(key === "N" ? -1 : 1),
   },
   {
@@ -530,7 +647,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     keys: ["pageup", "pagedown"],
     hint: "PgDn",
     label: "scroll",
-    help: { group: "Move", keys: "Pg↑↓", text: "scroll a page, or use the wheel" },
+    help: { group: "Move", keys: "Pg↑↓", text: "scroll a page, or the wheel" },
     view: "fleet",
     whileLost: "run",
     when: always,
@@ -556,6 +673,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "fleet",
     whileLost: "run",
     when: always,
+    command: {
+      id: "scope",
+      title: (_selected, { everyProject }) =>
+        everyProject ? "Show this project in Fleet" : "Show all projects in Fleet",
+      aliases: ["scope", "filter"],
+    },
     run: (actions) => actions.toggleScope(),
   },
   {
@@ -566,6 +689,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     help: { group: "View", keys: "a", text: "show archived Threads" },
     view: "fleet",
     when: always,
+    command: {
+      id: "archived",
+      title: (_selected, { archived }) =>
+        archived ? "Hide archived Threads" : "Show archived Threads",
+      aliases: ["filter", "history"],
+    },
     run: (actions) => actions.toggleArchived(),
   },
   {
@@ -578,6 +707,11 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     help: { group: "View", keys: "R", text: "refresh pull requests in view" },
     view: "fleet",
     when: always,
+    command: {
+      id: "refresh",
+      title: "Refresh pull requests",
+      aliases: ["prs", "github", "reload"],
+    },
     run: (actions) => actions.refreshShownPullRequests(),
   },
   {
@@ -637,6 +771,15 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "inbox",
     forItem: true,
     when: repliable,
+    command: {
+      id: "reply",
+      title: (selected) =>
+        ({ answer: "Answer Question", reply: "Reply to Message", message: "Message Thread" })[
+          isItem(selected) ? replyPurpose(selected) : "message"
+        ],
+      aliases: ["reply", "answer", "send", "write"],
+      onSelection: true,
+    },
     run: (actions, selected) => {
       if (repliable(selected)) actions.compose(selected, replyPurpose(selected));
     },
@@ -651,6 +794,12 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "inbox",
     forItem: true,
     when: (selected) => isItem(selected) && unreadMessage(selected),
+    command: {
+      id: "read",
+      title: "Mark Message read",
+      aliases: ["dismiss", "done"],
+      onSelection: true,
+    },
     run: (actions, selected) => {
       if (isItem(selected)) actions.markRead(selected);
     },
@@ -665,21 +814,14 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "inbox",
     forItem: true,
     when: (selected) => isItemOf("budget")(selected) && selected.threadId !== null,
+    command: {
+      id: "budget",
+      title: "Reset Wake budget",
+      aliases: ["release", "held"],
+      onSelection: true,
+    },
     run: (actions, selected) => {
       if (isItem(selected)) actions.resetBudget(selected);
-    },
-  },
-  {
-    keys: ["v"],
-    hint: "v",
-    label: "peek",
-    priority: 1,
-    view: "inbox",
-    forItem: true,
-    shown: (selected) => isItem(selected) && selected.group === "problems",
-    when: onItsThread,
-    run: (actions, selected) => {
-      if (onItsThread(selected)) actions.peek(selected.thread);
     },
   },
   {
@@ -705,6 +847,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     help: { group: "Inbox", keys: "o", text: "attach to its native TUI" },
     view: "inbox",
     when: onItsThread,
+    command: ATTACH,
     run: (actions, selected) => {
       if (onItsThread(selected)) actions.native(selected.thread);
     },
@@ -717,6 +860,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "inbox",
     whileLost: "run",
     when: always,
+    command: { id: "fleet", title: "Open Fleet", aliases: ["tree", "threads"] },
     run: (actions) => actions.showFleet(),
   },
   {
@@ -728,6 +872,11 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     help: { group: "Inbox", keys: "a", text: "show read Messages" },
     view: "inbox",
     when: always,
+    command: {
+      id: "read-messages",
+      title: (_selected, { showRead }) => (showRead ? "Hide read Messages" : "Show read Messages"),
+      aliases: ["filter", "history"],
+    },
     run: (actions) => actions.toggleRead(),
   },
   {
@@ -739,10 +888,22 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: ["fleet", "inbox"],
     whileLost: "hint",
     when: (_selected, { lost }) => lost,
+    command: { id: "reconnect", title: "Reconnect to the Daemon", aliases: ["retry", "lost"] },
     run: (actions) => actions.reconnect(),
   },
   {
-    // Reserved: the footer pins `? help` at its right edge rather than fitting it as a hint.
+    // The footer pins it at its right edge rather than fitting it as a hint. Taken before any
+    // view's own keys, where Ctrl+P would be `p` or move a draft's caret.
+    keys: ["ctrl+p"],
+    hint: "ctrl+p",
+    label: "commands",
+    help: { group: "View", keys: "Ctrl+P", text: "find a Thread or command" },
+    view: ["fleet", "inbox", "help", "compose", "menu", "chat", "chat-keys"],
+    whileLost: "run",
+    when: always,
+    run: (actions) => actions.togglePalette(),
+  },
+  {
     keys: ["?"],
     hint: "?",
     label: "help",
@@ -750,8 +911,113 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: ["fleet", "inbox"],
     whileLost: "run",
     when: always,
+    command: KEYS,
     run: (actions) => actions.toggleHelp(),
   },
+  {
+    // In Chat and the Inbox's composer `?` is text, so the palette is the way to the keys.
+    keys: [],
+    hint: "",
+    label: "keys",
+    view: ["chat", "compose"],
+    whileLost: "run",
+    when: always,
+    command: KEYS,
+    run: (actions) => actions.toggleHelp(),
+  },
+  {
+    keys: [],
+    hint: "",
+    label: "attach",
+    view: "chat",
+    when: (selected) => isVisited(selected) && isLive(selected.thread),
+    command: ATTACH,
+    run: (actions, selected) => {
+      if (isVisited(selected)) actions.native(selected.thread);
+    },
+  },
+  inChat({
+    keys: ["pageup", "pagedown"],
+    hint: "PgUp",
+    label: "scroll",
+    help: { group: "Chat", keys: "PgUp/Dn", text: "Scroll history" },
+    view: ["chat", "chat-keys"],
+    run: (chat, key) => chat.page(key === "pageup" ? -1 : 1),
+  }),
+  inChat({
+    keys: ["ctrl+l", "end"],
+    hint: "ctrl+l",
+    label: "latest",
+    help: { group: "Chat", keys: "Ctrl+L/End", text: "Jump to latest" },
+    when: (_selected, { conversation }) => conversation?.behind === true,
+    command: { id: "latest", title: "Jump to latest", aliases: ["bottom", "end", "follow"] },
+    run: (chat) => chat.latest(),
+  }),
+  inChat({
+    keys: ["tab"],
+    hint: "tab",
+    label: "next target",
+    help: { group: "Chat", keys: "Tab", text: "Next question, approval or Message" },
+    when: (_selected, { conversation }) => conversation?.targets === true,
+    command: {
+      id: "target",
+      title: "Switch what you answer",
+      aliases: ["question", "approval", "message", "reply"],
+    },
+    run: (chat) => chat.nextTarget(),
+  }),
+  inChat({
+    keys: ["ctrl+r"],
+    hint: "ctrl+r",
+    label: "retry",
+    help: { group: "Chat", keys: "Ctrl+R", text: "Retry all failed, or reconnect" },
+    view: ["chat", "chat-keys"],
+    command: {
+      id: "retry",
+      title: "Retry failed Messages or reconnect",
+      aliases: ["resend", "reload", "refresh"],
+    },
+    run: (chat) => chat.retry(),
+  }),
+  inChat({
+    keys: ["ctrl+g"],
+    hint: "ctrl+g",
+    label: "copy",
+    help: { group: "Chat", keys: "Ctrl+G", text: "Copy via OSC 52" },
+    command: {
+      id: "copy",
+      title: "Copy selected text",
+      aliases: ["clipboard", "yank"],
+      when: (_selected, { conversation }) => conversation?.selection === true,
+    },
+    run: (chat) => chat.copy(),
+  }),
+  inChat({
+    keys: ["ctrl+t"],
+    hint: "ctrl+t",
+    label: "mouse",
+    help: { group: "Chat", keys: "Ctrl+T", text: "Toggle mouse" },
+    view: ["chat", "chat-keys"],
+    command: {
+      id: "mouse",
+      title: (_selected, { conversation }) =>
+        conversation?.mouse === false ? "Resume mouse" : "Use terminal selection",
+      aliases: ["mouse", "select"],
+    },
+    run: (chat) => chat.toggleMouse(),
+  }),
+  inChat({
+    keys: ["escape"],
+    hint: "esc",
+    label: "back",
+    help: { group: "Chat", keys: "Esc", text: "Back one level" },
+    command: {
+      id: "leave",
+      title: "Leave Chat",
+      aliases: ["back", "fleet", "inbox", "close"],
+    },
+    run: (chat) => chat.leave(),
+  }),
   {
     keys: ["q", "escape", "ctrl+c"],
     hint: "q",
@@ -761,6 +1027,17 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: ["fleet", "inbox"],
     whileLost: "hint",
     when: always,
+    command: QUIT,
+    run: (actions) => actions.quit(),
+  },
+  {
+    keys: ["ctrl+c"],
+    hint: "ctrl+c",
+    label: "quit",
+    view: ["chat", "compose"],
+    whileLost: "run",
+    when: always,
+    command: QUIT,
     run: (actions) => actions.quit(),
   },
   {
@@ -797,6 +1074,15 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "close help",
     priority: 0,
     view: "help",
+    whileLost: "run",
+    when: always,
+    run: (actions) => actions.toggleHelp(),
+  },
+  {
+    keys: ["escape"],
+    hint: "Esc",
+    label: "close",
+    view: "chat-keys",
     whileLost: "run",
     when: always,
     run: (actions) => actions.toggleHelp(),
@@ -907,4 +1193,53 @@ export const hintsFor = (
 
 /** The help overlay's lines: every binding's, the Fleet's and the Inbox's, in table order. */
 export const helpEntries = (): ReadonlyArray<HelpEntry> =>
-  BINDINGS.flatMap((binding) => (binding.help === undefined ? [] : [binding.help]));
+  BINDINGS.flatMap(({ help }) => (help === undefined || help.group === "Chat" ? [] : [help]));
+
+/** Chat's lines in its key list, in table order. */
+export const chatHelpEntries = (): ReadonlyArray<HelpEntry> =>
+  BINDINGS.flatMap((binding) =>
+    binding.help !== undefined && inView(binding, "chat") ? [binding.help] : [],
+  );
+
+/** A binding as the palette lists it for one selection. */
+export interface PaletteCommand {
+  /** The command and what it acts on, so it is never run on a replacement of either. */
+  readonly id: string;
+  readonly title: string;
+  readonly aliases: ReadonlyArray<string>;
+  /** The name of what it acts on, or null for an action on no row. */
+  readonly target: string | null;
+  readonly shortcut: string;
+  readonly run: (actions: FleetActions) => void;
+}
+
+/**
+ * The commands that apply now, in table order. A command names its target, so one scrolled out of
+ * sight still runs (#868).
+ */
+export const paletteCommands = (
+  view: View,
+  selected: Selected | undefined,
+  context: BindingContext,
+): ReadonlyArray<PaletteCommand> =>
+  BINDINGS.flatMap((binding) => {
+    const { command } = binding;
+    if (
+      command === undefined ||
+      !applies(binding, view, selected, context) ||
+      command.when?.(selected, context) === false
+    )
+      return [];
+    const named = command.onSelection === true ? selected : undefined;
+    const target = named === undefined ? "" : named.kind === "item" ? named.key : named.thread.id;
+    return [
+      {
+        id: `command:${command.id}:${target}`,
+        title: labelOf(command.title, selected, context),
+        aliases: command.aliases,
+        target: named === undefined ? null : named.kind === "item" ? named.name : named.thread.name,
+        shortcut: binding.hint,
+        run: (actions) => binding.run(actions, selected, binding.keys[0] ?? ""),
+      },
+    ];
+  });

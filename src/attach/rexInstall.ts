@@ -102,7 +102,7 @@ export const findRex = (search: RexSearch): RexOnPath => {
 };
 
 /**
- * The `rex` a CLI runs itself, as `regent tui` does for peek: the one on PATH, else the one in
+ * The `rex` a CLI runs itself, as `regent doctor` does: the one on PATH, else the one in
  * Rex's install directories, as the daemon would find it, else `rex`, which fails naming it.
  */
 export const rexCommand = (search: RexSearch): string => {

@@ -25,6 +25,8 @@ export type Role =
   | "selection"
   | "hover"
   | "cursor"
+  // Results that joined an open palette (#897).
+  | "fresh"
   | "human"
   | "agent"
   | "heading"
@@ -62,6 +64,7 @@ export const defaultTheme: Theme = {
   selection: { backgroundColor: "#2c313a" },
   hover: { backgroundColor: "#23272e" },
   cursor: { inverse: true },
+  fresh: { color: "magentaBright" },
   // Who sent a Message or prompt, and what an agent's Markdown holds.
   human: { color: "cyanBright" },
   agent: { color: "blueBright" },
@@ -110,5 +113,11 @@ export const themeFor = (colors: TuiColors = {}): Theme => {
     if (colors[role]) theme[role] = { backgroundColor: colors[role] };
   return theme;
 };
+
+/** The theme of what a dialog covers: every colour as it was, fainter. */
+export const dimmedTheme = (theme: Theme): Theme =>
+  Object.fromEntries(
+    Object.entries(theme).map(([role, style]) => [role, { ...style, dimColor: true }]),
+  ) as Record<Role, RoleStyle>;
 
 export const ThemeContext = createContext(defaultTheme);

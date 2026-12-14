@@ -81,6 +81,8 @@ export const QUIET_CHAT: ChatSource = {
 
 export interface RenderOptions {
   readonly all?: boolean;
+  /** The TUI's own project: `regent` unless set. */
+  readonly home?: string | null;
   /** What an attach resolves with: a failure that says this. */
   readonly failure?: string;
   readonly inbox?: InboxSource;
@@ -101,7 +103,6 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       },
     };
     const attached: Array<string> = [];
-    const peeked: Array<string> = [];
     const archived: Array<string> = [];
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -121,15 +122,11 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
                 return Promise.resolve(ok(`Archived ${thread.name}.`));
               },
               layouts: () => ["tab", "float"],
-              peek: (thread) => {
-                peeked.push(thread.name);
-                return Promise.resolve("Opened peek.");
-              },
               cancelWait: () => Promise.resolve(err("unused")),
               refreshPullRequests: () => Promise.resolve(err("unused")),
               inbox: options.inbox ?? NO_INBOX,
               homeDir: HOME_DIR,
-              home: "regent",
+              home: options.home === undefined ? "regent" : options.home,
               all: options.all ?? false,
               now: () => NOW,
               refreshMs: 0,
@@ -174,7 +171,6 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       flushes,
       attached,
       archived,
-      peeked,
       lines,
       frames,
       /** The text of each copy to the terminal's clipboard. */

@@ -28,6 +28,7 @@ describe("the TUI's theme", () => {
         "link",
         "list",
         "cursor",
+        "fresh",
         "err",
         "faint",
         "info",
@@ -48,6 +49,7 @@ describe("the TUI's theme", () => {
   it("maps the roles to the spec's colours, with tints for the selection and the hover, not inverse video", () => {
     expect(defaultTheme).toEqual({
       accent: { color: "blueBright" },
+      fresh: { color: "magentaBright" },
       text: {},
       muted: { color: "gray" },
       faint: { color: "gray", dimColor: true },
