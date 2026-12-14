@@ -247,6 +247,13 @@ export const PeekEvent = Schema.Union([
     ...ids,
     verdict: Schema.optionalKey(Schema.Literals(["read", "unread", "unknown", "lost"])),
   }),
+  /** The harness showed that it loaded the skill a Message asked for (#900). */
+  Schema.Struct({
+    type: Schema.Literal("skill-loaded"),
+    ...at,
+    deliveryId: Schema.String,
+    skill: Schema.String,
+  }),
   Schema.Struct({
     type: Schema.Literal("accepted"),
     ...at,

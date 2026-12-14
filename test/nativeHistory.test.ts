@@ -13,6 +13,7 @@ import { OPENCODE_HARNESS } from "../src/opencode/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
 import { historyReader, type NativeHistoryPage } from "../src/harness/history.ts";
 import { tempStateDir } from "./harness.ts";
+import { expandedSkill } from "./scriptedPi.ts";
 
 const time = "2026-11-12T01:23:45.600Z";
 const at = Date.parse(time);
@@ -163,6 +164,33 @@ describe("a native history page", () => {
         );
         expect(yield* PI_HARNESS.history!(spec)).toEqual(absent);
       }
+    }),
+  );
+
+  it.effect("names a pi prompt by when pi created it, and never shows a skill's file", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tempStateDir;
+      const spec = session(cwd, NodePath.join(cwd, "skills.jsonl"));
+      const prompt = (id: string, parentId: string | null, text: string, timestamp?: number) => ({
+        id,
+        parentId,
+        timestamp: time,
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text }], timestamp },
+      });
+      NodeFS.writeFileSync(
+        spec.sessionRef,
+        lines([
+          { type: "session", version: 3, id: "skills", cwd },
+          prompt("a", null, expandedSkill("review", "Secret.\n</skill>\n\nMore.", "the diff"), 41),
+          prompt("b", "a", "Typed."),
+        ]),
+      );
+      const { items } = yield* PI_HARNESS.history!(spec);
+      expect(items.map(({ text, inputId }) => [text, inputId])).toEqual([
+        ["/skill:review the diff", "pi:41"],
+        ["Typed.", undefined],
+      ]);
     }),
   );
 

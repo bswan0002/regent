@@ -1529,6 +1529,8 @@ export const formatPeek = (
       return `${time} sent ${count(event.messageIds)} Message(s) to the harness${event.possibleRepeat === true ? ", marked as a possible repeat" : ""}`;
     case "settled":
       return `${time} ${count(event.messageIds)} Message(s) the gone process was sent: ${event.verdict === undefined ? "settled" : SETTLED[event.verdict]}`;
+    case "skill-loaded":
+      return `${time} the harness loaded the skill ${event.skill}`;
     case "accepted":
       return `${time} prompt accepted by the harness`;
     case "delivered":

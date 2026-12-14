@@ -127,6 +127,24 @@ describe("the process tracker", () => {
       ],
     },
     {
+      ordering: "a prompt dropped before the prompt call returns is dropped once the call returns",
+      source: Tracker.DRIVER_TURNS,
+      inputs: [
+        turnStarted,
+        { type: "prompt-writing", deliveryId: "d1" },
+        { type: "input-dropped", ref: "p1" },
+        promptWritten("d1", "p1"),
+        turnEnded(),
+      ],
+      outputs: [
+        ["cancel-idle", started("g:1", {})],
+        ["cancel-idle"],
+        [],
+        [{ "input.dropped": "g:dropped:p1", payload: { deliveryId: "d1" } }],
+        ["turn-ended", "arm-idle", ended("g:1")],
+      ],
+    },
+    {
       ordering: "a steer dropped after the steer call returns is dropped, and not late",
       source: Tracker.DRIVER_TURNS,
       inputs: [

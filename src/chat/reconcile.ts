@@ -44,6 +44,8 @@ const sameFinal = (entry: ChatEntry, candidate: ChatEntry) =>
 
 const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   entry.deliveredAt !== undefined &&
+  // Two ids that did not pair belong to different prompts, however alike.
+  (entry.inputId === undefined || candidate.inputId === undefined) &&
   entry.kind === "message" &&
   candidate.kind === "user" &&
   // What a person typed into the TUI is never the echo of a delivery.
@@ -179,6 +181,17 @@ export const pairRows = (
     linked.set(id, i);
     used.add(i);
   };
+  // A prompt's own id says which Message it is, whatever the harness made of the text (#900).
+  const byInput = new Map<string, number[]>();
+  for (const [i, row] of other.entries()) {
+    if (row.kind !== "user" || !row.inputId) continue;
+    byInput.set(row.inputId, [...(byInput.get(row.inputId) ?? []), i]);
+  }
+  for (const entry of entries) {
+    if (entry.kind !== "message" || !entry.inputId) continue;
+    const matches = byInput.get(entry.inputId);
+    if (matches?.length === 1 && !used.has(matches[0]!)) claim(entry.id, matches[0]!);
+  }
   for (const entry of entries) {
     if (!entry.nativeId) continue;
     const i = byItem.get(entry.nativeId);

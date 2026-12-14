@@ -5,12 +5,13 @@ import type { ChatEntry, Receipt, ReceiptKey, RecordedEvent } from "./operations
 export const deliveryFields = (
   update: Omit<Extract<Receipt, { status: string }>, "row">,
   bare: boolean,
-): Pick<ChatEntry, "status" | "deliveredAt" | "pendingDelivery"> => ({
+): Pick<ChatEntry, "status" | "deliveredAt" | "pendingDelivery" | "inputId"> => ({
   status: update.repeat ? update.status + " · possible repeat" : update.status,
   ...(update.status !== "delivered" && update.status !== "failed"
     ? { pendingDelivery: bare ? "bare" : "wrapped" }
     : {}),
   ...(bare && update.deliveredAt !== null ? { deliveredAt: update.deliveredAt } : {}),
+  ...(update.inputId === undefined ? {} : { inputId: update.inputId }),
 });
 
 /** The tail itself is authoritative. A detached reading window may also hold
@@ -57,7 +58,7 @@ export const applyReceipts = (
       const update = delivered.get(item.receiptRow);
       if (!update) return item;
       const delivery = deliveryFields(update, item.pendingDelivery === "bare");
-      if (item.status === delivery.status) return item;
+      if (item.status === delivery.status && item.inputId === delivery.inputId) return item;
       changed = true;
       const { pendingDelivery: _, ...rest } = item;
       return { ...rest, ...delivery };

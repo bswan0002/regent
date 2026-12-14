@@ -75,7 +75,7 @@ import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
 import * as Due from "./due.ts";
 import * as Transitions from "./deliveryTransitions.ts";
-import { formatHeadline, formatPrompt } from "./envelope.ts";
+import { formatHeadline, formatPrompt, formatSkill } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
 import { seedOpening } from "../requests/reminder.ts";
 import { threadRoleBlock } from "../roles/Roles.ts";
@@ -974,6 +974,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return {
       prompt: formatPrompt(messages, senders, project, byId),
       headline: formatHeadline(messages, senders, project, byId),
+      skill: formatSkill(messages, senders, project, byId),
     };
   });
 

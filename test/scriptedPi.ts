@@ -8,6 +8,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -38,15 +39,36 @@ export interface PiState {
   model: string | undefined;
 }
 
+/** A user message as pi 1.10 creates it when it takes a prompt, echoes it, and saves it. */
+interface PiUserMessage {
+  readonly role: "user";
+  readonly content: ReadonlyArray<{ readonly type: "text"; readonly text: string }>;
+  /** Epoch ms. A pi that gives none is scripted with `undated`. */
+  readonly timestamp?: number;
+}
+
+/** What pi 1.10 makes of `/skill:name args`: the skill's file in a block, then the arguments. */
+export const expandedSkill = (name: string, body: string, args: string) =>
+  `<skill name="${name}" location="/skills/${name}/SKILL.md">\nReferences are relative to /skills/${name}.\n\n${body}\n</skill>${args === "" ? "" : `\n\n${args}`}`;
+
 /** One scripted `pi --mode rpc` connection: pi's side of it, played by the test. */
 export interface ScriptedPi {
   /** How the driver launched pi. */
   readonly launch: PiRpcSpawnOptions;
   readonly state: PiState;
   /** Prompts pi started a run on, not yet echoed as the run's user message. */
-  readonly started: Array<string>;
+  readonly started: Array<PiUserMessage>;
   /** Steers and follow-ups pi holds unread, oldest first, as `clear_queue` returns them. */
-  readonly queue: { readonly steering: Array<string>; readonly followUp: Array<string> };
+  readonly queue: {
+    readonly steering: Array<PiUserMessage>;
+    readonly followUp: Array<PiUserMessage>;
+  };
+  /** The skills pi knows, by name, with each one's instructions. */
+  readonly skills: Map<string, string>;
+  /** Its messages carry no creation time. */
+  undated: boolean;
+  /** pi takes its oldest message of a kind into the run, and echoes it. */
+  readonly take: (from: "started" | "steering" | "followUp") => Effect.Effect<void>;
   /** Every command the driver sent, in order, without its request id. */
   readonly commands: Array<PiRpcRecord>;
   /** Takes the driver's commands in order until one of this type, and returns it. */
@@ -133,9 +155,18 @@ const makeScriptedPi = (
     const events = yield* Queue.unbounded<PiRpcRecord, PiRpcError>();
     const sent = yield* Queue.unbounded<PiRpcRecord, Cause.Done>();
     const exited = yield* Deferred.make<number, PiRpcError>();
-    const queue = { steering: [] as Array<string>, followUp: [] as Array<string> };
+    const queue = { steering: [] as Array<PiUserMessage>, followUp: [] as Array<PiUserMessage> };
+    const skills = new Map<string, string>();
+    /** pi's `_expandSkillCommand`. */
+    const expand = (text: string) => {
+      const [, name = "", args = ""] = /^\/skill:([^ ]*)(?: ([\s\S]*))?$/.exec(text) ?? [];
+      const body = skills.get(name);
+      return body === undefined ? text : expandedSkill(name, body, args.trim());
+    };
+    const texts = (held: Array<PiUserMessage>) =>
+      held.splice(0).map((message) => message.content[0]!.text);
     const commands: Array<PiRpcRecord> = [];
-    const started: Array<string> = [];
+    const started: Array<PiUserMessage> = [];
     let down: PiRpcError | undefined;
     const wentDown = yield* Deferred.make<never, PiRpcError>();
 
@@ -158,6 +189,15 @@ const makeScriptedPi = (
         return Queue.offer(sent, command).pipe(Effect.asVoid);
       });
 
+    const created = (text: string) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((timestamp): PiUserMessage => ({
+          role: "user",
+          content: [{ type: "text", text }],
+          ...(pi.undated ? {} : { timestamp }),
+        })),
+      );
+
     const answer = (command: PiRpcRecord): Effect.Effect<unknown, PiRpcError> => {
       switch (command["type"]) {
         case "get_state": {
@@ -172,22 +212,24 @@ const makeScriptedPi = (
               state.pendingMessageCount + queue.steering.length + queue.followUp.length,
           });
         }
-        case "prompt": {
-          const message = String(command["message"]);
-          if (!state.isStreaming) {
-            started.push(message);
-            return Effect.succeed({ disposition: "started" });
-          }
-          if (command["streamingBehavior"] === "steer") queue.steering.push(message);
-          else queue.followUp.push(message);
-          return Effect.succeed({ disposition: "queued" });
-        }
+        case "prompt":
+          return created(expand(String(command["message"]))).pipe(
+            Effect.map((message) => {
+              if (!state.isStreaming) {
+                started.push(message);
+                return { disposition: "started" };
+              }
+              const held = command["streamingBehavior"] === "steer" ? "steering" : "followUp";
+              queue[held].push(message);
+              return { disposition: "queued" };
+            }),
+          );
         case "set_thinking_level":
           return Effect.undefined;
         case "clear_queue":
           return Effect.succeed({
-            steering: queue.steering.splice(0),
-            followUp: queue.followUp.splice(0),
+            steering: texts(queue.steering),
+            followUp: texts(queue.followUp),
           });
         case "abort": {
           if (!state.isStreaming) return Effect.undefined;
@@ -264,6 +306,15 @@ const makeScriptedPi = (
       state,
       started,
       queue,
+      skills,
+      undated: false,
+      take: (from) =>
+        Effect.suspend(() => {
+          const message = (from === "started" ? started : queue[from]).shift();
+          return message === undefined
+            ? Effect.die(new Error(`pi holds no ${from} message`))
+            : pi.write({ type: "message_start", message }, { type: "message_end", message });
+        }),
       commands,
       next,
       write: (...records) => Queue.offerAll(events, records).pipe(Effect.asVoid),
@@ -407,9 +458,9 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
         },
         beginTurn: play((pi) => {
           pi.state.isStreaming = true;
-          const echoes = pi.started.splice(0).flatMap((text) => [
-            { type: "message_start", message: { role: "user", content: text } },
-            { type: "message_end", message: { role: "user", content: text } },
+          const echoes = pi.started.splice(0).flatMap((message) => [
+            { type: "message_start", message },
+            { type: "message_end", message },
           ]);
           return pi.write({ type: "agent_start" }, { type: "turn_start" }, ...echoes);
         }),
@@ -420,18 +471,9 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
           }),
         // pi ended the run as it took the abort (`abortedRun`).
         endInterruptedTurn: Effect.void,
-        // pi reads its oldest steer: it knows no refs, so the driver matches the echo by text.
+        // pi reads its oldest steer, and its echo carries no ref.
         readSteer: () =>
-          play((pi) => {
-            const text = pi.queue.steering.shift();
-            if (text === undefined) return Effect.die(new Error("pi holds no steer to read"));
-            const message = { role: "user", content: [{ type: "text", text }] };
-            return pi.write(
-              { type: "turn_start" },
-              { type: "message_start", message },
-              { type: "message_end", message },
-            );
-          }),
+          play((pi) => pi.write({ type: "turn_start" }).pipe(Effect.andThen(pi.take("steering")))),
         // pi has no native question: an extension asks through a dialog.
         ask: (question: string) =>
           play((pi) => {

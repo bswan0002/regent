@@ -1360,6 +1360,13 @@ const messageMentions = Effect.gen(function* () {
   yield* sql`ALTER TABLE messages ADD COLUMN mentions TEXT`;
 });
 
+/** What the harness showed about a delivery's prompt (#900). Null: it showed nothing. */
+const deliveryEvidence = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE deliveries ADD COLUMN input_id TEXT`;
+  yield* sql`ALTER TABLE deliveries ADD COLUMN skill_loaded TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1417,4 +1424,5 @@ export const migrations = {
   "54_attention_seen": attentionSeen,
   "55_drop_settled": dropSettled,
   "56_message_mentions": messageMentions,
+  "57_delivery_evidence": deliveryEvidence,
 };

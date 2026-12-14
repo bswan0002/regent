@@ -133,6 +133,8 @@ import { claudeTranscriptPath } from "./transcript.ts";
 
 const SPAWN_TIMEOUT = Duration.seconds(30);
 const INTERRUPT_TIMEOUT = Duration.seconds(10);
+/** Claude gives its commands as it starts, so this waits only for a slow start. */
+const COMMANDS_TIMEOUT = Duration.seconds(10);
 const EXIT_AFTER_INPUT_END = Duration.seconds(5);
 const EXIT_AFTER_CLOSE = Duration.seconds(5);
 /** After the CLI exits, how long its message stream may take to drain. */
@@ -922,12 +924,24 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         Effect.map((exit) => exit._tag === "Some"),
       );
 
+    /** Whether Claude takes `/name`: one it does not list would answer with an error, unread. */
+    const listsCommand = (name: string) =>
+      Effect.tryPromise({
+        try: () => running.supportedCommands(),
+        catch: (cause) =>
+          new DriverError({ operation: "list Claude's commands", detail: String(cause) }),
+      }).pipe(
+        Effect.timeout(COMMANDS_TIMEOUT),
+        Effect.map((commands) => commands.some((command) => command.name === name)),
+        Effect.orElseSucceed(() => false),
+      );
+
     /**
      * Hands Claude a user message. `later` runs after the running turn (the `queue` mode);
      * `next` goes into it at the next tool boundary (a steer).
      */
     const offer = Effect.fn("ClaudeDriver.offer")(function* (
-      { deliveryId, text, handOver }: PromptInput,
+      { deliveryId, text: readable, skill, handOver }: PromptInput,
       priority: "later" | "next",
     ) {
       const operation = priority === "next" ? "steer" : "deliver a prompt";
@@ -935,9 +949,13 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         return stopping || (yield* Deferred.isDone(exitDeferred));
       });
       if (yield* gone) return yield* new DriverError({ operation, detail: "claude has exited" });
+      const text =
+        skill !== undefined && (yield* listsCommand(skill.name))
+          ? `/${skill.name} ${skill.args}`.trimEnd()
+          : readable;
       // The send is recorded just before the offer onto the input stream (#412). It can take a
       // moment, so the process is checked again after it, and the turn read only then.
-      yield* handOver;
+      yield* handOver(text);
       if (yield* gone) return yield* new DriverError({ operation, detail: "claude has exited" });
       const ref = claudePromptUuid(deliveryId) as NonNullable<SDKUserMessage["uuid"]>;
       const disposition = inTurn ? ("queued" as const) : ("started" as const);

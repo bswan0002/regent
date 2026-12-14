@@ -77,6 +77,7 @@ import {
   notLive,
   type ProcessExit,
   type PromptInput,
+  type SkillInvocation,
   SessionLost,
   type StartSpec,
   type TurnOutcome,
@@ -125,6 +126,8 @@ const REQUEST_DEADLINE = Duration.minutes(2);
 const TURN_START_WAIT = Duration.seconds(10);
 /** How long a usage-limited turn's end waits for `account/rateLimits/read` to give its reset. */
 const RATE_LIMITS_READ_WAIT = Duration.seconds(10);
+/** How long a prompt waits to learn a skill's path, before it goes as text. */
+const SKILLS_TIMEOUT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
 
 export const field = (value: unknown, key: string): unknown =>
@@ -134,7 +137,28 @@ export const stringField = (value: unknown, key: string): string | undefined => 
   return typeof found === "string" ? found : undefined;
 };
 
-const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
+const textInput = (text: string): CodexInput => ({
+  text,
+  items: [{ type: "text", text, text_elements: [] }],
+});
+
+/** The text Codex is given, and the input items that carry it. */
+interface CodexInput {
+  readonly text: string;
+  readonly items: ReadonlyArray<Readonly<Record<string, unknown>>>;
+}
+
+/** The path of an enabled skill in a `skills/list` answer. */
+const skillPath = (listed: unknown, name: string): string | undefined => {
+  const items = (value: unknown, key: string): ReadonlyArray<unknown> => {
+    const found = field(value, key);
+    return Array.isArray(found) ? found : [];
+  };
+  const skill = items(listed, "data")
+    .flatMap((folder) => items(folder, "skills"))
+    .find((item) => stringField(item, "name") === name && field(item, "enabled") !== false);
+  return stringField(skill, "path");
+};
 
 /** A request's failure: Codex's, or the driver's own (a refused send, or no answer in time). */
 type CodexFailure = CodexError.CodexAppServerError | DriverError;
@@ -837,21 +861,37 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     }
 
     /**
+     * A skill as Codex's own input: `$name` in the text, and the item that loads its file. Codex
+     * takes the file's path, so a skill it does not list for the Thread's folder goes as text.
+     */
+    const skillInput = (skill: SkillInvocation) =>
+      server.request("skills/list", { cwds: [spec.cwd] }).pipe(
+        Effect.timeout(SKILLS_TIMEOUT),
+        Effect.map((listed): CodexInput | undefined => {
+          const found = skillPath(listed, skill.name);
+          if (found === undefined) return undefined;
+          const { text, items } = textInput(`$${skill.name} ${skill.args}`.trimEnd());
+          return { text, items: [...items, { type: "skill", name: skill.name, path: found }] };
+        }),
+        Effect.orElseSucceed(() => undefined),
+      );
+
+    /**
      * `turn/start` when idle, `thread/queue/add` while a turn runs or starts. The send is recorded
      * just before either request (#412), and the turn read once it has.
      */
     const deliverInput = Effect.fn("CodexDriver.deliverInput")(function* (
-      text: string,
+      input: CodexInput,
       inputRef: string,
-      handOver: Effect.Effect<void, DriverError>,
+      handOver: PromptInput["handOver"],
     ) {
-      yield* handOver;
+      yield* handOver(input.text);
       if (activeTurnId === undefined && !startingTurn) {
         startingTurn = true;
         yield* server
           .request("turn/start", {
             threadId: codexThread,
-            input: textInput(text),
+            input: input.items,
             clientUserMessageId: inputRef,
             turnTrigger: "regent",
             ...(model === undefined ? {} : { model }),
@@ -868,7 +908,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       }
       const queued = yield* server.request("thread/queue/add", {
         threadId: codexThread,
-        input: textInput(text),
+        input: input.items,
         clientUserMessageId: inputRef,
       });
       const id = stringField(field(queued, "queuedSubmission"), "id");
@@ -898,12 +938,12 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     });
 
     /** `turn/steer` into the running turn, whose send is recorded already. */
-    const steerInto = (turnId: string, text: string, steerRef: string) =>
+    const steerInto = (turnId: string, input: CodexInput, steerRef: string) =>
       server
         .request("turn/steer", {
           threadId: codexThread,
           expectedTurnId: turnId,
-          input: textInput(text),
+          input: input.items,
           clientUserMessageId: steerRef,
         })
         .pipe(
@@ -921,7 +961,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             pendingSteers.delete(steerRef);
             // The turn ended first: the steer goes as the next prompt, its send recorded.
             return isNoActiveTurn(error)
-              ? deliverInput(text, steerRef, Effect.void)
+              ? deliverInput(input, steerRef, () => Effect.void)
               : Effect.fail(error);
           }),
         );
@@ -941,8 +981,11 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       processStart: started,
       sessionRef: codexThread,
       attachEndpoint: `unix://${server.socketPath}`,
-      prompt: ({ deliveryId, text, handOver }) =>
-        deliverInput(text, codexPromptId(deliveryId), handOver).pipe(
+      prompt: ({ deliveryId, text, skill, handOver }) =>
+        (skill === undefined ? Effect.undefined : skillInput(skill)).pipe(
+          Effect.flatMap((input) =>
+            deliverInput(input ?? textInput(text), codexPromptId(deliveryId), handOver),
+          ),
           Effect.mapError(toInputError("deliver a prompt")),
         ),
       steer: Effect.fn("CodexDriver.steer")(
@@ -955,13 +998,17 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           CodexError.CodexAppServerError | DriverError
         > {
           const steerRef = codexPromptId(deliveryId);
+          // Always the text: Codex accepts a skill in `turn/steer` and never loads it (#900).
+          const input = textInput(text);
           // Recorded once, before `turn/steer` or the prompt it goes as without a turn.
-          yield* handOver;
-          if (activeTurnId === undefined) return yield* deliverInput(text, steerRef, Effect.void);
+          yield* handOver(text);
+          if (activeTurnId === undefined) {
+            return yield* deliverInput(input, steerRef, () => Effect.void);
+          }
           const turnId = activeTurnId;
           // Registered first: Codex can echo the steer before it answers the request.
           pendingSteers.set(steerRef, { turnId, answered: false });
-          return yield* steerInto(turnId, text, steerRef);
+          return yield* steerInto(turnId, input, steerRef);
         },
         Effect.mapError(toInputError("steer")),
       ),

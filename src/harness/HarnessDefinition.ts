@@ -204,6 +204,8 @@ export interface SentDelivery {
   readonly text: string;
   /** In epoch milliseconds. */
   readonly sentAt: number;
+  /** The harness's id for its prompt, when the Driver saw the harness take it (#900). */
+  readonly inputId?: string;
 }
 
 export interface EvidenceSpec extends TranscriptSpec {

@@ -16,6 +16,11 @@ export interface NativeHistoryItem {
    * times, so the Turn ledger can say whether a person did.
    */
   readonly openedTurnBetween?: readonly [from: number, to: number];
+  /**
+   * On a prompt, the id the Driver's `input-evidence` names it by, where this history also holds
+   * prompts regent sent. Two prompts with one id can't be told apart by it.
+   */
+  readonly inputId?: string;
   readonly turnId?: string;
   readonly toolId?: string;
   readonly clipped?: boolean;

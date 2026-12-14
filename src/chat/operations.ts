@@ -18,6 +18,8 @@ const Entry = Schema.Struct({
   /** Keys supplied by the harness for reconciling live and recorded activity. */
   toolId: Schema.optionalKey(Schema.String),
   nativeId: Schema.optionalKey(Schema.String),
+  /** The harness's id for a prompt: on its native entry, and on the Message regent sent as it. */
+  inputId: Schema.optionalKey(Schema.String),
   /** A retained answer subject to a native display decision. Never replay it on its own. */
   requiresNative: Schema.optionalKey(Schema.Boolean),
   turnId: Schema.optionalKey(Schema.String),
@@ -95,6 +97,7 @@ const Receipt = Schema.Union([
     status: Schema.String,
     repeat: Schema.Boolean,
     deliveredAt: Schema.NullOr(Schema.Number),
+    inputId: Schema.optionalKey(Schema.String),
   }),
 ]);
 export type Receipt = typeof Receipt.Type;

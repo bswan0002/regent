@@ -34,6 +34,8 @@
  *   channel content in `<channel>` and never parses a command in it.
  */
 
+import type { SkillInvocation } from "./Driver.ts";
+import { storedMentions } from "./mentions.ts";
 import { firstLine } from "../requests/requests.ts";
 import { REPLY_HOLD_GUIDANCE } from "../requests/guidance.ts";
 import { hookNameOf, isHookSender, UNIDENTIFIED_AGENT } from "../engine/Module.ts";
@@ -105,6 +107,8 @@ export interface EnvelopeMessage {
   readonly request_part?: "request" | "ending" | null;
   /** 1: it may already have reached the agent (#413). */
   readonly possible_repeat?: number;
+  /** What its author selected in `body`, as stored (#900). */
+  readonly mentions?: string | null;
 }
 
 /** What the envelope of a Request or its ending names. */
@@ -294,6 +298,34 @@ export const formatPrompt = (
   return LEADING_COMMAND.test(prompt)
     ? `${prompt}\n\n${REPEAT_NOTE}`
     : `${REPEAT_NOTE}\n\n${prompt}`;
+};
+
+/**
+ * The same prompt as the skill its Message opens with and that skill's arguments (#900), or
+ * undefined when it opens with none. Only a skill its author selected counts, never text that
+ * looks like one. Several Messages in one prompt have no one skill, so each stays text. The notes
+ * follow the arguments, as they follow any leading command.
+ */
+export const formatSkill = (
+  sent: ReadonlyArray<EnvelopeMessage>,
+  senders: ReadonlyMap<string, SenderLabel>,
+  recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
+): SkillInvocation | undefined => {
+  const [message] = sent;
+  if (message === undefined || sent.length !== 1) return undefined;
+  const [first] = storedMentions(message.mentions);
+  if (first?.kind !== "skill" || message.body.slice(0, first.start).trim() !== "") {
+    return undefined;
+  }
+  const command = `/${first.target}`;
+  const asCommand = { ...message, body: `${command}${message.body.slice(first.end)}` };
+  return {
+    name: first.target,
+    args: formatPrompt([asCommand], senders, recipientProject, requests)
+      .slice(command.length)
+      .trim(),
+  };
 };
 
 const formatMessages = (

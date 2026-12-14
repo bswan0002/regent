@@ -93,6 +93,10 @@ export interface DeliveryRow {
   readonly sent_at: number | null;
   /** When the harness answered that it accepted the prompt, if it did. */
   readonly accepted_at: number | null;
+  /** The harness's id for the prompt, as its history gives it (`NativeHistoryItem.inputId`). */
+  readonly input_id: string | null;
+  /** The skill the harness showed it loaded for the prompt; null says nothing either way. */
+  readonly skill_loaded: string | null;
 }
 
 /** Sent, and the harness said it took it: a delivery a turn may have read without naming it. */

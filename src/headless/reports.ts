@@ -54,6 +54,11 @@ export const INPUT_DROPPED = "input.dropped";
  * sent.
  */
 export const DELIVERY_SEND = "delivery.send";
+/**
+ * What the harness showed about a delivery's prompt (#900): its id in the harness's history, and
+ * the skill it loaded. It moves no status, so a delivery without it is no worse off.
+ */
+export const DELIVERY_EVIDENCE = "delivery.evidence";
 
 const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
 
@@ -96,6 +101,16 @@ export const TurnResultPayload = Schema.Struct({
   failure: Schema.optionalKey(TurnFailure),
 });
 const DeliveryPayload = Schema.Struct({ deliveryId: Schema.String });
+export const DeliveryEvidencePayload = Schema.Struct({
+  deliveryId: Schema.String,
+  inputId: Schema.optionalKey(Schema.String),
+  skillLoaded: Schema.optionalKey(Schema.String),
+});
+
+export const DeliveryEvidence = commandOperation(DELIVERY_EVIDENCE, {
+  payload: DeliveryEvidencePayload,
+  result: NoResult,
+});
 
 export const HeadlessStarted = commandOperation(HEADLESS_STARTED, {
   payload: StartedPayload,

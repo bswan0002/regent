@@ -8,6 +8,7 @@ import {
   type EnvelopeRequest,
   formatHeadline,
   formatPrompt,
+  formatSkill,
 } from "../src/headless/envelope.ts";
 
 const senders = new Map([["t-a", { project: "alpha", name: "a" }]]);
@@ -61,6 +62,29 @@ describe("a Message settling could not account for (#413)", () => {
     );
     expect(prompt).toContain("[1] From the human (it may be a repeat:");
     expect(prompt).toContain("[2] From the human:\nThen rest.");
+  });
+});
+
+describe("a Message that opens with a skill (#900)", () => {
+  const mentions = JSON.stringify([{ kind: "skill", target: "review", start: 0, end: 7 }]);
+  const skill = (message: Partial<EnvelopeMessage>) =>
+    formatSkill(
+      [{ sender: "human", body: "@review the diff", mentions, ...message }],
+      senders,
+      "alpha",
+    );
+
+  it("is the skill and the rest of the text, with regent's notes after it", () => {
+    expect(skill({})).toEqual({ name: "review", args: "the diff" });
+    expect(skill({ body: "@review" })).toEqual({ name: "review", args: "" });
+    expect(skill({ possible_repeat: 1 })).toEqual({
+      name: "review",
+      args: expect.stringMatching(/^the diff\n\n\[regent: This Message may be a repeat\./),
+    });
+  });
+
+  it("is no skill when its author selected none", () => {
+    expect(skill({ mentions: null })).toBeUndefined();
   });
 });
 
