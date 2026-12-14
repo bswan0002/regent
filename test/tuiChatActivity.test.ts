@@ -73,34 +73,36 @@ describe("Chat's last row while the Thread waits", () => {
       newline: false,
       status: [],
       waiting: { reason: "gh pr checks 12", glyph: true },
-      help: { hovered: false },
+      hovered: false,
       ...now,
     })
       .line.map((part) => part.text)
       .join("");
 
-  it("shortens the reason, then goes, before ? help does", () => {
-    expect(row(40)).toBe("◐ Waiting for gh pr checks 12     ? help");
-    expect(row(34)).toBe("◐ Waiting for gh pr check…  ? help");
-    expect(row(31)).toBe("◐ Waiting                ? help");
-    expect(row(17)).toBe("◐ Waiting  ? help");
-    expect(row(16)).toBe("          ? help");
-    const spoken = { waiting: { reason: "your answer", glyph: false }, help: null };
-    expect(row(40, spoken)).toBe("Waiting for your answer");
-    expect(row(40, { waiting: { reason: "", glyph: true } })).toBe(
-      "◐ Waiting" + " ".repeat(25) + "? help",
-    );
+  it("shortens the reason, then goes, before the palette's hint does", () => {
+    expect(row(49)).toBe("◐ Waiting for gh pr checks 12     ctrl+p commands");
+    expect(row(43)).toBe("◐ Waiting for gh pr check…  ctrl+p commands");
+    expect(row(40)).toBe("◐ Waiting                ctrl+p commands");
+    expect(row(26)).toBe("◐ Waiting  ctrl+p commands");
+    expect(row(25)).toBe("          ctrl+p commands");
+    // Then the hint keeps its key alone.
+    expect(row(14)).toBe("        ctrl+p");
+    const spoken = { waiting: { reason: "your answer", glyph: false } };
+    expect(row(40, spoken)).toBe("Waiting for your answer  ctrl+p commands");
   });
 
   it("gives its room to errors and keys", () => {
     const keys = { hints: ["↵ answer"], waiting: { reason: "your answer", glyph: true } };
-    expect(row(50, keys)).toBe("◐ Waiting for your answer  ↵ answer         ? help");
-    expect(row(28, keys)).toBe("◐ Waiting  ↵ answer   ? help");
-    expect(row(26, keys)).toBe("↵ answer            ? help");
+    expect(row(59, keys)).toBe("◐ Waiting for your answer  ↵ answer         ctrl+p commands");
+    expect(row(37, keys)).toBe("◐ Waiting  ↵ answer   ctrl+p commands");
+    expect(row(26, keys)).toBe("↵ answer   ctrl+p commands");
+    expect(row(20, keys)).toBe("↵ answer      ctrl+p");
+    expect(row(14, keys)).toBe("↵ answer");
     const failed = { status: [seg("× It could not be saved.", "err")] };
-    expect(row(50, failed)).toBe("◐ Waiting  × It could not be saved.         ? help");
-    expect(row(34, failed)).toBe("× It could not be saved.    ? help");
-    expect(row(28, { newline: true })).toBe("^J newline            ? help");
+    expect(row(59, failed)).toBe("◐ Waiting  × It could not be saved.         ctrl+p commands");
+    expect(row(43, failed)).toBe("× It could not be saved.    ctrl+p commands");
+    expect(row(34, failed)).toBe("× It could not be saved.    ctrl+p");
+    expect(row(28, { newline: true })).toBe("^J newline   ctrl+p commands");
   });
 
   it("is a muted word after the glyph Fleet gives a wait", () => {
@@ -109,9 +111,9 @@ describe("Chat's last row while the Thread waits", () => {
       newline: false,
       status: [],
       waiting: { reason: "", glyph: true },
-      help: null,
+      hovered: false,
     });
-    expect(line.filter((part) => part.text.trim())).toEqual([
+    expect(line.filter((part) => part.text.trim()).slice(0, 2)).toEqual([
       seg("◐", "info"),
       seg("Waiting", "muted"),
     ]);

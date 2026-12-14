@@ -78,7 +78,7 @@ _Avoid_: Open, take over
 The conversation with one **Thread** inside the Fleet TUI. Reading it can mark visible **Messages** read. It takes no **lease** and leaves the **mode** alone. A send, answer or approval uses the same command as the CLI.
 
 **peek**:
-A read-only live view of a **Thread**, usually a **headless** one. It sends no **Messages**, takes no **lease**, and does not change the **mode**.
+A read-only live view of a **Thread**, usually a **headless** one. It sends no **Messages**, takes no **lease**, and does not change the **mode**. It is a CLI command, `regent peek`; inside the TUI, use **Chat**.
 _Avoid_: Watch, preview
 
 **detach**:

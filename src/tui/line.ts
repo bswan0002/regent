@@ -49,13 +49,13 @@ export const formattedLine = (line: Line, plain: boolean, theme: Theme) =>
   line
     .map((part) => {
       if (plain || !part.text) return part.text;
-      const style = part.role && theme[part.role];
-      const background = (part.tint && theme[part.tint].backgroundColor) ?? style?.backgroundColor;
+      const style = theme[part.role ?? "text"];
+      const background = (part.tint && theme[part.tint].backgroundColor) ?? style.backgroundColor;
       let paint = chalk;
-      if (style?.color) paint = isHex(style.color) ? paint.hex(style.color) : paint[style.color];
+      if (style.color) paint = isHex(style.color) ? paint.hex(style.color) : paint[style.color];
       if (background) paint = paint.bgHex(background);
-      if (style?.inverse) paint = paint.inverse;
-      if (style?.dimColor) paint = paint.dim;
+      if (style.inverse) paint = paint.inverse;
+      if (style.dimColor) paint = paint.dim;
       if (part.bold) paint = paint.bold;
       if (part.underline) paint = paint.underline;
       if (part.italic) paint = paint.italic;
@@ -291,7 +291,7 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
         Text,
         {
           ...(part.tint === undefined ? {} : theme[part.tint]),
-          ...(part.role === undefined ? {} : theme[part.role]),
+          ...(part.role === undefined ? (role === undefined ? theme.text : {}) : theme[part.role]),
           ...(part.bold === undefined ? {} : { bold: part.bold }),
           ...(part.underline === undefined ? {} : { underline: part.underline }),
           ...(part.italic === undefined ? {} : { italic: part.italic }),

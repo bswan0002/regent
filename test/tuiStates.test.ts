@@ -20,7 +20,7 @@ import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { cells } from "../src/tui/line.ts";
-import { err, type Status, statusLines } from "../src/tui/statusLine.ts";
+import { err, ok, type Status, statusLines } from "../src/tui/statusLine.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { NO_INBOX } from "./tuiSample.ts";
 
@@ -93,7 +93,7 @@ const renderStates = (
     };
     const feed = yield* connectionFeed(link);
     const latest = () => subscriptions.at(-1)!;
-    let peekResult: () => Promise<string> = () => Promise.resolve("Opened peek.");
+    let refreshed: () => Promise<Status> = () => Promise.resolve(ok("Refreshed."));
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
@@ -102,9 +102,8 @@ const renderStates = (
             attach: options.attach ?? (() => Promise.resolve(err("unused"))),
             archive: () => Promise.resolve(err("unused")),
             layouts: () => [],
-            peek: () => peekResult(),
             cancelWait: () => Promise.resolve(err("unused")),
-            refreshPullRequests: () => Promise.resolve(err("unused")),
+            refreshPullRequests: () => refreshed(),
             inbox: options.inbox ?? NO_INBOX,
             home: "regent",
             all: false,
@@ -140,7 +139,7 @@ const renderStates = (
       failNextReconnect: (reason: string) => Effect.sync(() => reconnects.push(reason)),
       reconnected: () => reconnected,
       press: (key: string) => Effect.sync(() => app.stdin.write(key)),
-      setPeek: (result: () => Promise<string>) => Effect.sync(() => (peekResult = result)),
+      setRefresh: (result: () => Promise<Status>) => Effect.sync(() => (refreshed = result)),
       lines,
       renders: (what: string, check: () => boolean) =>
         waitOutsideDaemon(`the TUI renders ${what}`, check),
@@ -217,7 +216,7 @@ describe("regent tui's states", () => {
 
 describe("regent tui once the Daemon is lost", () => {
   const footer = (tui: { readonly lines: () => ReadonlyArray<string> }) =>
-    tui.lines().findLast((line) => line.endsWith("? help")) ?? "";
+    tui.lines().findLast((line) => line.endsWith("ctrl+p commands")) ?? "";
   const LATE = thread("late-arrival", "idle");
 
   it.effect("tries again when the clock reaches the retry, backs off, and goes live again", () =>
@@ -230,7 +229,7 @@ describe("regent tui once the Daemon is lost", () => {
       yield* tui.end("socket closed");
       yield* tui.renders("the lost Daemon", () => text().includes("retrying in 1s"));
       expect(footer(tui).trimEnd()).toBe(
-        " r reconnect now  q quit                                                 ? help",
+        " r reconnect now  q quit                                        ctrl+p commands",
       );
       expect(tui.reconnected()).toBe(0);
 
@@ -367,41 +366,43 @@ describe("regent tui's status line", () => {
       yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
       yield* tui.renders("the tree", () => text().includes("lead"));
 
-      yield* tui.press("v");
-      yield* tui.renders("the peek's success", () => text().includes(" ✓ Opened peek."));
+      yield* tui.press("R");
+      yield* tui.renders("the refresh's success", () => text().includes(" ✓ Refreshed."));
       yield* tui.press(KEYS.down);
-      yield* tui.renders("the success cleared", () => !text().includes("Opened peek."));
+      yield* tui.renders("the success cleared", () => !text().includes("Refreshed."));
 
-      yield* tui.setPeek(() => Promise.reject(new Error("no window")));
-      yield* tui.press("v");
-      yield* tui.renders("the peek's failure", () => text().includes(" ✗ Peek failed: no window"));
+      yield* tui.setRefresh(() => Promise.resolve(err("Refresh failed: no window")));
+      yield* tui.press("R");
+      yield* tui.renders("the refresh's failure", () =>
+        text().includes(" ✗ Refresh failed: no window"),
+      );
       yield* tui.press(KEYS.down);
       // Input is read in order, so once the second move shows, the keys before it were read too.
       yield* tui.press(KEYS.down);
       yield* tui.renders("the selection moved", () =>
         tui.lines().some((line) => line.startsWith("▌") && line.includes("fix-peek-scroll")),
       );
-      expect(text()).toContain(" ✗ Peek failed: no window");
+      expect(text()).toContain(" ✗ Refresh failed: no window");
 
       // The next action replaces it: busy while it runs.
-      let release: (message: string) => void = () => {};
-      yield* tui.setPeek(() => new Promise((resolve) => (release = resolve)));
-      yield* tui.press("v");
-      yield* tui.renders("the peek running", () =>
-        text().includes(" ◌ Opening peek on fix-peek-scroll…"),
+      let release: (status: Status) => void = () => {};
+      yield* tui.setRefresh(() => new Promise((resolve) => (release = resolve)));
+      yield* tui.press("R");
+      yield* tui.renders("the refresh running", () =>
+        text().includes(" ◌ Refreshing pull requests…"),
       );
-      expect(text()).not.toContain("Peek failed");
-      release("Opened peek again.");
-      yield* tui.renders("the second success", () => text().includes(" ✓ Opened peek again."));
+      expect(text()).not.toContain("Refresh failed");
+      release(ok("Refreshed again."));
+      yield* tui.renders("the second success", () => text().includes(" ✓ Refreshed again."));
 
       // A key clears a busy status, and the action's outcome still shows once it arrives.
-      yield* tui.setPeek(() => new Promise((resolve) => (release = resolve)));
-      yield* tui.press("v");
-      yield* tui.renders("the third peek running", () => text().includes(" ◌ Opening peek"));
+      yield* tui.setRefresh(() => new Promise((resolve) => (release = resolve)));
+      yield* tui.press("R");
+      yield* tui.renders("the third refresh running", () => text().includes(" ◌ Refreshing"));
       yield* tui.press(KEYS.down);
-      yield* tui.renders("the busy status cleared", () => !text().includes(" ◌ Opening peek"));
-      release("Opened peek late.");
-      yield* tui.renders("the late success", () => text().includes(" ✓ Opened peek late."));
+      yield* tui.renders("the busy status cleared", () => !text().includes(" ◌ Refreshing"));
+      release(ok("Refreshed late."));
+      yield* tui.renders("the late success", () => text().includes(" ✓ Refreshed late."));
     }).pipe(Effect.scoped),
   );
 });
@@ -426,7 +427,9 @@ describe("regent tui's n and N", () => {
         );
       yield* tui.emit({ type: "snapshot", threads: TREE, attention: [] });
       yield* tui.renders("the tree", () => text().includes("worker"));
-      expect(tui.lines().findLast((line) => line.endsWith("? help"))).toContain("n next !");
+      expect(tui.lines().findLast((line) => line.endsWith("ctrl+p commands"))).toContain(
+        "n next !",
+      );
       // Fold worker over review.
       yield* tui.press(KEYS.down);
       yield* selected("worker");
@@ -459,7 +462,9 @@ describe("regent tui's n and N", () => {
       const tui = yield* renderStates();
       yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
       yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
-      expect(tui.lines().findLast((line) => line.endsWith("? help"))).not.toContain("n next");
+      expect(tui.lines().findLast((line) => line.endsWith("ctrl+p commands"))).not.toContain(
+        "n next",
+      );
     }).pipe(Effect.scoped),
   );
 });

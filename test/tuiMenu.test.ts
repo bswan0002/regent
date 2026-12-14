@@ -22,28 +22,21 @@ const menu = (fields: Partial<Menu> = {}): Menu => ({
 
 describe("the menu's items", () => {
   it("are those that apply to the Thread", () => {
-    expect(labels(menuItems(thread("worker"), LAYOUTS))).toEqual([
-      "Open",
-      "Open in",
-      "Peek",
-      "Archive…",
-    ]);
+    expect(labels(menuItems(thread("worker"), LAYOUTS))).toEqual(["Open", "Open in", "Archive…"]);
     // An attached Thread is focused, not opened elsewhere.
     expect(labels(menuItems(thread("lead", { attach: "running" }), LAYOUTS))).toEqual([
       "Focus",
-      "Peek",
       "Archive…",
     ]);
     // The owner of an isolated workspace refreshes its pull requests (#798).
     expect(labels(menuItems(thread("worker", { branch: "worker" }), LAYOUTS))).toEqual([
       "Open",
       "Open in",
-      "Peek",
       "Refresh pull requests",
       "Archive…",
     ]);
     const archived = { ...thread("gone"), archivedAt: "2026-12-04T11:00:00.000Z" };
-    expect(labels(menuItems(archived, LAYOUTS))).toEqual(["Peek"]);
+    expect(labels(menuItems(archived, LAYOUTS))).toEqual([]);
   });
 
   it("list the named layouts under Open in", () => {
@@ -62,7 +55,7 @@ describe("the menu's boxes", () => {
       columns: 80,
       rows: 24,
     }).main;
-    expect(corner).toMatchObject({ left: 66, top: 18 });
+    expect(corner).toMatchObject({ left: 66, top: 19 });
   });
 
   it("put the submenu beside its item, on the left when the right has no room", () => {
@@ -118,12 +111,12 @@ describe("moving through the menu", () => {
     });
     expect(menuKey(at, items, "back").menu!.sub).toBeNull();
     // Down stops at the last item.
-    expect(menuKey(menu({ index: 3 }), items, "down").menu!.index).toBe(3);
-    expect(menuKey(menu({ index: 2 }), items, "choose").run).toEqual({ kind: "peek" });
+    expect(menuKey(menu({ index: 2 }), items, "down").menu!.index).toBe(2);
+    expect(menuKey(menu({ index: 2 }), items, "choose").run).toEqual({ kind: "archive" });
   });
 
   it("runs a clicked item, opens a clicked submenu, and closes on a click outside", () => {
-    expect(menuClick(menu(), items, { box: "main", index: 3 }).run).toEqual({ kind: "archive" });
+    expect(menuClick(menu(), items, { box: "main", index: 2 }).run).toEqual({ kind: "archive" });
     expect(menuClick(menu(), items, { box: "main", index: 1 }).menu).toMatchObject({
       index: 1,
       sub: 0,
@@ -165,33 +158,35 @@ describe("the menu in regent tui", () => {
       yield* tui.press(KEYS.enter);
       yield* tui.renders(
         "the menu closed",
-        () => !tui.lines().some((line) => line.includes("│ Peek")),
+        () => !tui.lines().some((line) => line.includes("│ Archive…")),
       );
       expect(tui.attached).toEqual(["tui-design in float"]);
 
       // m opens it beside the selected row; Esc closes it, and quits nothing.
       yield* tui.press("m");
-      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Peek")));
+      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Archive…")));
       yield* tui.press(ESC);
       yield* tui.renders(
         "the menu closed",
-        () => !tui.lines().some((line) => line.includes("│ Peek")),
+        () => !tui.lines().some((line) => line.includes("│ Archive…")),
       );
 
       // A left click on an item runs it; one outside closes the menu, opening nothing.
       yield* tui.click(30, row, "right");
-      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Peek")));
-      yield* tui.click(columnOf(tui.lines(), "Peek"), rowWith(tui.lines(), "│ Peek"));
-      yield* tui.renders("peek", () => tui.peeked.length === 1);
+      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Archive…")));
+      yield* tui.click(columnOf(tui.lines(), "Archive…"), rowWith(tui.lines(), "│ Archive…"));
+      yield* tui.renders("its question", () =>
+        tui.lines().join("\n").includes("Archive tui-design?"),
+      );
+      yield* tui.press("n");
       yield* tui.click(30, row, "right");
-      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Peek")));
+      yield* tui.renders("the menu", () => tui.lines().some((line) => line.includes("│ Archive…")));
       yield* tui.click(95, 2);
       yield* tui.renders(
         "the menu closed",
-        () => !tui.lines().some((line) => line.includes("│ Peek")),
+        () => !tui.lines().some((line) => line.includes("│ Archive…")),
       );
       expect(tui.attached).toEqual(["tui-design in float"]);
-      expect(tui.peeked).toEqual(["tui-design"]);
     }).pipe(Effect.scoped),
   );
 

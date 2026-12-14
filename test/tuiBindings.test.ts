@@ -81,7 +81,6 @@ const press = (
     open: record("open"),
     native: record("native"),
     chat: record("chat"),
-    peek: record("peek"),
     cancelWait: record("cancelWait"),
     refreshPullRequests: record("refreshPullRequests"),
     refreshShownPullRequests: record("refreshShownPullRequests"),
@@ -104,13 +103,15 @@ const press = (
     resetBudget: record("resetBudget"),
     send: record("send"),
     cancelCompose: record("cancelCompose"),
+    togglePalette: record("togglePalette"),
+    conversation: null,
   };
   dispatch(view, key, actions, selected, context);
   return calls;
 };
 
 const rowName = (row: Selected) =>
-  row.kind === "thread" ? row.thread.name : `${row.what}:${row.name}`;
+  row.kind === "item" ? `${row.what}:${row.name}` : row.thread.name;
 
 const ink = (fields: Partial<Parameters<typeof keyOf>[1]> = {}) =>
   ({
@@ -176,7 +177,7 @@ describe("the binding table", () => {
       "a",
       "p",
     ];
-    const onThread: ReadonlyArray<KeyName> = ["left", "h", "right", "l", "space", "return", "v"];
+    const onThread: ReadonlyArray<KeyName> = ["left", "h", "right", "l", "space", "return"];
     for (const key of anywhere) {
       for (const selected of [undefined, threadRow()]) {
         expect(
@@ -190,10 +191,9 @@ describe("the binding table", () => {
   });
 
   it("binds a Thread's keys to nothing with nothing selected", () => {
-    for (const key of ["v", "return"])
-      expect(bindingFor("fleet", key, undefined, CALM)).toBeUndefined();
+    expect(bindingFor("fleet", "return", undefined, CALM)).toBeUndefined();
     // `s` and `u` once settled and unsettled a Thread (#891).
-    for (const key of ["x", "s", "u"])
+    for (const key of ["x", "s", "u", "v"])
       expect(bindingFor("fleet", key, threadRow(), CALM)).toBeUndefined();
   });
 
@@ -206,7 +206,7 @@ describe("the binding table", () => {
     expect(press("a", row)).toEqual(["toggleArchived"]);
     expect(press("p", row)).toEqual(["toggleScope"]);
     expect(press("return", row)).toEqual(["open worker"]);
-    expect(press("v", row)).toEqual(["peek worker"]);
+    expect(press("ctrl+p", row)).toEqual(["togglePalette"]);
     // Every workspace's pull requests in the Fleet's scope, now, whatever row is selected.
     expect(press("R", row)).toEqual(["refreshShownPullRequests"]);
     expect(press("R", undefined)).toEqual(["refreshShownPullRequests"]);
@@ -231,7 +231,7 @@ describe("the binding table", () => {
     expect(press("q", threadRow(), "help")).toEqual(["quit"]);
     expect(press("ctrl+c", threadRow(), "help")).toEqual(["quit"]);
     // Nothing else acts behind the overlay.
-    for (const key of ["return", "v", "a", "p", "left", "space"]) {
+    for (const key of ["return", "a", "p", "left", "space"]) {
       expect(press(key, threadRow(), "help"), key).toEqual([]);
     }
   });
@@ -252,7 +252,7 @@ describe("the binding table", () => {
 
   it("while the Daemon is lost, moves, folds, switches scope, and quits, but waits for it to act on a Thread", () => {
     const row = threadRow();
-    for (const key of ["return", "v", "a"]) {
+    for (const key of ["return", "a"]) {
       expect(press(key, row, "fleet", LOST), key).toEqual([]);
     }
     // Switching the scope needs no Daemon.
@@ -284,7 +284,7 @@ describe("the binding table", () => {
         thread: { ...thread("worker"), waits: [{ id: "w" }] } as unknown as FleetThread,
       }),
     ];
-    const acts = /^(open|native|chat|peek|cancelWait|openMenu|askArchive|fold|select )/;
+    const acts = /^(open|native|chat|cancelWait|openMenu|askArchive|fold|select )/;
     for (const row of rows) {
       const keys = new Set(BINDINGS.flatMap((binding) => binding.keys));
       const acting = [...keys].filter((key) => press(key, row).some((call) => acts.test(call)));
@@ -305,7 +305,6 @@ describe("the binding table", () => {
       "fleet i: 0",
       "fleet o: 2",
       "fleet,inbox C: 1",
-      "fleet v: 1",
       "fleet c: 2",
       "fleet m: undefined",
       "fleet X: undefined",
@@ -332,18 +331,29 @@ describe("the binding table", () => {
       "inbox r: 1",
       "inbox x: 1",
       "inbox b: 1",
-      "inbox v: 1",
       "inbox ⏎: 0",
       "inbox o: 2",
       "inbox i: 0",
       "inbox a: 6",
       "fleet,inbox r: 0",
+      "fleet,inbox,help,compose,menu,chat,chat-keys ctrl+p: undefined",
       "fleet,inbox ?: undefined",
+      "chat,compose : undefined",
+      "chat : undefined",
+      "chat,chat-keys PgUp: undefined",
+      "chat ctrl+l: undefined",
+      "chat tab: undefined",
+      "chat,chat-keys ctrl+r: undefined",
+      "chat ctrl+g: undefined",
+      "chat,chat-keys ctrl+t: undefined",
+      "chat esc: undefined",
       "fleet,inbox q: 3",
+      "chat,compose ctrl+c: undefined",
       "compose ⏎: 0",
       "compose Esc: 0",
       "compose q: undefined",
       "help Esc: 0",
+      "chat-keys Esc: undefined",
       "help ↑↓: undefined",
       "help q: undefined",
     ]);
@@ -358,7 +368,7 @@ const hints = (selected: Selected | undefined, everyProject = false, context = C
 describe("the footer's hints", () => {
   it("are those for the selected Thread, in table order", () => {
     expect(hints(threadRow())).toBe(
-      "⏎ open  v peek  ←→ fold  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
+      "⏎ open  ←→ fold  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
@@ -372,13 +382,13 @@ describe("the footer's hints", () => {
 
   it("offer fold only on a row with children", () => {
     expect(hints(threadRow({ children: 0 }))).toBe(
-      "⏎ open  v peek  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
+      "⏎ open  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
   it("offer n while a Thread needs you, short next !", () => {
     expect(hints(threadRow(), false, { ...CALM, needsYou: true })).toBe(
-      "⏎ open  v peek  ←→ fold  n next needing you (next !)  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
+      "⏎ open  ←→ fold  n next needing you (next !)  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
@@ -403,7 +413,9 @@ describe("the help's entries", () => {
   // The composer's own keys are in its footer, which shows only them; the spec's help has none.
   it("list every Fleet and Inbox binding, or one on the same key, or that names its key", () => {
     const entries = helpEntries();
-    const hasHelpEntries = (view: Binding["view"]) => view !== "help" && view !== "compose";
+    const listing = ["fleet", "inbox", "menu", "confirm"] as const;
+    const hasHelpEntries = (view: Binding["view"]) =>
+      listing.some((each) => each === view || (typeof view !== "string" && view.includes(each)));
     for (const binding of BINDINGS.filter((each) => hasHelpEntries(each.view))) {
       const listed =
         binding.help ??
@@ -431,9 +443,9 @@ describe("the help's entries", () => {
       ),
     ).toEqual([
       "Move: ↑↓ jk: ←→ hl: n  N: g  G: Pg↑↓: Home",
-      "Act on the selected Thread: ⏎: o: C: v: c: m: X",
+      "Act on the selected Thread: ⏎: o: C: c: m: X",
       "Menu: ↑↓ jk: ⏎: → ←: Esc",
-      "View: p: a: R: r: ?: q Esc",
+      "View: p: a: R: r: Ctrl+P: ?: q Esc",
       "Inbox: i Tab: y  Y: d: r: x: b: ⏎: o: a",
     ]);
   });
@@ -473,17 +485,15 @@ describe("the Inbox's bindings", () => {
   });
 
   it("hint i inbox N in the Fleet only while an item is open", () => {
-    expect(hints(threadRow(), false, IN_INBOX)).toMatch(/^⏎ open {2}i inbox 6 {2}v peek/);
+    expect(hints(threadRow(), false, IN_INBOX)).toMatch(/^⏎ open {2}i inbox 6 {2}←→ fold/);
     expect(hints(threadRow())).not.toContain("inbox");
   });
 
-  it("mark only an unread Message read, open the item's Thread, and peek at it", () => {
+  it("mark only an unread Message read, and open the item's Thread", () => {
     expect(press("x", itemOf("message"), "inbox", IN_INBOX)).toEqual(["markRead message:lead"]);
     expect(press("x", itemOf("approval"), "inbox", IN_INBOX)).toEqual([]);
     expect(press("x", { ...itemOf("message"), item: null }, "inbox", IN_INBOX)).toEqual([]);
     expect(press("o", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["native fix-peek-scroll"]);
-    expect(press("v", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["peek band-dots"]);
-    expect(press("v", itemOf("message"), "inbox", IN_INBOX)).toEqual(["peek lead"]);
     expect(press("return", itemOf("message"), "inbox", IN_INBOX)).toEqual(["open lead"]);
     expect(press("C", itemOf("question"), "inbox", IN_INBOX)).toEqual([
       "chat " + itemOf("question").thread!.name,
@@ -493,7 +503,7 @@ describe("the Inbox's bindings", () => {
     expect(press("down", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["move 1"]);
     expect(press("G", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["selectEnd last"]);
     // The Fleet's keys do nothing here.
-    for (const key of ["s", "u", "p", "n", "left"]) {
+    for (const key of ["s", "u", "v", "p", "n", "left"]) {
       expect(press(key, itemOf("message"), "inbox", IN_INBOX), key).toEqual([]);
     }
   });
@@ -518,7 +528,7 @@ describe("the Inbox's bindings", () => {
     const row = itemOf("approval");
     const clipped = { ...CALM, inbox: 1 };
     expect(inboxHints(row, { ...clipped, open: "chat" })).toContain("⏎ review");
-    expect(inboxHints(row, { ...clipped, open: "peek" })).toContain("C review");
+    expect(inboxHints(row, { ...clipped, open: "attach" })).toContain("C review");
     expect(inboxHints(row, { ...IN_INBOX, open: "chat" })).toContain("⏎ chat");
   });
 
@@ -597,10 +607,10 @@ describe("the Inbox's bindings", () => {
       "r reply (reply)  x mark read (read)  o open Thread (open)  i fleet  a read Messages (read)  q quit",
     );
     expect(inboxHints(itemOf("budget"))).toBe(
-      "r message Thread (message)  b reset budget (reset)  v peek  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+      "r message Thread (message)  b reset budget (reset)  o open Thread (open)  i fleet  a read Messages (read)  q quit",
     );
     expect(inboxHints(itemOf("failure"))).toBe(
-      "r message Thread (message)  v peek  o open Thread (open)  i fleet  a read Messages (read)  q quit",
+      "r message Thread (message)  o open Thread (open)  i fleet  a read Messages (read)  q quit",
     );
     expect(inboxHints(itemOf("failure"), { ...IN_INBOX, showRead: true })).toContain(
       "a hide read (hide read)",

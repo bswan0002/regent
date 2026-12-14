@@ -18,7 +18,6 @@ export type MenuAction =
   | { readonly kind: "chat" }
   | { readonly kind: "open" }
   | { readonly kind: "open-in"; readonly layout: string }
-  | { readonly kind: "peek" }
   | { readonly kind: "refresh-pull-requests" }
   | { readonly kind: "archive" };
 
@@ -32,9 +31,9 @@ const OPEN_IN = "Open in";
 
 /**
  * The Thread's items, in order, each only where it applies: Open (Focus when attached), Open in ▸
- * while it is not attached, Peek, Refresh pull requests on the owner of an isolated workspace
+ * while it is not attached, Refresh pull requests on the owner of an isolated workspace
  * (#798), and Archive. Chat comes first where the TUI has it, and Open is then Attach. An archived
- * Thread has only Chat and Peek.
+ * Thread has only Chat.
  */
 export const menuItems = (
   thread: FleetThread,
@@ -42,7 +41,7 @@ export const menuItems = (
   chat = false,
 ): ReadonlyArray<MenuItem> => {
   const conversation: MenuItem[] = chat ? [{ label: "Chat", action: { kind: "chat" } }] : [];
-  if (!isLive(thread)) return [...conversation, { label: "Peek", action: { kind: "peek" } }];
+  if (!isLive(thread)) return conversation;
   const attached = thread.mode === "attached";
   return [
     ...conversation,
@@ -58,7 +57,6 @@ export const menuItems = (
             })),
           },
         ]),
-    { label: "Peek", action: { kind: "peek" } },
     ...(thread.workspace.provider === "shared"
       ? []
       : [{ label: "Refresh pull requests", action: { kind: "refresh-pull-requests" } } as const]),
