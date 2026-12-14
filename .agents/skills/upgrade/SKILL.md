@@ -1,15 +1,17 @@
 ---
 name: upgrade
-description: "Upgrade Ben's packaged regent to the latest main, restart the Daemon onto it, and run the live suite. Use once a batch of PRs has landed and no worker Requests are open."
+description: "Upgrade Ben's packaged regent to the latest main, restart the Daemon onto it, and run the live suite. Use when no worker Requests are open and either the merged batch changes packaged runtime behavior or Ben explicitly asks."
 ---
 
-Workers land their own PRs, and a merge never touches Ben's running regent: his CLI, Daemon, and plugins run from a packaged install that changes only when you upgrade it (#555). You upgrade per batch, not per PR, and the live suite then checks the batch against the version that actually runs. An upgrade changes Ben's live install, so it is yours only under the live-install grant AGENTS.md names, and you log it as that grant asks.
+Workers land their own PRs, and a merge never touches Ben's running regent: his CLI, Daemon, and plugins run from a packaged install that changes only when you upgrade it (#555). You upgrade per batch, not per PR, and only for a batch step 1 passes; the live suite then checks the batch against the version that actually runs. An upgrade changes Ben's live install, so it is yours only under the live-install grant AGENTS.md names, and you log it as that grant asks.
 
 `upgrade.sh` beside this file runs `regent upgrade` with `REGENT_*` unset, as Ben, which installs the latest main and restarts the Daemon onto it without waiting for Threads to go idle. A turn the restart cuts off, yours included, resumes through continuation. The script then waits for the Daemon to report the build of the CLI on PATH.
 
 ## Steps
 
 1. Check `regent_request` lists no open Requests of yours to workers. While one is open, end your turn: its Reply wakes you, and you come back here.
+
+   Then decide whether the batch earns an upgrade. It does when it changes **packaged runtime behavior** (what Ben's installed CLI, Daemon, or plugins do) or when Ben explicitly asked for one: go on to step 2. A batch of only docs, research, agent guidance, tests, CI, or development tooling ends here, with no install, restart, or live suite. Judge by effect, not by path; when the effect is unclear, read the merged diff.
 
 2. Note the build running now, from `regent daemon status`, for the review log.
 
