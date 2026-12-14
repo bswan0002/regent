@@ -1,7 +1,7 @@
 /**
  * `vp run sync:repos` (scripts/sync-reference-repos.sh) against a local upstream, for each reference
- * repo: it clones the pinned commit read-only, without upstream's Claude instructions (or t3code's
- * own `.repos/`), does nothing when rerun at the pin, and moves to a new pin.
+ * repo: it clones the pinned commit read-only, without upstream's Claude instructions or the large
+ * directories the script leaves out, does nothing when rerun at the pin, and moves to a new pin.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the sync script and git on temporary directories.
 import * as NodeChildProcess from "node:child_process";
@@ -22,6 +22,18 @@ const REPOS = [
     id: "worktrunk",
     envPrefix: "WORKTRUNK",
     leftOut: ["CLAUDE.md", ".claude", "app/CLAUDE.md", "app/.claude"],
+  },
+  {
+    id: "opencode",
+    envPrefix: "OPENCODE",
+    leftOut: [
+      "packages/desktop",
+      "services/site",
+      "CLAUDE.md",
+      ".claude",
+      "app/CLAUDE.md",
+      "app/.claude",
+    ],
   },
 ] as const;
 type Repo = (typeof REPOS)[number];
@@ -60,6 +72,10 @@ const setup = (repo: Repo) => {
   NodeFS.writeFileSync(NodePath.join(upstream, "README.md"), "first\n");
   NodeFS.mkdirSync(NodePath.join(upstream, ".repos"));
   NodeFS.writeFileSync(NodePath.join(upstream, ".repos", "vendored.txt"), "vendored\n");
+  for (const dir of ["packages/desktop", "services/site"]) {
+    NodeFS.mkdirSync(NodePath.join(upstream, dir), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(upstream, dir, "index.ts"), "\n");
+  }
   NodeFS.writeFileSync(NodePath.join(upstream, "CLAUDE.md"), "@AGENTS.md\n");
   NodeFS.mkdirSync(NodePath.join(upstream, ".claude"));
   NodeFS.writeFileSync(NodePath.join(upstream, ".claude", "settings.json"), "{}\n");

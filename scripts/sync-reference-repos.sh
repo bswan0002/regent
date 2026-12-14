@@ -10,15 +10,17 @@
 #   its own tree. A clone needs no commits in regent, and `git log` works inside it.
 # - t3code's own `.repos/` (its vendored Effect and Alchemy sources, most of its size) is left out
 #   with a sparse checkout, and the fetch is blobless, so only checked-out files are downloaded.
+#   OpenCode's desktop app and website are left out the same way: they are over half its size, and
+#   regent reads it for the terminal.
 # - `CLAUDE.md` files and `.claude/` directories are left out too: Claude Code loads them, as
 #   instructions and skills, when an agent reads files beside them, and they are the upstream's,
 #   not regent's. AGENTS.md files (which a CLAUDE.md may import) stay, for reading.
 # - Files are read-only (t3code's are not), so an agent's edit tool fails before it changes a
 #   reference file. The next sync also restores any edit.
-# - Shell, not Effect: two pinned repos need no CLI flags, version resolution, or typed errors.
+# - Shell, not Effect: three pinned repos need no CLI flags, version resolution, or typed errors.
 #
 # Overrides, for tests: REPOS_DIR (default: .repos at the repo root), T3CODE_URL, T3CODE_COMMIT,
-# WORKTRUNK_URL, WORKTRUNK_COMMIT.
+# WORKTRUNK_URL, WORKTRUNK_COMMIT, OPENCODE_URL, OPENCODE_COMMIT.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,6 +33,10 @@ t3code_commit="${T3CODE_COMMIT:-73c1866fc8ff6106457c73ac6e3c21d659e33304}"
 # The head of Worktrunk's main branch when it was added (2026-12-01). Move it forward freely.
 worktrunk_url="${WORKTRUNK_URL:-https://github.com/max-sixty/worktrunk.git}"
 worktrunk_commit="${WORKTRUNK_COMMIT:-00913fa6c4f5d61cd2ce577929489514c6728f6b}"
+
+# The commit the OpenCode TUI research studied (2026-12-14). Update both together.
+opencode_url="${OPENCODE_URL:-https://github.com/anomalyco/opencode.git}"
+opencode_commit="${OPENCODE_COMMIT:-5b98f6f4ca3a928824fd489440b49a688b6d8090}"
 
 # Git without the caller's GIT_* variables, which a hook may set to point at regent's own repo.
 while IFS= read -r name; do unset "$name"; done < <(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p')
@@ -76,3 +82,5 @@ sync_repo() {
 
 sync_repo t3code "$t3code_url" "$t3code_commit" "/*" "!/.repos/" "!CLAUDE.md" "!.claude/"
 sync_repo worktrunk "$worktrunk_url" "$worktrunk_commit" "/*" "!CLAUDE.md" "!.claude/"
+sync_repo opencode "$opencode_url" "$opencode_commit" \
+  "/*" "!/packages/desktop/" "!/services/site/" "!CLAUDE.md" "!.claude/"
