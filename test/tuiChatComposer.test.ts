@@ -685,10 +685,11 @@ describe("what the Thread is doing", () => {
         expect(last()).toHaveLength(idle.at(-1)!.length);
       }
       // It is no button, and the hint beside it still is.
+      const waiting = last();
       yield* chat.click(4, 20);
       yield* chat.press("My draft");
       yield* chat.renders("the draft", () => chat.draft() === "My draft");
-      expect(last()).toMatch(/^ {2}◐ Waiting +ctrl\+p commands$/);
+      expect(last()).toBe(waiting);
       yield* chat.click(last().indexOf("ctrl+p commands") + 1, 20);
       yield* chat.renders("the palette", () => chat.text().includes("Find a Thread"));
       yield* chat.press("keys\r");

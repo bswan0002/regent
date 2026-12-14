@@ -369,11 +369,11 @@ describe("skills in the @ picker", () => {
   );
 
   it.effect.each([
-    [60, 53, / skill$/],
-    [44, 39, / skill$/],
+    [60, 53, true],
+    [44, 39, true],
     // Too narrow for a kind.
-    [36, 31, /Find why src\/…$/],
-  ] as const)("at %i columns, gives a path the whole row", ([columns, fits, skill]) =>
+    [36, 31, false],
+  ] as const)("at %i columns, gives a path the whole row", ([columns, fits, named]) =>
     Effect.gen(function* () {
       const whole = "x".repeat(fits);
       const chat = yield* openChat({
@@ -384,8 +384,9 @@ describe("skills in the @ picker", () => {
       yield* openList(chat, "@");
       yield* chat.renders("the paths", () => chat.rows().length === 6);
       const rows = chat.rows().map((row) => row.trim());
+      expect(rows[0]).toMatch(/^› @tdd {2}Write the test/);
       expect(rows[1]).toMatch(/^@diagnosing-bugs {2}Find why/);
-      expect(rows[1]).toMatch(skill);
+      expect(rows.slice(0, 3).map((row) => row.endsWith(" skill"))).toEqual([named, named, named]);
       expect(rows.slice(3, 5)).toEqual(["@src/", "@" + whole]);
       expect(rows[5]).toMatch(/^@x+…x+y$/);
       expect(rows[5]).toHaveLength(fits + 1);
