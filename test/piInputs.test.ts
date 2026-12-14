@@ -88,11 +88,12 @@ describe("pi's inputs", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reads a skill pi does not know as sent, and does not say it loaded", () =>
+  it.effect("sends a skill pi does not list as text, and does not say it loaded", () =>
     Effect.gen(function* () {
       const { process, pi, told } = yield* running;
       pi.skills.clear();
       const { ref } = yield* process.steer(skill("the diff"));
+      expect(pi.commands.at(-1)).toMatchObject({ message: "@review the diff" });
       yield* pi.take("steering");
       const events = yield* told;
       expect(steersRead(events)).toEqual([ref]);
@@ -167,6 +168,38 @@ describe("pi's inputs", () => {
         message: { role: "user", content: "Never answered.", timestamp: 20 },
       });
       expect(steersRead(yield* told)).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "does not give a steer's echo to an identical opener whose own echo was rewritten",
+    () =>
+      Effect.gen(function* () {
+        const { process, pi, opener, told } = yield* opening("Go on.");
+        pi.state.isStreaming = true;
+        const echo = (text: string, timestamp: number) =>
+          pi.write({ type: "message_start", message: { role: "user", content: text, timestamp } });
+        yield* echo("Rewritten by an extension.", 0);
+        yield* process.steer(delivering("Go on."));
+        yield* pi.take("steering");
+        expect(evidence(yield* told)).not.toContain(opener.deliveryId);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops nothing for a cleared text that a later, rewritten steer can explain", () =>
+    Effect.gen(function* () {
+      const { process, pi, told } = yield* running;
+      const first = yield* process.steer(delivering("X"));
+      yield* tick;
+      yield* process.steer(delivering("Y"));
+      // pi took X, its echo not yet read, and an extension had made Y into X.
+      const [taken] = pi.queue.steering.splice(0);
+      pi.queue.steering.push({ ...taken!, timestamp: 30 });
+      yield* process.interrupt;
+      yield* pi.write({ type: "message_start", message: { ...taken } });
+      const events = yield* told;
+      expect(dropped(events)).toEqual([]);
+      expect(steersRead(events)).toEqual([first.ref]);
     }).pipe(Effect.scoped),
   );
 

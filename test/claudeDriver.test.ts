@@ -149,6 +149,12 @@ describe("the Claude driver", () => {
         ["@nope the diff", claudePromptUuid("delivery:nope")],
       ]);
       expect(recorded).toEqual(["/review the diff", "@nope the diff"]);
+      // Steered into the running turn, a command would wait for the next one.
+      yield* process.steer(
+        delivering("@review the docs", undefined, { name: "review", args: "the docs" }),
+      );
+      yield* claude.received(3);
+      expect(sdk.received[2]?.message.content).toBe("@review the docs");
     }).pipe(Effect.scoped),
   );
 

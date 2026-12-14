@@ -413,7 +413,13 @@ const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
 
 const SettleEffectPayload = Schema.Struct({ plan: SettlePlan });
 const DeliverySettlePayload = Schema.Struct({
-  verdicts: Schema.Array(Schema.Struct({ deliveryId: Schema.String, verdict: DeliveryVerdict })),
+  verdicts: Schema.Array(
+    Schema.Struct({
+      deliveryId: Schema.String,
+      verdict: DeliveryVerdict,
+      inputId: Schema.optionalKey(Schema.String),
+    }),
+  ),
   plan: SettlePlan,
 });
 
@@ -1277,10 +1283,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             ...(live ? { live } : {}),
             deliveries: asked,
           }).pipe(Effect.catch((error) => (lastAttempt ? Effect.succeed({}) : Effect.fail(error))));
-    return deliveries.map((delivery) => ({
-      deliveryId: delivery.delivery_id,
-      verdict: read[delivery.delivery_id] ?? ("unknown" as const),
-    }));
+    return deliveries.map((delivery) => {
+      const finding = read[delivery.delivery_id] ?? ("unknown" as const);
+      return {
+        deliveryId: delivery.delivery_id,
+        ...(typeof finding === "string" ? { verdict: finding } : finding),
+      };
+    });
   });
 
   /**
@@ -1664,10 +1673,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const events: Array<NewEvent> = [];
           const requeued = new Set<string>();
           let cutTurnId: string | undefined;
-          for (const { deliveryId, verdict } of payload.verdicts) {
+          for (const { deliveryId, verdict, inputId } of payload.verdicts) {
             const settled = yield* moves.settle(deliveryId, verdict);
             if (settled === undefined || settled.delivery.thread_id !== threadId) continue;
             events.push(...settled.events);
+            if (inputId !== undefined) {
+              events.push(newEvent(DeliveryEvidenceRecorded, { deliveryId, inputId }));
+            }
             for (const id of settled.messageIds) requeued.add(id);
             if (settled.cause !== "settled-read") continue;
             // A turn's start would have made it done, so the ledger has no turn for it.

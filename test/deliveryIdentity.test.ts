@@ -143,6 +143,31 @@ describe("a delivery's identity", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps the id that recovery found for a prompt its process died with", () =>
+    Effect.gen(function* () {
+      const { fake, thread, ask, saved, chat, settleWith, regent, drain } = yield* setup;
+      settleWith(() => ({ verdict: "read", inputId: "pi:60" }));
+      fake.failNextWrites(1, "after-send");
+      yield* ask("@review the diff");
+      yield* drain({ advance: true });
+      saved.push({
+        id: "a",
+        at: 60_000,
+        kind: "user",
+        text: "/skill:review the diff",
+        inputId: "pi:60",
+      });
+      expect((yield* regent.messages(thread.id))[0]).toEqual([
+        "@review the diff",
+        "woke",
+        "delivered",
+      ]);
+      expect((yield* chat).filter(([, text]) => String(text).includes("review"))).toEqual([
+        ["message", "@review the diff"],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("shows a Message once beside the entry its harness made of it, however late", () =>
     Effect.gen(function* () {
       const { fake, ask, saved, chat, drain } = yield* setup;
@@ -233,6 +258,17 @@ describe("Chat's pairing of Messages with native prompts", () => {
         [native("n1", 1, { inputId: "pi:1" }), native("n2", 2, { inputId: "pi:1" })],
       ),
     ).toHaveLength(3);
+  });
+
+  it("leaves Messages without ids apart from entries that do not tell them apart", () => {
+    const apart = (messages: number, entries: number) =>
+      rows(
+        Array.from({ length: messages }, (_, i) => message(`m${i}`, 1)),
+        Array.from({ length: entries }, (_, i) => native(`n${i}`, 1)),
+      ).length;
+    expect(apart(2, 1)).toBe(3);
+    expect(apart(1, 2)).toBe(3);
+    expect(apart(2, 2)).toBe(2);
   });
 
   it("pairs a Message recorded before ids by its text and time, as before", () => {

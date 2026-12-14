@@ -224,6 +224,13 @@ const makeScriptedPi = (
               return { disposition: "queued" };
             }),
           );
+        case "get_commands":
+          return Effect.succeed({
+            commands: [...skills.keys()].map((name) => ({
+              name: `skill:${name}`,
+              source: "skill",
+            })),
+          });
         case "set_thinking_level":
           return Effect.undefined;
         case "clear_queue":

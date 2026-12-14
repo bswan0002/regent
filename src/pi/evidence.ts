@@ -15,7 +15,11 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous read of a session file, once per settle.
 import * as NodeFS from "node:fs";
-import type { DeliveryVerdict, SentDelivery } from "../harness/HarnessDefinition.ts";
+import type {
+  DeliveryFinding,
+  DeliveryVerdict,
+  SentDelivery,
+} from "../harness/HarnessDefinition.ts";
 import { piInputId, readingOf } from "./skill.ts";
 
 /** The custom message type regent's deliveries carry (`../adapters/pi/extension.ts`). */
@@ -88,57 +92,73 @@ const promptsOf = (path: string): ReadonlyArray<Prompt> | "lost" | "unreadable" 
  * The verdicts, or undefined when the file can't be read now, for the settle to try again. Rows
  * match deliveries one to one, so one row never reads two deliveries alike. Of deliveries sent
  * with the same text, a row is the latest one sent by the time pi created it: pi creates a prompt
- * before it answers the send, and regent sends the next only then.
+ * before it answers the send, and regent sends the next only then. A row that could still be more
+ * than one delivery is given to none, so each of them is `unknown`.
  */
 export const piEvidence = (
   sessionFile: string,
   deliveries: ReadonlyArray<SentDelivery>,
-): Readonly<Record<string, DeliveryVerdict>> | undefined => {
+): Readonly<Record<string, DeliveryFinding>> | undefined => {
   const prompts = promptsOf(sessionFile);
   if (prompts === "unreadable") return undefined;
   if (prompts === "lost") {
     return Object.fromEntries(deliveries.map((delivery) => [delivery.deliveryId, "lost"]));
   }
   const matched = new Set<Prompt>();
-  const read = new Set<string>();
-  const claim = (delivery: SentDelivery, row: Prompt | undefined) => {
-    if (row === undefined) return;
-    matched.add(row);
-    read.add(delivery.deliveryId);
+  const read = new Map<string, Prompt>();
+  const claim = (delivery: SentDelivery, prompt: Prompt) => {
+    matched.add(prompt);
+    read.set(delivery.deliveryId, prompt);
   };
   for (const delivery of deliveries) {
     if (delivery.inputId === undefined) continue;
     const rows = prompts.filter((prompt) => piInputId(prompt.created) === delivery.inputId);
-    if (rows.length === 1 && !matched.has(rows[0]!)) claim(delivery, rows[0]);
+    if (rows.length === 1 && !matched.has(rows[0]!)) claim(delivery, rows[0]!);
   }
-  const bySend = [...deliveries].sort((a, b) => a.sentAt - b.sentAt);
-  const fits = (delivery: SentDelivery, prompt: Prompt) =>
-    !read.has(delivery.deliveryId) &&
-    !matched.has(prompt) &&
-    prompt.at >= delivery.sentAt &&
-    readingOf(delivery.text, prompt.text) !== undefined;
+  const fitting = (prompt: Prompt) =>
+    deliveries.filter(
+      (delivery) =>
+        !read.has(delivery.deliveryId) &&
+        prompt.at >= delivery.sentAt &&
+        readingOf(delivery.text, prompt.text) !== undefined,
+    );
   for (const prompt of prompts) {
     const { created } = prompt;
-    if (created === undefined) continue;
-    const delivery = bySend.findLast((sent) => sent.sentAt <= created && fits(sent, prompt));
-    if (delivery !== undefined) claim(delivery, prompt);
+    if (created === undefined || matched.has(prompt)) continue;
+    const sent = fitting(prompt).filter((delivery) => delivery.sentAt <= created);
+    const last = Math.max(...sent.map((delivery) => delivery.sentAt));
+    const latest = sent.filter((delivery) => delivery.sentAt === last);
+    if (latest.length === 1) claim(latest[0]!, prompt);
   }
-  // A session whose rows have no creation time.
-  for (const delivery of bySend) {
-    claim(
-      delivery,
-      prompts.find((prompt) => prompt.created === undefined && fits(delivery, prompt)),
+  // With no creation time, rows tell alike deliveries apart only when there is one for each.
+  for (const prompt of prompts) {
+    if (prompt.created !== undefined || matched.has(prompt)) continue;
+    const alike = fitting(prompt);
+    const rows = prompts.filter(
+      (other) =>
+        other.created === undefined &&
+        !matched.has(other) &&
+        alike.every(
+          (delivery) =>
+            other.at >= delivery.sentAt && readingOf(delivery.text, other.text) !== undefined,
+        ),
     );
+    if (rows.length < alike.length) continue;
+    for (const [index, delivery] of alike.entries()) claim(delivery, rows[index]!);
   }
-  const verdictOf = (delivery: SentDelivery): DeliveryVerdict => {
-    if (read.has(delivery.deliveryId)) return "read";
+  const findingOf = (delivery: SentDelivery): DeliveryFinding => {
+    const row = read.get(delivery.deliveryId);
+    if (row !== undefined) {
+      const inputId = piInputId(row.created);
+      return inputId === undefined ? "read" : { verdict: "read", inputId };
+    }
     const unaccounted = prompts.some(
       (prompt) => prompt.at >= delivery.sentAt && !matched.has(prompt),
     );
     return unaccounted ? "unknown" : "unread";
   };
   return Object.fromEntries(
-    deliveries.map((delivery) => [delivery.deliveryId, verdictOf(delivery)]),
+    deliveries.map((delivery) => [delivery.deliveryId, findingOf(delivery)]),
   );
 };
 

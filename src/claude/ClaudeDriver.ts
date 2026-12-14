@@ -949,8 +949,10 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         return stopping || (yield* Deferred.isDone(exitDeferred));
       });
       if (yield* gone) return yield* new DriverError({ operation, detail: "claude has exited" });
+      // Claude takes no command into a running turn: a steered one would wait for the next (#900).
+      const steers = priority === "next" && inTurn;
       const text =
-        skill !== undefined && (yield* listsCommand(skill.name))
+        skill !== undefined && !steers && (yield* listsCommand(skill.name))
           ? `/${skill.name} ${skill.args}`.trimEnd()
           : readable;
       // The send is recorded just before the offer onto the input stream (#412). It can take a

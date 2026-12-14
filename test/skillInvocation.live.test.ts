@@ -10,8 +10,8 @@
  * What survives each path, as of 2026-12-14:
  * - pi 1.10: the expanded block, in the live echo, the cleared queue and the session file, and the
  *   message's creation time, which the echo and the file share. The echo proves the skill loaded.
- * - Claude Code 2.1.346: regent's message uuid. A skill sent as a steer waits for its own turn. Its
- *   stream does not say that a skill loaded.
+ * - Claude Code 2.1.346: regent's message uuid. A command sent as a steer waits for
+ *   the next turn, so a steered skill goes as text. Its stream does not say that a skill loaded.
  * - Codex 0.177.3: regent's client id. `turn/steer` accepts a skill and never loads it, so a steer
  *   goes as text. Its notifications do not say that a skill loaded.
  * - OpenCode 2.5.1: regent's prompt metadata. A skill it does not have is a refusal.
@@ -82,7 +82,7 @@ const CASES: ReadonlyArray<Case> = [
     model: () => CLAUDE_MODEL,
     skills: ".claude/skills",
     sent: "/probe alpha beta",
-    steerSent: "/probe gamma",
+    steerSent: "@probe gamma",
     confirms: false,
     history: [],
   },
@@ -170,8 +170,6 @@ describe.skipIf(!LIVE)("a selected skill, live", () => {
       }
       expect(ended.outcome).toBe("completed");
       expect(sent).toEqual([at.sent, at.steerSent]);
-      // A steer its turn did not take runs as a turn of its own.
-      if (at.name === "Claude") yield* events.next("turn-ended");
       yield* running.stop;
 
       const all = yield* events.all;

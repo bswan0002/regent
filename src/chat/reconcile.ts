@@ -207,15 +207,40 @@ export const pairRows = (
     )
       claim(entry.id, i);
   }
+  /**
+   * The entry that text and time give a Message without an id: the nearest one, whose own nearest
+   * Message it is. A tie is settled only where each alike Message has an entry of its own:
+   * otherwise a guess would hide a Message's echo, or a prompt typed into the harness.
+   */
+  const nearestEcho = (entry: ChatEntry, alike: readonly number[]) => {
+    const away = (message: ChatEntry, i: number) =>
+      Math.abs(other[i]!.at - (message.deliveredAt ?? 0));
+    const free = alike.filter((i) => !used.has(i) && sameDelivery(entry, other[i]!));
+    const near = Math.min(...free.map((i) => away(entry, i)));
+    const rows = free.filter((i) => away(entry, i) === near);
+    const found = rows.at(-1);
+    if (found === undefined) return undefined;
+    const rivals = entries.filter(
+      (rival) =>
+        !linked.has(rival.id) && sameDelivery(rival, other[found]!) && away(rival, found) <= near,
+    );
+    if (rivals.some((rival) => away(rival, found) < near)) return undefined;
+    return rows.length === rivals.length ? found : undefined;
+  };
   for (const exact of [true, false]) {
     for (const entry of entries) {
       if (linked.has(entry.id) || (exact && !entry.turnId)) continue;
       const final = entry.kind === "assistant" || entry.finalId !== undefined;
       if (!final && entry.kind !== "message") continue;
-      const index = byBody.get(key(entry))?.findLast((i) => {
+      const alike = byBody.get(key(entry)) ?? [];
+      if (!final) {
+        const echo = nearestEcho(entry, alike);
+        if (echo !== undefined) claim(entry.id, echo);
+        continue;
+      }
+      const index = alike.findLast((i) => {
         if (used.has(i)) return false;
         const candidate = other[i]!;
-        if (!final) return sameDelivery(entry, candidate);
         if (candidate.kind !== "assistant" || candidate.status === "streaming") return false;
         if (entry.nativeId && candidate.nativeId) return false;
         if (entry.turnId && candidate.turnId)

@@ -83,6 +83,7 @@ const SETTLE_PROBE_ATTEMPTS = 3;
 const SETTLE_PROBE_TIMEOUT_MS = 2_000;
 const START_STATE_TIMEOUT_MS = 30_000;
 const CLEAR_QUEUE_TIMEOUT_MS = 2_000;
+const COMMANDS_TIMEOUT_MS = 10_000;
 const SET_THINKING_TIMEOUT_MS = 10_000;
 /** Long: the Supervisor's acknowledgement timeout decides when pi has taken too long. */
 const ABORT_TIMEOUT_MS = 120_000;
@@ -247,6 +248,19 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
           : undefined;
     };
 
+    /** Whether pi can expand the skill: it passes one it lacks to the model as bare text. */
+    const listsSkill = (name: string) =>
+      connection.request({ type: "get_commands" }, COMMANDS_TIMEOUT_MS).pipe(
+        Effect.map((data) => {
+          const commands = piRecordField(data, "commands");
+          return (
+            Array.isArray(commands) &&
+            commands.some((command) => piRecordString(command, "name") === `skill:${name}`)
+          );
+        }),
+        Effect.orElseSucceed(() => false),
+      );
+
     /**
      * Hands pi a prompt after the running run (`followUp`, the `queue` mode) or into it
      * (`steer`). The send is recorded just before the request goes onto the RPC queue (#412). A
@@ -260,9 +274,12 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       streamingBehavior: "followUp" | "steer",
     ) => {
       const ref = SecureRandom.uuidV4Unsafe();
-      const text = skill === undefined ? readable : skillCommand(skill.name, skill.args);
       const queue = streamingBehavior === "steer" ? "steering" : "followUp";
       return Effect.gen(function* () {
+        const text =
+          skill !== undefined && (yield* listsSkill(skill.name))
+            ? skillCommand(skill.name, skill.args)
+            : readable;
         yield* handOver(text);
         const input = yield* inputs.write({ ref, deliveryId, text, queue });
         const data = yield* connection
