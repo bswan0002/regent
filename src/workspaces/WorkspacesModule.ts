@@ -25,7 +25,8 @@ import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
-import { WorkspaceFind, WorkspaceRemove, WorkspaceSettled } from "./operations.ts";
+import { WorkspaceFind, WorkspacePaths, WorkspaceRemove, WorkspaceSettled } from "./operations.ts";
+import { makePathSearch } from "./pathSearch.ts";
 import {
   command,
   CommandRejected,
@@ -163,6 +164,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
   const locks = yield* KeyedLock.make<string>();
+  const searchPaths = yield* makePathSearch;
   const timeoutMs = options.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
   const commandEnv = options.commandEnv === undefined ? {} : { env: options.commandEnv };
 
@@ -611,6 +613,18 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             return yield* reject(`No Thread "${ref}" has an isolated workspace.`);
           }
           return { ...statusOf(row), thread: qualifiedName(row) };
+        }),
+      ),
+      [WorkspacePaths.name]: query(WorkspacePaths, ({ threadId, query }) =>
+        Effect.gen(function* () {
+          const row = yield* readThread(sql, threadId);
+          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          return yield* searchPaths(row.cwd, query).pipe(
+            Effect.catchTags({
+              WorkspaceCommandFailed: (error) =>
+                reject(`Could not search ${row.cwd}: ${error.message}`),
+            }),
+          );
         }),
       ),
     },

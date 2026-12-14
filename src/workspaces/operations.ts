@@ -28,3 +28,19 @@ export const WorkspaceSettled = streamOperation(WORKSPACE_SETTLED, {
   input: Schema.Struct({ threadId: Schema.String }),
   event: WorkspaceStatus,
 });
+
+/** A directory's path ends in a slash. Both kinds are relative to the workspace. */
+const WorkspacePath = Schema.Struct({
+  kind: Schema.Literals(["file", "directory"]),
+  path: Schema.String,
+});
+export type WorkspacePath = typeof WorkspacePath.Type;
+
+/** The files and directories in a Thread's workspace that best match what was typed (#902). */
+export const WorkspacePaths = queryOperation("workspace.paths", {
+  input: Schema.Struct({
+    threadId: Schema.String,
+    query: Schema.String.check(Schema.isMaxLength(4096)),
+  }),
+  result: Schema.Array(WorkspacePath),
+});
