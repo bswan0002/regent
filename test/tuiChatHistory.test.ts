@@ -94,7 +94,7 @@ describe("Chat history during reconnect", () => {
         let reconnect: () => void;
         let visits = 0;
         const chat: ChatSource = {
-          settings: () => ({ open: "chat", click: "chat" }),
+          settings: () => ({ open: "chat", click: "chat", hints: true }),
           speaker: "human",
           prepare: () => {
             throw new Error("No sends while reading");
@@ -165,7 +165,7 @@ interface Reading extends Pick<ChatSource, "read"> {
 
 const readingOnly = (session: string, { items = [], opened, ...source }: Reading): ChatSource => ({
   ...source,
-  settings: () => ({ open: "chat", click: "chat" }),
+  settings: () => ({ open: "chat", click: "chat", hints: true }),
   speaker: "human",
   prepare: () => {
     throw new Error("No sends while reading");

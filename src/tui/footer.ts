@@ -41,8 +41,12 @@ const withoutLowest = (hints: ReadonlyArray<Hint>) => {
 /** The cells beside a pinned hint: a space at each edge, and at least a gap before it. */
 const roomBeside = (pin: Line, width: number) => width - 2 - cells(pin) - cells(GAP);
 
-/** The palette's hint, whole unless that leaves no room for the labels that matter most. */
-const pinFor = (hints: ReadonlyArray<Hint>, width: number): Line => {
+/**
+ * The palette's hint, whole unless that leaves no room for the labels that matter most. Nothing
+ * with the reminders off.
+ */
+const pinFor = (hints: ReadonlyArray<Hint>, width: number, reminders: boolean): Line => {
+  if (!reminders) return [];
   const first = hintSegs(
     hints.filter((hint) => hint.priority <= 1),
     "short",
@@ -51,15 +55,15 @@ const pinFor = (hints: ReadonlyArray<Hint>, width: number): Line => {
 };
 
 /** The palette's hint by its 0-based cells, where a click opens the palette. */
-export const paletteHintAt = (hints: ReadonlyArray<Hint>, width: number) => ({
-  start: Math.max(0, width - 1 - cells(pinFor(hints, width))),
+export const paletteHintAt = (hints: ReadonlyArray<Hint>, width: number, reminders = true) => ({
+  start: Math.max(0, width - 1 - cells(pinFor(hints, width, reminders))),
   end: width - 1,
 });
 
 /** The footer line for `hints` at `width` cells. */
-export const fitHints = (hints: ReadonlyArray<Hint>, width: number): Line => {
-  const pin = pinFor(hints, width);
-  const room = roomBeside(pin, width);
+export const fitHints = (hints: ReadonlyArray<Hint>, width: number, reminders = true): Line => {
+  const pin = pinFor(hints, width, reminders);
+  const room = reminders ? roomBeside(pin, width) : width - 2;
   /** One space, the hints, then the palette's hint and one space flush right: `width` cells. */
   const justify = (fitted: Line): Line => {
     const gap = Math.max(0, width - 2 - cells(fitted) - cells(pin));
@@ -92,15 +96,18 @@ export const fitHints = (hints: ReadonlyArray<Hint>, width: number): Line => {
 export const Footer = ({
   hints,
   columns,
+  reminders = true,
   hovered = false,
 }: {
   readonly hints: ReadonlyArray<Hint>;
   readonly columns: number;
+  /** False leaves the palette's hint out. */
+  readonly reminders?: boolean;
   readonly hovered?: boolean;
 }): ReactElement => {
-  const line = fitHints(hints, columns);
+  const line = fitHints(hints, columns, reminders);
   // The pinned hint, before the last space.
-  const from = line.length - 1 - pinFor(hints, columns).length;
+  const from = line.length - 1 - pinFor(hints, columns, reminders).length;
   return h(TextLine, {
     line: hovered
       ? line.map((part, at) =>

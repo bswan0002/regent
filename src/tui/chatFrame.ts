@@ -117,6 +117,21 @@ export const composerRule = (width: number, context: string, behind: Behind | un
   };
 };
 
+/** Parts of the last row are this far apart, as Fleet's hints are. */
+const GAP = "  ";
+
+/** A key and what it does, or several such labels, the fullest first. */
+export type KeyHint = string | readonly string[];
+
+/** The fullest labels that all fit in `room`, or the shortest. */
+const fittedLabels = (room: number, hints: readonly KeyHint[]) => {
+  const forms = hints.map((hint) => (typeof hint === "string" ? [hint] : hint));
+  const tiers = Math.max(1, ...forms.map((each) => each.length));
+  const at = (tier: number) => forms.map((each) => each[Math.min(tier, each.length - 1)]!);
+  const fits = (labels: readonly string[]) => cells(labels.join(GAP)) <= room;
+  return Array.from({ length: tiers }, (_, tier) => at(tier)).find(fits) ?? at(tiers - 1);
+};
+
 /** The keys after a status, which leaves room for the first one: what Enter does. */
 const hintLine = (width: number, labels: readonly string[], status: Line) => {
   const room = width - (labels[0] ? cells(labels[0]) + 2 : 0);
@@ -133,9 +148,6 @@ const hintLine = (width: number, labels: readonly string[], status: Line) => {
   }
   return clipLine(line, width);
 };
-
-/** Parts of the last row are this far apart, as Fleet's hints are. */
-const GAP = "  ";
 
 const beside = (a: Line, b: Line): Line =>
   a.length && b.length ? [...a, seg(GAP), ...b] : [...a, ...b];
@@ -164,7 +176,9 @@ const waitingLine = (room: number, { reason, glyph }: Waiting): Line => {
 export const keyLine = (
   width: number,
   now: {
-    readonly hints: readonly string[];
+    readonly hints: readonly KeyHint[];
+    /** Whether to end in the palette's hint. */
+    readonly reminders: boolean;
     /** Whether to offer a new line, where every other part leaves it room. */
     readonly newline: boolean;
     readonly status: Line;
@@ -174,11 +188,26 @@ export const keyLine = (
     readonly hovered: boolean;
   },
 ) => {
-  const needed = hintLine(width, now.hints, now.status);
-  // What Enter does comes before the hint, which shortens first.
-  const pin = [PALETTE_HINT, PALETTE_KEY].find(
-    (hint) => cells(needed) + (needed.length ? GAP.length : 0) <= width - cells(hint),
+  const beforePin = (pin: Line) => width - cells(pin) - GAP.length;
+  const whole = beside(
+    now.status,
+    hintLine(
+      Infinity,
+      now.hints.map((hint) => (typeof hint === "string" ? hint : hint[0]!)),
+      [],
+    ),
   );
+  // The palette's hint shortens first, then what is beside it. Only what Enter does outlasts it.
+  const tight = fittedLabels(beforePin(PALETTE_KEY), now.hints);
+  const pin = !now.reminders
+    ? undefined
+    : cells(whole) <= beforePin(PALETTE_HINT)
+      ? PALETTE_HINT
+      : cells(tight[0] ?? "") <= beforePin(PALETTE_KEY)
+        ? PALETTE_KEY
+        : undefined;
+  const room = pin ? beforePin(pin) : width;
+  const needed = hintLine(room, fittedLabels(room, now.hints), now.status);
   const start = width - (pin ? cells(pin) : 0);
   const roomBeside = (line: Line) =>
     (pin ? start - GAP.length : width) - cells(line) - (line.length ? GAP.length : 0);

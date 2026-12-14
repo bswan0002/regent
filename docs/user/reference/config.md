@@ -27,7 +27,7 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | `turn_silent_tool_after_seconds`   | `1800`                   | The same, while a tool runs                                                                                                                             |
 | `resume_after_usage_limit`         | `true`                   | Whether a Thread cut off by its account's usage limit continues by itself once the limit resets                                                         |
 | `usage_limit_fallback_seconds`     | `1800`                   | How long an account waits at its usage limit when its harness gives no reset time. It grows if the limit holds                                          |
-| `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, commands to run when chat opens and closes, and colours. See [TUI](#tui)                                            |
+| `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, whether keys are hinted, commands to run when chat opens and closes, and colours. See [TUI](#tui)                   |
 | `[layouts]`                        | none                     | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
 
 The two child limits apply to what agents create only. What you create isn't limited.
@@ -38,13 +38,16 @@ wake_budget = 10
 
 ### `[tui]` {#tui}
 
-`open` sets what Enter does on a Thread or its inbox item. Choose `"chat"` (the default) or `"attach"` for its native TUI. `click` follows `open` unless you set it separately. It also accepts `"select"` to move the selection without opening anything.
+`open` sets what Enter does on a Thread or its inbox item. Choose `"chat"` (the default) or `"attach"` for its native TUI. `click` follows `open` unless you set it separately. It also accepts `"select"` to move the selection without opening anything. `hints = false` takes the reminders of keys, such as `ctrl+p commands`, off every screen.
 
 ```toml
 [tui]
 open = "chat"
 click = "select"
+hints = true
 ```
+
+[Settings in the TUI](../guides/watch-the-fleet.md#change-a-setting) changes these three keys for you. It leaves the rest of the file, its comments and a symlink as they are.
 
 If you edit `config.toml` while the TUI is open and the file becomes invalid, Enter and clicks open chat with a warning. Both chat commands stay off until you fix the file.
 

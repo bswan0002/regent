@@ -41,6 +41,7 @@ import {
   chatKeys,
   chatTitle,
   composerRule,
+  type KeyHint,
   keyLine,
   oneLine,
   ruleLine,
@@ -66,7 +67,7 @@ import { type FleetThread, isNew } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
 import type { Status } from "./statusLine.ts";
-import { breakingWords, type Line, seg, formattedLine, clipLine, wrapLine } from "./line.ts";
+import { breakingWords, cells, type Line, seg, formattedLine, clipLine, wrapLine } from "./line.ts";
 import { currentViewport, type MouseHandlers, useTerminalSelection, type Motion } from "./mouse.ts";
 import { ThemeContext } from "./theme.ts";
 
@@ -102,6 +103,8 @@ interface ChatProps {
   readonly openPalette: () => void;
   /** The palette is over Chat and takes every event. */
   readonly covered: boolean;
+  /** Whether to show the reminders of keys that the screen can do without. */
+  readonly reminders: boolean;
   /** Chat's keys are shown in place of the conversation. */
   readonly keys: boolean;
   /** `keys`, as the latest key left it. */
@@ -126,6 +129,9 @@ interface Selection extends Press {
 
 const blank: Line = [];
 
+/** What the last row holds beside an error: the palette's hint and what Enter does. */
+const KEYS_ROOM = 30;
+
 /** How long text stays on screen before it counts as read: a frame, not a pass of the wheel. */
 const RECEIPT_MS = 100;
 
@@ -146,6 +152,7 @@ export const Chat = ({
   runKey,
   openPalette,
   covered,
+  reminders,
   keys,
   keysNow,
   status: appStatus,
@@ -230,25 +237,6 @@ export const Chat = ({
     edit: (change) => drafts.edit(field, change),
   });
   const title = chatTitle(current, visit.from, width, offline, hovered === "back");
-  const banner =
-    history.lost ??
-    (!connected
-      ? "Fleet disconnected · Ctrl R to retry"
-      : !thread
-        ? "Thread no longer in Fleet"
-        : thread.archivedAt
-          ? "Archived · read only"
-          : (notice ??
-            (appStatus ? oneLine(appStatus.text) : null) ??
-            history.error ??
-            (history.loading
-              ? "Loading older history…"
-              : (view.native?.warning ??
-                (view.recorded?.previousSession
-                  ? "Older sessions · Regent history only"
-                  : view.live?.clipped
-                    ? "Some live activity shortened"
-                    : "")))));
   const inputHeight = showEditor ? editor.lines.length : target.ready ? 1 : 0;
   // A short pane keeps these rows for the conversation.
   const closing = showEditor && rows >= 16 ? 1 : 0;
@@ -261,6 +249,29 @@ export const Chat = ({
           Math.max(0, Math.min(3, rows - 5 - inputHeight - closing)),
         )
       : [];
+  const unplaced = problem && !problemLines.length ? "× " + oneLine(problem) : null;
+  // Beside the keys it would be cut to a few letters in a narrow pane.
+  const crowded = unplaced !== null && cells(unplaced) > width - KEYS_ROOM ? unplaced : null;
+  const banner =
+    history.lost ??
+    (!connected
+      ? "Fleet disconnected · Ctrl R to retry"
+      : !thread
+        ? "Thread no longer in Fleet"
+        : thread.archivedAt
+          ? "Archived · read only"
+          : (notice ??
+            crowded ??
+            (appStatus ? oneLine(appStatus.text) : null) ??
+            history.error ??
+            (history.loading
+              ? "Loading older history…"
+              : (view.native?.warning ??
+                (view.recorded?.previousSession
+                  ? "Older sessions · Regent history only"
+                  : view.live?.clipped
+                    ? "Some live activity shortened"
+                    : "")))));
   const room = Math.max(1, rows - (keys ? 3 : 4 + inputHeight + closing + problemLines.length));
   const asked = target.pending.some((item) => item.what === "question");
   const reported = !keys && !offline ? thread : undefined;
@@ -841,26 +852,30 @@ export const Chat = ({
     confirming: permission.chosen,
   }));
 
+  const tabHint = [tab, "Tab " + target.next.split(" ")[0], "Tab"];
+  const review = ["PgUp review", "PgUp review", "PgUp review", "PgUp"];
   const moreAbove = selected && lines[start]?.id === selected.key && cardContinues(lines[start]!);
-  const keyHints = keys
-    ? ["Esc close", "↑↓ scroll"]
+  const keyHints: readonly KeyHint[] = keys
+    ? ["Esc close", ["↑↓ scroll", "↑↓"]]
     : !mouse
-      ? [columns < 24 ? "^T mouse" : "^T resume mouse"]
+      ? [["^T resume mouse", "^T mouse"]]
       : list
         ? list.hints
         : highlight || draft.anchor !== draft.cursor
-          ? ["^G copy", "^T terminal select"]
+          ? reminders
+            ? ["^G copy", "^T terminal select"]
+            : []
           : !target.ready
-            ? [tab]
+            ? [tabHint]
             : approval && !decision
-              ? [...(moreAbove ? ["PgUp review"] : []), tab]
+              ? [...(moreAbove ? [review] : []), tabHint]
               : approval
                 ? [
                     decision === "deny" ? "↵ deny" : "↵ confirm",
-                    ...(moreAbove ? ["PgUp review"] : []),
+                    ...(moreAbove ? [review] : []),
                     "Esc cancel",
                   ]
-                : selected
+                : selected && reminders
                   ? ["↵ answer"]
                   : [];
   // Scrolled back, the composer still says which Question it is about.
@@ -900,8 +915,8 @@ export const Chat = ({
   // What came of the last answer, beside the keys so that no row moves.
   const outcome = answered?.outcome
     ? seg("✓ " + oneLine(answered.outcome), "ok")
-    : problem && !problemLines.length
-      ? seg("× " + oneLine(problem), "err")
+    : unplaced !== null && banner !== unplaced
+      ? seg(unplaced, "err")
       : status?.kind === "busy"
         ? seg(oneLine(status.text), "muted")
         : null;
@@ -929,8 +944,16 @@ export const Chat = ({
   const nothingSelected = draft.anchor === draft.cursor && !highlight;
   const foot = keyLine(width, {
     hints: keyHints,
+    reminders,
     newline:
-      !keys && !list && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
+      reminders &&
+      !keys &&
+      !list &&
+      mouse &&
+      nothingSelected &&
+      target.ready &&
+      showEditor &&
+      draft.text !== "",
     status: outcome && !keys ? [outcome] : [],
     waiting: waiting === null ? null : { reason: waiting, glyph: !plain },
     hovered: hovered === "palette",

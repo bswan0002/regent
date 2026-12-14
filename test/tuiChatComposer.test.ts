@@ -48,7 +48,7 @@ const openChat = (
       emit({ type: "recorded", session: "s", previousSession: false, items: [...items] });
     const source: ChatSource = {
       ...(options.read ? { read: options.read } : {}),
-      settings: () => ({ open: "chat", click: "chat" }),
+      settings: () => ({ open: "chat", click: "chat", hints: true }),
       speaker: "human",
       prepare: (_thread, input, id) => () => {
         if (input.kind !== "message") throw new Error("Expected a Message");
@@ -440,7 +440,8 @@ describe("a failed approval", () => {
         yield* tui.press(key);
         yield* tui.renders(cue, () => tui.lines().join("\n").includes(cue));
       }
-      expect(tui.lines().at(-1)).toContain("×");
+      expect(tui.lines()[1]).toContain("× The daemon could");
+      expect(tui.lines().at(-1)).toMatch(/ctrl\+p$/);
     }).pipe(Effect.scoped),
   );
 });
@@ -1010,20 +1011,21 @@ describe("the palette's hint", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("yields to an error on a narrow screen, as the newline hint does", () =>
+  it.effect("stays beside the keys on a narrow screen, where an error takes the upper rule", () =>
     Effect.gen(function* () {
       const chat = yield* openChat({ size: [16, 7] });
       yield* chat.press("a\nb");
       yield* chat.renders("the draft", () => chat.lines().some((line) => line.trim() === "b"));
       yield* chat.press("\u001B[200~" + "x".repeat(200_000) + "\u001B[201~");
-      yield* chat.renders("the error", () => chat.lines().at(-1)!.includes("×"));
-      // All 14 cells, where the hint and the help would have left it two.
-      expect(chat.lines().at(-1)!.trim()).toMatch(/^× .{11}…$/);
+      yield* chat.renders("the error", () => chat.lines()[1]!.includes("×"));
+      // All 14 cells, where the keys would have left it a few.
+      expect(chat.lines()[1]!.trim()).toMatch(/^× .{11}…$/);
+      expect(chat.lines().at(-1)!.trim()).toBe("ctrl+p");
       yield* chat.resize(24, 7);
       yield* chat.renders("the wider pane", () => chat.lines()[1]?.length === 23);
       yield* chat.press("\u0010keys\r");
       yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
-      expect(chat.lines().at(-1)!.trim()).toBe("Esc close  ↑↓ scroll");
+      expect(chat.lines().at(-1)!.trim()).toBe("Esc close  ↑↓   ctrl+p");
     }).pipe(Effect.scoped),
   );
 });

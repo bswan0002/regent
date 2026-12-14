@@ -32,7 +32,7 @@ const openChat = (
     const sent: Array<{ readonly id: string | undefined; readonly input: Submission }> = [];
     const asked: Array<readonly [string, string]> = [];
     const source: ChatSource = {
-      settings: () => ({ open: "chat", click: "chat" }),
+      settings: () => ({ open: "chat", click: "chat", hints: true }),
       speaker: "human",
       ...(options.read ? { read: options.read } : {}),
       prepare: (_thread, input, id) => () => {

@@ -88,6 +88,7 @@ const press = (
     menuKey: record("menuKey"),
     closeMenu: record("closeMenu"),
     askArchive: record("askArchive"),
+    openSettings: record("openSettings"),
     answerArchive: record("answerArchive"),
     toggleHelp: record("toggleHelp"),
     scrollHelp: record("scrollHelp"),
@@ -339,6 +340,8 @@ describe("the binding table", () => {
       "fleet,inbox,help,compose,menu,chat,chat-keys ctrl+p: undefined",
       "fleet,inbox ?: undefined",
       "chat,compose : undefined",
+      // Settings, then its three preferences.
+      ...Array.from({ length: 4 }, () => "fleet,inbox,compose,chat : undefined"),
       "chat : undefined",
       "chat,chat-keys PgUp: undefined",
       "chat ctrl+l: undefined",
@@ -416,7 +419,9 @@ describe("the help's entries", () => {
     const listing = ["fleet", "inbox", "menu", "confirm"] as const;
     const hasHelpEntries = (view: Binding["view"]) =>
       listing.some((each) => each === view || (typeof view !== "string" && view.includes(each)));
-    for (const binding of BINDINGS.filter((each) => hasHelpEntries(each.view))) {
+    for (const binding of BINDINGS.filter(
+      ({ keys, view }) => keys.length && hasHelpEntries(view),
+    )) {
       const listed =
         binding.help ??
         BINDINGS.find(

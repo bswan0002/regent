@@ -9,6 +9,8 @@ import type { FleetThread, ThreadRow } from "./fleetModel.ts";
 import { approvalOf, type InboxDetails, type InboxRow, unreadMessage } from "./inbox.ts";
 import type { ApprovalChoice } from "./inboxSource.ts";
 import type { MenuKey } from "./menu.ts";
+import type { TuiPreferenceKey } from "../config/editSettings.ts";
+import { PREFERENCES } from "./preferences.ts";
 import type { Role } from "./theme.ts";
 
 /**
@@ -179,6 +181,8 @@ export interface FleetActions {
   readonly cancelCompose: () => void;
   /** Opens the palette, or closes it. */
   readonly togglePalette: () => void;
+  /** Opens Settings, at a preference when one is named. */
+  readonly openSettings: (key?: TuiPreferenceKey) => void;
   /** Chat's own actions, while it is open. */
   readonly conversation: ChatActions | null;
 }
@@ -204,6 +208,10 @@ export interface BindingContext {
   readonly outsideProject?: boolean;
   /** The Fleet follows archived Threads too. */
   readonly archived?: boolean;
+  /** The TUI can save its preferences. */
+  readonly settings?: boolean;
+  /** False leaves out the hints a screen can do without. */
+  readonly hints?: boolean;
   readonly conversation?: ChatState;
 }
 
@@ -235,6 +243,8 @@ interface Command {
   readonly onSelection?: boolean;
   /** What of the selection it acts on, when the selection alone does not say. */
   readonly part?: (selected: Selected | undefined) => string | undefined;
+  /** Listed only for a query that finds it. */
+  readonly searchOnly?: boolean;
   /** Whether it is offered, beside its binding's own `when`. */
   readonly when?: (selected: Selected | undefined, context: BindingContext) => boolean;
 }
@@ -249,6 +259,8 @@ export interface Binding {
   readonly itemLabel?: Label;
   /** The spec's priority: 0 is highest, and the footer drops the lowest first. None: not hinted. */
   readonly priority?: number;
+  /** It decides what waits on the screen, so it is hinted with the reminders off too. */
+  readonly essential?: boolean;
   /** Whether the footer hints it for the selected row. Without it, whenever it runs. */
   readonly shown?: (selected: Selected | undefined, context: BindingContext) => boolean;
   /** Its line in the help overlay. Without it, it shares the line of a binding on the same key. */
@@ -349,6 +361,26 @@ const KEYS: Command = {
   title: "Keyboard shortcuts",
   aliases: ["keys", "help", "shortcuts", "bindings"],
 };
+/** Settings, then each preference, which only a search finds: choosing it changes nothing. */
+const SETTINGS: ReadonlyArray<Binding> = [
+  { id: "settings", title: "Settings", aliases: ["preferences", "config", "options"] },
+  ...PREFERENCES.map(({ key, title, aliases }) => ({
+    id: `settings-${key}`,
+    title: `Setting: ${title}`,
+    aliases: [title, ...aliases],
+    searchOnly: true,
+    key,
+  })),
+].map(({ key, ...command }: Command & { readonly key?: TuiPreferenceKey }) => ({
+  keys: [],
+  hint: "",
+  label: "settings",
+  view: ["fleet", "inbox", "compose", "chat"],
+  whileLost: "run",
+  when: (_selected, { settings }) => settings === true,
+  command,
+  run: (actions) => actions.openSettings(key),
+}));
 const QUIT: Command = { id: "quit", title: "Quit", aliases: ["exit", "close"] };
 
 /** Chat's own action, which needs no Daemon. */
@@ -741,6 +773,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "allow",
     priority: 1,
     help: { group: "Inbox", keys: "y  Y", text: "allow / for the session" },
+    essential: true,
     view: "inbox",
     forItem: true,
     when: canAllow,
@@ -756,6 +789,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     short: "session",
     itemLabel: "for session",
     priority: 1,
+    essential: true,
     view: "inbox",
     forItem: true,
     when: canAllow,
@@ -772,6 +806,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "deny",
     priority: 1,
     help: { group: "Inbox", keys: "d", text: "deny, with a reason" },
+    essential: true,
     view: "inbox",
     forItem: true,
     when: isApproval,
@@ -935,6 +970,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     command: KEYS,
     run: (actions) => actions.toggleHelp(),
   },
+  ...SETTINGS,
   {
     keys: [],
     hint: "",
@@ -1175,6 +1211,10 @@ export interface Hint {
 const labelOf = (label: Label, selected: Selected | undefined, context: BindingContext) =>
   typeof label === "string" ? label : label(selected, context);
 
+/** Whether a view's hints are only reminders, not the way out of a dialog or back to the Daemon. */
+const reminds = (view: View, { lost }: BindingContext) =>
+  (view === "fleet" || view === "inbox") && !lost;
+
 /**
  * The hints a view shows for the selected row, in table order. A binding whose key another one
  * takes first is not hinted.
@@ -1189,6 +1229,7 @@ export const hintsFor = (
       binding.priority !== undefined &&
       bindingFor(view, binding.keys[0]!, selected, context) === binding &&
       (!context.lost || binding.whileLost === "hint") &&
+      (context.hints !== false || binding.essential === true || !reminds(view, context)) &&
       (binding.shown?.(selected, context) ?? true),
   ).map((binding) => ({
     key: binding.hint,
@@ -1220,6 +1261,8 @@ export interface PaletteCommand {
   /** The name of what it acts on, or null for an action on no row. */
   readonly target: string | null;
   readonly shortcut: string;
+  /** Listed only for a query that finds it. */
+  readonly searchOnly: boolean;
   readonly run: (actions: FleetActions) => void;
 }
 
@@ -1249,6 +1292,7 @@ export const paletteCommands = (
         aliases: command.aliases,
         target: named === undefined ? null : named.kind === "item" ? named.name : named.thread.name,
         shortcut: binding.hint,
+        searchOnly: command.searchOnly === true,
         run: (actions) => binding.run(actions, selected, binding.keys[0] ?? ""),
       },
     ];

@@ -63,6 +63,7 @@ export type HookEvent = typeof HookEvent.Type;
 export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
 
 const OpenAction = Schema.Literals(["chat", "attach"]);
+const ClickAction = Schema.Literals(["chat", "attach", "select"]);
 const HexColour = Schema.String.pipe(
   Schema.refine((value): value is `#${string}` => /^#[0-9a-f]{6}$/i.test(value), {
     message: 'Use # and six hex digits, such as "#ce9178".',
@@ -89,7 +90,8 @@ export type TuiColors = typeof TuiColors.Type;
 
 const TuiTable = Schema.Struct({
   open: Schema.optionalKey(OpenAction),
-  click: Schema.optionalKey(Schema.Union([OpenAction, Schema.Literal("select")])),
+  click: Schema.optionalKey(ClickAction),
+  hints: Schema.optionalKey(Schema.Boolean),
   chat_enter: Schema.optionalKey(LayoutValue),
   chat_leave: Schema.optionalKey(LayoutValue),
   colors: Schema.optionalKey(TuiColors),
@@ -97,7 +99,10 @@ const TuiTable = Schema.Struct({
 
 export interface TuiSettings {
   readonly open: typeof OpenAction.Type;
-  readonly click: typeof OpenAction.Type | "select";
+  /** Absent, a click does what `open` says. */
+  readonly click?: typeof ClickAction.Type;
+  /** Whether the screens show reminders of keys. */
+  readonly hints: boolean;
   readonly chatEnter?: ReadonlyArray<string>;
   readonly chatLeave?: ReadonlyArray<string>;
   readonly colors?: TuiColors;
@@ -167,7 +172,7 @@ export interface ChildLimits {
  * sets the child limits and the attention timers; #385 the turn-silent ones.
  */
 export const DEFAULT_SETTINGS: DaemonSettings = {
-  tui: { open: "chat", click: "chat" },
+  tui: { open: "chat", hints: true },
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
   hooks: undefined,
@@ -326,6 +331,10 @@ export const readToml = (
   } catch (error) {
     return { ok: false, problem: { file, problem: `cannot be read (${String(error)})` } };
   }
+  return parseToml(file, text);
+};
+
+const parseToml = (file: string, text: string): ReturnType<typeof readToml> => {
   try {
     return { ok: true, value: Toml.parse(text) };
   } catch (error) {
@@ -399,19 +408,32 @@ export const resolveLayout = (
     : { problem: `${argv[0]} does not exist` };
 };
 
+export const settingsFile = (configDir: string) => NodePath.join(configDir, "config.toml");
+
 export const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
-  const file = NodePath.join(configDir, "config.toml");
+  const file = settingsFile(configDir);
   if (!NodeFS.existsSync(file)) return DEFAULT_SETTINGS;
-  const parsed = readToml(file);
+  return settingsFrom(configDir, readToml(file));
+};
+
+/** The settings `config.toml` would give if it held `text`. */
+export const parseSettings = (configDir: string, text: string): DaemonSettings | ConfigProblem =>
+  settingsFrom(configDir, parseToml(settingsFile(configDir), text));
+
+const settingsFrom = (
+  configDir: string,
+  parsed: ReturnType<typeof readToml>,
+): DaemonSettings | ConfigProblem => {
+  const file = settingsFile(configDir);
   if (!parsed.ok) return parsed.problem;
   const decoded = decode(SettingsFile, file, parsed.value);
   if (!decoded.ok) return decoded.problem;
   const tui = decoded.value.tui;
-  const open = tui?.open ?? DEFAULT_SETTINGS.tui.open;
   return {
     tui: {
-      open,
-      click: tui?.click ?? open,
+      open: tui?.open ?? DEFAULT_SETTINGS.tui.open,
+      ...(tui?.click === undefined ? {} : { click: tui.click }),
+      hints: tui?.hints ?? DEFAULT_SETTINGS.tui.hints,
       ...(tui?.chat_enter === undefined
         ? {}
         : { chatEnter: commandArgv(tui.chat_enter, configDir) }),
