@@ -853,7 +853,7 @@ export const Chat = ({
   }));
 
   const tabHint = [tab, "Tab " + target.next.split(" ")[0], "Tab"];
-  const review = ["PgUp review", "PgUp review", "PgUp review", "PgUp"];
+  const review = ["PgUp review", "PgUp"];
   const moreAbove = selected && lines[start]?.id === selected.key && cardContinues(lines[start]!);
   const keyHints: readonly KeyHint[] = keys
     ? ["Esc close", ["↑↓ scroll", "↑↓"]]
@@ -870,11 +870,10 @@ export const Chat = ({
             : approval && !decision
               ? [...(moreAbove ? [review] : []), tabHint]
               : approval
-                ? [
-                    decision === "deny" ? "↵ deny" : "↵ confirm",
-                    ...(moreAbove ? [review] : []),
-                    "Esc cancel",
-                  ]
+                ? decision === "deny"
+                  ? ["↵ deny", "Esc cancel", ...(moreAbove ? [review] : [])]
+                  : // The choice beside it says how to cancel.
+                    ["↵ confirm", ...(moreAbove ? [review] : []), "Esc cancel"]
                 : selected && reminders
                   ? ["↵ answer"]
                   : [];

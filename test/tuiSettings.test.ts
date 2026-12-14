@@ -212,7 +212,8 @@ describe("Settings", () => {
       yield* tui.choose("enter opens", "Setting: Enter opens");
       // Edited elsewhere meanwhile: that value is shown, and not written over.
       tui.write('[tui]\nopen = "chat"\n');
-      yield* tui.press(KEYS.enter);
+      // Nor by a second key in the same read, typed at the old value.
+      yield* tui.press(RIGHT + RIGHT);
       yield* tui.shows("Not saved.");
       expect(tui.row("Enter opens")).toBe("Enter opens ‹ Chat ›");
       expect(tui.saved()).toBe('[tui]\nopen = "chat"\n');
@@ -271,6 +272,7 @@ describe("Settings", () => {
       yield* tui.fit(20, 7);
       yield* tui.press(RIGHT);
       yield* tui.shows("Not saved.");
+      yield* tui.shows("line 1");
       yield* tui.shows("Click");
     }).pipe(Effect.scoped),
   );
@@ -374,6 +376,22 @@ describe("Chat's last row in a narrow pane", () => {
       );
       yield* each(/Tab|↵ confirm/);
       expect(tui.lines()[1]).toContain("× The daemon could");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("says how to leave a denial beside ctrl+p, with more of the call above", () =>
+    Effect.gen(function* () {
+      const tui = yield* open("", { inbox: sampleInbox().source });
+      yield* tui.emit(INBOX_SAMPLE);
+      yield* tui.item("fix-peek-scroll");
+      yield* tui.press("C");
+      yield* tui.shows("Allow Bash?");
+      yield* tui.press("d");
+      yield* tui.shows("↵ deny");
+      yield* tui.fit(28, 7);
+      yield* tui.renders("both", () =>
+        / ↵ deny {2}Esc cancel {2}ctrl\+p$/.test(tui.lines().at(-1) ?? ""),
+      );
     }).pipe(Effect.scoped),
   );
 

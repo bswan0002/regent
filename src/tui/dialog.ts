@@ -1,6 +1,7 @@
 /** What the palette and Settings share: a centred frame over the dimmed screen (#897, #898). */
 import { Box } from "ink";
 import { createElement as h, type ReactElement } from "react";
+import { useInputState } from "./inputState.ts";
 import { cells, clipLine, fitLine, type Line, seg, TextLine } from "./line.ts";
 
 export interface Screen {
@@ -75,3 +76,31 @@ export const DialogView = ({
     { position: "absolute", top, left, width, flexDirection: "column" },
     ...lines.map((line, at) => h(TextLine, { key: at, line, width })),
   );
+
+/**
+ * Whether a dialog is open, and with what state. Each of these holds both what the last frame
+ * showed and what the latest key left, since one read can open a dialog and type at it.
+ */
+export const useDialogState = <State, Hover>() => {
+  const [shown, set, latest] = useInputState<State | null>(null);
+  const [hovered, setHovered] = useInputState<Hover | null>(null);
+  // Counts openings and closings, as both in one read leave `shown` as it was.
+  const [turns, setTurns, latestTurns] = useInputState(0);
+  return {
+    shown,
+    set,
+    latest,
+    hovered,
+    setHovered,
+    /** Opens it with a state, or closes it. */
+    turn: (to: State | null) => {
+      setHovered(null);
+      setTurns(latestTurns.current + 1);
+      set(to);
+    },
+    /** Whether it is open, as the latest key left it. */
+    isOpen: () => latest.current !== null,
+    /** Whether it opened or closed since that frame, so later input was typed at what is gone. */
+    turned: () => latestTurns.current !== turns,
+  };
+};

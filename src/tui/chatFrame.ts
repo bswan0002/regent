@@ -123,13 +123,16 @@ const GAP = "  ";
 /** A key and what it does, or several such labels, the fullest first. */
 export type KeyHint = string | readonly string[];
 
-/** The fullest labels that all fit in `room`, or the shortest. */
+/** The labels that fit in `room` together, shortened from the last one back as it takes. */
 const fittedLabels = (room: number, hints: readonly KeyHint[]) => {
-  const forms = hints.map((hint) => (typeof hint === "string" ? [hint] : hint));
-  const tiers = Math.max(1, ...forms.map((each) => each.length));
-  const at = (tier: number) => forms.map((each) => each[Math.min(tier, each.length - 1)]!);
-  const fits = (labels: readonly string[]) => cells(labels.join(GAP)) <= room;
-  return Array.from({ length: tiers }, (_, tier) => at(tier)).find(fits) ?? at(tiers - 1);
+  const forms = hints.map((hint) => (typeof hint === "string" ? [hint] : [...hint]));
+  const labels = () => forms.map((each) => each[0]!);
+  while (cells(labels().join(GAP)) > room) {
+    const next = forms.findLast((each) => each.length > 1);
+    if (!next) break;
+    next.shift();
+  }
+  return labels();
 };
 
 /** The keys after a status, which leaves room for the first one: what Enter does. */

@@ -95,6 +95,14 @@ describe("saving one preference", () => {
         ['tui = { click = "chat", hints = true }\n', "tui = { hints = true }\n"],
         ['tui = { hints = true, click = "chat" }\n', "tui = { hints = true }\n"],
         ['tui.click = "chat"\n', ""],
+        // A comment between entries, and a comma after the last, as TOML 1.1 allows.
+        ['tui = { click = "chat", # keep\n hints = true }\n', "tui = { # keep\n hints = true }\n"],
+        ['tui = { hints = true, # keep\n click = "chat" }\n', "tui = { hints = true # keep\n }\n"],
+        [
+          'tui = { hints = true # keep\n , click = "chat", }\n',
+          "tui = { hints = true # keep\n , }\n",
+        ],
+        ['tui = { click = "chat", }\n', "tui = { }\n"],
       ];
       for (const [before, after] of removals) {
         write(before);
@@ -135,6 +143,23 @@ describe("saving one preference", () => {
       });
       expect(savePreference(dir, "hints", true, false).problem).toBeNull();
       expect(read()).toBe('wake_budget = 4\n[tui]\nopen = "attach"\nhints = false\n');
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits for no other save, and leaves what that one holds", () =>
+    Effect.gen(function* () {
+      const { dir, file, write, read, names } = yield* config;
+      write("");
+      NodeFS.writeFileSync(`${file}.lock`, "theirs");
+      expect(savePreference(dir, "hints", true, false)).toMatchObject({
+        problem: expect.stringContaining("Another save"),
+        settings: { hints: true },
+      });
+      expect(read()).toBe("");
+      expect(NodeFS.readFileSync(`${file}.lock`, "utf8")).toBe("theirs");
+      NodeFS.rmSync(`${file}.lock`);
+      expect(savePreference(dir, "hints", true, false).problem).toBeNull();
+      expect(names()).toEqual(["config.toml"]);
     }).pipe(Effect.scoped),
   );
 

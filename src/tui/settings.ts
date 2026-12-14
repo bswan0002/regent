@@ -9,8 +9,14 @@ import { createElement as h } from "react";
 import type { SavedPreference, TuiPreferenceKey, TuiPreferences } from "../config/editSettings.ts";
 import { deliberatePress } from "./bindings.ts";
 import { oneLine } from "./chatFrame.ts";
-import { contentRowAt, dialogBox, DialogView, framedLines, type Screen } from "./dialog.ts";
-import { useInputState } from "./inputState.ts";
+import {
+  contentRowAt,
+  dialogBox,
+  DialogView,
+  framedLines,
+  type Screen,
+  useDialogState,
+} from "./dialog.ts";
 import { breakingWords, cells, fitLine, type Line, seg, wrapLine } from "./line.ts";
 import type { MouseHandlers } from "./mouse.ts";
 import { type Preference, PREFERENCES } from "./preferences.ts";
@@ -86,23 +92,21 @@ const settingsDialog = (
   const tallest = Math.max(...abouts.map(({ lines }) => lines.length));
   const about = abouts.find(({ key }) => key === selected)!.lines;
   const roomy = most >= listed.length + tallest + 3;
-  const footed = most >= listed.length + 1 + (notice ? 1 : 0);
-  // An error comes before the footer, and is never left out.
-  const spare = Math.max(1, most - (footed ? 1 : 0) - (roomy ? 2 : 0) - listed.length);
-  const said = notice
-    ? wrapped(oneLine(notice), "err").slice(0, Math.min(NOTICE_ROWS, spare))
-    : roomy
-      ? about
-      : [];
+  const error = notice ? wrapped(oneLine(notice), "err").slice(0, NOTICE_ROWS) : [];
+  // Short of room, an error leaves only the row it is about, and then no footer.
+  const rows = notice && !roomy ? listed.filter(({ key }) => key === selected) : listed;
+  const footed = most >= rows.length + 1 + error.length;
+  const spare = Math.max(1, most - (footed ? 1 : 0) - (roomy ? 2 : 0) - rows.length);
+  const said = notice ? error.slice(0, spare) : roomy ? about : [];
   const filled = Array.from({ length: roomy ? Math.max(0, tallest - said.length) : 0 }, () => []);
   const note: ReadonlyArray<Line> = [...said, ...filled];
   const around = note.length + (footed ? 1 : 0) + (roomy ? 2 : 0);
-  const height = Math.max(1, Math.min(listed.length, most - around));
-  const at = listed.findIndex(({ key }) => key === selected);
-  const last = Math.max(0, Math.min(at, listed.length - height));
+  const height = Math.max(1, Math.min(rows.length, most - around));
+  const at = rows.findIndex(({ key }) => key === selected);
+  const last = Math.max(0, Math.min(at, rows.length - height));
   // The first row shown is a name, never the value of one out of sight.
-  const first = listed.findIndex(({ key }, row) => row >= last && key !== listed[row - 1]?.key);
-  const list = listed.slice(first, first + height);
+  const first = rows.findIndex(({ key }, row) => row >= last && key !== rows[row - 1]?.key);
+  const list = rows.slice(first, first + height);
   const content = [
     ...list.map(({ line }) => line),
     ...(roomy ? [[]] : []),
@@ -130,21 +134,17 @@ interface SettingsOptions {
 }
 
 export const useSettings = ({ screen, read, refresh, save, dismissed }: SettingsOptions) => {
-  const [shown, set, latest] = useInputState<SettingsState | null>(null);
-  const [hovered, setHovered] = useInputState<TuiPreferenceKey | null>(null);
-  // Counts openings and closings, as both in one read leave `shown` as it was.
-  const [turns, setTurns, latestTurns] = useInputState(0);
-  const turn = (to: SettingsState | null) => {
-    setHovered(null);
-    setTurns(latestTurns.current + 1);
-    set(to);
-  };
-  const turned = () => latestTurns.current !== turns;
+  const { shown, set, latest, hovered, setHovered, turn, isOpen, turned } = useDialogState<
+    SettingsState,
+    TuiPreferenceKey
+  >();
   const dismiss = () => {
     turn(null);
     dismissed();
   };
   const change = (key: TuiPreferenceKey, by: 1 | -1) => {
+    // A refusal can bring another value, which no key typed before it was drawn may change.
+    if (latest.current?.notice && latest.current !== shown) return;
     const now = read();
     const changed = <K extends TuiPreferenceKey>(preference: {
       readonly key: K;
@@ -194,9 +194,7 @@ export const useSettings = ({ screen, read, refresh, save, dismissed }: Settings
   return {
     /** Whether the frame on the screen shows it. */
     shown: shown !== null,
-    /** Whether it is open, as the latest key left it. */
-    isOpen: () => latest.current !== null,
-    /** Whether it opened or closed since that frame, so later input was typed at what is gone. */
+    isOpen,
     turned,
     show: (selected: TuiPreferenceKey = PREFERENCES[0].key) =>
       turn({ selected, notice: refresh() }),

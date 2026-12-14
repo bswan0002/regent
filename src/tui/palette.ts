@@ -23,10 +23,10 @@ import {
   DialogView,
   framedLines,
   type Screen,
+  useDialogState,
 } from "./dialog.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import type { InboxRow, ItemWhat } from "./inboxRows.ts";
-import { useInputState } from "./inputState.ts";
 import { cells, fitLine, type Line, seg } from "./line.ts";
 import type { Motion, MouseHandlers } from "./mouse.ts";
 import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
@@ -457,15 +457,10 @@ interface PaletteOptions {
 }
 
 export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOptions) => {
-  const [shown, set, latest] = useInputState<PaletteState | null>(null);
-  const [hovered, setHovered] = useInputState<string | null>(null);
-  // Counts openings and closings, as both in one read leave `shown` as it was.
-  const [turns, setTurns, latestTurns] = useInputState(0);
-  const turn = (to: PaletteState | null) => {
-    setHovered(null);
-    setTurns(latestTurns.current + 1);
-    set(to);
-  };
+  const { shown, set, latest, hovered, setHovered, turn, isOpen, turned } = useDialogState<
+    PaletteState,
+    string
+  >();
   const close = () => turn(null);
   const dismiss = () => {
     close();
@@ -567,10 +562,8 @@ export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOption
   return {
     /** Whether the frame on the screen shows it. */
     shown: shown !== null,
-    /** Whether it is open, as the latest key left it. */
-    isOpen: () => latest.current !== null,
-    /** Whether it opened or closed since that frame, so later input was typed at what is gone. */
-    turned: () => latestTurns.current !== turns,
+    isOpen,
+    turned,
     /** Opens it on the current project, or as it was when a command led away from it. */
     show: (from: PaletteState | null = null) => {
       const model = read();

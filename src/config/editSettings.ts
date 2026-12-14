@@ -51,15 +51,26 @@ const intoInline = (text: string, table: AST.TOMLInlineTable, entry: string) => 
   return text.slice(0, at) + (last ? `, ${entry}` : ` ${entry} `) + text.slice(at);
 };
 
-/** Takes an entry and the comma that parted it from its neighbour out of `{ … }`. */
+/** The comma after `from`, past any spaces, line ends and comments, or null. */
+const commaAfter = (text: string, from: number) => {
+  const at = from + /^(?:\s|#[^\n]*\n)*/.exec(text.slice(from))![0].length;
+  return text[at] === "," ? at : null;
+};
+
+/** Takes an entry and one comma beside it out of `{ … }`, and leaves the comments. */
 const outOfInline = (text: string, table: AST.TOMLInlineTable, entry: AST.TOMLKeyValue) => {
-  const at = table.body.indexOf(entry);
-  const next = table.body[at + 1];
-  const before = table.body[at - 1];
-  const [from, to] = next
-    ? [entry.range[0], next.range[0]]
-    : [before ? before.range[1] : entry.range[0], entry.range[1]];
-  return text.slice(0, from) + text.slice(to);
+  const [start, end] = entry.range;
+  const after = commaAfter(text, end);
+  if (after !== null)
+    return (
+      text.slice(0, start) + text.slice(end, after) + text.slice(after + 1).replace(/^[ \t]+/, "")
+    );
+  const before = table.body[table.body.indexOf(entry) - 1];
+  const comma = before ? commaAfter(text, before.range[1]) : null;
+  if (comma === null) return text.slice(0, start) + text.slice(end);
+  return (
+    text.slice(0, comma) + text.slice(comma + 1, start).replace(/[ \t]+$/, "") + text.slice(end)
+  );
 };
 
 /** Takes an entry out of its line, whose comment stays. */
@@ -93,22 +104,15 @@ const withKey = (text: string, key: string, value: string | boolean | undefined)
   const inline = entries.find((node) => isPath(keyPath(node), TABLE))?.value;
   const dotted = entries.filter((node) => keyPath(node)[0] === TABLE);
 
-  if (inline?.type === "TOMLInlineTable") {
-    const found = inline.body.find((node) => isPath(keyPath(node), key));
-    if (found)
-      return value === undefined
-        ? outOfInline(text, inline, found)
-        : text.slice(0, found.value.range[0]) + written + text.slice(found.value.range[1]);
-    return value === undefined ? text : intoInline(text, inline, entry);
-  }
+  const within = inline?.type === "TOMLInlineTable" ? inline : undefined;
   const found =
-    table?.body.find((node) => isPath(keyPath(node), key)) ??
+    (within ?? table)?.body.find((node) => isPath(keyPath(node), key)) ??
     dotted.find((node) => isPath(keyPath(node), TABLE, key));
-  if (found)
-    return value === undefined
-      ? outOfLine(text, found)
-      : text.slice(0, found.value.range[0]) + written + text.slice(found.value.range[1]);
+  if (found && value !== undefined)
+    return text.slice(0, found.value.range[0]) + written + text.slice(found.value.range[1]);
+  if (found) return within ? outOfInline(text, within, found) : outOfLine(text, found);
   if (value === undefined) return text;
+  if (within) return intoInline(text, within, entry);
   if (table) return afterLine(text, (table.body.at(-1) ?? table.key).range[1], entry, eol);
   const last = dotted.at(-1);
   if (last) return afterLine(text, last.range[1], `${TABLE}.${entry}`, eol);
@@ -123,32 +127,58 @@ const besides = (text: string, key: string) => {
   return { others, rest };
 };
 
-const reasonOf = (error: unknown) =>
-  error instanceof Error ? error.message.split("\n")[0]! : String(error);
+/** The first line of an error, with the file it is about when that is the system's. */
+const reasonOf = (error: unknown) => {
+  const reason = error instanceof Error ? error.message.split("\n")[0]! : String(error);
+  return error instanceof Error && "errno" in error ? `config.toml: ${reason}` : reason;
+};
 
-/** The file to write: what a link points at, so that the link stays. Null when there is none yet. */
-const existing = (file: string) => {
-  if (!NodeFS.lstatSync(file, { throwIfNoEntry: false })) return null;
+/** The file to write: what a link points at, so that the link stays. */
+const targetOf = (file: string) => {
+  if (!NodeFS.lstatSync(file, { throwIfNoEntry: false })) {
+    NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+    return file;
+  }
   const path = NodeFS.realpathSync(file);
   // A rename would replace a file that its owner made read-only.
   NodeFS.accessSync(path, NodeFS.constants.W_OK);
-  return { path, mode: NodeFS.statSync(path).mode, text: NodeFS.readFileSync(path, "utf8") };
+  return path;
 };
 
-/** Puts `text` in place of what was read, whole or not at all. */
-const replace = (file: string, was: ReturnType<typeof existing>, text: string) => {
-  const path = was?.path ?? file;
-  NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
-  const staged = `${path}.${process.pid}.tmp`;
+const textOf = (path: string) =>
+  NodeFS.existsSync(path) ? NodeFS.readFileSync(path, "utf8") : null;
+
+/**
+ * Replaces the file's text, whole or not at all. The new text is written to a file beside it that
+ * only one save can make, as git's `index.lock`, so no other save reads or writes meanwhile.
+ */
+const rewrite = (file: string, change: (text: string) => string) => {
+  const path = targetOf(file);
+  const lock = `${path}.lock`;
+  let staged: number;
   try {
-    NodeFS.writeFileSync(staged, text, { flush: true });
-    if (was) NodeFS.chmodSync(staged, was.mode);
-    const now = existing(file);
-    if (now?.path !== was?.path || now?.text !== was?.text)
-      throw new Error("the file changed meanwhile. Try again.");
-    NodeFS.renameSync(staged, path);
+    staged = NodeFS.openSync(lock, "wx", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw new Error(`Another save holds config.toml. If none is running, delete ${lock}.`, {
+      cause: error,
+    });
+  }
+  let left = true;
+  try {
+    const was = textOf(path);
+    const text = change(was ?? "");
+    if (text === was) return;
+    NodeFS.writeFileSync(staged, text);
+    if (was !== null) NodeFS.fchmodSync(staged, NodeFS.statSync(path).mode);
+    NodeFS.fsyncSync(staged);
+    // An editor takes no lock.
+    if (textOf(path) !== was) throw new Error("config.toml changed meanwhile. Try again.");
+    NodeFS.renameSync(lock, path);
+    left = false;
   } finally {
-    NodeFS.rmSync(staged, { force: true });
+    NodeFS.closeSync(staged);
+    if (left) NodeFS.rmSync(lock);
   }
 };
 
@@ -162,29 +192,27 @@ export const savePreference = <K extends TuiPreferenceKey>(
   shown: TuiPreferences[K],
   next: TuiPreferences[K],
 ): SavedPreference => {
-  const file = settingsFile(configDir);
-  const refused = (problem: string): SavedPreference => {
-    const now = loadSettings(configDir);
-    return { problem: `Not saved. ${problem}`, settings: "problem" in now ? null : now.tui };
+  const parsed = (text: string) => {
+    const settings = parseSettings(configDir, text);
+    if ("problem" in settings) throw new Error(formatProblem({ ...settings, file: "config.toml" }));
+    return settings.tui;
   };
+  let problem: string | null = null;
   try {
-    const was = existing(file);
-    const text = was?.text ?? "";
-    const current = parseSettings(configDir, text);
-    if ("problem" in current) return refused(formatProblem(current));
-    if (current.tui[key] !== shown)
-      return refused("config.toml has another value by now, shown here.");
-    const changed = withKey(text, key, next);
-    const saved = parseSettings(configDir, changed);
-    if ("problem" in saved) return refused(formatProblem(saved));
-    if (
-      saved.tui[key] !== next ||
-      !NodeUtil.isDeepStrictEqual(besides(text, key), besides(changed, key))
-    )
-      return refused(`Set ${TABLE}.${key} in ${file} yourself.`);
-    if (changed !== text) replace(file, was, changed);
-    return { problem: null, settings: saved.tui };
+    rewrite(settingsFile(configDir), (text) => {
+      if (parsed(text)[key] !== shown)
+        throw new Error("config.toml has another value by now, shown here.");
+      const changed = withKey(text, key, next);
+      if (
+        parsed(changed)[key] !== next ||
+        !NodeUtil.isDeepStrictEqual(besides(text, key), besides(changed, key))
+      )
+        throw new Error(`Change ${TABLE}.${key} in config.toml yourself.`);
+      return changed;
+    });
   } catch (error) {
-    return refused(`${file}: ${reasonOf(error)}`);
+    problem = `Not saved. ${reasonOf(error)}`;
   }
+  const now = loadSettings(configDir);
+  return { problem, settings: "problem" in now ? null : now.tui };
 };
