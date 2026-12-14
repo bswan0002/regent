@@ -4,7 +4,7 @@ import { vi } from "vite-plus/test";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import { KEYS, renderTui } from "./tuiRender.ts";
 import { thread } from "./tuiSample.ts";
-import type { ChatEvent, LiveEvent, RecordedEvent } from "../src/chat/operations.ts";
+import type { ChatEvent, LiveEvent, Receipt, RecordedEvent } from "../src/chat/operations.ts";
 import { coalesceStreamingText } from "../src/tui/chatHistory.ts";
 import { cells } from "../src/tui/line.ts";
 
@@ -310,5 +310,94 @@ describe("a long review in Chat", () => {
         yield* tui.renders("a receipt for the report", () => read.includes("new"));
         expect(read).not.toContain("old");
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("a late input id while reading earlier rows", () => {
+  it.effect("folds the echo above the reader's place, and reads nothing below it", () =>
+    Effect.gen(function* () {
+      const session = "late";
+      const read: string[] = [];
+      const asked: PromiseWithResolvers<readonly Receipt[]>[] = [];
+      let send!: (event: ChatEvent) => void;
+      const lines = (name: string, count: number) =>
+        Array.from({ length: count }, (_, i) => `${name} ${i}.`).join("\n");
+      const chat: ChatSource = {
+        ...readingOnly(session, {}),
+        read: (ids) => {
+          read.push(...ids);
+          return Promise.resolve();
+        },
+        follow: (_, emit) => {
+          send = emit;
+          emit({
+            type: "recorded",
+            session,
+            previousSession: false,
+            items: [
+              {
+                id: "message:m",
+                receiptRow: 17,
+                at: 1,
+                kind: "message",
+                author: "human",
+                text: "@review the diff",
+                status: "delivered",
+                deliveredAt: 1,
+              },
+              { id: "turn:t", at: 3, kind: "assistant", text: lines("Finding", 60) },
+            ],
+          });
+          emit({
+            type: "native",
+            session,
+            items: [
+              { id: "n", at: 2, kind: "user", text: "/skill:review the diff", inputId: "pi:1" },
+            ],
+          });
+          return {
+            stop: () => {},
+            page: () => Promise.resolve([]),
+            receipts: () => {
+              const answer = Promise.withResolvers<readonly Receipt[]>();
+              asked.push(answer);
+              return answer.promise;
+            },
+          };
+        },
+      };
+      const tui = yield* renderTui(80, 24, { chat });
+      yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the end of the findings", () => tui.raw().includes("Finding 59."));
+      yield* tui.press("\u001B[5~");
+      yield* tui.renders("earlier findings", () => !tui.raw().includes("Finding 59."));
+      const place = () => tui.raw().match(/Finding \d+\./g);
+      const reading = place();
+
+      send({
+        type: "recorded",
+        session,
+        previousSession: false,
+        before: { at: 4, source: 2, row: 1 },
+        items: [{ id: "reply:r", at: 4, kind: "reply", text: "Unseen.", unread: "r" }],
+      });
+      yield* tui.renders("the request for the late id", () => asked.length === 1);
+      asked[0]!.resolve([
+        { row: 17, status: "delivered", repeat: false, deliveredAt: 1, inputId: "pi:1" },
+      ]);
+      // A commit asks for nothing more once the id is in, so this frame follows the fold.
+      yield* Effect.promise(() => asked[0]!.promise);
+      yield* tui.resize(80, 25);
+      yield* tui.resize(80, 24);
+      expect(place()).toEqual(reading);
+
+      for (let i = 0; i < 6 && !tui.raw().includes("@review the diff"); i++)
+        yield* tui.press("\u001B[5~");
+      yield* tui.renders("the authored Message", () => tui.raw().includes("@review the diff"));
+      expect(tui.raw()).not.toContain("/skill:review");
+      expect(read).toEqual([]);
+      expect(asked).toHaveLength(1);
+    }).pipe(Effect.scoped),
   );
 });

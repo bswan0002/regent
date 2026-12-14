@@ -1,8 +1,8 @@
 /** The subscription lives exactly as long as its Chat. Reads and live frames share a
  * bounded view. A slow page for a previous session never splices into a new one. */
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { emptyConversation, previousPage, receive, toLatest } from "../chat/conversation.ts";
-import { applyReceipts, receiptKeys } from "../chat/receipts.ts";
+import { applyReceipts, receiptKeys, unclaimedInputs } from "../chat/receipts.ts";
 import type { ChatEvent, LiveEvent } from "../chat/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import type { ChatConnection, ChatSource } from "./chatSource.ts";
@@ -151,7 +151,8 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
       clearInterval(timer);
     };
   }, [attached, tail, lost, interval, retry]);
-  // Only a committed snapshot or a page change can invalidate receipts.
+  // A committed snapshot or a page change can invalidate receipts. So can a prompt that comes
+  // after its Message's last snapshot.
   // Coalesce a burst into at most one further check on this connection.
   const refreshReceipts = useEffectEvent(() => {
     const reads = pending.current;
@@ -190,9 +191,10 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
         }
       });
   });
+  const unclaimed = useMemo(() => unclaimedInputs(view), [view]);
   useEffect(() => {
     refreshReceipts();
-  }, [view.latest.recorded, view.recorded?.before, view.until, lost]);
+  }, [view.latest.recorded, view.recorded?.before, view.until, unclaimed, lost]);
   const acknowledge = useCallback((ids: readonly string[]) => {
     setView((current) => applyReceipts(current, [], ids));
   }, []);

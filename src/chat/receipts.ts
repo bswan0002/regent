@@ -14,6 +14,19 @@ export const deliveryFields = (
   ...(update.inputId === undefined ? {} : { inputId: update.inputId }),
 });
 
+/** The ids of native prompts in the window that no Message in it has, in one comparable string. */
+export const unclaimedInputs = ({ recorded, native }: Conversation): string => {
+  const claimed = new Set(recorded?.items.map((row) => row.inputId));
+  const ids = new Set<string>();
+  for (const { kind, inputId } of native?.items ?? [])
+    if (kind === "user" && inputId !== undefined && !claimed.has(inputId)) ids.add(inputId);
+  return [...ids].join("\n");
+};
+
+/** Evidence can name a Message's prompt after its delivery settled (ADR-0028). */
+const settledUnnamed = ({ kind, pendingDelivery, inputId }: ChatEntry) =>
+  kind === "message" && !pendingDelivery && inputId === undefined;
+
 /** The tail itself is authoritative. A detached reading window may also hold
  * its own older version of a row still in that tail. */
 export const receiptKeys = (view: Conversation): ReceiptKey[] => {
@@ -22,9 +35,13 @@ export const receiptKeys = (view: Conversation): ReceiptKey[] => {
   const fresh = new Set(
     view.until === undefined ? view.latest.recorded?.items.map((row) => row.id) : [],
   );
+  // Only a prompt that still lacks its Message gives a settled one something to wait for.
+  const unclaimed = unclaimedInputs(view) !== "";
   const keys: ReceiptKey[] = [];
-  for (const { id, kind, receiptRow, unread, pendingDelivery } of page.items) {
-    if (!(unread || pendingDelivery) || receiptRow === undefined || fresh.has(id)) continue;
+  for (const row of page.items) {
+    const { id, kind, receiptRow, unread, pendingDelivery } = row;
+    if (!(unread || pendingDelivery || (unclaimed && settledUnnamed(row)))) continue;
+    if (receiptRow === undefined || fresh.has(id)) continue;
     if (kind === "message" || kind === "reply") keys.push({ kind, row: receiptRow });
   }
   return keys;
@@ -54,10 +71,13 @@ export const applyReceipts = (
         changed = true;
         return seen;
       }
-      if (!item.pendingDelivery || item.receiptRow === undefined) return item;
+      if (item.receiptRow === undefined || !(item.pendingDelivery || settledUnnamed(item)))
+        return item;
       const update = delivered.get(item.receiptRow);
       if (!update) return item;
-      const delivery = deliveryFields(update, item.pendingDelivery === "bare");
+      // Only a bare Message keeps its delivery time once it settles.
+      const bare = item.pendingDelivery === "bare" || item.deliveredAt !== undefined;
+      const delivery = deliveryFields(update, bare);
       if (item.status === delivery.status && item.inputId === delivery.inputId) return item;
       changed = true;
       const { pendingDelivery: _, ...rest } = item;
