@@ -126,6 +126,17 @@ describe("pi's inputs", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("sends a skill whose name has a space as text, not as another skill's command", () =>
+    Effect.gen(function* () {
+      const { process, pi } = yield* running;
+      pi.skills.set("review docs", "Read the docs.");
+      yield* process.steer(selecting("@review docs now", "review docs"));
+      expect(pi.commands.at(-1)).toMatchObject({
+        message: expect.stringMatching(/^`review docs` now\n\n\[regent: `review docs` \(/),
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("does not take one skill's echo for another with different arguments", () =>
     Effect.gen(function* () {
       const { process, pi, told } = yield* running;

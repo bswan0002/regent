@@ -16,7 +16,11 @@ export interface FakeQuery {
   push: (message: unknown) => void;
   interrupts: number;
   /** The slash commands Claude lists, skills among them. */
-  readonly commands: Array<{ readonly name: string; readonly aliases?: string[] }>;
+  readonly commands: Array<{
+    readonly name: string;
+    readonly aliases?: string[];
+    readonly builtin?: boolean;
+  }>;
   closed: boolean;
   /** What `setModel`, `setPermissionMode`, and `applyFlagSettings` were called with, in order. */
   readonly settings: Array<string>;

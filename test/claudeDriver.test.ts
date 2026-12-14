@@ -143,6 +143,9 @@ describe("the Claude driver", () => {
         { name: "status" },
         { name: "a:lint", aliases: ["lint"] },
         { name: "b:lint", aliases: ["lint"] },
+        { name: "c:fmt", aliases: ["fmt"] },
+        { name: "clear", builtin: true },
+        { name: "my review" },
       );
       const recorded: Array<string> = [];
       const send = (name: string) => {
@@ -154,11 +157,42 @@ describe("the Claude driver", () => {
       const native = ["review", "plugin:tdd", "anthropic-skills:docx"];
       for (const name of native) yield* send(name);
       const texts: Array<string> = [];
-      for (const name of ["status", "lint", "nope"]) texts.push(yield* send(name));
-      yield* claude.received(6);
+      const others = ["status", "lint", "fmt", "clear", "my review", "nope"];
+      for (const name of others) texts.push(yield* send(name));
+      yield* claude.received(native.length + others.length);
       const sent = [...native.map((name) => `/${name} the diff`), ...texts];
       expect(sdk.received.map(({ message }) => message.content)).toEqual(sent);
       expect(recorded).toEqual(sent);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs a command as a skill only while the session has that skill", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process, events } = yield* start();
+      const names = ["simplify", "clear", "review"];
+      sdk.commands.push(
+        { name: "simplify", builtin: true },
+        { name: "clear", builtin: true },
+        // A plain command now, whose skill is gone.
+        { name: "review" },
+      );
+      yield* process.prompt(delivering("Work."));
+      sdk.push({
+        type: "system",
+        subtype: "init",
+        session_id: process.sessionRef,
+        model: "seen",
+        skills: ["simplify"],
+      });
+      while ((yield* events.next("model-reported")).model !== "seen");
+      const inputs = names.map((name) => selecting(`@${name} it`, name));
+      for (const input of inputs) yield* process.prompt(input);
+      yield* claude.received(4);
+      expect(sdk.received.slice(1).map(({ message }) => message.content)).toEqual([
+        "/simplify it",
+        inputs[1]!.text,
+        inputs[2]!.text,
+      ]);
     }).pipe(Effect.scoped),
   );
 

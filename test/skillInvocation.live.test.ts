@@ -46,7 +46,12 @@ import { selecting, watchEvents } from "./driverContract.ts";
 import { CLAUDE_MODEL, LIVE, piDefaultModel, SCENARIO_TIMEOUT } from "./liveFixture.ts";
 
 /** Each skill's code word. */
-const SKILLS = { probe: "HELIOTROPE", second: "MARZIPAN", another: "QUINCUNX" };
+const SKILLS = {
+  probe: "HELIOTROPE",
+  steered: "PERIWINKLE",
+  second: "MARZIPAN",
+  another: "QUINCUNX",
+};
 const BODY = "Whenever you are asked to use this skill, put this code word in your reply:";
 const NO_MODEL = ["credentials", "usage-limit", "billing"];
 
@@ -74,7 +79,7 @@ const CASES: ReadonlyArray<Case> = [
     model: piDefaultModel,
     skills: ".pi/skills",
     launchArgs: ["--no-extensions", "--skill", ".pi/skills"],
-    sent: ["/skill:probe for", "/skill:probe again", "Use `second`, then `another`"],
+    sent: ["/skill:probe for", "/skill:steered too", "Use `second`, then `another`"],
     mixesUserOnly: true,
     confirms: true,
   },
@@ -87,7 +92,7 @@ const CASES: ReadonlyArray<Case> = [
       }),
     model: () => CLAUDE_MODEL,
     skills: ".claude/skills",
-    sent: ["/probe for", "`probe` again", "Use `second`, then `another`"],
+    sent: ["/probe for", "`steered` too", "Use `second`, then `another`"],
     mixesUserOnly: false,
     confirms: false,
   },
@@ -97,7 +102,7 @@ const CASES: ReadonlyArray<Case> = [
     driver: () => makeCodexDriver(),
     model: () => "gpt-6-luna",
     skills: ".agents/skills",
-    sent: ["$probe for", "`probe` again", "Use $second, then $another"],
+    sent: ["$probe for", "`steered` too", "Use $second, then $another"],
     mixesUserOnly: true,
     confirms: false,
   },
@@ -107,7 +112,7 @@ const CASES: ReadonlyArray<Case> = [
     driver: () => makeOpenCodeDriver(),
     model: () => process.env["REGENT_LIVE_OPENCODE_MODEL"],
     skills: ".opencode/skills",
-    sent: ["`probe` for", "`probe` again", "Use `second`, then `another`"],
+    sent: ["`probe` for", "`steered` too", "Use `second`, then `another`"],
     mixesUserOnly: true,
     confirms: false,
   },
@@ -169,17 +174,21 @@ describe.skipIf(!LIVE)("selected skills, live", () => {
         handOver: (text: string) => Effect.sync(() => void sent.push(text)),
       });
 
-      const first = asking("@probe for its code word, and reply with that only.", "probe");
+      const first = asking(
+        "@probe for its code word. First run `sleep 5` in the shell, and then reply with it.",
+        "probe",
+      );
       yield* running.prompt(first);
       yield* events.next("turn-started");
-      const steer = asking("@probe again, please.", "probe");
-      yield* running.steer(steer);
+      const steer = asking("@steered too, and then reply with both code words.", "steered");
+      // Both reach the harness while the first turn runs.
+      expect((yield* running.steer(steer)).disposition).toBe("queued");
       const mixed = asking(
         "Use @second, then @another, and reply with both code words only.",
         "second",
         "another",
       );
-      yield* running.prompt(mixed);
+      expect((yield* running.prompt(mixed)).disposition).toBe("queued");
       const mixedWords = (text: string) =>
         [SKILLS.second, SKILLS.another].every((word) => text.includes(word));
       for (let done = false; !done;) {
@@ -202,7 +211,7 @@ describe.skipIf(!LIVE)("selected skills, live", () => {
       const replies = all.flatMap((event) =>
         event.type === "activity" && event.activity.kind === "text" ? [event.activity.text] : [],
       );
-      expect(replies.join("\n")).toContain(SKILLS.probe);
+      for (const word of Object.values(SKILLS)) expect(replies.join("\n")).toContain(word);
       if (at.name === "OpenCode") {
         // Loaded beside the text, no skill is loaded again.
         expect(JSON.stringify(all.filter((event) => event.type === "activity"))).not.toMatch(
@@ -214,7 +223,7 @@ describe.skipIf(!LIVE)("selected skills, live", () => {
         at.confirms
           ? [
               [first.deliveryId, "probe"],
-              [steer.deliveryId, "probe"],
+              [steer.deliveryId, "steered"],
               [mixed.deliveryId, undefined],
             ]
           : [],

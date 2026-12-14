@@ -273,7 +273,9 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
         return new Map(
           commands.flatMap((command): ReadonlyArray<readonly [string, string | undefined]> => {
             const name = piRecordString(command, "name");
-            return name?.startsWith("skill:") === true
+            // A prompt template can have such a name too.
+            return piRecordString(command, "source") === "skill" &&
+              name?.startsWith("skill:") === true
               ? [
                   [
                     name.slice("skill:".length),
@@ -290,14 +292,19 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
     /**
      * What to write for a prompt with selected skills: pi's own command, which pi expands
      * (`./skill.ts`), for the one skill that opens it. pi expands no other, and does not tell the
-     * model of a skill that only a user may start, so the text gives their files (#904).
+     * model of a skill that only a user may start, so the text gives their files (#904). A command's
+     * name ends at its first space, so a skill with a space in its name has none.
      */
     const textFor = ({ text, skill, skills }: PromptInput) =>
       skills === undefined && skill === undefined
         ? Effect.succeed(text)
         : listedSkills.pipe(
             Effect.map((listed) => {
-              if (skill !== undefined && listed?.has(skill.name) === true) {
+              if (
+                skill !== undefined &&
+                listed?.has(skill.name) === true &&
+                !/\s/.test(skill.name)
+              ) {
                 return skillCommand(skill.name, skill.args);
               }
               if (skills === undefined || listed === undefined) return text;
