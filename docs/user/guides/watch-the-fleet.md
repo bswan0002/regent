@@ -201,11 +201,11 @@ Archive, from the menu or `X`, asks on the status line first, since archiving st
 
 ### Move a Thread
 
-Drag a Thread's row to change its order among its siblings. The Threads below it go along. Let go anywhere on another row, its name included: going up, it goes above the sibling that row is in, and going down, below it. Above the first sibling it goes first, and below the last one, last. A line across the list shows the place.
+Drag a Thread's row to change its order among its siblings. The Threads below it go along. Let go anywhere on another row, its name included: going up, it goes above the sibling that row is in, and going down, below it. Above the first sibling it goes first, and below the last one, last. A line across the list shows the place, on the rule above the list when it's the top.
 
 Press Tab while you drag to change its [parent](../reference/glossary.md#parent) instead. Let go anywhere on a Thread's row to put it inside that Thread, last, or on its project's heading or under the tree to give it no parent. Tab again goes back to reordering, without moving the pointer.
 
-The status line says which you're doing, what letting go would do, and that Esc cancels. `≡` marks the Thread you hold and `▸` the parent it would have. `✗` marks a row that can't take it: one below it, archived, or in another project. Rest on a folded Thread to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click. Each drag starts as a reorder.
+The status line says which you're doing, what letting go would do, and that Esc cancels. `≡` marks the Thread you hold and `▸` the parent it would have. `✗` marks a row that can't take it: one in another project, or, when you change the parent, one below it or archived. Rest on a folded Thread to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click. Each drag starts as a reorder.
 
 With the keys, press `M`, or choose Move Thread in the menu or Ctrl+P. Use ↑ ↓ to go through the places, ← and → to go a level out or in, and Enter to move it there.
 

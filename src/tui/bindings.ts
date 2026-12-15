@@ -3,7 +3,7 @@
  * handling dispatches through it, the footer reads its hints from it, and help its entries.
  */
 import type { Key } from "ink";
-import type { DragMode } from "./move.ts";
+import { type DragMode, otherMode } from "./move.ts";
 import { isLive } from "../fleet/scope.ts";
 import { type ComposePurpose, replyPurpose } from "./composer.ts";
 import type { FleetThread, ThreadRow } from "./fleetModel.ts";
@@ -753,7 +753,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
   {
     keys: ["tab"],
     hint: "Tab",
-    label: (_selected, { dragging }) => (dragging === "reparent" ? "reorder" : "reparent"),
+    label: (_selected, { dragging }) => otherMode(dragging ?? "reorder"),
     priority: 0,
     view: "move",
     when: (_selected, { dragging }) => dragging !== undefined,

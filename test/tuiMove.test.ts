@@ -75,6 +75,25 @@ describe("what a reorder over a row means (#938)", () => {
       expect(reorder(OTHER, row)).toEqual(slot(null, "lead"));
   });
 
+  it("is refused on another project's rows", () => {
+    const every = treeRows(FLEET, { ...OPEN, project: null });
+    const index = (key: string) =>
+      every.findIndex((row) =>
+        row.kind === "project" ? `project:${row.project}` === key : row.thread.id === key,
+      );
+    for (const key of ["project:elsewhere", "away"]) {
+      expect(dropOn(FLEET, every, BRAVO, index(key), "reorder")).toEqual({
+        kind: "invalid",
+        key,
+        reason: "bravo can't leave regent.",
+      });
+    }
+    // Its own project's heading is above its siblings: first.
+    expect(dropOn(FLEET, every, OTHER, index("project:regent"), "reorder")).toEqual(
+      slot(null, "lead"),
+    );
+  });
+
   it("is nothing on itself, below itself, or with no sibling that way", () => {
     expect(reorder(ALPHA, "alpha")).toEqual(NONE);
     expect(reorder(ALPHA, "deep")).toEqual(NONE);
@@ -231,15 +250,15 @@ describe("what a move changes", () => {
     const marks = (drop: Drop, moved = OTHER) => marksOf(FLEET, ROWS, moved, drop);
     expect(marks(slot("lead", "bravo"))).toMatchObject({
       parent: "lead",
-      line: { above: at("bravo"), depth: 1 },
+      line: { above: at("bravo") },
     });
     expect(marks(slot("lead", null))).toMatchObject({
       parent: "lead",
-      line: { above: at("charlie") + 1, depth: 1 },
+      line: { above: at("charlie") + 1 },
     });
     // Nothing inside it to draw a line under.
     expect(marks(slot("bravo", null))).toMatchObject({ parent: "bravo", line: null });
-    expect(marks(slot(null, null), BRAVO).line).toEqual({ above: ROWS.length, depth: 0 });
+    expect(marks(slot(null, null), BRAVO).line).toEqual({ above: ROWS.length });
     // A reparent marks the row it goes inside, or the project's heading, and draws no line.
     expect(marksOf(FLEET, ROWS, OTHER, slot("lead", null), "reparent")).toMatchObject({
       parent: "lead",
@@ -255,7 +274,6 @@ describe("what a move changes", () => {
     // With no heading in sight, the root keeps its line.
     expect(marksOf(FLEET, ROWS, BRAVO, slot(null, null), "reparent").line).toEqual({
       above: ROWS.length,
-      depth: 0,
     });
     // Its own place has no line.
     expect(marks(slot("lead", "charlie"), BRAVO)).toMatchObject({ parent: null, line: null });
@@ -268,7 +286,6 @@ describe("what a move changes", () => {
     const charlie = rows.findIndex((row) => row.kind === "thread" && row.thread.id === "charlie");
     expect(marksOf(shown, rows, ALPHA, slot("lead", null)).line).toEqual({
       above: charlie,
-      depth: 1,
     });
     expect(moveRequest(shown, ALPHA, { parent: "lead", before: null })).toMatchObject({
       place: { side: "after", sibling: "bravo" },
@@ -394,8 +411,8 @@ describe("dragging a Thread", () => {
         yield* tui.says("Reorder: Place charlie before alpha");
       }
       // The line is across the whole row above the place.
-      const lead = tui.lines()[tui.rowOf("lead") - 1]!;
-      expect(lead).toMatch(/^▸ /);
+      expect(tui.lines()[tui.rowOf("lead") - 1]).toMatch(/^▸ /);
+      expect(tui.lines()[tui.rowOf("lead") - 2]).toMatch(/^─/);
       yield* tui.release(NAME, tui.rowOf("alpha"));
       yield* tui.says("✓ Moved charlie.");
       expect(tui.moved).toEqual([
@@ -428,6 +445,8 @@ describe("dragging a Thread", () => {
         yield* tui.dragTo(column, above);
         yield* tui.says("≡ Reorder: Place other before lead");
         expect(tui.lines()[tui.rowOf("lead") - 1]).toMatch(/^▔▔/);
+        // No row above the top one to underline: the rule above the list is the line.
+        expect(tui.lines()[above - 1]).toMatch(/^━{20}/);
       }
       yield* tui.release(40, above);
       yield* tui.says("✓ Moved other.");

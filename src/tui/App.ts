@@ -111,6 +111,7 @@ import {
   type DragMode,
   dropOn,
   marksOf,
+  otherMode,
   moveRequest,
   type MoveRequest,
   planMove,
@@ -1135,7 +1136,7 @@ export const App = ({
     switchDrag: () => {
       const was = movingNow.current;
       if (was?.pointer == null) return;
-      setMoving({ ...was, mode: was.mode === "reorder" ? "reparent" : "reorder" });
+      setMoving({ ...was, mode: otherMode(was.mode) });
     },
   };
 
@@ -1277,7 +1278,7 @@ export const App = ({
       ? movingStatus(
           moving.pointer === null
             ? describeDrop(fleet, held, heldDrop)
-            : `${moving.mode === "reorder" ? "Reorder" : "Reparent"}: ${describeDrop(fleet, held, heldDrop)}  ·  Tab ${moving.mode === "reorder" ? "reparent" : "reorder"}  ·  Esc cancel`,
+            : `${moving.mode === "reorder" ? "Reorder" : "Reparent"}: ${describeDrop(fleet, held, heldDrop)}  ·  Tab ${otherMode(moving.mode)}  ·  Esc cancel`,
         )
       : archiving === null
         ? status
@@ -1822,6 +1823,12 @@ export const App = ({
     const at = lines.findIndex((line) => line.key === hovered.key);
     return at === -1 ? null : at;
   };
+  const marks = held && heldDrop ? marksOf(fleet, rows, held, heldDrop, moving?.mode) : null;
+  // A line above the top row in sight has no row to underline: the rule above the list is it.
+  const ruleMarked =
+    !help && !inInbox && marks?.line?.above === firstShown && firstShown < rows.length
+      ? listWidth
+      : 0;
   const body = help
     ? h(Help, {
         entries: helpEntries(),
@@ -1855,7 +1862,7 @@ export const App = ({
           listHeight,
           thumb: scrollThumb(firstShown, listHeight, rows.length),
           selected: held || current === undefined ? null : current.thread.id,
-          marks: held && heldDrop ? marksOf(fleet, rows, held, heldDrop, moving?.mode) : null,
+          marks,
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,
@@ -1877,6 +1884,7 @@ export const App = ({
           columns,
           hovered: hovered?.kind === "tab" ? hovered.view : null,
           split: pane === null ? null : { at: listWidth, junction: "┬" },
+          marked: ruleMarked,
         }),
         pane === null ? h(DaemonLost, { lost, columns }) : null,
       ),

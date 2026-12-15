@@ -136,13 +136,21 @@ const endOf = (rows: ReadonlyArray<Row>, at: number) => {
   return end;
 };
 
+const elsewhere = (thread: FleetThread) =>
+  `${thread.name} can't leave ${projectHeading(thread.project)}.`;
+
+/** The other mode: what Tab switches a drag to. */
+export const otherMode = (mode: DragMode): DragMode =>
+  mode === "reorder" ? "reparent" : "reorder";
+
 const rowOf = (rows: ReadonlyArray<Row>, id: string) =>
   rows.findIndex((row) => row.kind === "thread" && row.thread.id === id);
 
 /**
  * Where a reorder lets go over the row at `at`, anywhere across it: before the sibling that row is
  * in or below going up, and after it going down. Every row above the first sibling means first, and
- * every row below the last one's subtree, the space under the tree included, means last.
+ * every row below the last one's subtree, the space under the tree included, means last. Another
+ * project's rows can't take it.
  */
 const reorderAt = (
   state: FleetState,
@@ -150,6 +158,12 @@ const reorderAt = (
   thread: FleetThread,
   at: number,
 ): Drop => {
+  const row = rows[at];
+  const project = row?.kind === "project" ? row.project : row?.thread.project;
+  if (project !== undefined && project !== thread.project) {
+    const key = row!.kind === "project" ? `project:${project}` : row!.thread.id;
+    return { kind: "invalid", key, reason: elsewhere(thread) };
+  }
   const from = rowOf(rows, thread.id);
   if (from === -1) return NONE;
   if (at >= from && at < endOf(rows, from)) return NONE;
@@ -180,15 +194,14 @@ const reparentAt = (
   // The space under the tree is the root of the Thread's own project.
   if (row === undefined) return { kind: "slot", slot: { parent: null, before: null } };
   const invalid = (key: string, reason: string): Drop => ({ kind: "invalid", key, reason });
-  const elsewhere = `${thread.name} can't leave ${projectHeading(thread.project)}.`;
   if (row.kind === "project") {
     return row.project === thread.project
       ? { kind: "slot", slot: { parent: null, before: null } }
-      : invalid(`project:${row.project}`, elsewhere);
+      : invalid(`project:${row.project}`, elsewhere(thread));
   }
   const over = row.thread;
   if (over.id === thread.id) return NONE;
-  if (over.project !== thread.project) return invalid(over.id, elsewhere);
+  if (over.project !== thread.project) return invalid(over.id, elsewhere(thread));
   if (!isLive(over)) return invalid(over.id, `${over.name} is archived.`);
   if (descendantsOf(state.threads, thread.id).some((each) => each.id === over.id)) {
     return invalid(over.id, `${over.name} is below ${thread.name}.`);
@@ -301,8 +314,8 @@ export interface MoveMarks {
   readonly parent: string | null;
   /** The key of the project heading a reparent to the root highlights. */
   readonly heading: string | null;
-  /** The insertion line is above this row, at this depth. Null: none. */
-  readonly line: { readonly above: number; readonly depth: number } | null;
+  /** The insertion line is above this row, across the list. Null: none. */
+  readonly line: { readonly above: number } | null;
   /** The key of the row that can't take it. */
   readonly invalid: string | null;
 }
@@ -350,7 +363,7 @@ const placeMarks = (
     return {
       ...marks,
       parent,
-      line: row?.kind === "thread" ? { above, depth: row.depth } : null,
+      line: row?.kind === "thread" ? { above } : null,
     };
   }
   // Last means after the last live sibling: an archived one below it keeps its place after it.
@@ -358,18 +371,18 @@ const placeMarks = (
   const lastAt = lastLive === undefined ? -1 : rowOf(rows, lastLive.id);
   const lastRow = rows[lastAt];
   if (lastRow?.kind === "thread") {
-    return { ...marks, parent, line: { above: endOf(rows, lastAt), depth: lastRow.depth } };
+    return { ...marks, parent, line: { above: endOf(rows, lastAt) } };
   }
   if (parent === null) {
     const last = rows.findLastIndex(
       (row) => row.kind === "thread" && row.thread.project === thread.project,
     );
-    return { ...marks, line: last === -1 ? null : { above: last + 1, depth: 0 } };
+    return { ...marks, line: last === -1 ? null : { above: last + 1 } };
   }
   const at = rowOf(rows, parent);
   const row = rows[at];
   if (row?.kind !== "thread") return { ...marks, parent };
   const end = endOf(rows, at);
   // With no child in sight there is nothing to draw a line under: the parent's mark says it all.
-  return { ...marks, parent, line: end === at + 1 ? null : { above: end, depth: row.depth + 1 } };
+  return { ...marks, parent, line: end === at + 1 ? null : { above: end } };
 };
