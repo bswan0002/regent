@@ -462,7 +462,9 @@ const followEvents = (command: string, onChange: (session: string) => Effect.Eff
     child.once("error", (error: NodeJS.ErrnoException) =>
       finish(
         error.code === "ENOENT"
-          ? `${command} is not on PATH. Run \`regent doctor\``
+          ? command.includes("/")
+            ? `${command} does not exist`
+            : `${command} is not on PATH. Run \`regent doctor\``
           : `${command}: ${error.message}`,
         true,
       ),
@@ -682,6 +684,8 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     );
   /** Whether this Rex has answered `target.resolve`, so a failure of it is not its age. */
   let resolves = false;
+  /** Whether this Rex, up, refused `target.resolve`: an old one, asked about each block instead. */
+  let resolveRefused = false;
   // `block ls`, not `block inspect`: it is small, and scoping by the block finds it or fails.
   const blockOpenOne = (block: string) =>
     run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
@@ -775,17 +779,21 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
           Effect.catch((error) => Effect.succeed<BlockState>({ failed: error.detail })),
         );
       // A Rex whose `target.resolve` regent cannot use is asked about each block, as before.
-      const each = (resolveFailed: LayoutFailed) =>
+      const each = () =>
         Effect.forEach(blocks, (block) =>
           Effect.map(one(block), (state) => [block, state] as const),
         ).pipe(
-          Effect.flatMap((states) =>
-            states.every(([, state]) => "failed" in state)
-              ? Effect.fail(resolveFailed)
-              : Effect.succeed(new Map(states)),
-          ),
+          Effect.flatMap((states) => {
+            const failed = states.flatMap(([, state]) => ("failed" in state ? [state.failed] : []));
+            return failed.length === states.length
+              ? Effect.fail(new LayoutFailed({ detail: failed[0]! }))
+              : Effect.succeed(new Map(states));
+          }),
         );
       if (blocks.length === 0) return Effect.succeed(new Map());
+      if (resolveRefused) {
+        return each();
+      }
       return encodeJson({ kinds: ["session"], queries: blocks }).pipe(
         Effect.orDie,
         Effect.flatMap((input) => run(rex, ["api", "call", "target.resolve", "-"], input)),
@@ -823,7 +831,11 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         // Only a Rex that has never resolved them, and that is up, is asked about each block.
         Effect.catchIf(
           (error) => !resolves && error.notRun !== true && error.code !== REX_UNREACHABLE,
-          each,
+          () => {
+            // Rex is up and refused it: it is too old to resolve, so it is asked about each from now on.
+            resolveRefused = true;
+            return each();
+          },
         ),
       );
     },

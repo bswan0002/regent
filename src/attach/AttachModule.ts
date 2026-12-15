@@ -278,6 +278,12 @@ const WatchPayload = Schema.Struct({
   /** Rex already failed to say whether the block is open, and that was recorded (#755). */
   rexFailed: Schema.optionalKey(Schema.Boolean),
 });
+/** The command that closes an attach whose block Rex closed, from either watch. */
+const blockClosed = (threadId: string, attachId: string) => ({
+  type: ATTACH_BLOCK_CLOSED,
+  threadId,
+  payload: { attachId },
+});
 const AttachWatchAll = commandOperation(ATTACH_WATCH_ALL, {
   payload: Schema.Struct({}),
   result: NoResult,
@@ -480,9 +486,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     closed: (attach) =>
       engine.dispatch({
         commandId: `attach-block-closed:${attach.attachId}`,
-        type: ATTACH_BLOCK_CLOSED,
-        threadId: attach.threadId,
-        payload: { attachId: attach.attachId },
+        ...blockClosed(attach.threadId, attach.attachId),
       }),
   });
   /**
@@ -1784,13 +1788,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             const watched = Phase.watchedProcess(s);
             if (watched === undefined || isSameProcess(watched.pid, watched.processStart)) {
               const block = yield* blockState(s);
-              if (block === "closed") {
-                return {
-                  type: ATTACH_BLOCK_CLOSED,
-                  threadId,
-                  payload: { attachId: s.attachRow.attach_id },
-                };
-              }
+              if (block === "closed") return blockClosed(threadId, s.attachRow.attach_id);
               if (block !== "open") {
                 yield* Effect.logWarning(
                   "Rex could not say whether an attached TUI's block is open",
@@ -1809,6 +1807,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 : again(PID_WATCH_INTERVAL);
             }
             if (!payload.missed) return again(PID_WATCH_INTERVAL, { ...payload, missed: true });
+            // The abort ends the attach, and this watch with it: its block is watched no more.
+            yield* blockWatch.forget(payload.attachId);
             return {
               type: ATTACH_ABORT,
               threadId,

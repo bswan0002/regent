@@ -26,7 +26,8 @@ const setup = Effect.gen(function* () {
   const fake = makeFakeLayout();
   const closed: Array<string> = [];
   let failClosed = false;
-  const scope = yield* Scope.make();
+  // The test's own scope owns the watch's; one test closes it early.
+  const scope = yield* Scope.fork(yield* Effect.scope);
   const watch = yield* makeBlockWatch({
     layout: fake.layout,
     closed: (watched) =>
@@ -56,14 +57,14 @@ describe("the block watch", () => {
         for (const n of [1, 2, 3]) expect(yield* watch.observe(attach(n))).toBe("open");
         yield* settle;
         expect(fake.streams).toEqual({ running: 1, started: 1 });
-        // The start's check, and the one a second later for a change before Rex subscribed it.
-        yield* TestClock.adjust("1 second");
+        // The start's check, and those 1 s and 5 s later, for a change before Rex subscribed it.
+        yield* TestClock.adjust("5 seconds");
         yield* settle;
         const atStart = fake.checks.length;
         expect(fake.checks.at(-1)).toEqual(["block:1", "block:2", "block:3"]);
 
         // Idle under the backstop: no check at all, where each attach once asked Rex every 2 s.
-        yield* TestClock.adjust("28 seconds");
+        yield* TestClock.adjust("23 seconds");
         yield* settle;
         expect(fake.checks).toHaveLength(atStart);
         // A change in a session that holds no watched block asks nothing either.
@@ -122,6 +123,31 @@ describe("the block watch", () => {
       expect(closed).toEqual([]);
       fake.blockOpenFails = false;
       yield* fake.change();
+      expect(closed).toEqual(["attach-1"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks again within 2 s after Rex failed, and keeps a failure for the next read", () =>
+    Effect.gen(function* () {
+      const { fake, watch, closed } = yield* setup;
+      yield* watch.observe(attach(1));
+      yield* settle;
+      fake.blockOpenFails = true;
+      yield* fake.change();
+      // Rex answers again before the attach's watch reads: the failure is still read once.
+      fake.blockOpenFails = false;
+      yield* fake.change();
+      expect(yield* watch.observe(attach(1))).toEqual({ failed: "no Rex server is running" });
+      expect(yield* watch.observe(attach(1))).toBe("open");
+
+      // A close Rex could not answer for is found by the next tick, with no event of it.
+      fake.blockOpenFails = true;
+      fake.closedBlocks.add("block:1");
+      yield* fake.change();
+      expect(closed).toEqual([]);
+      fake.blockOpenFails = false;
+      yield* TestClock.adjust("2 seconds");
+      yield* settle;
       expect(closed).toEqual(["attach-1"]);
     }).pipe(Effect.scoped),
   );

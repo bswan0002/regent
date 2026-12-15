@@ -484,16 +484,23 @@ describe("the Rex layout", () => {
       const rex = scriptRex(
         dir,
         [
+          `echo "$1" >> "${dir}/asked"`,
           `if [ "$1" = "api" ]; then echo 'Error: unknown method "target.resolve"' >&2; exit 1; fi`,
           `if [ "$4" = "block:gone" ]; then echo 'Error: session target "block:gone" not found: no open block has ID "block:gone"' >&2; exit 3; fi`,
           `echo '{"blocks":[]}'`,
         ].join("\n"),
       );
-      const states = yield* makeRexLayout({ rex }).blocksOpen(["block:open", "block:gone"]);
+      const layout = makeRexLayout({ rex });
+      const states = yield* layout.blocksOpen(["block:open", "block:gone"]);
       expect(Object.fromEntries(states)).toEqual({
         "block:open": { open: true },
         "block:gone": { open: false },
       });
+      // Refused once by a Rex that is up: not asked again.
+      yield* layout.blocksOpen(["block:open"]);
+      expect(NodeFS.readFileSync(NodePath.join(dir, "asked"), "utf8")).toBe(
+        "api\nblock\nblock\nblock\n",
+      );
 
       // No server at all: Rex says nothing of any block, which is a failure, not a close, and is
       // not asked about each block.

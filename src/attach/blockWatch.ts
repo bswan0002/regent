@@ -55,8 +55,11 @@ export interface BlockWatchOptions<E> {
 const FALLBACK_INTERVAL = Duration.seconds(2);
 /** How often Rex is asked while its event stream runs, for a change it did not deliver. */
 const BACKSTOP_INTERVAL = Duration.seconds(30);
-/** After the stream starts, Rex is asked again, for a change made before it was subscribed. */
-const SETTLE_DELAY = Duration.seconds(1);
+/**
+ * After the stream starts, Rex is asked again at each of these, for a change made before Rex
+ * subscribed it: Rex says nothing when it has, so the delays stand in for that word.
+ */
+const SETTLE_DELAYS = [Duration.seconds(1), Duration.seconds(5)];
 const BACKOFF_FIRST = Duration.seconds(1);
 const BACKOFF_MAX = Duration.seconds(30);
 /** A stream that ran this long resets the backoff: it failed, not its start. */
@@ -70,6 +73,13 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
   const states = new Map<string, Observed>();
   /** The session each open block is in, when Rex said: a change elsewhere cannot close it. */
   const sessions = new Map<string, string>();
+  /**
+   * The last failure Rex had for each block since its attach's watch last read it, so a check
+   * that succeeds before that read does not hide it (#755).
+   */
+  const unread = new Map<string, string>();
+  /** The last check failed: the next is not left to an event or the backstop. */
+  let failing = false;
   /** Attaches whose close was reported, so a later check does not report it again. */
   const reported = new Set<string>();
   let streamUp = false;
@@ -111,6 +121,7 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
     const blocks = [...new Set(watched.map((attach) => attach.block))];
     if (blocks.length === 0) return;
     const answer = yield* options.layout.blocksOpen(blocks).pipe(Effect.result);
+    failing = answer._tag === "Failure";
     lastChecked = yield* Clock.currentTimeMillis;
     for (const block of blocks) {
       const state =
@@ -118,7 +129,9 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
           ? { failed: answer.failure.detail }
           : (answer.success.get(block) ?? { failed: `Rex said nothing of ${block}` });
       if ("failed" in state) {
+        failing = true;
         states.set(block, { failed: state.failed });
+        unread.set(block, state.failed);
       } else if (state.open) {
         states.set(block, "open");
         if (state.session === undefined) sessions.delete(block);
@@ -170,10 +183,14 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
       streamUp = true;
       // What changed while it was down, and what changes before Rex subscribes it.
       ask();
-      const settle = yield* Effect.sleep(SETTLE_DELAY).pipe(
-        Effect.andThen(Effect.sync(ask)),
-        Effect.forkChild,
-      );
+      const settle = yield* Effect.forEach(
+        SETTLE_DELAYS,
+        (delay, i) =>
+          Effect.sleep(i === 0 ? delay : Duration.subtract(delay, SETTLE_DELAYS[i - 1]!)).pipe(
+            Effect.andThen(Effect.sync(ask)),
+          ),
+        { discard: true },
+      ).pipe(Effect.forkChild);
       const lost = yield* Effect.flip(options.layout.watchBlocks(onChange));
       streamUp = false;
       yield* Fiber.interrupt(settle);
@@ -188,12 +205,17 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
     }
   });
 
-  /** Asks Rex every FALLBACK_INTERVAL while the stream is down, and every BACKSTOP_INTERVAL while it runs. */
+  /**
+   * Asks Rex every FALLBACK_INTERVAL while the stream is down or Rex's last answer failed, and
+   * every BACKSTOP_INTERVAL while it runs.
+   */
   const ticker = Effect.forever(
     Effect.gen(function* () {
       yield* Effect.sleep(FALLBACK_INTERVAL);
       const now = yield* Clock.currentTimeMillis;
-      if (!streamUp || now - lastChecked >= Duration.toMillis(BACKSTOP_INTERVAL)) ask();
+      if (!streamUp || failing || now - lastChecked >= Duration.toMillis(BACKSTOP_INTERVAL)) {
+        ask();
+      }
     }),
   );
 
@@ -228,6 +250,7 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
     for (const attach of attaches.values()) if (attach.block === block) return;
     states.delete(block);
     sessions.delete(block);
+    unread.delete(block);
   };
 
   const watch: BlockWatch = {
@@ -235,7 +258,10 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
       Effect.suspend(() => {
         const known = attaches.get(attach.attachId);
         if (known?.block === attach.block) {
-          return Effect.succeed(states.get(attach.block) ?? "open");
+          const state = states.get(attach.block) ?? "open";
+          const failed = unread.get(attach.block);
+          unread.delete(attach.block);
+          return Effect.succeed(state === "closed" || failed === undefined ? state : { failed });
         }
         attaches.set(attach.attachId, attach);
         if (known !== undefined) forgetBlockIfUnwatched(known.block);
