@@ -66,15 +66,16 @@ describe("bin/regent.ts", () => {
     const cached = () =>
       NodeFS.existsSync(cacheDir) ? NodeFS.readdirSync(cacheDir, { recursive: true }).length : 0;
 
-    const off = await runCli(["--version"], {
-      ...env,
-      XDG_CACHE_HOME: cacheHome,
-      NODE_DISABLE_COMPILE_CACHE: "1",
-    });
+    // No inherited environment: this process's NODE_COMPILE_CACHE or NODE_DISABLE_COMPILE_CACHE
+    // would decide the CLI's cache in place of the test's.
+    const run = (extra: Record<string, string>) =>
+      runCli(["--version"], { ...env, XDG_CACHE_HOME: cacheHome, ...extra }, undefined, {
+        inherit: false,
+      });
+    const off = await run({ NODE_DISABLE_COMPILE_CACHE: "1" });
     expect({ code: off.code, cached: cached() }).toEqual({ code: 0, cached: 0 });
 
-    const on = await runCli(["--version"], { ...env, XDG_CACHE_HOME: cacheHome });
-    expect(on).toEqual({ ...off, code: 0 });
+    expect(await run({})).toEqual({ ...off, code: 0 });
     expect(cached()).toBeGreaterThan(0);
   });
 });

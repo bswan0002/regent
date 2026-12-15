@@ -1,6 +1,6 @@
 /**
- * The CLI's production adapter, which `bin/regent.ts` loads: the only CLI code that reads `process.argv`, `process.env`, and
- * `process.cwd()`, and sets `process.exitCode`. A custom subcommand runs here, outside the in-process runner.
+ * The CLI's production adapter, which `bin/regent.ts` loads after turning on the compile cache: the only CLI code that reads
+ * `process.argv` and `process.cwd()`, reads `process.env` for the CLI, and sets `process.exitCode`. A custom subcommand runs here, outside the in-process runner.
  */
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
