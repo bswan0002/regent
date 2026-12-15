@@ -313,14 +313,22 @@ export interface Split {
 export const Rule = ({
   width,
   split,
+  marked = 0,
 }: {
   readonly width: number;
   readonly split?: Split | null;
+  /** Its first cells drawn `━` in the accent: a move's insertion line above the list's top row. */
+  readonly marked?: number;
 }): ReactElement => {
   const all = Math.max(0, width);
   const text =
     split == null || split.at >= all
       ? "─".repeat(all)
       : `${"─".repeat(split.at)}${split.junction}${"─".repeat(all - split.at - 1)}`;
-  return h(TextLine, { line: [seg(text, "faint")], width });
+  const mark = Math.min(Math.max(0, marked), all, split == null ? all : split.at);
+  const line: Line =
+    mark === 0
+      ? [seg(text, "faint")]
+      : [seg("━".repeat(mark), "accent", true), seg(text.slice(mark), "faint")];
+  return h(TextLine, { line, width });
 };

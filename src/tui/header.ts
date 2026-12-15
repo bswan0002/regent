@@ -247,12 +247,20 @@ export interface HeaderProps extends HeaderModel {
   readonly split?: Split | null;
   /** The tab under the pointer (#788). */
   readonly hovered?: HeaderView | null;
+  /** The rule's first cells that draw a move's insertion line above the list's top row. */
+  readonly marked?: number;
 }
 
-export const Header = ({ columns, split, hovered, ...model }: HeaderProps): ReactElement =>
+export const Header = ({
+  columns,
+  split,
+  hovered,
+  marked = 0,
+  ...model
+}: HeaderProps): ReactElement =>
   h(
     Fragment,
     {},
     h(TextLine, { line: headerLine(model, columns, hovered ?? null), width: columns }),
-    h(Rule, { width: columns, split: split ?? null }),
+    h(Rule, { width: columns, split: split ?? null, marked }),
   );

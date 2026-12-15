@@ -290,25 +290,6 @@ const threadLine = (
   return trimEnd(line);
 };
 
-/**
- * The 0-based cells of a Thread row's drawn line that hold its name, up to the second, which is not
- * one. A name cut to fit ends in its ellipsis.
- */
-export const nameCells = ({ thread, depth }: ThreadRow, line: Line): readonly [number, number] => {
-  // The bar, two cells of guides a level, and the glyph with its space.
-  const from = 2 + 2 * depth + 2;
-  const shown = [
-    ...splitLine(line, from)[1]
-      .map(({ text }) => text)
-      .join(""),
-  ];
-  const name = [...thread.name];
-  let kept = 0;
-  while (kept < name.length && shown[kept] === name[kept]) kept++;
-  const cut = kept < name.length && shown[kept] === "…" ? 1 : 0;
-  return [from, from + cells(name.slice(0, kept).join("")) + cut];
-};
-
 /** The line from its cell `from` on, with the cells before it. */
 const splitLine = (line: Line, from: number): readonly [Line, Line] => {
   const head = clipLine(line, from);
@@ -324,8 +305,9 @@ const splitLine = (line: Line, from: number): readonly [Line, Line] => {
 /**
  * The rows' lines while a Thread moves. Each mark is a shape in the two cells at the left, so it
  * shows on a terminal with no styles: `≡` the Thread that moves, `▸` the parent it would have, `✗` a
- * row that can't take it. The insertion line is an underline between two rows, so no row shifts under
- * the pointer, with `▔` on the row below it, or `▁` on the row above when that one has no room.
+ * row that can't take it. A reparent's parent row, or project heading, is tinted across its width.
+ * The insertion line is an underline across the whole row above it, so no row shifts under the
+ * pointer, with `▔` on the row below it, or `▁` on the row above when that one has no room.
  */
 export const markedLines = (
   lines: ReadonlyArray<Line>,
@@ -358,17 +340,16 @@ export const markedLines = (
               : ruled && !roomBelow
                 ? seg("▁▁", "accent", true)
                 : undefined;
-    if (mark === undefined && !moving && !ruled) return line;
+    if (mark === undefined && !moving && !ruled && key !== marks.heading) return line;
     const [bar, rest] = splitLine(line, 2);
     const text = moving ? rest.map((part) => ({ ...part, role: "faint" as const })) : rest;
     const marked: Line = [...(mark === undefined ? bar : [mark]), ...text];
     const tinted =
-      id !== null && id === marks.parent
+      (id !== null && id === marks.parent) || key === marks.heading
         ? fitLine(marked, options.width).map((part) => ({ ...part, tint: "hover" as const }))
         : marked;
     if (!ruled) return tinted;
-    const [before, under] = splitLine(fitLine(tinted, options.width - 1), 2 + 2 * insertion.depth);
-    return [...before, ...under.map((part) => ({ ...part, underline: true }))];
+    return fitLine(tinted, options.width - 1).map((part) => ({ ...part, underline: true }));
   });
 
 /** The line without trailing spaces, so a row with no facts on its right ends at its text. */

@@ -108,9 +108,10 @@ import {
 import {
   describeDrop,
   type Drop,
-  dropAbove,
+  type DragMode,
   dropOn,
   marksOf,
+  otherMode,
   moveRequest,
   type MoveRequest,
   planMove,
@@ -142,7 +143,6 @@ import {
 } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 import { dimmedTheme, ThemeContext } from "./theme.ts";
-import { nameCells, rowLines } from "./rows.ts";
 import {
   firstShownFor,
   placeScroll,
@@ -240,8 +240,6 @@ export interface AppProps {
 interface Pointer {
   readonly column: number | null;
   readonly row: number;
-  /** Whether it is on the name of the Thread row it is over, as that row was drawn. */
-  readonly onName: boolean;
 }
 
 /** A Thread that moves in the tree, until it is dropped or the move is cancelled. */
@@ -249,6 +247,8 @@ interface Moving {
   readonly threadId: string;
   /** Null when the keys place it. */
   readonly pointer: Pointer | null;
+  /** What the drag does; Tab switches it, and each drag starts at reorder (#938). */
+  readonly mode: DragMode;
   /** Where the keys have it, or where it was dropped while the question is open. */
   readonly slot: Slot | null;
   /** The tree as it was, which a cancel brings back. */
@@ -723,20 +723,22 @@ export const App = ({
 
   const movingThread = fleet.threads.find((thread) => thread.id === moving?.threadId);
   /**
-   * What letting go at a 1-based cell would do. Past the list's ends it scrolls, and holds on; with
-   * the first row in sight, the line above the list is the place above it.
+   * What letting go at a 1-based cell would do, anywhere across a row. Past the list's ends it
+   * scrolls, and holds on; with the first row in sight, the line above the list is above it.
    */
-  const dropAt = (thread: FleetThread, { column, row, onName }: Pointer): Drop => {
+  const dropAt = (thread: FleetThread, { column, row }: Pointer, mode: DragMode): Drop => {
     const line = row - 1 - listStart;
-    if (column !== null && line === -1 && firstShown === 0) return dropAbove(fleet, rows, thread);
+    if (column !== null && line === -1 && firstShown === 0) {
+      return dropOn(fleet, rows, thread, -1, mode);
+    }
     if (column === null || line < 0 || line >= listHeight) return { kind: "none" };
-    return dropOn(fleet, rows, thread, firstShown + line, onName);
+    return dropOn(fleet, rows, thread, firstShown + line, mode);
   };
-  const dropOf = (thread: FleetThread, { pointer, slot }: Moving): Drop =>
+  const dropOf = (thread: FleetThread, { pointer, slot, mode }: Moving): Drop =>
     slot !== null
       ? { kind: "slot", slot }
       : pointer !== null
-        ? dropAt(thread, pointer)
+        ? dropAt(thread, pointer, mode)
         : { kind: "none" };
   const beginMove = (thread: FleetThread, pointer: Pointer | null) => {
     if (!isLive(thread) || lost !== null) return;
@@ -746,6 +748,7 @@ export const App = ({
     setMoving({
       threadId: thread.id,
       pointer,
+      mode: "reorder",
       slot: pointer === null ? slotOf(fleet, thread) : null,
       before: {
         collapsed,
@@ -1130,6 +1133,11 @@ export const App = ({
       if (was?.slot && thread) drop(thread, { kind: "slot", slot: was.slot });
     },
     cancelMove: () => endMove(null),
+    switchDrag: () => {
+      const was = movingNow.current;
+      if (was?.pointer == null) return;
+      setMoving({ ...was, mode: otherMode(was.mode) });
+    },
   };
 
   const inInbox = mode === "inbox";
@@ -1266,8 +1274,12 @@ export const App = ({
   const held = isLive(movingThread) ? movingThread : null;
   const heldDrop = held && moving ? dropOf(held, moving) : null;
   const shownStatus =
-    held && heldDrop
-      ? movingStatus(describeDrop(fleet, held, heldDrop))
+    held && heldDrop && moving
+      ? movingStatus(
+          moving.pointer === null
+            ? describeDrop(fleet, held, heldDrop)
+            : `${moving.mode === "reorder" ? "Reorder" : "Reparent"}: ${describeDrop(fleet, held, heldDrop)}  ·  Tab ${otherMode(moving.mode)}  ·  Esc cancel`,
+        )
       : archiving === null
         ? status
         : ask(
@@ -1333,7 +1345,7 @@ export const App = ({
     archived,
     outOfSight: outOfSight(),
     outsideProject: home === null,
-    dragging: moving?.pointer != null,
+    ...(moving?.pointer == null ? {} : { dragging: moving.mode }),
     home,
     ...(configFiles ? { configFiles } : {}),
   };
@@ -1617,24 +1629,10 @@ export const App = ({
   // Cleared, not only hidden, so the old layout coming back does not bring back its hover.
   if (hover !== null && hovered === null) setHover(null);
 
-  const pointerAt = ({ column, row }: Motion): Pointer => {
-    const line = row - 1 - listStart;
-    const at = firstShown + line;
-    const over = rows[at];
-    if (column > listWidth || over?.kind !== "thread" || line < 0 || line >= listHeight) {
-      return { column: column > listWidth ? null : column, row, onName: false };
-    }
-    const drawn = rowLines(rows, {
-      width: listWidth,
-      now: clock,
-      selected: null,
-      threads: fleet.threads,
-      fresh: withNewItems(fleet.attention),
-      glyphs,
-    })[at]!;
-    const [from, to] = nameCells(over, drawn);
-    return { column, row, onName: column - 1 >= from && column - 1 < to };
-  };
+  const pointerAt = ({ column, row }: Motion): Pointer => ({
+    column: column > listWidth ? null : column,
+    row,
+  });
   const fleetMouse: MouseHandlers = {
     viewport: { columns, rows: screenRows },
     onWheel: (direction) => {
@@ -1658,7 +1656,7 @@ export const App = ({
       const was = movingNow.current;
       if (was !== null) {
         const thread = fleet.threads.find((each) => each.id === was.threadId);
-        if (was.pointer !== null && thread) drop(thread, dropAt(thread, pointerAt(at)));
+        if (was.pointer !== null && thread) drop(thread, dropAt(thread, pointerAt(at), was.mode));
         return;
       }
       const press = pressed.current;
@@ -1825,6 +1823,12 @@ export const App = ({
     const at = lines.findIndex((line) => line.key === hovered.key);
     return at === -1 ? null : at;
   };
+  const marks = held && heldDrop ? marksOf(fleet, rows, held, heldDrop, moving?.mode) : null;
+  // A line above the top row in sight has no row to underline: the rule above the list is it.
+  const ruleMarked =
+    !help && !inInbox && marks?.line?.above === firstShown && firstShown < rows.length
+      ? listWidth
+      : 0;
   const body = help
     ? h(Help, {
         entries: helpEntries(),
@@ -1858,7 +1862,7 @@ export const App = ({
           listHeight,
           thumb: scrollThumb(firstShown, listHeight, rows.length),
           selected: held || current === undefined ? null : current.thread.id,
-          marks: held && heldDrop ? marksOf(fleet, rows, held, heldDrop) : null,
+          marks,
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,
@@ -1880,6 +1884,7 @@ export const App = ({
           columns,
           hovered: hovered?.kind === "tab" ? hovered.view : null,
           split: pane === null ? null : { at: listWidth, junction: "┬" },
+          marked: ruleMarked,
         }),
         pane === null ? h(DaemonLost, { lost, columns }) : null,
       ),

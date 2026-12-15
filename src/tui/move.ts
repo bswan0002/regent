@@ -1,7 +1,7 @@
 /**
  * Where a Thread can move in the Fleet's tree, shared by the drag and the keys. A row is one cell
- * high, so its name stands in for its middle (inside) and the rest of it for its edge (beside), as
- * ADR-0024 records.
+ * high, so a drag has two modes rather than two parts of a row: reorder among siblings, and, with
+ * Tab, reparent into a row, as ADR-0024 records.
  */
 import { descendantsOf, isLive } from "../fleet/scope.ts";
 import type { ThreadPlace } from "../threads/operations.ts";
@@ -121,59 +121,106 @@ export const slotIn = (state: FleetState, thread: FleetThread, slot: Slot): Slot
 
 const NONE: Drop = { kind: "none" };
 
-/** What a drop on a row means: inside it on its name, and beside it on the rest of the row. */
+/**
+ * What a drag does (#938). Reorder, the default, places the Thread among its siblings; Tab switches
+ * to reparent, which puts it inside the row it is over.
+ */
+export type DragMode = "reorder" | "reparent";
+
+/** The row after the last one shown below the row at `at`. */
+const endOf = (rows: ReadonlyArray<Row>, at: number) => {
+  const row = rows[at]!;
+  const depth = row.kind === "project" ? -1 : row.depth;
+  let end = at + 1;
+  for (let next = rows[end]; next?.kind === "thread" && next.depth > depth; next = rows[end]) end++;
+  return end;
+};
+
+const elsewhere = (thread: FleetThread) =>
+  `${thread.name} can't leave ${projectHeading(thread.project)}.`;
+
+/** The other mode: what Tab switches a drag to. */
+export const otherMode = (mode: DragMode): DragMode =>
+  mode === "reorder" ? "reparent" : "reorder";
+
+const rowOf = (rows: ReadonlyArray<Row>, id: string) =>
+  rows.findIndex((row) => row.kind === "thread" && row.thread.id === id);
+
+/**
+ * Where a reorder lets go over the row at `at`, anywhere across it: before the sibling that row is
+ * in or below going up, and after it going down. Every row above the first sibling means first, and
+ * every row below the last one's subtree, the space under the tree included, means last. Another
+ * project's rows can't take it.
+ */
+const reorderAt = (
+  state: FleetState,
+  rows: ReadonlyArray<Row>,
+  thread: FleetThread,
+  at: number,
+): Drop => {
+  const row = rows[at];
+  const project = row?.kind === "project" ? row.project : row?.thread.project;
+  if (project !== undefined && project !== thread.project) {
+    const key = row!.kind === "project" ? `project:${project}` : row!.thread.id;
+    return { kind: "invalid", key, reason: elsewhere(thread) };
+  }
+  const from = rowOf(rows, thread.id);
+  if (from === -1) return NONE;
+  if (at >= from && at < endOf(rows, from)) return NONE;
+  const spans = siblingsAt(state, thread, thread.parent).flatMap(({ id }) => {
+    const start = rowOf(rows, id);
+    return start === -1 ? [] : [{ id, start, end: endOf(rows, start) }];
+  });
+  if (at < from) {
+    const target = spans.find((span) => span.start < from && span.end > at);
+    return target === undefined
+      ? NONE
+      : { kind: "slot", slot: { parent: thread.parent, before: target.id } };
+  }
+  const target = spans.findLast((span) => span.start > from && span.start <= at);
+  return target === undefined
+    ? NONE
+    : { kind: "slot", slot: after(state, thread, thread.parent, target.id) };
+};
+
+/** Where a reparent lets go over the row at `at`: inside it, last, or at the root on its project. */
+const reparentAt = (
+  state: FleetState,
+  rows: ReadonlyArray<Row>,
+  thread: FleetThread,
+  at: number,
+): Drop => {
+  const row = rows[Math.max(0, at)];
+  // The space under the tree is the root of the Thread's own project.
+  if (row === undefined) return { kind: "slot", slot: { parent: null, before: null } };
+  const invalid = (key: string, reason: string): Drop => ({ kind: "invalid", key, reason });
+  if (row.kind === "project") {
+    return row.project === thread.project
+      ? { kind: "slot", slot: { parent: null, before: null } }
+      : invalid(`project:${row.project}`, elsewhere(thread));
+  }
+  const over = row.thread;
+  if (over.id === thread.id) return NONE;
+  if (over.project !== thread.project) return invalid(over.id, elsewhere(thread));
+  if (!isLive(over)) return invalid(over.id, `${over.name} is archived.`);
+  if (descendantsOf(state.threads, thread.id).some((each) => each.id === over.id)) {
+    return invalid(over.id, `${over.name} is below ${thread.name}.`);
+  }
+  return { kind: "slot", slot: { parent: over.id, before: null } };
+};
+
+/**
+ * What letting go over the row at `at` means, anywhere across the row: -1 is the line above the
+ * list, and `rows.length` or more the space under the tree.
+ */
 export const dropOn = (
   state: FleetState,
   rows: ReadonlyArray<Row>,
   thread: FleetThread,
   at: number,
-  onName: boolean,
-): Drop => {
-  const row = rows[at];
-  // The space under the tree is the root of the Thread's own project.
-  if (row === undefined) return { kind: "slot", slot: { parent: null, before: null } };
-  const invalid = (key: string, reason: string): Drop => ({ kind: "invalid", key, reason });
-  const elsewhere = `${thread.name} can't leave ${projectHeading(thread.project)}.`;
-  if (row.kind === "project") {
-    return row.project === thread.project
-      ? { kind: "slot", slot: { parent: null, before: null } }
-      : invalid(`project:${row.project}`, elsewhere);
-  }
-  const over = row.thread;
-  if (over.id === thread.id) return NONE;
-  if (over.project !== thread.project) return invalid(over.id, elsewhere);
-  if (!isLive(over)) return invalid(over.id, `${over.name} is archived.`);
-  if (descendantsOf(state.threads, thread.id).some((each) => each.id === over.id)) {
-    return invalid(over.id, `${over.name} is below ${thread.name}.`);
-  }
-  if (onName) return { kind: "slot", slot: { parent: over.id, before: null } };
-  const from = rows.findIndex((each) => each.kind === "thread" && each.thread.id === thread.id);
-  return {
-    kind: "slot",
-    slot:
-      at > from
-        ? after(state, thread, over.parent, over.id)
-        : { parent: over.parent, before: over.id },
-  };
-};
-
-/**
- * What a drop on the line above the list's first row means: the place above that row, across the
- * whole line, so the top keeps a target as wide as the list beside the first row's name (#925).
- */
-export const dropAbove = (
-  state: FleetState,
-  rows: ReadonlyArray<Row>,
-  thread: FleetThread,
-): Drop => {
-  const row = rows[0];
-  if (row?.kind !== "project" || row.project !== thread.project) {
-    return dropOn(state, rows, thread, 0, false);
-  }
-  // Above its own project's heading: first at its root.
-  const first = siblingsAt(state, thread, null)[0];
-  return { kind: "slot", slot: { parent: null, before: first?.id ?? null } };
-};
+  mode: DragMode,
+): Drop =>
+  mode === "reorder" ? reorderAt(state, rows, thread, at) : reparentAt(state, rows, thread, at);
 
 /** The Threads above one, nearest first, `id` itself included. */
 const chainFrom = (state: FleetState, id: string | null): ReadonlyArray<FleetThread> => {
@@ -265,22 +312,36 @@ export interface MoveMarks {
   readonly thread: string;
   /** The parent it would have. */
   readonly parent: string | null;
-  /** The insertion line is above this row, at this depth. Null: none. */
-  readonly line: { readonly above: number; readonly depth: number } | null;
+  /** The key of the project heading a reparent to the root highlights. */
+  readonly heading: string | null;
+  /** The insertion line is above this row, across the list. Null: none. */
+  readonly line: { readonly above: number } | null;
   /** The key of the row that can't take it. */
   readonly invalid: string | null;
 }
 
-/** The row after the last one shown below the row at `at`. */
-const endOf = (rows: ReadonlyArray<Row>, at: number) => {
-  const row = rows[at]!;
-  const depth = row.kind === "project" ? -1 : row.depth;
-  let end = at + 1;
-  for (let next = rows[end]; next?.kind === "thread" && next.depth > depth; next = rows[end]) end++;
-  return end;
+/**
+ * The marks of a drop. A reparent highlights the row it goes inside, or its project's heading,
+ * instead of a line: inside it, last, is the one place it means.
+ */
+export const marksOf = (
+  state: FleetState,
+  rows: ReadonlyArray<Row>,
+  thread: FleetThread,
+  drop: Drop,
+  mode: DragMode = "reorder",
+): MoveMarks => {
+  const marks = placeMarks(state, rows, thread, drop);
+  if (mode !== "reparent" || drop.kind !== "slot") return marks;
+  const { parent } = drop.slot;
+  if (parent !== null) return rowOf(rows, parent) === -1 ? marks : { ...marks, parent, line: null };
+  const heading = `project:${thread.project}`;
+  return rows.some((row) => row.kind === "project" && row.project === thread.project)
+    ? { ...marks, heading, line: null }
+    : marks;
 };
 
-export const marksOf = (
+const placeMarks = (
   state: FleetState,
   rows: ReadonlyArray<Row>,
   thread: FleetThread,
@@ -290,39 +351,38 @@ export const marksOf = (
     moving: new Set([thread.id, ...descendantsOf(state.threads, thread.id).map(({ id }) => id)]),
     thread: thread.id,
     parent: null,
+    heading: null,
     line: null,
     invalid: drop.kind === "invalid" ? drop.key : null,
   };
   if (drop.kind !== "slot" || sameSlot(drop.slot, slotOf(state, thread))) return marks;
   const { parent, before } = drop.slot;
-  const rowOf = (id: string) =>
-    rows.findIndex((row) => row.kind === "thread" && row.thread.id === id);
   if (before !== null) {
-    const above = rowOf(before);
+    const above = rowOf(rows, before);
     const row = rows[above];
     return {
       ...marks,
       parent,
-      line: row?.kind === "thread" ? { above, depth: row.depth } : null,
+      line: row?.kind === "thread" ? { above } : null,
     };
   }
   // Last means after the last live sibling: an archived one below it keeps its place after it.
   const lastLive = siblingsAt(state, thread, parent).at(-1);
-  const lastAt = lastLive === undefined ? -1 : rowOf(lastLive.id);
+  const lastAt = lastLive === undefined ? -1 : rowOf(rows, lastLive.id);
   const lastRow = rows[lastAt];
   if (lastRow?.kind === "thread") {
-    return { ...marks, parent, line: { above: endOf(rows, lastAt), depth: lastRow.depth } };
+    return { ...marks, parent, line: { above: endOf(rows, lastAt) } };
   }
   if (parent === null) {
     const last = rows.findLastIndex(
       (row) => row.kind === "thread" && row.thread.project === thread.project,
     );
-    return { ...marks, line: last === -1 ? null : { above: last + 1, depth: 0 } };
+    return { ...marks, line: last === -1 ? null : { above: last + 1 } };
   }
-  const at = rowOf(parent);
+  const at = rowOf(rows, parent);
   const row = rows[at];
   if (row?.kind !== "thread") return { ...marks, parent };
   const end = endOf(rows, at);
   // With no child in sight there is nothing to draw a line under: the parent's mark says it all.
-  return { ...marks, parent, line: end === at + 1 ? null : { above: end, depth: row.depth + 1 } };
+  return { ...marks, parent, line: end === at + 1 ? null : { above: end } };
 };

@@ -22,6 +22,7 @@ import { connectionFeed } from "../src/tui/feed.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
+import type { DragMode } from "../src/tui/move.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import { layoutNamesIn } from "../src/attach/Layout.ts";
@@ -1283,12 +1284,17 @@ describe("regent tui", () => {
           tui.text().includes("≡")
             ? []
             : ["lead", "next", "advisor", "scout"].sort((a, b) => tui.rowOf(a) - tui.rowOf(b));
-        const dragged = (from: string, to: string, column: number) =>
+        const dragged = (from: string, to: string, column: number, mode: DragMode = "reorder") =>
           Effect.gen(function* () {
             yield* mine.press(`\u001B[<0;6;${mine.rowOf(from)}M`);
             const at = `${column};${mine.rowOf(to)}`;
             yield* mine.press(`\u001B[<32;${at}M`);
             yield* mine.renders("the Thread held", () => mine.text().includes("≡ "));
+            // Tab turns the drag into a reparent (#938).
+            if (mode === "reparent") {
+              yield* mine.press("\t");
+              yield* mine.renders("the reparent", () => mine.text().includes("Reparent:"));
+            }
             yield* mine.press(`\u001B[<0;${at}m`);
           });
 
@@ -1300,7 +1306,7 @@ describe("regent tui", () => {
         }
 
         // Another parent asks first, and the tree is as it was until the answer.
-        yield* dragged("advisor", "next", 6);
+        yield* dragged("advisor", "next", 6, "reparent");
         yield* mine.renders("the question", () => mine.text().includes("Move Thread?"));
         yield* drain();
         expect((yield* regent.show("advisor")).parent).toBe(lead.id);

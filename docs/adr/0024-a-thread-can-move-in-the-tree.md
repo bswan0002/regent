@@ -18,12 +18,13 @@ Siblings were shown in the order they were created. The user may want another, a
 
 In the TUI, a drag or the keys place a Thread. A change of parent changes whose stop and archive reach the Thread, so the TUI asks first and lists them. An old parent that is still above the new one still reaches it. The client sends the parent it showed, and the Daemon refuses when that has changed, or when the sibling has left.
 
-A row is one cell high, so it has no top and bottom edge to drop on. Its name means inside, and the rest of the row means beside. The top row has nothing above it to drop on, so the line above the list means above the top row, across its width (#925). OpenCode reorders session tabs by drag, and t3code its projects, but neither drags in a tree.
+A row is one cell high, so it has no top and bottom edge to drop on. A drag therefore has two modes, not two parts of a row (#938). It starts as a reorder among the Thread's siblings, and the whole row means the same place: going up, before the sibling the row is in or below; going down, after it. Every row above the first sibling means first, and every row below the last one's subtree means last, so both ends are wide targets. Tab switches to reparent: the whole row means inside it, last, and a project's heading or the space under the tree means its root. Tab switches back without moving the pointer, and each drag starts as a reorder. OpenCode reorders session tabs by drag, and t3code its projects, but neither drags in a tree.
 
 ## Considered Options
 
 - **Fractional positions, or an order list on the parent**: rejected. Siblings trade the positions they have, so nothing needs renumbering, and the project root needs no row of its own.
 - **The upper or lower neighbour by the pointer's side of the row**: rejected. A terminal reports the pointer by cell.
+- **The name means inside, the rest of the row beside** (#920, #925): replaced. A drop on a name nested the Thread when the user meant to reorder, and the targets beside a short name were narrow.
 - **Order kept in each client**: rejected. `regent list`, agents, and a second TUI would disagree.
 
 - **A `regent move` command**: rejected. The parent is one more field of the Thread, with the same flags as `regent create`.
