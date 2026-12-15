@@ -18,7 +18,7 @@ Siblings were shown in the order they were created. The user may want another, a
 
 In the TUI, a drag or the keys place a Thread. A change of parent changes whose stop and archive reach the Thread, so the TUI asks first and lists them. An old parent that is still above the new one still reaches it. The client sends the parent it showed, and the Daemon refuses when that has changed, or when the sibling has left.
 
-A row is one cell high, so it has no top and bottom edge to drop on. Its name means inside, and the rest of the row means beside. OpenCode reorders session tabs by drag, and t3code its projects, but neither drags in a tree.
+A row is one cell high, so it has no top and bottom edge to drop on. Its name means inside, and the rest of the row means beside. The top row has nothing above it to drop on, so the line above the list means above the top row, across its width (#925). OpenCode reorders session tabs by drag, and t3code its projects, but neither drags in a tree.
 
 ## Considered Options
 

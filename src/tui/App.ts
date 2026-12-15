@@ -108,6 +108,7 @@ import {
 import {
   describeDrop,
   type Drop,
+  dropAbove,
   dropOn,
   marksOf,
   moveRequest,
@@ -721,9 +722,13 @@ export const App = ({
   };
 
   const movingThread = fleet.threads.find((thread) => thread.id === moving?.threadId);
-  /** What letting go at a 1-based cell would do. Past the list's ends it scrolls, and holds on. */
+  /**
+   * What letting go at a 1-based cell would do. Past the list's ends it scrolls, and holds on; with
+   * the first row in sight, the line above the list is the place above it.
+   */
   const dropAt = (thread: FleetThread, { column, row, onName }: Pointer): Drop => {
     const line = row - 1 - listStart;
+    if (column !== null && line === -1 && firstShown === 0) return dropAbove(fleet, rows, thread);
     if (column === null || line < 0 || line >= listHeight) return { kind: "none" };
     return dropOn(fleet, rows, thread, firstShown + line, onName);
   };
