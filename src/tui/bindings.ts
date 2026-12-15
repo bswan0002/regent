@@ -8,6 +8,7 @@ import { type ComposePurpose, replyPurpose } from "./composer.ts";
 import type { FleetThread, ThreadRow } from "./fleetModel.ts";
 import { approvalOf, type InboxDetails, type InboxRow, unreadMessage } from "./inbox.ts";
 import type { ApprovalChoice } from "./inboxSource.ts";
+import type { ConfigFile, ConfigFiles } from "./configFiles.ts";
 import type { MenuKey } from "./menu.ts";
 import type { TuiPreferenceKey } from "../config/editSettings.ts";
 import { PREFERENCES } from "./preferences.ts";
@@ -195,6 +196,8 @@ export interface FleetActions {
   readonly togglePalette: () => void;
   /** Opens Settings, at a preference when one is named. */
   readonly openSettings: (key?: TuiPreferenceKey) => void;
+  /** Opens one of the user's config files in their editor. */
+  readonly openConfig: (file: ConfigFile) => void;
   /** Chat's own actions, while it is open. */
   readonly conversation: ChatActions | null;
 }
@@ -218,6 +221,10 @@ export interface BindingContext {
   readonly outOfSight?: boolean;
   /** The TUI has no project of its own to show. */
   readonly outsideProject?: boolean;
+  /** The TUI's own project, or null outside one. */
+  readonly home?: string | null;
+  /** The config files the TUI can open. Without it, none. */
+  readonly configFiles?: ConfigFiles;
   /** The Fleet follows archived Threads too. */
   readonly archived?: boolean;
   /** The TUI can save its preferences. */
@@ -255,8 +262,10 @@ interface Command {
   readonly aliases: ReadonlyArray<string>;
   /** It acts on the selection, which the palette names beside it. */
   readonly onSelection?: boolean;
-  /** What of the selection it acts on, when the selection alone does not say. */
-  readonly part?: (selected: Selected | undefined) => string | undefined;
+  /** What the palette names beside it instead of the selection. */
+  readonly names?: (selected: Selected | undefined, context: BindingContext) => string | null;
+  /** What it acts on, when the selection alone does not say. */
+  readonly part?: (selected: Selected | undefined, context: BindingContext) => string | undefined;
   /** Listed only for a query that finds it. */
   readonly searchOnly?: boolean;
   /** Its `/name` in Chat's composer, which takes no arguments. */
@@ -296,7 +305,12 @@ export interface Binding {
   /** Its entry in the palette. Without it, it is only a key, such as a move of the selection. */
   readonly command?: Command;
   readonly when: (selected: Selected | undefined, context: BindingContext) => boolean;
-  readonly run: (actions: FleetActions, selected: Selected | undefined, key: KeyName) => void;
+  readonly run: (
+    actions: FleetActions,
+    selected: Selected | undefined,
+    key: KeyName,
+    context: BindingContext,
+  ) => void;
 }
 
 const always = () => true;
@@ -404,6 +418,108 @@ const SETTINGS: ReadonlyArray<Binding> = [
   command,
   run: (actions) => actions.openSettings(key),
 }));
+
+/** The project whose config applies: the selection's, or the TUI's own when no Thread is selected. */
+const projectOf = (selected: Selected | undefined, { home }: BindingContext) =>
+  threadOf(selected)?.project ?? home ?? null;
+
+/** Opens a config file, offered while there is one for the selection. */
+const configCommand = (
+  id: string,
+  title: string,
+  aliases: ReadonlyArray<string>,
+  pathOf: (
+    files: ConfigFiles,
+    selected: Selected | undefined,
+    context: BindingContext,
+  ) => string | null,
+  { names, purpose = "edit" }: { names?: Command["names"]; purpose?: ConfigFile["purpose"] } = {},
+): Binding => {
+  const path = (selected: Selected | undefined, context: BindingContext) =>
+    context.configFiles ? pathOf(context.configFiles, selected, context) : null;
+  return {
+    keys: [],
+    hint: "",
+    label: title,
+    view: ["fleet", "inbox", "compose", "chat"],
+    whileLost: "run",
+    when: (selected, context) => path(selected, context) !== null,
+    command: {
+      id,
+      title,
+      aliases: ["config", "edit", "settings", ...aliases],
+      ...(names ? { names } : {}),
+      part: (selected, context) => path(selected, context) ?? undefined,
+    },
+    run: (actions, selected, _key, context) => {
+      const file = path(selected, context);
+      if (file !== null) actions.openConfig({ path: file, purpose });
+    },
+  };
+};
+const rolesOf = (files: ConfigFiles, selected: Selected | undefined) => {
+  const thread = threadOf(selected);
+  return thread === null ? { project: null, global: null } : files.roles(thread);
+};
+const roleName = (selected: Selected | undefined) => threadOf(selected)?.role ?? null;
+const CONFIG: ReadonlyArray<Binding> = [
+  configCommand(
+    "edit-global",
+    "Edit global config",
+    ["global", "config.toml"],
+    (files) => files.global,
+  ),
+  configCommand(
+    "edit-project",
+    "Edit project config",
+    ["project"],
+    (files, selected, context) => files.project(projectOf(selected, context)),
+    { names: projectOf },
+  ),
+  // The project's table, which overrides the global file, or that file when it is alone.
+  configCommand(
+    "edit-role",
+    "Edit role definition",
+    ["role"],
+    (files, selected) => {
+      const { project, global } = rolesOf(files, selected);
+      return project ?? global;
+    },
+    {
+      names: (selected, { configFiles }) => {
+        const inline = configFiles && rolesOf(configFiles, selected).project !== null;
+        return `${roleName(selected)}${inline ? ` in project ${threadOf(selected)?.project}` : ""}`;
+      },
+    },
+  ),
+  configCommand(
+    "edit-global-role",
+    "Edit global role definition",
+    ["role"],
+    (files, selected) => {
+      const { project, global } = rolesOf(files, selected);
+      return project === null ? null : global;
+    },
+    { names: roleName },
+  ),
+  configCommand(
+    "edit-workspace",
+    "Edit workspace .regent.toml",
+    ["workspace", "repository", ".regent.toml"],
+    (files, selected) => {
+      const thread = threadOf(selected);
+      return thread === null ? null : files.workspace(thread);
+    },
+    { names: (selected) => threadOf(selected)?.name ?? null },
+  ),
+  configCommand(
+    "config-directory",
+    "Open config directory",
+    ["open", "directory", "folder", "files"],
+    (files) => files.directory,
+    { purpose: "open" },
+  ),
+];
 const QUIT: Command = { id: "quit", title: "Quit", aliases: ["exit", "close"] };
 
 /** Chat's own action, which needs no Daemon. */
@@ -1167,6 +1283,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     },
     run: (chat) => chat.leave(),
   }),
+  ...CONFIG,
   {
     keys: ["q", "escape", "ctrl+c"],
     hint: "q",
@@ -1293,7 +1410,7 @@ export const dispatch = (
   context: BindingContext,
 ): void => {
   if (key === undefined) return;
-  bindingFor(view, key, selected, context)?.run(actions, selected, key);
+  bindingFor(view, key, selected, context)?.run(actions, selected, key, context);
 };
 
 /** A key hint as the footer fits it: the key, its label and short label, and its priority. */
@@ -1378,9 +1495,21 @@ export interface PaletteCommand {
 export const paletteCommands = (
   view: View,
   selected: Selected | undefined,
-  context: BindingContext,
-): ReadonlyArray<PaletteCommand> =>
-  BINDINGS.flatMap((binding) => {
+  given: BindingContext,
+): ReadonlyArray<PaletteCommand> => {
+  const { configFiles } = given;
+  let roles: ReturnType<ConfigFiles["roles"]> | undefined;
+  // One look at the role's files, so that a command opens the file its row was listed for.
+  const context = configFiles
+    ? {
+        ...given,
+        configFiles: {
+          ...configFiles,
+          roles: (thread: FleetThread) => (roles ??= configFiles.roles(thread)),
+        },
+      }
+    : given;
+  return BINDINGS.flatMap((binding) => {
     const { command } = binding;
     if (
       command === undefined ||
@@ -1392,14 +1521,17 @@ export const paletteCommands = (
     const target = named === undefined ? "" : named.kind === "item" ? named.key : named.thread.id;
     return [
       {
-        id: ["command", command.id, target, command.part?.(selected) ?? ""].join(":"),
+        id: ["command", command.id, target, command.part?.(selected, context) ?? ""].join(":"),
         title: labelOf(command.title, selected, context),
         aliases: command.aliases,
-        target: named === undefined ? null : named.kind === "item" ? named.name : named.thread.name,
+        target:
+          command.names?.(selected, context) ??
+          (named === undefined ? null : named.kind === "item" ? named.name : named.thread.name),
         shortcut: binding.hint,
         searchOnly: command.searchOnly === true,
         ...(command.slash === undefined ? {} : { slash: command.slash }),
-        run: (actions) => binding.run(actions, selected, binding.keys[0] ?? ""),
+        run: (actions) => binding.run(actions, selected, binding.keys[0] ?? "", context),
       },
     ];
   });
+};

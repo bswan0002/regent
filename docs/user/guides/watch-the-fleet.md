@@ -119,6 +119,21 @@ Press Ctrl+P and choose Settings, or search for a setting by its name.
 
 Enter or → takes the next value, and ← the one before. Each change applies at once and is saved in [`config.toml`](../reference/config.md#tui). If it can't be saved, Settings says why and keeps the saved value. Esc or Ctrl+P goes back to your search.
 
+### Edit a config file
+
+Press Ctrl+P and search for `config` or `edit`. The list names what each command acts on and leaves out those with nothing to open.
+
+| Command                     | What it opens                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------ |
+| Edit global config          | [`config.toml`](../reference/config.md#config-toml)                                              |
+| Edit project config         | The file of the selected Thread's project, or of this project when no Thread is selected         |
+| Edit role definition        | The selected Thread's role: the project file if it sets the role, otherwise the global role file |
+| Edit global role definition | The global role file, when the project file overrides some of it                                 |
+| Edit workspace .regent.toml | [`.regent.toml`](../reference/config.md#regent-toml) in the selected Thread's workspace          |
+| Open config directory       | Regent's whole config directory                                                                  |
+
+Regent starts [your editor](../reference/config.md#tui-editor). An editor that runs in the terminal takes over this pane, and the TUI comes back as you left it, drafts included, when you quit the editor. A GUI editor such as VS Code opens beside the TUI. A file that doesn't exist yet is created only if you save it. If a mistake in `config.toml` or the project file stops Regent from using it, the TUI names the mistake when you finish.
+
 ## 4. Open a Thread
 
 ### Chat

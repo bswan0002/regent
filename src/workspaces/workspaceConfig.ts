@@ -16,7 +16,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Config from "../config/Config.ts";
 
-const REPO_FILE = ".regent.toml";
+export const REPO_FILE = ".regent.toml";
 
 /**
  * The commands the `wt` preset runs (#44): wt chooses the path from the user's own template.

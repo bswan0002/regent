@@ -23,6 +23,7 @@ import { BuiltInHarnessName } from "../harness/builtIn.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { NAME_PATTERN, PermissionMode } from "../threads/vocabulary.ts";
 import { checkoutsOf } from "../workspaces/git.ts";
+import { shellWords } from "./shellWords.ts";
 
 /** Where the user's config lives. One per user. */
 export const defaultConfigDir = (env: NodeJS.ProcessEnv = process.env): string =>
@@ -62,6 +63,15 @@ export type HookEvent = typeof HookEvent.Type;
 /** A `layout` as written: a script path, or an argv. */
 export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
 
+/** An `editor` as written: a command line, quoted as in `VISUAL`, or an argv. */
+const EditorValue = LayoutValue.check(
+  Schema.makeFilter((value) => {
+    const words = typeof value === "string" ? shellWords(value) : value;
+    if (words === null) return "has an unfinished quote or escape";
+    return words[0]?.trim() ? undefined : "names no program";
+  }),
+);
+
 const OpenAction = Schema.Literals(["chat", "attach"]);
 const ClickAction = Schema.Literals(["chat", "attach", "select"]);
 const HexColour = Schema.String.pipe(
@@ -92,6 +102,7 @@ const TuiTable = Schema.Struct({
   open: Schema.optionalKey(OpenAction),
   click: Schema.optionalKey(ClickAction),
   hints: Schema.optionalKey(Schema.Boolean),
+  editor: Schema.optionalKey(EditorValue),
   chat_enter: Schema.optionalKey(LayoutValue),
   chat_leave: Schema.optionalKey(LayoutValue),
   colors: Schema.optionalKey(TuiColors),
@@ -103,6 +114,8 @@ export interface TuiSettings {
   readonly click?: typeof ClickAction.Type;
   /** Whether the screens show reminders of keys. */
   readonly hints: boolean;
+  /** The editor's argv, which beats `VISUAL` and `EDITOR`. */
+  readonly editor?: ReadonlyArray<string>;
   readonly chatEnter?: ReadonlyArray<string>;
   readonly chatLeave?: ReadonlyArray<string>;
   readonly colors?: TuiColors;
@@ -434,6 +447,14 @@ const settingsFrom = (
       open: tui?.open ?? DEFAULT_SETTINGS.tui.open,
       ...(tui?.click === undefined ? {} : { click: tui.click }),
       hints: tui?.hints ?? DEFAULT_SETTINGS.tui.hints,
+      ...(tui?.editor === undefined
+        ? {}
+        : {
+            editor: commandArgv(
+              typeof tui.editor === "string" ? shellWords(tui.editor)! : tui.editor,
+              configDir,
+            ),
+          }),
       ...(tui?.chat_enter === undefined
         ? {}
         : { chatEnter: commandArgv(tui.chat_enter, configDir) }),

@@ -54,6 +54,7 @@ const loadApp = () =>
     import("../tui/chatLifecycle.ts"),
     import("../tui/chatSource.ts"),
     import("../tui/theme.ts"),
+    import("../tui/configFiles.ts"),
   ]).then(
     ([
       { createElement },
@@ -63,7 +64,9 @@ const loadApp = () =>
       { makeChatLifecycle },
       { makeChatSource },
       { ThemeContext, themeFor },
+      { configFiles },
     ]) => ({
+      configFiles,
       makeChatSource,
       makeChatLifecycle,
       createElement,
@@ -101,7 +104,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show the live tree of Threads, their Requests and open attention items. Press Ctrl P anywhere, or click ctrl+p commands, to find a Thread or run a command. With nothing typed it lists what waits for you, then Threads you visited, then commands. Tab searches every project and > lists only commands. Select a Thread in the tree or Inbox and press Enter or click to chat here. PgUp loads earlier history, Ctrl J adds a line, Enter sends and Esc returns. Chat marks the Messages you see read. It leaves the harness running where it is. Choose Settings there to change what Enter and clicks open and whether keys are hinted. C always opens Chat and o attaches or focuses the native TUI. Once the native TUI opens, all the Messages that Thread sent you are read. Right-click a Thread or press m for its menu, including named layouts. Click a project to fold it. The wheel, PgUp, PgDn, Home and End scroll the tree without moving the selection. Press p to switch between this project and all projects, n or N for the next or previous Thread that needs you, or c to cancel the oldest wait. X archives after confirmation. A Thread that owns an isolated workspace shows its branch's pull request. Cmd-click the number in a terminal such as Rex to open it. R refreshes every pull request in view. Press i or Tab for the Inbox, with approvals, questions and Messages first, then problems. There y allows, Y allows for the session, d denies with an optional reason, r answers or replies, x marks a Message read, a shows read Messages and b resets a spent Wake budget. If the daemon goes away, the tree stays dimmed while the TUI reconnects. Press r to retry or ? for help.",
+    "Show the live tree of Threads, their Requests and open attention items. Press Ctrl P anywhere, or click ctrl+p commands, to find a Thread or run a command. With nothing typed it lists what waits for you, then Threads you visited, then commands. Tab searches every project and > lists only commands. Edit and Open commands there take your config files to your editor: tui.editor in config.toml, VISUAL or EDITOR. Select a Thread in the tree or Inbox and press Enter or click to chat here. PgUp loads earlier history, Ctrl J adds a line, Enter sends and Esc returns. Chat marks the Messages you see read. It leaves the harness running where it is. Choose Settings there to change what Enter and clicks open and whether keys are hinted. C always opens Chat and o attaches or focuses the native TUI. Once the native TUI opens, all the Messages that Thread sent you are read. Right-click a Thread or press m for its menu, including named layouts. Click a project to fold it. The wheel, PgUp, PgDn, Home and End scroll the tree without moving the selection. Press p to switch between this project and all projects, n or N for the next or previous Thread that needs you, or c to cancel the oldest wait. X archives after confirmation. A Thread that owns an isolated workspace shows its branch's pull request. Cmd-click the number in a terminal such as Rex to open it. R refreshes every pull request in view. Press i or Tab for the Inbox, with approvals, questions and Messages first, then problems. There y allows, Y allows for the session, d denies with an optional reason, r answers or replies, x marks a Message read, a shows read Messages and b resets a spent Wake budget. If the daemon goes away, the tree stays dimmed while the TUI reconnects. Press r to retry or ? for help.",
   ),
   Command.withHandler(({ project, all, ascii, json }) =>
     Effect.gen(function* () {
@@ -146,6 +149,7 @@ export const tuiCommand = Command.make("tui", {
         tuiDaemonCalls,
         makeChatLifecycle,
         makeChatSource,
+        configFiles,
       } = yield* Effect.promise(loadApp);
       const lifecycle = makeChatLifecycle(block, env);
       const speaker: Speaker =
@@ -182,6 +186,7 @@ export const tuiCommand = Command.make("tui", {
             cancelWait,
             refreshPullRequests,
             inbox,
+            configFiles: configFiles({ configDir: defaultConfigDir(env), env }),
             ...(env["HOME"] === undefined ? {} : { homeDir: env["HOME"] }),
             home,
             all,
