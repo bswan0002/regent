@@ -167,9 +167,10 @@ export const dropAbove = (
   thread: FleetThread,
 ): Drop => {
   const row = rows[0];
-  if (row?.kind !== "project") return dropOn(state, rows, thread, 0, false);
-  // Above a project's heading: first at its root.
-  if (row.project !== thread.project) return dropOn(state, rows, thread, 0, false);
+  if (row?.kind !== "project" || row.project !== thread.project) {
+    return dropOn(state, rows, thread, 0, false);
+  }
+  // Above its own project's heading: first at its root.
   const first = siblingsAt(state, thread, null)[0];
   return { kind: "slot", slot: { parent: null, before: first?.id ?? null } };
 };

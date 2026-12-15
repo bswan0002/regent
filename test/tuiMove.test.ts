@@ -87,12 +87,9 @@ describe("what a drop on a row means", () => {
     expect(dropAbove(FLEET, ROWS, LEAD)).toEqual({ kind: "none" });
     // Above a project's heading: first at its root, or refused for another project's Thread.
     const every = treeRows(FLEET, { ...OPEN, project: null });
-    const first = every[0]?.kind === "project" ? every[0].project : undefined;
-    const mine = FLEET.threads.find((each) => each.project === first && each.parent !== null)!;
-    const root = FLEET.threads.find((each) => each.project === first && each.parent === null)!;
-    expect(dropAbove(FLEET, every, mine)).toEqual(slot(null, root.id));
-    const stranger = FLEET.threads.find((each) => each.project !== first)!;
-    expect(dropAbove(FLEET, every, stranger)).toMatchObject({ kind: "invalid" });
+    expect(every[0]).toMatchObject({ kind: "project", project: "regent" });
+    expect(dropAbove(FLEET, every, BRAVO)).toEqual(slot(null, "lead"));
+    expect(dropAbove(FLEET, every, AWAY)).toMatchObject({ kind: "invalid" });
   });
 
   it("is nothing on itself, and refused below itself, elsewhere, and on an archived Thread", () => {
