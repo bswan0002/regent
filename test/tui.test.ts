@@ -2357,11 +2357,16 @@ describe("built-in Chat", () => {
         expect(tui.text()).toContain("Coffee or tea?");
         yield* tui.renders("the next Message", () => tui.prompting());
         expect(yield* world.regent.attention()).toEqual([]);
+        // The turn that asked is still running, so the answer is steered into it. Drained first,
+        // or the turn's end races the steer.
+        yield* world.drain();
+        expect(process.inputs).toHaveLength(2);
+        expect(process.inputs[1]!.text).toMatch(/The answer follows\.\]\n\ncoffee$/);
+        yield* process.readSteer(process.steers[0]!.ref);
         yield* process.endTurn("completed", "Coffee it is!");
         yield* process.handled;
         yield* world.drain();
-        expect(process.prompts).toHaveLength(2);
-        expect(process.prompts[1]).toMatch(/The answer follows\.\]\n\ncoffee$/);
+        expect(process.inputs).toHaveLength(2);
       }).pipe(Effect.scoped),
     );
 
