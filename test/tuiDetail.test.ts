@@ -596,17 +596,16 @@ describe("the detail's lines", () => {
         item(fix, "A third item", "Its hint."),
       ],
     };
-    expect(text(paneLines(threadRow(fix), context(state), 48, 7)).slice(5)).toEqual([
-      " Needs You  i to act",
-      " +3 more",
-    ]);
-    expect(text(paneLines(threadRow(fix), context(state), 48, 8)).slice(5)).toEqual([
+    const needsAt = (height: number) =>
+      text(paneLines(threadRow(fix), context(state), 48, height)).slice(5);
+    expect(needsAt(7)).toEqual([" Needs You  i to act", " +3 more"]);
+    expect(needsAt(8)).toEqual([
       " Needs You  i to act",
       " ! Bash wants approval: vp test run…",
       " +2 more",
     ]);
     // Every item takes the line `+1 more` would, so all of them show.
-    expect(text(paneLines(threadRow(fix), context(state), 48, 9)).slice(5)).toEqual([
+    expect(needsAt(9)).toEqual([
       " Needs You  i to act",
       " ! Bash wants approval: vp test run…",
       " ! A second item",

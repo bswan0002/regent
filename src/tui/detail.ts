@@ -363,7 +363,7 @@ const threadPane = (
  * takes more lines: a search by halves finds what trying each count from the most would, in
  * log(count) tries rather than count, each of which draws the pane.
  */
-const mostKept = (count: number, fits: (items: number) => boolean): number => {
+const mostKept = (count: number, fits: (items: number) => boolean) => {
   let low = 0;
   let high = count;
   while (low < high) {
@@ -390,7 +390,7 @@ export const paneLines = (
   const itemLines = itemLinesIn(room);
   const linesIn = (form: PaneForm) => threadPane(selected.thread, context, room, form, itemLines);
   const fits = (form: PaneForm) => linesIn(form).length <= height;
-  const keeping = (items: number): PaneForm => ({ ...COMPACT, hints: false, items });
+  const keeping = (items: number) => ({ ...COMPACT, hints: false, items });
   const form =
     [FULL, TIGHT, COMPACT].find(fits) ?? keeping(mostKept(count, (n) => fits(keeping(n))));
   const free = height - linesIn({ ...form, request: 0 }).length;
