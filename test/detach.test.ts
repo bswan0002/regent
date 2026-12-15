@@ -22,6 +22,8 @@ import {
   setupFamily,
 } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
+import type { FakeLayout } from "./fakeLayout.ts";
+import type { Drain } from "./harness.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 
@@ -444,10 +446,23 @@ const eventsOf = (stateDir: string, threadId: string, type: string): Array<unkno
 /**
  * A tab closed in the Rex app (#493): Rex holds its blocks, programs running, out of every window
  * for about a minute so the close can be undone, and hangs up nothing until it frees them. Only
- * Rex knows the block is closed, so the attach's watch asks it.
+ * Rex knows the block is closed, so the Daemon's block watch asks it when Rex's events say the
+ * block's session changed (`src/attach/blockWatch.ts`).
  */
+/**
+ * Waits for the attach's first watch, which hands its block to the Daemon's block watch, and for
+ * that watch's Rex event stream.
+ */
+const watched = (layout: FakeLayout, drain: Drain) =>
+  Effect.gen(function* () {
+    yield* drain();
+    yield* TestClock.adjust("2 seconds");
+    yield* drain();
+    expect(layout.streams.running).toBe(1);
+  });
+
 describe("a TUI whose Rex block was closed", () => {
-  it.effect("is closed within the watch's interval, and its exit detaches the Thread", () =>
+  it.effect("is closed at Rex's event of it, and its exit detaches the Thread", () =>
     Effect.gen(function* () {
       const {
         idleThread,
@@ -456,9 +471,9 @@ describe("a TUI whose Rex block was closed", () => {
       } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
-      yield* drain();
-      layout.closedBlocks.add("block:test");
-      yield* TestClock.adjust("2 seconds");
+      yield* watched(layout, drain);
+      // No clock moves: the event, not a poll, finds the close.
+      yield* layout.closeBlock("block:test");
       yield* drain();
       // The watch saw the block close, not who closed it (#755).
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("daemon");
@@ -487,9 +502,8 @@ describe("a TUI whose Rex block was closed", () => {
         (child) => Effect.sync(() => child.kill()),
       );
       yield* wrapper.startedAs(tui.pid!, processStart(tui.pid!)!);
-      yield* drain();
-      layout.closedBlocks.add("block:test");
-      yield* TestClock.adjust("2 seconds");
+      yield* watched(layout, drain);
+      yield* layout.closeBlock("block:test");
       yield* drain();
       // The watch saw the block close, not who closed it (#755).
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("daemon");
@@ -512,9 +526,11 @@ describe("a TUI whose Rex block was closed", () => {
       } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
+      yield* watched(layout, drain);
       yield* TestClock.adjust("10 seconds");
       yield* drain();
       layout.blockOpenFails = true;
+      yield* layout.change();
       yield* TestClock.adjust("10 seconds");
       yield* drain();
       const detail = yield* regent.show(thread.id);
@@ -523,12 +539,12 @@ describe("a TUI whose Rex block was closed", () => {
       // Rex's failure is recorded once, not read as a close (#755), and the watch goes on.
       const failed = () => eventsOf(stateDir, thread.id, "attach.watch-failed");
       expect(failed()).toEqual([{ detail: "no Rex server is running" }]);
+      yield* layout.change();
       yield* TestClock.adjust("10 seconds");
       yield* drain();
       expect(failed()).toHaveLength(1);
       layout.blockOpenFails = false;
-      layout.closedBlocks.add("block:test");
-      yield* TestClock.adjust("2 seconds");
+      yield* layout.closeBlock("block:test");
       yield* drain();
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("daemon");
     }).pipe(Effect.scoped),

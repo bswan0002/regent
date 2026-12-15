@@ -2,6 +2,7 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
+  type BlockState,
   type LayoutExecutor,
   type OpenLayout,
   LayoutFailed,
@@ -29,8 +30,21 @@ export interface FakeLayout {
    * fails as `rex focus` does.
    */
   readonly closedBlocks: Set<string>;
-  /** Set to make `blockOpen` fail, as when Rex cannot say. */
+  /** Set to make `blockOpen` and `blocksOpen` fail, as when Rex cannot say. */
   blockOpenFails: boolean;
+  /** Each `blocksOpen` call's blocks: the block watch's checks, one `rex` call each. */
+  readonly checks: Array<ReadonlyArray<string>>;
+  /** How many `watchBlocks` streams run now, and how many have started. */
+  readonly streams: { running: number; started: number };
+  /**
+   * Plays a Rex event in the session every block is in (`FAKE_REX_SESSION`) on each running
+   * stream. Resolves once the watch has acted on it, which a drain cannot see.
+   */
+  readonly change: (session?: string) => Effect.Effect<void>;
+  /** Closes the block as the Rex app does, and plays the event of it: `change` after the close. */
+  readonly closeBlock: (block: string) => Effect.Effect<void>;
+  /** Ends every running stream, as Rex's server going away does. */
+  readonly endStreams: (detail: string) => void;
   /** Set to make `supported` fail with it, as a Rex older than regent's floor does (#755). */
   rexTooOld: string | undefined;
   /** Runs at each open, before it returns, to look at the world as the layout sees it. */
@@ -43,7 +57,14 @@ export interface FakeLayout {
   realOpen: LayoutExecutor["open"] | undefined;
 }
 
+/** The session the fake's Rex says every open block is in. */
+const FAKE_REX_SESSION = "session:fake";
+
 export const makeFakeLayout = (): FakeLayout => {
+  const listeners = new Set<{
+    readonly onChange: (session: string) => Effect.Effect<void>;
+    readonly end: (detail: string) => void;
+  }>();
   const waiting = new Map<number, Deferred.Deferred<void>>();
   const waiterFor = (count: number) => {
     let waiter = waiting.get(count);
@@ -64,6 +85,21 @@ export const makeFakeLayout = (): FakeLayout => {
     shows: [],
     closedBlocks: new Set(),
     blockOpenFails: false,
+    checks: [],
+    streams: { running: 0, started: 0 },
+    change: (session = FAKE_REX_SESSION) =>
+      Effect.suspend(() =>
+        Effect.forEach([...listeners], ({ onChange }) => onChange(session), { discard: true }),
+      ),
+    closeBlock: (block) =>
+      Effect.suspend(() => {
+        fake.closedBlocks.add(block);
+        return fake.change();
+      }),
+    endStreams: (detail) => {
+      // A Set may lose the element it is on: each end deletes its own.
+      for (const listener of listeners) listener.end(detail);
+    },
     rexTooOld: undefined,
     onOpen: undefined,
     failWith: undefined,
@@ -108,6 +144,40 @@ export const makeFakeLayout = (): FakeLayout => {
             ? Effect.fail(new LayoutFailed({ detail: "no Rex server is running" }))
             : Effect.succeed(!fake.closedBlocks.has(block)),
         ),
+      blocksOpen: (blocks) =>
+        Effect.suspend(() => {
+          fake.checks.push(blocks);
+          if (fake.blockOpenFails) {
+            return Effect.fail(new LayoutFailed({ detail: "no Rex server is running" }));
+          }
+          return Effect.succeed(
+            new Map(
+              blocks.map((block): readonly [string, BlockState] => [
+                block,
+                fake.closedBlocks.has(block)
+                  ? { open: false }
+                  : { open: true, session: FAKE_REX_SESSION },
+              ]),
+            ),
+          );
+        }),
+      watchBlocks: (onChange) =>
+        Effect.callback<never, LayoutFailed>((resume) => {
+          const listener = {
+            onChange,
+            end: (detail: string) => {
+              listeners.delete(listener);
+              fake.streams.running -= 1;
+              resume(Effect.fail(new LayoutFailed({ detail })));
+            },
+          };
+          listeners.add(listener);
+          fake.streams.running += 1;
+          fake.streams.started += 1;
+          return Effect.sync(() => {
+            if (listeners.delete(listener)) fake.streams.running -= 1;
+          });
+        }),
     },
   };
   return fake;
