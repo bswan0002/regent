@@ -67,6 +67,7 @@ import {
   type TurnOutcome,
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import { COMPILE_CACHE_VARIABLES } from "../compileCache.ts";
 import { entryFile } from "../regentFiles.ts";
 import { openCodeErrorDetail, openCodeFailure } from "./failure.ts";
 import { buildServeArgs, serverConfig } from "./launch.ts";
@@ -196,7 +197,13 @@ const adapterEnv = (spec: StartSpec, sessionId: string): Record<string, string> 
     REGENT_HEADLESS: "1",
     [OPENCODE_SESSION_VARIABLE]: sessionId,
   };
-  for (const key of ["REGENT_THREAD", "REGENT_TOKEN", "REGENT_SOCKET"]) {
+  // The compile cache's variables too, so the adapter's cache follows the CLI's (#931).
+  for (const key of [
+    "REGENT_THREAD",
+    "REGENT_TOKEN",
+    "REGENT_SOCKET",
+    ...COMPILE_CACHE_VARIABLES,
+  ]) {
     const value = spec.env[key];
     if (value !== undefined) env[key] = value;
   }

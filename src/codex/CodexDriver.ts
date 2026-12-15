@@ -83,6 +83,7 @@ import {
 } from "../headless/Driver.ts";
 import type { SelectedSkill } from "../headless/mentions.ts";
 import { processStart } from "../headless/processIdentity.ts";
+import { COMPILE_CACHE_VARIABLES } from "../compileCache.ts";
 import { entryFile } from "../regentFiles.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import { hiddenAgentMessage } from "./agentMessage.ts";
@@ -360,7 +361,14 @@ const threadConfig = (
   adapter: { readonly command: string; readonly args: ReadonlyArray<string> },
 ) => {
   const adapterEnv: Record<string, string> = { REGENT_HEADLESS: "1" };
-  for (const key of ["REGENT_THREAD", "REGENT_TOKEN", "REGENT_SOCKET"]) {
+  // Codex passes a stdio MCP server only a few of its own variables, so the compile cache's go
+  // with the Thread's, for the adapter's cache to follow the CLI's (#931).
+  for (const key of [
+    "REGENT_THREAD",
+    "REGENT_TOKEN",
+    "REGENT_SOCKET",
+    ...COMPILE_CACHE_VARIABLES,
+  ]) {
     const value = spec.env[key];
     if (value !== undefined) adapterEnv[key] = value;
   }

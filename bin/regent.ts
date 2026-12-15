@@ -3,7 +3,7 @@
  * The `regent` executable. It turns on Node's compile cache, then loads the CLI, so the cache
  * covers every module the CLI imports (#928). A static import would load them first.
  */
-import { enableCliCompileCache } from "../src/cli/compileCache.ts";
+import { enableCompileCache } from "../src/compileCache.ts";
 
-enableCliCompileCache();
+enableCompileCache();
 await import("../src/cli/binMain.ts");

@@ -97,6 +97,22 @@ describe("the Codex driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("gives the adapter the compile cache's variables, which Codex would drop (#931)", () =>
+    Effect.gen(function* () {
+      const cache = {
+        XDG_CACHE_HOME: "/scripted/cache",
+        TMPDIR: "/scripted/tmp",
+        NODE_DISABLE_COMPILE_CACHE: "1",
+      };
+      const { server } = yield* start({ env: { ...cache, UNRELATED: "x" } });
+      const config = server.requests("thread/start")[0]?.["config"] as Record<string, unknown>;
+      expect(config[`mcp_servers.${CODEX_MCP_SERVER}`]).toMatchObject({
+        env: { ...CODEX_ENV, ...cache, REGENT_HEADLESS: "1" },
+      });
+      expect(config[`mcp_servers.${CODEX_MCP_SERVER}`]).not.toHaveProperty("env.UNRELATED");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("adds what a TUI's first prompt would open with to the instructions (#851)", () =>
     Effect.gen(function* () {
       const codex = yield* scriptCodex;
