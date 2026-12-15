@@ -18,6 +18,9 @@
  * Run without `--mode rpc` (as an attached TUI), it waits on its terminal until hung up, and exits
  * on SIGHUP as a real TUI does when `regent detach` hangs it up; without that, every detach would
  * wait out the wrapper's 10 second close grace.
+ * With FAKE_PI_SESSION_DIR set (#929), a session started without `--session` reports
+ * `$FAKE_PI_SESSION_DIR/$REGENT_THREAD.jsonl` as its file, where bench/tui-memory writes a
+ * synthetic transcript for Regent's history reader to page.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A plain Node script that stands in for pi; it has no Effect runtime.
 // @effect-diagnostics globalTimers:off -- A plain Node script that stands in for pi; it has no Effect runtime.
@@ -26,7 +29,11 @@ import * as NodeFS from "node:fs";
 const argv = process.argv.slice(2);
 const sessionIndex = argv.indexOf("--session");
 const sessionFile =
-  sessionIndex === -1 ? `/fake-pi/sessions/${process.pid}.jsonl` : argv[sessionIndex + 1]!;
+  sessionIndex !== -1
+    ? argv[sessionIndex + 1]!
+    : process.env.FAKE_PI_SESSION_DIR
+      ? `${process.env.FAKE_PI_SESSION_DIR}/${process.env.REGENT_THREAD}.jsonl`
+      : `/fake-pi/sessions/${process.pid}.jsonl`;
 const log = (entry: unknown) => {
   if (process.env.FAKE_PI_LOG)
     NodeFS.appendFileSync(process.env.FAKE_PI_LOG, `${JSON.stringify(entry)}\n`);
