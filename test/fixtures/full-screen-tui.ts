@@ -2,7 +2,9 @@
  * `regent tui` in a process of its own, as `tuiExit.process.test.ts` runs it: the real app and
  * `runFullScreen` under `NodeRuntime.runMain`, as the CLI runs them, on a terminal that writes to
  * stdout. No daemon: the fleet never loads. Lines on stdin are `columns N` for a width change,
- * `crash` for an uncaught error, or a JSON string the terminal types.
+ * `crash` for an uncaught error, or a JSON string the terminal types. When Ink reads the terminal's
+ * answer to its keyboard-protocol query, stderr gets `kitty on`, or `kitty timed out` when Ink's
+ * 200 ms wait for the answer ran out first.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Plays a terminal on this process's stdout.
 import * as NodeEvents from "node:events";
@@ -27,6 +29,11 @@ class TerminalInput extends NodeEvents.EventEmitter {
   read() {
     const { data } = this;
     this.data = null;
+    // Ink reads keys only once its first render commits, after its probe's timer started. A
+    // render that takes over 200 ms, as on a busy machine, makes it give up on the answer.
+    if (data === KITTY_ANSWER) {
+      queueMicrotask(() => process.stderr.write(kittyOn ? "kitty on\n" : "kitty timed out\n"));
+    }
     return data;
   }
   setEncoding() {}
@@ -40,16 +47,19 @@ class TerminalInput extends NodeEvents.EventEmitter {
   unref() {}
 }
 
+const KITTY_ANSWER = "\u001B[?0u";
+let kittyOn = false;
 const input = new TerminalInput();
 
 const terminal = Object.assign(
   new NodeStream.Writable({
     write: (chunk: Buffer, _encoding, done) => {
       NodeFS.writeSync(1, chunk);
+      if (chunk.includes("\u001B[>1u")) kittyOn = true;
       // It answers for the Kitty keyboard protocol at once, and echoes input until raw mode.
       if (chunk.includes("\u001B[?u")) {
         if (!input.raw) NodeFS.writeSync(1, "^[[?0u");
-        setImmediate(() => input.write("\u001B[?0u"));
+        setImmediate(() => input.write(KITTY_ANSWER));
       }
       done();
     },

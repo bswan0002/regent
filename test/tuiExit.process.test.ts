@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 
@@ -36,6 +37,30 @@ const startTui = Effect.acquireRelease(
 );
 
 type TuiRun = Effect.Success<typeof startTui>;
+
+/**
+ * The TUI rendered with the Kitty keyboard protocol on, so its end has the protocol to drop.
+ * Ink gives the terminal's answer 200 ms, counted from before its first render, and a busy machine
+ * can take longer to render (#919). A start whose probe timed out is killed and started again.
+ */
+const startKittyTui = (attempts = 5): Effect.Effect<TuiRun, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const run = yield* startTui;
+    yield* waitOutsideDaemon(
+      "the TUI process turns mouse reporting on, renders, and reads the Kitty probe's answer",
+      () =>
+        run.output.includes(MOUSE_ON) &&
+        run.output.includes("Connecting to the Daemon…") &&
+        /^kitty (?:on|timed out)$/m.test(run.errors),
+      { timeoutMs: 15_000 },
+    );
+    if (run.errors.includes("kitty on")) return run;
+    run.child.kill("SIGKILL");
+    if (attempts <= 1) {
+      return yield* Effect.die(new Error("Ink's Kitty probe timed out on every start"));
+    }
+    return yield* startKittyTui(attempts - 1);
+  });
 
 /** Types keys into the TUI's terminal. */
 const type = (run: TuiRun, keys: string) => run.child.stdin.write(`${JSON.stringify(keys)}\n`);
@@ -73,15 +98,8 @@ describe("regent tui's terminal", () => {
     ["an uncaught error", (run: TuiRun) => run.child.stdin.write("crash\n")],
   ] as const)("is restored when the TUI ends on %s", ([, end]) =>
     Effect.gen(function* () {
-      const run = yield* startTui;
-      yield* waitOutsideDaemon(
-        "the TUI process turns mouse reporting on and renders",
-        () =>
-          run.output.includes(MOUSE_ON) &&
-          run.output.includes(KITTY_ON) &&
-          run.output.includes("Connecting to the Daemon…"),
-        { timeoutMs: 15_000 },
-      );
+      const run = yield* startKittyTui();
+      expect(run.output).toContain(KITTY_ON);
       // The terminal's answer arrives before Ink first reads a key. It is never echoed.
       expect(run.output).not.toContain("^[[?0u");
       expect(run.output.indexOf(ALTERNATE_ON)).toBeLessThan(run.output.indexOf(MOUSE_ON));
