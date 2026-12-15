@@ -33,6 +33,7 @@ import {
   type ReactElement,
 } from "react";
 import { Chat, type ChatControls } from "./Chat.ts";
+import type { ConfigFiles } from "./configFiles.ts";
 import { useReceipts } from "./chatHistory.ts";
 import { makeDrafts } from "./chatDrafts.ts";
 import type { ChatSource } from "./chatSource.ts";
@@ -182,6 +183,8 @@ export interface AppProps {
   readonly cancelWait: (thread: FleetThread, wait: PendingWait) => Promise<Status>;
   /** The user's inbox, and what its items are about, over the Daemon socket. */
   readonly inbox: InboxSource;
+  /** The user's config files, which the palette opens in their editor. */
+  readonly configFiles?: ConfigFiles;
   /** The user's home directory, under which the Inbox shows a path as `~`. */
   readonly homeDir?: string;
   /** The TUI's own project: `--project`, or the one whose directory holds its cwd. */
@@ -262,6 +265,7 @@ export const App = ({
   cancelWait,
   refreshPullRequests,
   inbox,
+  configFiles,
   homeDir,
   home,
   all,
@@ -814,6 +818,21 @@ export const App = ({
     toggleHelp: () => (helpNow.current ? closeHelp() : showHelp()),
     togglePalette,
     openSettings: (key) => settings.show(key),
+    openConfig: (file) => {
+      if (!configFiles) return;
+      const asked = busy("Opening your editor…");
+      setStatus(asked);
+      // What the editor changed shows at once. A file it broke is reported, not applied.
+      void configFiles
+        .open(file, lendTerminal, (status) => {
+          readSettings();
+          if (status) setStatus(status);
+        })
+        .then((status) => {
+          readSettings();
+          setStatus((shown) => (status?.kind === "err" || shown === asked ? status : shown));
+        });
+    },
     get conversation() {
       return (visitNow.current && controls.current?.actions) || null;
     },
@@ -1016,7 +1035,7 @@ export const App = ({
       const name = keyOf(input, key);
       const binding =
         name === undefined ? undefined : bindingFor("compose", name, open.row, context);
-      if (binding !== undefined) return binding.run(actions, open.row, name!);
+      if (binding !== undefined) return binding.run(actions, open.row, name!, context);
       return setComposing({ ...open, text: edited(open.text, input, key) });
     }
     const focus = focusNow();
@@ -1120,6 +1139,8 @@ export const App = ({
     archived,
     outOfSight: outOfSight(),
     outsideProject: home === null,
+    home,
+    ...(configFiles ? { configFiles } : {}),
   };
   const withApproval = { ...basic, approvals: details.approvals };
   /** Chat's Thread as the fleet has it now. */
@@ -1139,7 +1160,8 @@ export const App = ({
       const commands = on
         ? // Chat's own commands reach it only once it has drawn.
           paletteCommands(view, visitedNow(on), chatContext())
-        : paletteCommands(view, focusNow(), basic);
+        : // The item a draft answers may have left the Inbox.
+          paletteCommands(view, composingNow.current?.row ?? focusNow(), basic);
       return {
         threads: fleet.threads,
         items: allItems,
@@ -1419,7 +1441,7 @@ export const App = ({
     modeNow.current === "fleet" && clickable() && menuTarget(menuNow.current) === undefined;
   // One stdin listener after Ink’s own. Keep it through view changes, including
   // the interval between the first frame and React’s passive effects.
-  useMouse(() => {
+  const lendTerminal = useMouse(() => {
     if (palette.isOpen()) return palette.mouse;
     if (settings.isOpen()) return settings.mouse;
     // A click that closed a dialog does nothing more, before the frame without it.
@@ -1460,7 +1482,7 @@ export const App = ({
         runKey: (name) => {
           const on = visitedNow(visit);
           const binding = bindingFor(viewNow(), name, on, chatContext());
-          binding?.run(actions, on, name);
+          binding?.run(actions, on, name, chatContext());
           return binding !== undefined;
         },
         commands: () => paletteCommands(viewNow(), visitedNow(visit), chatContext()),

@@ -89,6 +89,7 @@ const press = (
     closeMenu: record("closeMenu"),
     askArchive: record("askArchive"),
     openSettings: record("openSettings"),
+    openConfig: record("openConfig"),
     answerArchive: record("answerArchive"),
     toggleHelp: record("toggleHelp"),
     scrollHelp: record("scrollHelp"),
@@ -350,6 +351,8 @@ describe("the binding table", () => {
       "chat ctrl+g: undefined",
       "chat,chat-keys ctrl+t: undefined",
       "chat esc: undefined",
+      // The commands that open config files.
+      ...Array.from({ length: 6 }, () => "fleet,inbox,compose,chat : undefined"),
       "fleet,inbox q: 3",
       "chat,compose ctrl+c: undefined",
       "compose ⏎: 0",
