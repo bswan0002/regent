@@ -49,6 +49,7 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
           })(spec),
         ),
       ),
+    sendCheckpoint: undefined,
     skills: (spec) =>
       Effect.promise(() => import("./skills.ts")).pipe(
         Effect.flatMap((module) =>

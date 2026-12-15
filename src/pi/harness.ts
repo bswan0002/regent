@@ -6,7 +6,8 @@ import { historyReader } from "../harness/history.ts";
 import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { piChecks } from "./doctor.ts";
 import { DriverError } from "../headless/Driver.ts";
-import { piAttachedEvidence, piEvidence } from "./evidence.ts";
+import { piEvidence } from "./evidence.ts";
+import { piAttachedEvidence, piSessionCheckpoint } from "./receipts.ts";
 import { buildPiAttachLaunch, PI_ADAPTER_EXTENSION, PI_ROLE_LAUNCH } from "./launch.ts";
 import { flagValue, newPiSessionFile } from "./sessionFile.ts";
 
@@ -78,17 +79,17 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
         }),
     },
     evidence: (spec) =>
-      Effect.suspend(() => {
-        const verdicts = (spec.mode === "headless" ? piEvidence : piAttachedEvidence)(
-          spec.sessionRef,
-          spec.deliveries,
-        );
-        return verdicts === undefined
-          ? Effect.fail(
-              new DriverError({ operation: "read the session file", detail: spec.sessionRef }),
-            )
-          : Effect.succeed(verdicts);
-      }),
+      (spec.mode === "headless"
+        ? Effect.sync(() => piEvidence(spec.sessionRef, spec.deliveries))
+        : Effect.promise(() => piAttachedEvidence(spec.sessionRef, spec.deliveries))
+      ).pipe(
+        Effect.filterOrFail(
+          (verdicts) => verdicts !== undefined,
+          () => new DriverError({ operation: "read the session file", detail: spec.sessionRef }),
+        ),
+      ),
+    // Attached receipts are read from where the session file ended before the send.
+    sendCheckpoint: (spec) => Effect.sync(() => piSessionCheckpoint(spec.sessionRef)),
     // Loaded on demand, as the driver is: the reader runs pi.
     skills: (spec) =>
       Effect.promise(() => import("./skills.ts")).pipe(

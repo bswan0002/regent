@@ -1266,6 +1266,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               text: delivery.sent_text,
               sentAt: delivery.sent_at,
               ...(delivery.input_id === null ? {} : { inputId: delivery.input_id }),
+              ...(delivery.sent_checkpoint === null
+                ? {}
+                : { checkpoint: delivery.sent_checkpoint }),
             },
           ],
     );
@@ -1379,6 +1382,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 new DriverError({ operation: "record the send", detail: "no TUI holds the lease" }),
               );
             }
+            // Where the session's record stands before the TUI can take it: its receipt comes
+            // after (#909).
+            const sendCheckpoint =
+              thread === undefined
+                ? undefined
+                : options.harnesses.get(thread.harness)?.sendCheckpoint;
+            const checkpoint =
+              sendCheckpoint === undefined || thread?.session_ref == null
+                ? undefined
+                : yield* sendCheckpoint({
+                    cwd: thread.cwd,
+                    sessionRef: thread.session_ref,
+                    env: threadEnv((yield* launchSettingsOf(threadId)).env),
+                  });
             const pushed = yield* Effect.result(
               adapters.push(
                 threadId,
@@ -1394,6 +1411,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                   deliveryId: payload.deliveryId,
                   text: prompt,
                   generation: lease.generation,
+                  ...(checkpoint === undefined ? {} : { checkpoint }),
                 }),
               ),
             );
@@ -1661,6 +1679,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             (yield* moves.move("send", [payload.deliveryId], {
               text: payload.text,
               generation: payload.generation,
+              ...(payload.checkpoint === undefined ? {} : { checkpoint: payload.checkpoint }),
             })).events,
           );
           return {};

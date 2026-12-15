@@ -115,6 +115,8 @@ export const DeliverySendRecorded = eventDefinition("delivery.send-recorded", {
     generation: Schema.String,
     /** It carries a Message settling could not account for (#413). */
     possibleRepeat: Schema.optionalKey(Schema.Boolean),
+    /** Where the harness's record stood just before the send (#909). */
+    checkpoint: Schema.optionalKey(Schema.String),
   }),
 });
 /** What the harness showed about a delivery's prompt (#900), which moves no status. */

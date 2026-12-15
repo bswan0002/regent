@@ -158,6 +158,8 @@ export type Needs<Cause extends DeliveryCause> =
         readonly text: string;
         /** The lease generation of the process it is written to. */
         readonly generation: string;
+        /** Where the harness's record stood just before the send (#909). */
+        readonly checkpoint?: string;
       }
     : To<Cause> extends "failed"
       ? { readonly error: string }
@@ -251,6 +253,7 @@ export const plan = <Cause extends DeliveryCause>(
           messageIds,
           text: given.text ?? "",
           generation: given.generation ?? "",
+          ...(given.checkpoint === undefined ? {} : { checkpoint: given.checkpoint }),
           ...(carried.messages.some((message) => message.possible_repeat === 1)
             ? { possibleRepeat: true }
             : {}),
@@ -461,6 +464,7 @@ export const projectors = (sql: SqlClient.SqlClient) => [
     return sql`
       UPDATE deliveries SET status = 'sent', sent_text = ${p.text},
         sent_generation = ${p.generation}, sent_at = ${event.occurredAt},
+        sent_checkpoint = ${p.checkpoint ?? null},
         updated_at = ${event.occurredAt}
       WHERE delivery_id = ${p.deliveryId} AND ${sql.in("status", guard("sent"))}
     `.pipe(Effect.asVoid);

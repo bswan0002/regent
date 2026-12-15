@@ -91,6 +91,8 @@ export interface DeliveryRow {
   /** The lease generation of the process the delivery was sent to. */
   readonly sent_generation: string | null;
   readonly sent_at: number | null;
+  /** Where the harness's record stood just before the send (#909). Null: unknown. */
+  readonly sent_checkpoint: string | null;
   /** When the harness answered that it accepted the prompt, if it did. */
   readonly accepted_at: number | null;
   /** The harness's id for the prompt, as its history gives it (`NativeHistoryItem.inputId`). */

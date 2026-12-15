@@ -1367,6 +1367,12 @@ const deliveryEvidence = Effect.gen(function* () {
   yield* sql`ALTER TABLE deliveries ADD COLUMN skill_loaded TEXT`;
 });
 
+/** Where the harness's record stood just before each send, for settling it (#909). */
+const deliveryCheckpoint = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE deliveries ADD COLUMN sent_checkpoint TEXT`;
+});
+
 /**
  * Where a Thread stands among its siblings, which the user can change. Each starts where its creation
  * put it, so the order every client showed stays.
@@ -1441,4 +1447,5 @@ export const migrations = {
   "56_message_mentions": messageMentions,
   "57_delivery_evidence": deliveryEvidence,
   "58_thread_position": threadPosition,
+  "59_delivery_checkpoint": deliveryCheckpoint,
 };

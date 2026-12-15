@@ -114,15 +114,22 @@ export const recordSend = (
     readonly deliveryId: string;
     readonly text: string;
     readonly generation: string;
+    /** Where the harness's record stood just before the send (#909). */
+    readonly checkpoint?: string;
   },
 ): Effect.Effect<void, DriverError> => {
-  const { threadId, deliveryId, text, generation } = input;
+  const { threadId, deliveryId, text, generation, checkpoint } = input;
   return engine
     .dispatch({
       commandId: `${generation}:send:${deliveryId}`,
       type: DeliverySend.name,
       threadId,
-      payload: { deliveryId, text, generation } satisfies PayloadOf<typeof DeliverySend>,
+      payload: {
+        deliveryId,
+        text,
+        generation,
+        ...(checkpoint === undefined ? {} : { checkpoint }),
+      } satisfies PayloadOf<typeof DeliverySend>,
     })
     .pipe(
       Effect.asVoid,

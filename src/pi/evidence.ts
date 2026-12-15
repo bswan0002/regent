@@ -9,17 +9,11 @@
  * - unknown: a user row after the send that is no delivery's, such as one an extension rewrote;
  * - lost: the session file is gone.
  *
- * Attached (#414), the extension hands pi each delivery as a `custom_message` naming it in
- * `details.deliveryId`, which pi writes when a turn takes it: read if that row is there, unread
- * if not.
+ * Attached, the extension names each delivery in the row pi writes: `./receipts.ts` reads those.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous read of a session file, once per settle.
 import * as NodeFS from "node:fs";
-import type {
-  DeliveryFinding,
-  DeliveryVerdict,
-  SentDelivery,
-} from "../harness/HarnessDefinition.ts";
+import type { DeliveryFinding, SentDelivery } from "../harness/HarnessDefinition.ts";
 import { piInputId, readingOf } from "./skill.ts";
 
 /** The custom message type regent's deliveries carry (`../adapters/pi/extension.ts`). */
@@ -159,32 +153,5 @@ export const piEvidence = (
   };
   return Object.fromEntries(
     deliveries.map((delivery) => [delivery.deliveryId, findingOf(delivery)]),
-  );
-};
-
-/** Attached pi's verdicts, or undefined when the file can't be read now. */
-export const piAttachedEvidence = (
-  sessionFile: string,
-  deliveries: ReadonlyArray<SentDelivery>,
-): Readonly<Record<string, DeliveryVerdict>> | undefined => {
-  const entries = entriesOf(sessionFile);
-  if (entries === "unreadable") return undefined;
-  const read = new Set(
-    entries === "lost"
-      ? []
-      : entries.flatMap((entry) => {
-          const details = entry["details"] as { readonly deliveryId?: unknown } | undefined;
-          return entry["type"] === "custom_message" &&
-            entry["customType"] === DELIVERY_MESSAGE_TYPE &&
-            typeof details?.deliveryId === "string"
-            ? [details.deliveryId]
-            : [];
-        }),
-  );
-  return Object.fromEntries(
-    deliveries.map((delivery) => [
-      delivery.deliveryId,
-      entries === "lost" ? "lost" : read.has(delivery.deliveryId) ? "read" : "unread",
-    ]),
   );
 };
