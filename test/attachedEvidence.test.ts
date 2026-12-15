@@ -246,6 +246,25 @@ describe("Attached pi's settle evidence", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("reads from the start when any delivery's checkpoint no longer holds", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const path = sessionIn(dir, history(8192));
+        const old = piSessionCheckpoint(path)!;
+        // The file was replaced after the first send, with its receipt early in the new one.
+        const next = NodePath.join(dir, "next.jsonl");
+        NodeFS.writeFileSync(next, receipt("delivery:a") + history(16384));
+        NodeFS.renameSync(next, path);
+        const current = piSessionCheckpoint(path)!;
+        expect(
+          yield* settle(path, [
+            delivery("delivery:a", "Hello.", SENT_AT, old),
+            delivery("delivery:b", "Hello.", SENT_AT, current),
+          ]),
+        ).toEqual({ "delivery:a": "read", "delivery:b": "unread" });
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("reads all of a file pi had not written yet at the send", () =>
       Effect.gen(function* () {
         const dir = yield* tempStateDir;

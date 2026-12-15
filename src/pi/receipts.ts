@@ -1,14 +1,8 @@
 /**
- * Attached pi's receipts for what regent sent it (#414, #909). The extension hands pi each
- * delivery as a `custom_message` naming it in `details.deliveryId`, which pi writes when a turn
- * takes it: read if that row is there, unread if not, lost if the session file is gone.
- *
- * Before each send, regent takes a checkpoint of the session file: its identity and length, and
- * the bytes just before its end. The receipt can only come after it, so the settle reads only the
- * rows written since. A checkpoint the file no longer bears out (the file was replaced, truncated,
- * or rewritten in place) or none at all (a delivery sent before checkpoints) reads the whole file,
- * in a worker thread, so a long session never blocks the daemon. A read never stops short of the
- * end of the file: a miss in part of it is not `unread`.
+ * Attached pi's receipts (#414, #909): pi writes a `custom_message` naming the delivery when a turn
+ * takes it. Its row comes after the checkpoint taken before the send, so a settle reads from there
+ * to the end, never less: a miss in part of the file is not `unread`. Without a checkpoint the
+ * file still bears out, it reads the whole file, in a worker.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Reads a session file by byte range, once per send or settle.
 import * as NodeFS from "node:fs";
@@ -77,10 +71,46 @@ const parseCheckpoint = (text: string | undefined): Checkpoint | undefined => {
   }
 };
 
+// The three functions below are self-contained: the worker runs their source.
+
+/** The bytes from `start` to `end`, or undefined when the file ends before `end`. */
+const readRange = (
+  fs: typeof NodeFS,
+  fd: number,
+  start: number,
+  end: number,
+): Buffer | undefined => {
+  const buffer = Buffer.alloc(Math.max(0, end - start));
+  let read = 0;
+  while (read < buffer.length) {
+    const n = fs.readSync(fd, buffer, read, buffer.length - read, start + read);
+    if (n === 0) return undefined;
+    read += n;
+  }
+  return buffer;
+};
+
+/** Whether the open file, of this length and identity, still bears `checkpoint` out. */
+const holds = (
+  fs: typeof NodeFS,
+  fd: number,
+  file: { readonly size: number; readonly dev: string; readonly ino: string },
+  checkpoint: Checkpoint,
+): boolean => {
+  if (checkpoint.offset > file.size) return false;
+  // A file that did not exist yet holds only what came after.
+  if (checkpoint.offset === 0) return true;
+  if (checkpoint.dev !== file.dev || checkpoint.ino !== file.ino || checkpoint.tail === undefined) {
+    return false;
+  }
+  const expected = Buffer.from(checkpoint.tail, "base64");
+  const actual = readRange(fs, fd, checkpoint.offset - expected.length, checkpoint.offset);
+  return actual !== undefined && actual.equals(expected);
+};
+
 /**
  * The delivery ids of the regent rows in `text`, a run of whole JSONL lines, among `ids`. A line
  * cut short (one still being written, or one the read began inside) parses as nothing.
- * Self-contained: the worker runs its source.
  */
 const receiptsIn = (text: string, ids: ReadonlyArray<string>, messageType: string): string[] => {
   const asked = new Set(ids);
@@ -112,29 +142,66 @@ const receiptsIn = (text: string, ids: ReadonlyArray<string>, messageType: strin
   return found;
 };
 
-/** What the worker does: reads the file from `start` to its end, if it is still the same file. */
+type ScanResult =
+  | { readonly type: "found"; readonly ids: ReadonlyArray<string> }
+  | { readonly type: "lost" | "unreadable" };
+
+/** The open file's length and identity. */
+const fileOf = (fs: typeof NodeFS, fd: number) => {
+  const stat = fs.fstatSync(fd, { bigint: true });
+  return { size: Number(stat.size), dev: String(stat.dev), ino: String(stat.ino) };
+};
+
+/**
+ * Where every receipt must come after: the earliest checkpoint, when the open file bears each one
+ * out (`held`), else its start. With the file's length, to read to.
+ */
+const startOf = (
+  fs: typeof NodeFS,
+  fd: number,
+  checkpoints: ReadonlyArray<Checkpoint | undefined | null>,
+): { readonly start: number; readonly size: number; readonly held: boolean } => {
+  const file = fileOf(fs, fd);
+  let start = file.size;
+  for (const checkpoint of checkpoints) {
+    if (checkpoint == null || !holds(fs, fd, file, checkpoint)) {
+      return { start: 0, size: file.size, held: false };
+    }
+    start = Math.min(start, checkpoint.offset);
+  }
+  return { start, size: file.size, held: true };
+};
+
+/** The receipts in the open file from `start` to `size`; a file cut while read can't tell yet. */
+const scanRange = (
+  fs: typeof NodeFS,
+  fd: number,
+  range: { readonly start: number; readonly size: number },
+  ids: ReadonlyArray<string>,
+  messageType: string,
+): ScanResult => {
+  const bytes = readRange(fs, fd, range.start, range.size);
+  return bytes === undefined
+    ? { type: "unreadable" }
+    : { type: "found", ids: receiptsIn(bytes.toString("utf8"), ids, messageType) };
+};
+
+/** What the worker does: opens the file again, checks the checkpoints again, and reads. */
 const workerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
 const fs = require("node:fs");
+const readRange = ${readRange.toString()};
+const holds = ${holds.toString()};
 const receiptsIn = ${receiptsIn.toString()};
-const { path, start, dev, ino, ids, messageType } = workerData;
+const fileOf = ${fileOf.toString()};
+const startOf = ${startOf.toString()};
+const scanRange = ${scanRange.toString()};
+const { path, checkpoints, ids, messageType } = workerData;
 let result;
 try {
   const fd = fs.openSync(path, "r");
   try {
-    const stat = fs.fstatSync(fd, { bigint: true });
-    if (dev !== undefined && (String(stat.dev) !== dev || String(stat.ino) !== ino)) {
-      result = { type: "unreadable" };
-    } else {
-      const buffer = Buffer.alloc(Math.max(0, Number(stat.size) - start));
-      let read = 0;
-      while (read < buffer.length) {
-        const n = fs.readSync(fd, buffer, read, buffer.length - read, start + read);
-        if (n === 0) break;
-        read += n;
-      }
-      result = { type: "found", ids: receiptsIn(buffer.subarray(0, read).toString("utf8"), ids, messageType) };
-    }
+    result = scanRange(fs, fd, startOf(fs, fd, checkpoints), ids, messageType);
   } finally {
     fs.closeSync(fd);
   }
@@ -144,18 +211,11 @@ try {
 parentPort.postMessage(result);
 `;
 
-type ScanResult =
-  | { readonly type: "found"; readonly ids: ReadonlyArray<string> }
-  | { readonly type: "lost" | "unreadable" };
-
-/** Scans the file from `start` in a worker thread. */
-const scanInWorker = (input: {
-  readonly path: string;
-  readonly start: number;
-  readonly dev?: string;
-  readonly ino?: string;
-  readonly ids: ReadonlyArray<string>;
-}): Promise<ScanResult> =>
+const scanInWorker = (
+  path: string,
+  checkpoints: ReadonlyArray<Checkpoint | undefined>,
+  ids: ReadonlyArray<string>,
+): Promise<ScanResult> =>
   new Promise((resolve) => {
     let settled = false;
     const done = (result: ScanResult) => {
@@ -165,62 +225,17 @@ const scanInWorker = (input: {
     };
     const worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
-      workerData: { ...input, ids: [...input.ids], messageType: DELIVERY_MESSAGE_TYPE },
+      workerData: {
+        path,
+        checkpoints: checkpoints.map((checkpoint) => checkpoint ?? null),
+        ids: [...ids],
+        messageType: DELIVERY_MESSAGE_TYPE,
+      },
     });
     worker.once("message", (result: ScanResult) => done(result));
     worker.once("error", () => done({ type: "unreadable" }));
     worker.once("exit", () => done({ type: "unreadable" }));
   });
-
-/** Where to start reading, and the file's length and identity then. */
-interface Plan {
-  readonly start: number;
-  readonly size: number;
-  readonly dev: string;
-  readonly ino: string;
-}
-
-/**
- * The earliest byte every delivery's receipt must come after: its checkpoint's end when the file
- * still bears the checkpoint out, else the file's start.
- */
-const planRead = (fd: number, deliveries: ReadonlyArray<SentDelivery>): Plan => {
-  const stat = NodeFS.fstatSync(fd, { bigint: true });
-  const size = Number(stat.size);
-  const dev = String(stat.dev);
-  const ino = String(stat.ino);
-  const holds = (checkpoint: Checkpoint | undefined): checkpoint is Checkpoint => {
-    if (checkpoint === undefined || checkpoint.offset > size) return false;
-    // A file that did not exist yet holds only what came after.
-    if (checkpoint.offset === 0) return true;
-    if (checkpoint.dev !== dev || checkpoint.ino !== ino || checkpoint.tail === undefined) {
-      return false;
-    }
-    const expected = Buffer.from(checkpoint.tail, "base64");
-    const actual = Buffer.alloc(expected.length);
-    NodeFS.readSync(fd, actual, 0, actual.length, checkpoint.offset - actual.length);
-    return actual.equals(expected);
-  };
-  let start = size;
-  for (const delivery of deliveries) {
-    const checkpoint = parseCheckpoint(delivery.checkpoint);
-    start = Math.min(start, holds(checkpoint) ? checkpoint.offset : 0);
-    if (start === 0) break;
-  }
-  return { start, size, dev, ino };
-};
-
-/** The bytes from `start` to `size`, as whole lines: a line the read begins inside is dropped. */
-const readLines = (fd: number, start: number, size: number): string => {
-  const buffer = Buffer.alloc(size - start);
-  let read = 0;
-  while (read < buffer.length) {
-    const n = NodeFS.readSync(fd, buffer, read, buffer.length - read, start + read);
-    if (n === 0) break;
-    read += n;
-  }
-  return buffer.subarray(0, read).toString("utf8");
-};
 
 /** Attached pi's verdicts, or undefined when the file can't be read now, for the settle to retry. */
 export const piAttachedEvidence = async (
@@ -228,36 +243,24 @@ export const piAttachedEvidence = async (
   deliveries: ReadonlyArray<SentDelivery>,
 ): Promise<Readonly<Record<string, DeliveryVerdict>> | undefined> => {
   const ids = deliveries.map((delivery) => delivery.deliveryId);
+  const checkpoints = deliveries.map((delivery) => parseCheckpoint(delivery.checkpoint));
   const verdicts = (verdict: (id: string) => DeliveryVerdict) =>
     Object.fromEntries(ids.map((id) => [id, verdict(id)]));
-  let fd: number;
+  let scan: ScanResult | undefined;
   try {
-    fd = NodeFS.openSync(sessionFile, "r");
-  } catch (error) {
-    return isMissing(error) ? verdicts(() => "lost") : undefined;
-  }
-  let scan: ScanResult;
-  try {
-    const plan = planRead(fd, deliveries);
-    if (plan.size - plan.start <= MAIN_THREAD_READ_LIMIT) {
-      scan = {
-        type: "found",
-        ids: receiptsIn(readLines(fd, plan.start, plan.size), ids, DELIVERY_MESSAGE_TYPE),
-      };
-    } else {
+    const fd = NodeFS.openSync(sessionFile, "r");
+    try {
+      const range = startOf(NodeFS, fd, checkpoints);
+      if (range.held && range.size - range.start <= MAIN_THREAD_READ_LIMIT) {
+        scan = scanRange(NodeFS, fd, range, ids, DELIVERY_MESSAGE_TYPE);
+      }
+    } finally {
       NodeFS.closeSync(fd);
-      fd = -1;
-      scan = await scanInWorker({
-        path: sessionFile,
-        start: plan.start,
-        ...(plan.start === 0 ? {} : { dev: plan.dev, ino: plan.ino }),
-        ids,
-      });
     }
-  } catch {
-    return undefined;
-  } finally {
-    if (fd !== -1) NodeFS.closeSync(fd);
+    // A full scan, or a long read since the checkpoints.
+    scan ??= await scanInWorker(sessionFile, checkpoints, ids);
+  } catch (error) {
+    scan = { type: isMissing(error) ? "lost" : "unreadable" };
   }
   if (scan.type !== "found") return scan.type === "lost" ? verdicts(() => "lost") : undefined;
   const read = new Set(scan.ids);
