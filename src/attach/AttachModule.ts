@@ -154,6 +154,7 @@ import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { agentBlock } from "./agentAttach.ts";
+import { makeBlockWatch, type Observed } from "./blockWatch.ts";
 import * as Phase from "./phase.ts";
 import { isArchived, type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
@@ -472,6 +473,18 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const moves = Transitions.make(sql);
   const kit = { decisions, inbox, moves, continuations, phases };
   const { snapshotById } = phases;
+  const blockWatch = yield* makeBlockWatch({
+    layout: options.layout,
+    // Replay-safe: the command reads the attach, and one id per attach makes a second report a
+    // replay.
+    closed: (attach) =>
+      engine.dispatch({
+        commandId: `attach-block-closed:${attach.attachId}`,
+        type: ATTACH_BLOCK_CLOSED,
+        threadId: attach.threadId,
+        payload: { attachId: attach.attachId },
+      }),
+  });
   /**
    * `regent attach <id> --here` as a layout runs it. A layout starts it from a Rex block, whose
    * env is not the daemon's, so the state and config directories are passed on, and a test's
@@ -504,19 +517,23 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   /**
    * Whether Rex has closed the block a running attach's TUI runs in, which only Rex knows: a
-   * close in the Rex app hangs up nothing for about a minute (#493). Open unless its close would
-   * close the TUI, and for a block regent does not know. When Rex cannot say, why: not a close
-   * (#755).
+   * close in the Rex app hangs up nothing for about a minute (#493). The Daemon's one block watch
+   * asks Rex about every attach's block at once, when Rex's events say something changed
+   * (`./blockWatch.ts`), and reports a close itself; this reads what Rex last said. Open unless its
+   * close would close the TUI, and for a block regent does not know. When Rex cannot say, why: not
+   * a close (#755).
    */
-  const blockState = (
-    s: Phase.AttachSnapshot,
-  ): Effect.Effect<"open" | "closed" | { readonly failed: string }> =>
-    s.attachRow.block === null || !Phase.closesWithBlock(s)
-      ? Effect.succeed("open")
-      : options.layout.blockOpen(s.attachRow.block).pipe(
-          Effect.map((open) => (open ? ("open" as const) : ("closed" as const))),
-          Effect.catch((error) => Effect.succeed({ failed: error.detail })),
-        );
+  const blockState = (s: Phase.AttachSnapshot): Effect.Effect<Observed> => {
+    const block = s.attachRow.block;
+    if (block === null || !Phase.closesWithBlock(s)) {
+      return Effect.as(blockWatch.forget(s.attachRow.attach_id), "open" as const);
+    }
+    return blockWatch.observe({
+      attachId: s.attachRow.attach_id,
+      threadId: s.attachRow.thread_id,
+      block,
+    });
+  };
 
   /**
    * A wrapper report's attach. Once a wrapper has taken the attach (`attach.wrapper-ready`),
@@ -1759,8 +1776,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           function* ({ threadId, payload }) {
             if (threadId === undefined) return;
             const s = yield* snapshotById(threadId, payload.attachId);
+            // An attach that is over has no block to watch.
+            if (s === undefined) return yield* blockWatch.forget(payload.attachId);
             // Before its TUI runs, a claimed attach's lease holds its wrapper's pid.
-            if (s === undefined || s.attachRow.status === "handoff") return;
+            if (s.attachRow.status === "handoff") return;
             const running = s.attachRow.status === "running";
             const watched = Phase.watchedProcess(s);
             if (watched === undefined || isSameProcess(watched.pid, watched.processStart)) {

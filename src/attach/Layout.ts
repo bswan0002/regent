@@ -172,11 +172,97 @@ export interface LayoutExecutor {
    */
   readonly blockOpen: (block: string) => Effect.Effect<boolean, LayoutFailed>;
   /**
+   * Whether Rex has each block open, in one call however many there are, as `blockOpen` reads
+   * one: an open block with the session that holds it, a closed one, or why Rex cannot say. Fails
+   * only when Rex can say nothing of any of them.
+   */
+  readonly blocksOpen: (
+    blocks: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyMap<string, BlockState>, LayoutFailed>;
+  /**
+   * Follows Rex's events until the stream ends, calling `onChange` with the session of each event
+   * that can close or move a block: a view change, or a window, block, or session closing. An
+   * event is a hint to check the blocks again, never a close (#755). `onChange` takes the hint when
+   * it is called, and returns a wait for it to be acted on, which a caller may run or drop: the Rex
+   * stream drops it, and a test's fake runs it. It fails, saying why, when the stream ends or cannot start; that says nothing of
+   * any block.
+   */
+  readonly watchBlocks: (
+    onChange: (session: string) => Effect.Effect<void>,
+  ) => Effect.Effect<never, LayoutFailed>;
+  /**
    * Fails, saying why, when the Rex CLI or server is older than regent needs (`./rexVersion.ts`,
    * #755). A success is kept for the executor's life; a failure is checked again next time.
    */
   readonly supported: Effect.Effect<void, LayoutFailed | RexTooOld>;
 }
+
+/**
+ * What Rex says of a block: open, in the session that holds it when Rex said which; closed; or
+ * why it cannot say.
+ */
+export type BlockState =
+  | { readonly open: true; readonly session?: string }
+  | { readonly open: false }
+  | { readonly failed: string };
+
+/**
+ * The events `watchBlocks` passes on. The rest, such as a client connecting, a terminal's process
+ * changing, or a block's owner changing, cannot close a block, and a `rex` call of regent's own
+ * makes them.
+ */
+const BLOCK_CHANGES: ReadonlySet<string> = new Set([
+  "session_view_changed",
+  "window_closed",
+  "block_closed",
+  "session_destroyed",
+  "session_closed",
+]);
+
+/**
+ * The session a `rex events --json` line names, when the event is one that can close or move a
+ * block: `{"type":"session_event","payload":{"session_id":…,"event":{"type":…}}}`, or a server
+ * event such as `{"type":"session_destroyed","payload":{"session_id":…}}`.
+ */
+const blockChangeOf = (line: string): string | undefined => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const event = parsed as {
+    readonly type?: unknown;
+    readonly payload?: {
+      readonly session_id?: unknown;
+      readonly event?: { readonly type?: unknown };
+    };
+  };
+  const session = event.payload?.session_id;
+  if (typeof session !== "string") return undefined;
+  const type = event.type === "session_event" ? event.payload?.event?.type : event.type;
+  return typeof type === "string" && BLOCK_CHANGES.has(type) ? session : undefined;
+};
+
+const decodeResolved = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      results: Schema.NullOr(
+        Schema.Array(
+          Schema.Struct({
+            query: Schema.String,
+            status: Schema.String,
+            reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+            target: Schema.optionalKey(
+              Schema.NullOr(Schema.Struct({ session_id: Schema.optionalKey(Schema.String) })),
+            ),
+          }),
+        ),
+      ),
+    }),
+  ),
+);
 
 /** Where the default layout opens a Thread outside any project that has no origin to sit beside. */
 export const NO_PROJECT_REX_SESSION = "regent";
@@ -193,6 +279,10 @@ const REX_NOT_FOUND = 3;
  * block: an old Rex also exits 3, "not found", for a block ID it will not take as a session (#755).
  */
 const noOpenBlock = (block: string) => `no open block has ID ${JSON.stringify(block)}`;
+/** `rex` exits with this code when it cannot reach its server: none runs, or it went away. */
+const REX_UNREACHABLE = 4;
+/** How often `watchBlocks` passes on more of a burst of Rex events. */
+const CHANGE_THROTTLE_MS = 250;
 /** The `float` layout's layer, as `[x, y, w, h]` fractions of its window. */
 const FLOAT_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
@@ -308,6 +398,83 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
     child.stdin.end(input ?? "");
     return Effect.sync(() => {
       clearTimeout(drain);
+      child.kill("SIGKILL");
+    });
+  });
+
+/**
+ * Follows `rex events --json` until it ends, passing each block change's session to `onChange`.
+ * The stream's end is a failure: Rex exits non-zero when its server goes away, and an end is a loss
+ * of the stream whatever its code. An interrupt kills the process it started, by the handle its
+ * spawn returned.
+ */
+const followEvents = (command: string, onChange: (session: string) => Effect.Effect<void>) =>
+  Effect.callback<never, LayoutFailed>((resume) => {
+    let pending = "";
+    let stderr = "";
+    let settled = false;
+    // A burst of events, such as a close's or a person switching tabs, is passed on at once and
+    // then at most once per CHANGE_THROTTLE_MS, each session once: each pass costs regent a `rex`
+    // call.
+    const held = new Set<string>();
+    let throttle: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      throttle = undefined;
+      if (held.size === 0 || settled) return;
+      const sessions = [...held];
+      held.clear();
+      // The wait each call returns is dropped: the stream reads on whatever the watch does.
+      for (const session of sessions) void onChange(session);
+      // @effect-diagnostics-next-line globalTimers:off -- Wall-clock, like the events it paces, and cleared on settle or interrupt.
+      throttle = setTimeout(flush, CHANGE_THROTTLE_MS);
+    };
+    const changed = (session: string) => {
+      held.add(session);
+      if (throttle === undefined) flush();
+    };
+    const child = NodeChildProcess.spawn(command, ["events", "--json"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    child.stdout.setEncoding("utf8").on("data", (text: string) => {
+      pending += text;
+      let newline = pending.indexOf("\n");
+      while (newline !== -1) {
+        const session = blockChangeOf(pending.slice(0, newline));
+        pending = pending.slice(newline + 1);
+        if (session !== undefined) changed(session);
+        newline = pending.indexOf("\n");
+      }
+      // A line no event is this long: drop it rather than hold it.
+      if (pending.length > STDOUT_MAX_CHARS) pending = "";
+    });
+    child.stderr.setEncoding("utf8").on("data", (text: string) => {
+      stderr = (stderr + text).slice(-OUTPUT_TAIL_CHARS);
+    });
+    const finish = (detail: string, notRun?: true) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(throttle);
+      // What the throttle held is passed on: the stream's end does not take it back.
+      for (const session of held) void onChange(session);
+      held.clear();
+      resume(Effect.fail(new LayoutFailed({ detail, ...(notRun ? { notRun } : {}) })));
+    };
+    child.once("error", (error: NodeJS.ErrnoException) =>
+      finish(
+        error.code === "ENOENT"
+          ? `${command} is not on PATH. Run \`regent doctor\``
+          : `${command}: ${error.message}`,
+        true,
+      ),
+    );
+    child.once("close", (code, signal) => {
+      const how = signal !== null ? `was killed by ${signal}` : `exited with code ${code}`;
+      const tail = stderr.trim();
+      finish(`${command} events ${how}${tail === "" ? "" : `: ${tail}`}`);
+    });
+    return Effect.sync(() => {
+      settled = true;
+      clearTimeout(throttle);
       child.kill("SIGKILL");
     });
   });
@@ -513,6 +680,17 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
           : Effect.void,
       ),
     );
+  /** Whether this Rex has answered `target.resolve`, so a failure of it is not its age. */
+  let resolves = false;
+  // `block ls`, not `block inspect`: it is small, and scoping by the block finds it or fails.
+  const blockOpenOne = (block: string) =>
+    run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
+      Effect.as(true),
+      Effect.catchIf(
+        (error) => error.code === REX_NOT_FOUND && error.detail.includes(noOpenBlock(block)),
+        () => Effect.succeed(false),
+      ),
+    );
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout === "float") {
@@ -589,15 +767,67 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       yield* showBlock(block, origin);
     }),
     show: (block) => showBlock(block, undefined),
-    // `block ls`, not `block inspect`: it is small, and scoping by the block finds it or fails.
-    blockOpen: (block) =>
-      run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) => error.code === REX_NOT_FOUND && error.detail.includes(noOpenBlock(block)),
-          () => Effect.succeed(false),
+    blockOpen: blockOpenOne,
+    blocksOpen: (blocks) => {
+      const one = (block: string): Effect.Effect<BlockState> =>
+        blockOpenOne(block).pipe(
+          Effect.map((open): BlockState => (open ? { open: true } : { open: false })),
+          Effect.catch((error) => Effect.succeed<BlockState>({ failed: error.detail })),
+        );
+      // A Rex whose `target.resolve` regent cannot use is asked about each block, as before.
+      const each = (resolveFailed: LayoutFailed) =>
+        Effect.forEach(blocks, (block) =>
+          Effect.map(one(block), (state) => [block, state] as const),
+        ).pipe(
+          Effect.flatMap((states) =>
+            states.every(([, state]) => "failed" in state)
+              ? Effect.fail(resolveFailed)
+              : Effect.succeed(new Map(states)),
+          ),
+        );
+      if (blocks.length === 0) return Effect.succeed(new Map());
+      return encodeJson({ kinds: ["session"], queries: blocks }).pipe(
+        Effect.orDie,
+        Effect.flatMap((input) => run(rex, ["api", "call", "target.resolve", "-"], input)),
+        Effect.flatMap((json) =>
+          decodeResolved(json).pipe(Effect.mapError(unexpectedJson("rex api call target.resolve"))),
         ),
-      ),
+        Effect.map((resolved) => {
+          const byQuery = new Map((resolved.results ?? []).map((result) => [result.query, result]));
+          return new Map(
+            blocks.map((block): readonly [string, BlockState] => {
+              const result = byQuery.get(block);
+              const session = result?.target?.session_id;
+              if (result?.status === "resolved" && session !== undefined) {
+                return [block, { open: true, session }];
+              }
+              // Only Rex's word that no open block has the ID is a close, as for `blockOpen`.
+              const reason = result?.reason ?? "";
+              if (result?.status === "not_found" && reason.includes(noOpenBlock(block))) {
+                return [block, { open: false }];
+              }
+              return [
+                block,
+                {
+                  failed: `rex api call target.resolve said ${result?.status ?? "nothing"} for ${block}${reason === "" ? "" : `: ${reason}`}`,
+                },
+              ];
+            }),
+          );
+        }),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            resolves = true;
+          }),
+        ),
+        // Only a Rex that has never resolved them, and that is up, is asked about each block.
+        Effect.catchIf(
+          (error) => !resolves && error.notRun !== true && error.code !== REX_UNREACHABLE,
+          each,
+        ),
+      );
+    },
+    watchBlocks: (onChange) => followEvents(rex, onChange),
     supported: Effect.suspend(() => (supported ? Effect.succeed(true) : checkSupported)).pipe(
       Effect.tap((verified) =>
         Effect.sync(() => {

@@ -429,6 +429,126 @@ describe("the Rex layout", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("asks about every block in one call, and reads a close only on Rex's word (#755)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const resolved = JSON.stringify({
+        results: [
+          {
+            query: "block:open",
+            status: "resolved",
+            target: { kind: "session", session_id: "session:a", label: "a" },
+          },
+          {
+            query: "block:gone",
+            status: "not_found",
+            reason: 'no open block has ID "block:gone"',
+          },
+          {
+            query: "block:old",
+            status: "not_found",
+            reason: '"block:old" is a block ID, not a session',
+          },
+        ],
+      });
+      const rex = scriptRex(
+        dir,
+        `echo "$*" >> "${dir}/calls"; cat > "${dir}/input"; echo '${resolved}'`,
+      );
+      const states = yield* makeRexLayout({ rex }).blocksOpen([
+        "block:open",
+        "block:gone",
+        "block:old",
+      ]);
+      expect(Object.fromEntries(states)).toEqual({
+        "block:open": { open: true, session: "session:a" },
+        "block:gone": { open: false },
+        "block:old": {
+          failed:
+            'rex api call target.resolve said not_found for block:old: "block:old" is a block ID, not a session',
+        },
+      });
+      expect(NodeFS.readFileSync(NodePath.join(dir, "calls"), "utf8")).toBe(
+        "api call target.resolve -\n",
+      );
+      expect(JSON.parse(NodeFS.readFileSync(NodePath.join(dir, "input"), "utf8"))).toEqual({
+        kinds: ["session"],
+        queries: ["block:open", "block:gone", "block:old"],
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks about each block when Rex cannot resolve them at once", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = scriptRex(
+        dir,
+        [
+          `if [ "$1" = "api" ]; then echo 'Error: unknown method "target.resolve"' >&2; exit 1; fi`,
+          `if [ "$4" = "block:gone" ]; then echo 'Error: session target "block:gone" not found: no open block has ID "block:gone"' >&2; exit 3; fi`,
+          `echo '{"blocks":[]}'`,
+        ].join("\n"),
+      );
+      const states = yield* makeRexLayout({ rex }).blocksOpen(["block:open", "block:gone"]);
+      expect(Object.fromEntries(states)).toEqual({
+        "block:open": { open: true },
+        "block:gone": { open: false },
+      });
+
+      // No server at all: Rex says nothing of any block, which is a failure, not a close, and is
+      // not asked about each block.
+      const down = scriptRex(
+        dir,
+        `echo "$*" >> "${dir}/down"; echo 'Error: no Rex server is running' >&2; exit 4`,
+      );
+      const failed = yield* Effect.flip(
+        makeRexLayout({ rex: down }).blocksOpen(["block:a", "block:b"]),
+      );
+      expect(failed.detail).toContain("no Rex server is running");
+      expect(NodeFS.readFileSync(NodePath.join(dir, "down"), "utf8")).toBe(
+        "api call target.resolve -\n",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("passes on Rex's events that can close a block, and fails when the stream ends", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const event = (session: string, type: string) =>
+        JSON.stringify({
+          type: "session_event",
+          payload: { session_id: session, event: { type, payload: {} } },
+        });
+      const lines = [
+        event("session:a", "client_connected"),
+        event("session:a", "block_event"),
+        event("session:a", "session_view_changed"),
+        event("session:a", "window_closed"),
+        event("session:b", "block_closed"),
+        JSON.stringify({ type: "session_destroyed", payload: { session_id: "session:c" } }),
+        JSON.stringify({ type: "session_created", payload: { session: { session_id: "x" } } }),
+        "not json",
+      ];
+      NodeFS.writeFileSync(NodePath.join(dir, "events"), `${lines.join("\n")}\n`);
+      const rex = scriptRex(
+        dir,
+        `cat "${dir}/events"; echo 'Error: server went away: EOF' >&2; exit 4`,
+      );
+      const seen: Array<string> = [];
+      const lost = yield* Effect.flip(
+        makeRexLayout({ rex }).watchBlocks((session) => {
+          seen.push(session);
+          // The wait it returns is the watch's; the stream drops it.
+          return Effect.die("the stream ran the wait");
+        }),
+      );
+      // A burst passes on its first at once, and the rest once each.
+      expect(seen[0]).toBe("session:a");
+      expect(new Set(seen)).toEqual(new Set(["session:a", "session:b", "session:c"]));
+      expect(lost.detail).toBe(`${rex} events exited with code 4: Error: server went away: EOF`);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses a Rex CLI or server older than regent's floor, and keeps a pass (#755)", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;

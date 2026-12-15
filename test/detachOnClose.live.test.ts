@@ -10,9 +10,11 @@
  * closes the tab as the app does, from a client attached to the session that sends `undoable`
  * and stays connected: a client that leaves frees what it holds.
  *
- * The bound: the daemon's watch asks Rex about the block every 2 s and closes a TUI whose block
- * is closed, as `regent detach` does, and the TUI exits on that hangup within a second (pi,
- * Claude Code, and Codex alike). An attach in that gap exits non-zero and says why.
+ * The bound: the Daemon's block watch asks Rex about the block when Rex's events say its session
+ * changed, which a close does at once, and closes a TUI whose block is closed, as `regent detach`
+ * does; the first watch of an attach, 2 s after its TUI starts, hands its block to that watch. The
+ * TUI exits on that hangup within a second (pi, Claude Code, and Codex alike). An attach in that
+ * gap exits non-zero and says why.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives real processes and a real Rex session.
 import * as NodeChildProcess from "node:child_process";
@@ -32,7 +34,7 @@ import {
   rex,
 } from "./liveFixture.ts";
 
-/** How long a closed tab's Thread may stay attached: two watch runs, and the TUI's exit. */
+/** How long a closed tab's Thread may stay attached: the event's check, and the TUI's exit. */
 const DETACH_BOUND_MS = 6_000;
 
 /**
