@@ -82,6 +82,7 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
           ? Effect.fail(new DriverError({ operation: "read the transcript", detail: path }))
           : Effect.succeed(verdicts);
       }),
+    sendCheckpoint: undefined,
     // Loaded on demand, as the driver is: the reader runs Claude Code.
     skills: (spec) =>
       Effect.promise(() => import("./skills.ts")).pipe(

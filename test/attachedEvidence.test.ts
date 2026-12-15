@@ -10,7 +10,11 @@ import * as NodePath from "node:path";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { claudeAttachedEvidence } from "../src/claude/attachedEvidence.ts";
-import { piAttachedEvidence } from "../src/pi/evidence.ts";
+import {
+  MAIN_THREAD_READ_LIMIT,
+  piAttachedEvidence,
+  piSessionCheckpoint,
+} from "../src/pi/receipts.ts";
 import { tempStateDir } from "./harness.ts";
 
 const SENT_AT = Date.parse("2026-12-03T10:00:00.000Z");
@@ -22,11 +26,14 @@ const write = (dir: string, rows: ReadonlyArray<unknown>) => {
   return path;
 };
 
-const delivery = (deliveryId: string, text: string, sentAt = SENT_AT) => ({
+const delivery = (deliveryId: string, text: string, sentAt = SENT_AT, checkpoint?: string) => ({
   deliveryId,
   text,
   sentAt,
+  ...(checkpoint === undefined ? {} : { checkpoint }),
 });
+
+const line = (row: unknown) => JSON.stringify(row) + "\n";
 
 describe("Attached pi's settle evidence", () => {
   const header = [
@@ -71,10 +78,12 @@ describe("Attached pi's settle evidence", () => {
           { ...regentMessage(5, "", "Reminder."), customType: "regent-context", details: {} },
         ]);
         expect(
-          piAttachedEvidence(path, [
-            delivery("delivery:a", "What codeword? Reply with just the codeword."),
-            delivery("delivery:b", "Never shown."),
-          ]),
+          yield* Effect.promise(() =>
+            piAttachedEvidence(path, [
+              delivery("delivery:a", "What codeword? Reply with just the codeword."),
+              delivery("delivery:b", "Never shown."),
+            ]),
+          ),
         ).toEqual({ "delivery:a": "read", "delivery:b": "unread" });
       }).pipe(Effect.scoped),
   );
@@ -83,12 +92,195 @@ describe("Attached pi's settle evidence", () => {
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       expect(
-        piAttachedEvidence(NodePath.join(dir, "gone.jsonl"), [delivery("delivery:a", "x")]),
+        yield* Effect.promise(() =>
+          piAttachedEvidence(NodePath.join(dir, "gone.jsonl"), [delivery("delivery:a", "x")]),
+        ),
       ).toEqual({ "delivery:a": "lost" });
       // A directory where the file should be reads as an error other than ENOENT.
-      expect(piAttachedEvidence(dir, [delivery("delivery:a", "x")])).toBeUndefined();
+      expect(
+        yield* Effect.promise(() => piAttachedEvidence(dir, [delivery("delivery:a", "x")])),
+      ).toBeUndefined();
     }).pipe(Effect.scoped),
   );
+
+  describe("from the checkpoint taken before each send (#909)", () => {
+    /** Rows pi wrote before the send: `bytes` of them, none a receipt. */
+    const history = (bytes: number) => {
+      const rows: Array<string> = header.map(line);
+      let size = rows.join("").length;
+      for (let index = 0; size < bytes; index++) {
+        const row = line({
+          type: "message",
+          id: `m${index}`,
+          parentId: "d8cd",
+          timestamp: at(-500),
+          message: { role: "assistant", content: [{ type: "text", text: "x".repeat(4000) }] },
+        });
+        rows.push(row);
+        size += row.length;
+      }
+      return rows.join("");
+    };
+    const sessionIn = (dir: string, contents: string) => {
+      const path = NodePath.join(dir, "session.jsonl");
+      NodeFS.writeFileSync(path, contents);
+      return path;
+    };
+    const receipt = (deliveryId: string) => line(regentMessage(2, deliveryId, "Hello."));
+    const settle = (path: string, deliveries: Parameters<typeof piAttachedEvidence>[1]) =>
+      Effect.promise(() => piAttachedEvidence(path, deliveries));
+
+    it.effect("reads only what pi wrote after the send", () =>
+      Effect.gen(function* () {
+        // A receipt before the checkpoint can't be this send's: only the rows after it are read.
+        const path = sessionIn(yield* tempStateDir, history(4096) + receipt("delivery:a"));
+        const checkpoint = piSessionCheckpoint(path)!;
+        expect(
+          yield* settle(path, [delivery("delivery:a", "Hello.", SENT_AT, checkpoint)]),
+        ).toEqual({ "delivery:a": "unread" });
+        NodeFS.appendFileSync(path, receipt("delivery:b"));
+        expect(
+          yield* settle(path, [
+            delivery("delivery:a", "Hello.", SENT_AT, checkpoint),
+            delivery("delivery:b", "Hello.", SENT_AT, checkpoint),
+          ]),
+        ).toEqual({ "delivery:a": "unread", "delivery:b": "read" });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("finds a receipt after the checkpoint in a large session file", () =>
+      Effect.gen(function* () {
+        const path = sessionIn(yield* tempStateDir, history(3 * MAIN_THREAD_READ_LIMIT));
+        const checkpoint = piSessionCheckpoint(path)!;
+        NodeFS.appendFileSync(path, receipt("delivery:a"));
+        expect(
+          yield* settle(path, [
+            delivery("delivery:a", "Hello.", SENT_AT, checkpoint),
+            delivery("delivery:b", "Hello.", SENT_AT, checkpoint),
+          ]),
+        ).toEqual({ "delivery:a": "read", "delivery:b": "unread" });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "finds an old receipt far from the end, after a restart, however much came after it",
+      () =>
+        Effect.gen(function* () {
+          const path = sessionIn(yield* tempStateDir, history(4096));
+          const checkpoint = piSessionCheckpoint(path)!;
+          // The session ran on long after it took the delivery: past what the main thread reads.
+          NodeFS.appendFileSync(
+            path,
+            receipt("delivery:a") +
+              history(2 * MAIN_THREAD_READ_LIMIT).slice(header.map(line).join("").length),
+          );
+          expect(
+            yield* settle(path, [
+              delivery("delivery:a", "Hello.", SENT_AT, checkpoint),
+              delivery("delivery:b", "Hello.", SENT_AT, checkpoint),
+            ]),
+          ).toEqual({ "delivery:a": "read", "delivery:b": "unread" });
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("reads a delivery sent before checkpoints from the whole file", () =>
+      Effect.gen(function* () {
+        // Both the main thread's read and the worker's.
+        for (const bytes of [4096, 2 * MAIN_THREAD_READ_LIMIT]) {
+          const path = sessionIn(yield* tempStateDir, receipt("delivery:a") + history(bytes));
+          expect(
+            yield* settle(path, [
+              delivery("delivery:a", "Hello."),
+              delivery("delivery:b", "Hello.", SENT_AT, "not a checkpoint"),
+            ]),
+          ).toEqual({ "delivery:a": "read", "delivery:b": "unread" });
+        }
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("skips a row cut short at either end of what it reads", () =>
+      Effect.gen(function* () {
+        // The send came while pi was still writing a row.
+        const whole = receipt("delivery:early");
+        const path = sessionIn(yield* tempStateDir, history(4096) + whole.slice(0, 40));
+        const checkpoint = piSessionCheckpoint(path)!;
+        NodeFS.appendFileSync(path, whole.slice(40) + receipt("delivery:a"));
+        // And pi is still writing this one when the settle reads.
+        NodeFS.appendFileSync(path, receipt("delivery:b").slice(0, 60));
+        expect(
+          yield* settle(path, [
+            delivery("delivery:early", "Hello.", SENT_AT, checkpoint),
+            delivery("delivery:a", "Hello.", SENT_AT, checkpoint),
+            delivery("delivery:b", "Hello.", SENT_AT, checkpoint),
+          ]),
+        ).toEqual({ "delivery:early": "unread", "delivery:a": "read", "delivery:b": "unread" });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("reads a file the checkpoint no longer holds for from its start", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const read = (path: string, checkpoint: string) =>
+          settle(path, [delivery("delivery:a", "Hello.", SENT_AT, checkpoint)]);
+
+        // Replaced: a new file at the path, longer than the old, with the receipt before the
+        // old checkpoint's end.
+        const replaced = sessionIn(dir, history(4096));
+        const before = piSessionCheckpoint(replaced)!;
+        const next = NodePath.join(dir, "next.jsonl");
+        NodeFS.writeFileSync(next, receipt("delivery:a") + history(8192));
+        NodeFS.renameSync(next, replaced);
+        expect(yield* read(replaced, before)).toEqual({ "delivery:a": "read" });
+
+        // Truncated, then written again shorter.
+        const truncated = sessionIn(dir, history(8192));
+        const longer = piSessionCheckpoint(truncated)!;
+        NodeFS.writeFileSync(truncated, receipt("delivery:a"));
+        expect(yield* read(truncated, longer)).toEqual({ "delivery:a": "read" });
+
+        // Rewritten in place, as long as before or longer: the bytes before the checkpoint changed.
+        const rewritten = sessionIn(dir, history(4096));
+        const same = piSessionCheckpoint(rewritten)!;
+        NodeFS.writeFileSync(rewritten, receipt("delivery:a") + history(4096));
+        expect(yield* read(rewritten, same)).toEqual({ "delivery:a": "read" });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("reads from the start when any delivery's checkpoint no longer holds", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const path = sessionIn(dir, history(8192));
+        const old = piSessionCheckpoint(path)!;
+        // The file was replaced after the first send, with its receipt early in the new one.
+        const next = NodePath.join(dir, "next.jsonl");
+        NodeFS.writeFileSync(next, receipt("delivery:a") + history(16384));
+        NodeFS.renameSync(next, path);
+        const current = piSessionCheckpoint(path)!;
+        expect(
+          yield* settle(path, [
+            delivery("delivery:a", "Hello.", SENT_AT, old),
+            delivery("delivery:b", "Hello.", SENT_AT, current),
+          ]),
+        ).toEqual({ "delivery:a": "read", "delivery:b": "unread" });
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("reads all of a file pi had not written yet at the send", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const path = NodePath.join(dir, "session.jsonl");
+        const checkpoint = piSessionCheckpoint(path)!;
+        NodeFS.writeFileSync(path, history(4096) + receipt("delivery:a"));
+        expect(
+          yield* settle(path, [delivery("delivery:a", "Hello.", SENT_AT, checkpoint)]),
+        ).toEqual({ "delivery:a": "read" });
+        NodeFS.rmSync(path);
+        expect(
+          yield* settle(path, [delivery("delivery:a", "Hello.", SENT_AT, checkpoint)]),
+        ).toEqual({ "delivery:a": "lost" });
+      }).pipe(Effect.scoped),
+    );
+  });
 });
 
 describe("Attached Claude's settle evidence", () => {

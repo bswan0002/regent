@@ -756,9 +756,11 @@ describe("settling what an attached TUI was handed, at a detach after a crash (#
   it.effect("settles a sent delivery, and puts back one still scheduled for the TUI", () =>
     Effect.gen(function* () {
       const asked: Array<string> = [];
+      const checkpoints: Array<string | undefined> = [];
       const daemons = yield* restartable({
         settle: (delivery) => {
           asked.push(delivery.text);
+          checkpoints.push(delivery.checkpoint);
           return "unread";
         },
       });
@@ -804,6 +806,8 @@ describe("settling what an attached TUI was handed, at a detach after a crash (#
 
       yield* next.world.drain();
       expect(asked).toEqual(["Handed to the TUI."]);
+      // The send stored where pi's session file stood before it (#909).
+      expect(JSON.parse(checkpoints[0]!)).toMatchObject({ offset: expect.any(Number) });
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toMatch(/Handed to the TUI\.[\s\S]*Scheduled for the TUI\./);
       expect((yield* next.world.regent.show(thread.id)).mode).toBe("headless");

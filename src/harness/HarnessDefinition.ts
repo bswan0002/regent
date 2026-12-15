@@ -211,6 +211,8 @@ export interface SentDelivery {
   readonly sentAt: number;
   /** The harness's id for its prompt, when the Driver saw the harness take it (#900). */
   readonly inputId?: string;
+  /** Where its record stood just before the send (`HarnessDefinition.sendCheckpoint`, #909). */
+  readonly checkpoint?: string;
 }
 
 export interface EvidenceSpec extends TranscriptSpec {
@@ -307,6 +309,14 @@ export interface HarnessDefinition {
    * is `unknown`.
    */
   readonly evidence: EvidenceReader | undefined;
+  /**
+   * Where the attached session's record stands just before regent sends it a delivery (#909), as
+   * an opaque string the evidence reader gets back with the delivery. Undefined, or a checkpoint
+   * of undefined: the reader reads the whole record.
+   */
+  readonly sendCheckpoint:
+    | ((spec: TranscriptSpec) => Effect.Effect<string | undefined>)
+    | undefined;
   /** The skills a session in a workspace has (#903). Undefined: regent cannot list them. */
   readonly skills: SkillReader | undefined;
   /**

@@ -233,6 +233,8 @@ export const SendPayload = Schema.Struct({
   text: Schema.String,
   /** The lease generation of the process about to receive it. */
   generation: Schema.String,
+  /** Where the harness's record stood just before the send (#909). */
+  checkpoint: Schema.optionalKey(Schema.String),
 });
 export const DeliverySend = commandOperation(DELIVERY_SEND, {
   payload: SendPayload,
