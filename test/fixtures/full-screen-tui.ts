@@ -80,6 +80,7 @@ NodeRuntime.runMain(
       feed: { follow: () => ({ stop: () => {}, retry: () => {} }) },
       attach: () => new Promise<never>(() => {}),
       archive: () => new Promise<never>(() => {}),
+      move: () => new Promise<never>(() => {}),
       layouts: () => [],
       cancelWait: () => new Promise<never>(() => {}),
       refreshPullRequests: () => new Promise<never>(() => {}),

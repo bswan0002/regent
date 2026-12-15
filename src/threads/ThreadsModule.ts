@@ -163,6 +163,8 @@ import {
   type MessageView,
   type ServedRequest,
   type ThreadMove,
+  type ThreadPlace,
+  PlaceSide,
   type UnarchiveResult,
   RECENT_HUMAN_PROMPT_MS,
   THREAD_ARCHIVE,
@@ -461,6 +463,10 @@ const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
 const ThreadMoved = eventDefinition("thread.moved", {
   payload: Schema.Struct({ parent: Schema.NullOr(Schema.String), by: Schema.String }),
 });
+/** The Thread is now just before or after this sibling. */
+const ThreadPlaced = eventDefinition("thread.placed", {
+  payload: Schema.Struct({ side: PlaceSide, sibling: Schema.String, by: Schema.String }),
+});
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
 
@@ -491,7 +497,8 @@ type ViewedRow = Pick<
   | "archived_at"
   | "pending_swap"
   | "swapped_from"
->;
+> &
+  Partial<Pick<ThreadRow, "position">>;
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -602,6 +609,7 @@ const toView = (
   wakeBudgetLeft: runtime.wakeBudgetLeft,
   wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
+  ...(row.position === undefined ? {} : { position: row.position }),
   archivedAt: iso(row.archived_at),
   ...(runtime.pullRequests.length === 0 ? {} : { pullRequests: runtime.pullRequests }),
   ...swapView(row),
@@ -886,7 +894,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * The fleet: Threads in project order, then by creation, and every open attention item. `regent
+   * The fleet: Threads in project order, then by position, and every open attention item. `regent
    * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
    * Archived Threads are left out unless asked for, except one with an open attention item, such
    * as a kept workspace (#53): what waits on the user stays in sight.
@@ -905,7 +913,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           SELECT 1 FROM attention_items a
           WHERE a.thread_id = threads.thread_id AND a.resolved_at IS NULL
         ))
-      ORDER BY project, created_at, rowid
+      ORDER BY project, position
     `;
     return {
       threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
@@ -1230,6 +1238,49 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             )),
       ],
       moved: { from: asMoved(from), to: asMoved(parent) } satisfies ThreadMove,
+    };
+  });
+
+  /** The children of a parent, or a project's Threads with none, archived ones too, in order. */
+  const siblingsIn = (project: string, parent: string | null) =>
+    sql<Pick<ThreadRow, "thread_id" | "position">>`
+      SELECT thread_id, position FROM threads
+      WHERE project = ${project} AND parent IS ${parent} ORDER BY position
+    `;
+
+  /** A Thread's new place among `parent`'s children; undefined when it is there already. */
+  const planPlace = Effect.fn("ThreadsModule.planPlace")(function* (input: {
+    readonly sent: Pick<Command, "commandId" | "hook" | "unidentifiedAgent">;
+    readonly caller: ThreadRow | undefined;
+    readonly row: ThreadRow;
+    readonly parent: string | null;
+    readonly place: ThreadPlace;
+  }) {
+    const { row, parent, place } = input;
+    const named = qualifiedName(row);
+    const sibling = yield* threadById(place.sibling);
+    if (sibling === undefined) return yield* reject(`No Thread has id ${place.sibling}.`);
+    const beside = qualifiedName(sibling);
+    if (sibling.thread_id === row.thread_id) {
+      return yield* reject(`${named} cannot be placed ${place.side} itself.`);
+    }
+    if (isArchived(sibling)) {
+      return yield* reject(`${beside} is archived, so ${named} cannot be placed ${place.side} it.`);
+    }
+    if (sibling.project !== row.project || sibling.parent !== parent) {
+      const above = parent === null ? undefined : yield* threadById(parent);
+      return yield* reject(
+        `${beside} is not ${above === undefined ? `a Thread with no parent ${inProject(row.project)}` : `a child of ${qualifiedName(above)}`}, so ${named} cannot be placed ${place.side} it there.`,
+      );
+    }
+    if (row.parent === parent) {
+      const order = (yield* siblingsIn(row.project, parent)).map((each) => each.thread_id);
+      const gap = order.indexOf(row.thread_id) - order.indexOf(sibling.thread_id);
+      if (gap === (place.side === "before" ? -1 : 1)) return undefined;
+    }
+    return {
+      events: [newEvent(ThreadPlaced, { ...place, by: actorOf(input.sent, input.caller) })],
+      placed: { side: place.side, id: sibling.thread_id, thread: beside },
     };
   });
 
@@ -2260,10 +2311,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               payload.model === undefined &&
               payload.effort === undefined &&
               payload.permissionMode === undefined &&
-              payload.parent === undefined
+              payload.parent === undefined &&
+              payload.place === undefined
             ) {
               return yield* reject(
-                "Nothing to set. Pass --harness, --model, --effort, --clear-effort, --permission-mode, --parent, or --no-parent.",
+                "Nothing to set. Pass --harness, --model, --effort, --clear-effort, --permission-mode, --parent, --no-parent, --before, or --after.",
               );
             }
             if (payload.model !== undefined && payload.model.trim() === "") {
@@ -2278,7 +2330,18 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so its settings cannot change.${payload.parent === undefined ? "" : ` To bring it back there, run \`regent unarchive ${row.thread_id} ${parentFlag(payload.parent)}\`.`}`,
               );
             }
-            const { from: _, parent: __, ...settingsAsked } = payload;
+            if (payload.expectedParent !== undefined && payload.expectedParent !== row.parent) {
+              return yield* reject(
+                `${qualifiedName(row)} has moved to another parent meanwhile, so it was left there.`,
+              );
+            }
+            const {
+              from: _,
+              parent: __,
+              place: ___,
+              expectedParent: ____,
+              ...settingsAsked
+            } = payload;
             if (row.pending_swap !== null && Object.keys(settingsAsked).length > 0) {
               return yield* reject(
                 `${qualifiedName(row)} is already changing harness. Wait until it has: \`regent show ${qualifiedName(row)}\` says.`,
@@ -2288,9 +2351,24 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               payload.parent === undefined
                 ? undefined
                 : yield* planMove({ sent, caller, row, to: payload.parent, config, settings });
-            const moved = move === undefined ? {} : { moved: move.moved };
+            const place =
+              payload.place === undefined
+                ? undefined
+                : yield* planPlace({
+                    sent,
+                    caller,
+                    row,
+                    parent: payload.parent === undefined ? row.parent : payload.parent,
+                    place: payload.place,
+                  });
+            const moved = {
+              ...(move === undefined ? {} : { moved: move.moved }),
+              ...(place === undefined ? {} : { placed: place.placed }),
+            };
+            // The place is among the new parent's children, so the move comes first.
+            const treeEvents = [...(move?.events ?? []), ...(place?.events ?? [])];
             if (payload.harness !== undefined && payload.harness !== row.harness) {
-              yield* stage(move?.events ?? []);
+              yield* stage(treeEvents);
               const swap = yield* moveToHarness(sent, row, payload.harness, caller, settings);
               return { ...swap, result: { ...swap.result, ...moved } };
             }
@@ -2339,7 +2417,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               ...(effortChanged ? { effort } : {}),
               ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
             };
-            const view = yield* viewOf(updated, settings);
             yield* stage([
               ...(changed.length === 0
                 ? []
@@ -2351,8 +2428,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                       by: actorOf(sent, caller),
                     }),
                   ]),
-              ...(move?.events ?? []),
+              ...treeEvents,
             ]);
+            const { position } = (yield* threadById(threadId)) ?? row;
+            const view = yield* viewOf({ ...updated, position }, settings);
             return {
               effects: Object.keys(live).length === 0 ? [] : settingsContribution(commandId, live),
               result: {
@@ -2367,7 +2446,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               } satisfies SetResult,
             };
           }),
-        { lockThreads: ({ threadId, payload }) => parentLocks(threadId, payload.parent) },
+        {
+          lockThreads: ({ threadId, payload }) =>
+            parentLocks(threadId, payload.parent).pipe(
+              Effect.map((locks) =>
+                payload.place === undefined ? locks : [...locks, payload.place.sibling],
+              ),
+            ),
+        },
       ),
       // Archive cascades (#44, story 61; #50): each live child is archived, and so stopped,
       // before its parent, all in this one transaction, under every archived Thread's lock.
@@ -2630,7 +2716,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               INSERT INTO threads (
                 thread_id, project, name, harness, model, effort, permission_mode, cwd, created_at,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
-                workspace_branch, workspace_branch_made, workspace_state, workspace_checkouts
+                workspace_branch, workspace_branch_made, workspace_state, workspace_checkouts, position
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model ?? null}, ${created.effort ?? null}, ${created.permissionMode},
@@ -2641,7 +2727,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},
                 ${created.workspaceBranch ?? null}, ${created.workspaceBranchMade === true ? 1 : 0},
                 ${created.workspaceState ?? null},
-                ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)}
+                ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)},
+                (SELECT COALESCE(MAX(position), 0) + 1 FROM threads)
               )
             `.pipe(
             Effect.catchIf(isLiveNameConflict, () => nameTaken(created.project, created.name)),
@@ -2670,8 +2757,31 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       }),
       projector(ThreadMoved, (event) =>
         sql`
-            UPDATE threads SET parent = ${event.payload.parent} WHERE thread_id = ${event.threadId!}
+            UPDATE threads SET parent = ${event.payload.parent},
+              position = (SELECT MAX(position) + 1 FROM threads)
+            WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
+      ),
+      projector(
+        ThreadPlaced,
+        Effect.fn("ThreadsModule.projectThreadPlaced")(function* (event) {
+          const row = (yield* threadById(event.threadId!))!;
+          const was = yield* siblingsIn(row.project, row.parent);
+          const order = was
+            .map((sibling) => sibling.thread_id)
+            .filter((id) => id !== row.thread_id);
+          const at = order.indexOf(event.payload.sibling);
+          order.splice(event.payload.side === "before" ? at : at + 1, 0, row.thread_id);
+          // The siblings share out the positions they had, so each stays unique.
+          yield* Effect.forEach(
+            order.flatMap((id, index) =>
+              was[index]!.thread_id === id ? [] : [{ id, position: was[index]!.position }],
+            ),
+            ({ id, position }) =>
+              sql`UPDATE threads SET position = ${position} WHERE thread_id = ${id}`,
+            { discard: true },
+          );
+        }),
       ),
       projector(ThreadModelRecorded, (event) =>
         sql`

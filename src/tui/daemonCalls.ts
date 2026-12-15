@@ -13,6 +13,7 @@ import * as Verbs from "../client/Verbs.ts";
 import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
 import { PullRequestsRefresh } from "../pullRequests/operations.ts";
 import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
+import { ThreadSet } from "../threads/operations.ts";
 import { WaitCancel } from "../waits/operations.ts";
 import type { AppProps } from "./App.ts";
 import { attachFromTui } from "./attach.ts";
@@ -31,9 +32,15 @@ export interface TuiDaemonOptions {
   readonly speaker?: Verbs.Speaker;
 }
 
+/** A Thread of the same project by its own name: `alpha:lead` is `lead`. */
+const nameIn = (qualified: string) => qualified.slice(qualified.indexOf(":") + 1);
+
 export const tuiDaemonCalls = (
   options: TuiDaemonOptions,
-): Pick<AppProps, "attach" | "archive" | "cancelWait" | "refreshPullRequests" | "inbox"> => {
+): Pick<
+  AppProps,
+  "attach" | "archive" | "move" | "cancelWait" | "refreshPullRequests" | "inbox"
+> => {
   const { current } = options;
   const speaker = options.speaker ?? { kind: "human" };
   const verbs = Verbs.make(speaker, () => Effect.sync(current));
@@ -61,6 +68,28 @@ export const tuiDaemonCalls = (
           }),
           Effect.catch((error) =>
             Effect.succeed(err(`Couldn't archive ${thread.name}: ${error.message}`)),
+          ),
+        ),
+      ),
+    // What `regent set` sends with a parent or a place.
+    move: (thread, request) =>
+      Effect.runPromise(
+        verbs.command(ThreadSet, request, to(thread.id)).pipe(
+          Effect.map(({ result: { moved, placed } }) => {
+            const where = placed === undefined ? "" : ` ${placed.side} ${nameIn(placed.thread)}`;
+            if (moved === undefined) {
+              return ok(
+                where === ""
+                  ? `${thread.name} was already there.`
+                  : `Placed ${thread.name}${where}.`,
+              );
+            }
+            return ok(
+              `Moved ${thread.name} ${moved.to === null ? "to the project root" : `inside ${nameIn(moved.to.thread)}`}${where === "" ? "" : `,${where}`}.`,
+            );
+          }),
+          Effect.catch((error) =>
+            Effect.succeed(err(`Couldn't move ${thread.name}: ${error.message}`)),
           ),
         ),
       ),

@@ -565,6 +565,36 @@ describe("55_drop_settled", () => {
   );
 });
 
+describe("58_thread_position", () => {
+  it.live("keeps the order every client showed: by creation, then by insertion", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(57));
+        yield* sql`
+          INSERT INTO threads (
+            thread_id, project, name, harness, permission_mode, cwd, created_at, parent, archived_at
+          ) VALUES
+            ('late', 'p', 'late', 'pi', 'auto', '/w', 5, NULL, NULL),
+            ('lead', 'p', 'lead', 'pi', 'auto', '/w', 1, NULL, NULL),
+            ('tied', 'p', 'tied', 'pi', 'auto', '/w', 5, 'lead', NULL),
+            ('gone', 'p', 'gone', 'pi', 'auto', '/w', 3, 'lead', 9)
+        `;
+        yield* run(migrations);
+        expect(yield* sql`SELECT thread_id, position FROM threads ORDER BY position`).toEqual([
+          { thread_id: "lead", position: 1 },
+          { thread_id: "gone", position: 2 },
+          { thread_id: "late", position: 3 },
+          { thread_id: "tied", position: 4 },
+        ]);
+      }),
+    ),
+  );
+});
+
 describe("the migration order check", () => {
   it("reads every migration key from the manifest's source", () => {
     const source = NodeFS.readFileSync(

@@ -12,7 +12,19 @@ A Thread's parent was fixed when it was created. So replacing a lead meant keepi
 - **Both parents hear of it**, whoever made the move, in a quiet notice with their next turn. The parent that made the move gets none. The moved Thread gets none: Regent routes its questions.
 - **The workspace stays.** A shared child keeps working in its old parent's isolated workspace. Regent does not remove that workspace while a live Thread works in it: archiving the old parent keeps it, and `regent workspace rm` refuses, even with `--force`. A child whose shared workspace is already gone needs its owner back first, which makes it again; the owner can then be archived once more.
 
+## Siblings have an order
+
+Siblings were shown in the order they were created. The user may want another, and every client must show the same one, so the Daemon keeps it: `regent set --before` and `--after` place a Thread beside a sibling. The migration numbers every Thread in creation order, and a new or moved Thread goes last. An order changes nothing else, so no parent gets a notice and the TUI asks nothing first.
+
+In the TUI, a drag or the keys place a Thread. A change of parent changes whose stop and archive reach the Thread, so the TUI asks first and lists them. An old parent that is still above the new one still reaches it. The client sends the parent it showed, and the Daemon refuses when that has changed, or when the sibling has left.
+
+A row is one cell high, so it has no top and bottom edge to drop on. Its name means inside, and the rest of the row means beside. OpenCode reorders session tabs by drag, and t3code its projects, but neither drags in a tree.
+
 ## Considered Options
+
+- **Fractional positions, or an order list on the parent**: rejected. Siblings trade the positions they have, so nothing needs renumbering, and the project root needs no row of its own.
+- **The upper or lower neighbour by the pointer's side of the row**: rejected. A terminal reports the pointer by cell.
+- **Order kept in each client**: rejected. `regent list`, agents, and a second TUI would disagree.
 
 - **A `regent move` command**: rejected. The parent is one more field of the Thread, with the same flags as `regent create`.
 - **Move open Requests to the new parent**: rejected. The old parent may be mid-task on the answer, and the new one would be woken by a Reply to a Request it never saw.

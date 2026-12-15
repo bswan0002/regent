@@ -101,6 +101,7 @@ const renderStates = (
             feed,
             attach: options.attach ?? (() => Promise.resolve(err("unused"))),
             archive: () => Promise.resolve(err("unused")),
+            move: () => Promise.resolve(err("unused")),
             layouts: () => [],
             cancelWait: () => Promise.resolve(err("unused")),
             refreshPullRequests: () => refreshed(),

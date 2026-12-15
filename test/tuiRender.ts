@@ -11,8 +11,9 @@ import type { ConfigFiles } from "../src/tui/configFiles.ts";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
+import type { MoveRequest } from "../src/tui/move.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
-import { err, ok } from "../src/tui/statusLine.ts";
+import { err, ok, type Status } from "../src/tui/statusLine.ts";
 import { defaultTheme, type Theme, ThemeContext } from "../src/tui/theme.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { HOME_DIR, NO_INBOX, NOW } from "./tuiSample.ts";
@@ -93,6 +94,11 @@ export interface RenderOptions {
   /** `App`'s `seenAfterMs`. */
   readonly seenAfterMs?: number;
   readonly theme?: Theme;
+  /** What a move resolves with. It succeeds unless set. */
+  readonly moves?: Status;
+  /** `App`'s `unfoldAfterMs` and `edgeScrollMs`. */
+  readonly unfoldAfterMs?: number;
+  readonly edgeScrollMs?: number;
   readonly configFiles?: ConfigFiles;
 }
 
@@ -108,6 +114,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
     };
     const attached: Array<string> = [];
     const archived: Array<string> = [];
+    const moved: Array<{ readonly name: string } & MoveRequest> = [];
     const cancelled: Array<string> = [];
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -128,6 +135,10 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
                 archived.push(thread.name);
                 return Promise.resolve(ok(`Archived ${thread.name}.`));
               },
+              move: (thread, request) => {
+                moved.push({ name: thread.name, ...request });
+                return Promise.resolve(options.moves ?? ok(`Moved ${thread.name}.`));
+              },
               layouts: () => ["tab", "float"],
               cancelWait: (_thread, wait) => {
                 cancelled.push(wait.id);
@@ -142,6 +153,10 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
               now: () => NOW,
               refreshMs: 0,
               ...(options.seenAfterMs === undefined ? {} : { seenAfterMs: options.seenAfterMs }),
+              ...(options.unfoldAfterMs === undefined
+                ? {}
+                : { unfoldAfterMs: options.unfoldAfterMs }),
+              ...(options.edgeScrollMs === undefined ? {} : { edgeScrollMs: options.edgeScrollMs }),
             }),
           ),
         ),
@@ -182,6 +197,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       flushes,
       attached,
       archived,
+      moved,
       cancelled,
       lines,
       frames,
@@ -204,11 +220,20 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
           yield* renders("the tree", () => selectedLine() !== undefined);
         }),
       press: (key: string) => Effect.sync(() => app.stdin.write(key)),
-      /** A mouse press at a 1-based cell, as SGR mouse reporting writes it to stdin. */
+      /** A mouse press and its release at a 1-based cell, as SGR mouse reporting writes them. */
       click: (column: number, row: number, button: "left" | "right" = "left") =>
-        Effect.sync(() =>
-          app.stdin.write(`\u001B[<${button === "left" ? 0 : 2};${column};${row}M`),
-        ),
+        Effect.sync(() => {
+          const at = `\u001B[<${button === "left" ? 0 : 2};${column};${row}`;
+          app.stdin.write(`${at}M${at}m`);
+        }),
+      /** The left button going down at a 1-based cell. */
+      hold: (column: number, row: number) =>
+        Effect.sync(() => app.stdin.write(`\u001B[<0;${column};${row}M`)),
+      /** The pointer moving to a 1-based cell with the left button held. */
+      dragTo: (column: number, row: number) =>
+        Effect.sync(() => app.stdin.write(`\u001B[<32;${column};${row}M`)),
+      release: (column: number, row: number) =>
+        Effect.sync(() => app.stdin.write(`\u001B[<0;${column};${row}m`)),
       /** The pointer moving to a 1-based cell with the left button held, then let go there. */
       drag: (column: number, row: number) =>
         Effect.sync(() =>

@@ -1239,11 +1239,93 @@ describe("regent tui", () => {
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       const at = tui.rowOf(thread.name);
       for (const chunk of ["\u001B", "[<0;", `4;${at}`, "M"]) yield* tui.press(chunk);
+      for (const chunk of ["\u001B[<0;4", `;${at}`, "m"]) yield* tui.press(chunk);
       yield* layout.opened(1);
       expect(tui.attaches).toHaveLength(1);
       // Nothing of the split report reached the keys: `M` and the digits typed nothing.
       expect(tui.frame()).not.toContain("+archived");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "moves a Thread by drag in every client, keeping its Request, session and subtree",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupCreate();
+        const {
+          regent,
+          world: { verbs, pi, drain },
+        } = fixture;
+        const { human } = verbs;
+        const make = (name: string) => human.create({ where: { project: "alpha" }, name });
+        const lead = (yield* make("lead")).thread;
+        const next = (yield* make("next")).thread;
+        const leadProcess = yield* fixture.world.wake(pi, lead.id);
+        const link = yield* fixture.world.linkOf(leadProcess);
+        yield* link.create({ task: "Advise.", name: "advisor" });
+        yield* piTurn(leadProcess, "Asked.");
+        const advisor = yield* regent.show("advisor");
+        yield* human.create({
+          where: { project: "alpha" },
+          name: "scout",
+          parent: { ref: advisor.id },
+        });
+        yield* drain();
+        const [request] = yield* regent.requests();
+        const { session } = yield* regent.show("advisor");
+        expect(session.current).not.toBeNull();
+        const mine = yield* renderTui(fixture.world);
+        const other = yield* renderTui(fixture.world);
+        for (const tui of [mine, other])
+          yield* tui.renders("the tree", () => tui.row("scout") !== undefined);
+        // The rows in screen order, once no Thread is held.
+        const order = (tui: typeof mine) =>
+          tui.text().includes("≡")
+            ? []
+            : ["lead", "next", "advisor", "scout"].sort((a, b) => tui.rowOf(a) - tui.rowOf(b));
+        const dragged = (from: string, to: string, column: number) =>
+          Effect.gen(function* () {
+            yield* mine.press(`\u001B[<0;6;${mine.rowOf(from)}M`);
+            const at = `${column};${mine.rowOf(to)}`;
+            yield* mine.press(`\u001B[<32;${at}M`);
+            yield* mine.renders("the Thread held", () => mine.text().includes("≡ "));
+            yield* mine.press(`\u001B[<0;${at}m`);
+          });
+
+        // A new order of siblings asks nothing, and both clients show it.
+        yield* dragged("next", "lead", 70);
+        for (const tui of [mine, other]) {
+          yield* tui.renders("the new order", () => order(tui)[0] === "next");
+          expect(order(tui)).toEqual(["next", "lead", "advisor", "scout"]);
+        }
+
+        // Another parent asks first, and the tree is as it was until the answer.
+        yield* dragged("advisor", "next", 6);
+        yield* mine.renders("the question", () => mine.text().includes("Move Thread?"));
+        yield* drain();
+        expect((yield* regent.show("advisor")).parent).toBe(lead.id);
+        yield* mine.press("\t");
+        yield* mine.press("\r");
+        yield* other.renders("the move", () => order(other)[1] === "advisor");
+        expect(order(other)).toEqual(["next", "advisor", "scout", "lead"]);
+        yield* mine.renders("the outcome", () =>
+          mine.text().includes("✓ Moved advisor inside next."),
+        );
+
+        const moved = yield* regent.show("advisor");
+        expect(moved).toMatchObject({
+          parent: next.id,
+          session,
+          cwd: advisor.cwd,
+          servedRequest: { id: request!.id },
+        });
+        expect((yield* regent.show("scout")).parent).toBe(advisor.id);
+        expect(yield* regent.request(request!.id)).toEqual(request);
+        // The old parent asked, so it still gets the Reply.
+        yield* piTurn(yield* fixture.world.processOf(pi, advisor.id), "Advice.");
+        yield* drain();
+        expect(leadProcess.prompts.at(-1)).toContain("Advice.");
+      }).pipe(Effect.scoped),
   );
 
   it.effect("switches to the tab clicked in the header", () =>

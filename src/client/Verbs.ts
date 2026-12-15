@@ -82,6 +82,7 @@ import {
   ThreadArchive,
   ThreadRename,
   ThreadResolve,
+  type ThreadPlace,
   ThreadSet,
   ThreadUnarchive,
   type ThreadView,
@@ -356,9 +357,13 @@ export interface UnarchiveInput {
   readonly parent?: NewParent;
 }
 
-export interface SetInput extends Omit<PayloadOf<typeof ThreadSet>, "from" | "parent"> {
+export interface SetInput extends Omit<PayloadOf<typeof ThreadSet>, "from" | "parent" | "place"> {
   readonly thread: ThreadReference;
   readonly parent?: NewParent;
+  /** Its place: just before or after this sibling. */
+  readonly place?:
+    | { readonly side: ThreadPlace["side"]; readonly sibling: ThreadReference }
+    | undefined;
 }
 
 /** How an attach is asked for. */
@@ -964,11 +969,18 @@ export const make = <E = never, R = never>(
   });
 
   const set = Effect.fn("Verbs.set")(function* (input: SetInput) {
-    const { thread: reference, parent, ...settings } = input;
+    const { thread: reference, parent, place, ...settings } = input;
     const { from, client, thread } = yield* reach({ reference });
+    const sibling =
+      place && (yield* resolve(client, place.sibling, place.sibling.where?.project === undefined));
     const result = yield* client.dispatch(
       ThreadSet,
-      { ...settings, ...(yield* newParent(client, parent)), ...from },
+      {
+        ...settings,
+        ...(yield* newParent(client, parent)),
+        ...(place && sibling ? { place: { side: place.side, sibling: sibling.id } } : {}),
+        ...from,
+      },
       { threadId: thread.id },
     );
     return { thread, set: result };

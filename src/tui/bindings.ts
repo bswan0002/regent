@@ -72,7 +72,8 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
 /**
  * The view a binding belongs to: the fleet, the Inbox (#547), the help overlay over either, the
  * Inbox's composer (#548), which takes every other key as text, the Fleet's context menu (#782),
- * the status line's question before an archive, Chat, or the key list over Chat.
+ * the status line's question before an archive, a Thread moving in the tree, Chat, or the key list
+ * over Chat.
  */
 export type View =
   | "fleet"
@@ -81,6 +82,7 @@ export type View =
   | "compose"
   | "menu"
   | "confirm"
+  | "move"
   | "chat"
   | "chat-keys";
 
@@ -122,6 +124,9 @@ export interface ChatState {
 /** Where a key scrolls the Fleet's tree to: a page up or down, or an end. */
 export type ScrollTo = "pageup" | "pagedown" | "home" | "end";
 
+/** Where a key takes a Thread that moves in the tree: by places, a level in or out, or an end. */
+export type MoveStep = number | "in" | "out" | "first" | "last";
+
 /** What a binding can do to the app. */
 export interface FleetActions {
   readonly quit: () => void;
@@ -153,6 +158,13 @@ export interface FleetActions {
   readonly askArchive: (thread: FleetThread) => void;
   /** Answers the status line's question: true archives, false keeps the Thread. */
   readonly answerArchive: (archive: boolean) => void;
+  /** Picks the Thread up, to place it in the tree with the keys (`M`). */
+  readonly moveThread: (thread: FleetThread) => void;
+  readonly moveStep: (step: MoveStep) => void;
+  /** Puts the Thread where the line is, or asks first when that changes its parent. */
+  readonly dropMove: () => void;
+  /** Puts the tree back as it was. */
+  readonly cancelMove: () => void;
   /** Opens the help overlay, or closes it. */
   readonly toggleHelp: () => void;
   /** Scrolls the help overlay by `by` lines. */
@@ -220,6 +232,8 @@ export interface BindingContext {
   /** False leaves out the hints a screen can do without. */
   readonly hints?: boolean;
   readonly conversation?: ChatState;
+  /** The Thread that moves is held with the mouse, which places it. */
+  readonly dragging?: boolean;
 }
 
 /** A label, fixed or read from the selection and the view's state. */
@@ -576,6 +590,18 @@ const SHOW_SELECTION: Binding = {
   run: (actions) => actions.showSelection(),
 };
 
+/** A key that places the Thread that moves in the tree. */
+const placing = (
+  binding: Pick<Binding, "keys" | "hint" | "label" | "short" | "priority"> & {
+    readonly step: (key: KeyName) => MoveStep;
+  },
+): Binding => ({
+  ...binding,
+  view: "move",
+  when: (_selected, { dragging }) => dragging !== true,
+  run: (actions, _selected, key) => actions.moveStep(binding.step(key)),
+});
+
 /** In the footer's order. Dispatch takes the first binding that matches. */
 export const BINDINGS: ReadonlyArray<Binding> = [
   SHOW_SELECTION,
@@ -690,6 +716,74 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     },
   },
   {
+    keys: ["M"],
+    hint: "M",
+    label: "move Thread",
+    help: {
+      group: "Act on the selected Thread",
+      keys: "M",
+      text: "move in tree (or drag a row)",
+    },
+    view: "fleet",
+    onSelection: true,
+    when: (selected) => isThread(selected) && isLive(selected.thread),
+    command: {
+      id: "move",
+      title: "Move Thread…",
+      aliases: ["reorder", "parent", "reparent", "order", "drag"],
+      onSelection: true,
+    },
+    run: (actions, selected) => {
+      if (isThread(selected)) actions.moveThread(selected.thread);
+    },
+  },
+  {
+    keys: ["return"],
+    hint: "⏎",
+    label: "move here",
+    short: "move",
+    priority: 0,
+    view: "move",
+    when: (_selected, { dragging }) => dragging !== true,
+    run: (actions) => actions.dropMove(),
+  },
+  {
+    keys: ["escape", "q"],
+    hint: "Esc",
+    label: "cancel",
+    priority: 0,
+    view: "move",
+    whileLost: "hint",
+    when: always,
+    run: (actions) => actions.cancelMove(),
+  },
+  placing({
+    keys: UP_DOWN,
+    hint: "↑↓",
+    label: "place",
+    priority: 1,
+    step: direction,
+  }),
+  placing({
+    keys: ["left", "h", "right", "l"],
+    hint: "←→",
+    label: "out / in",
+    priority: 2,
+    step: (key) => (key === "left" || key === "h" ? "out" : "in"),
+  }),
+  placing({
+    keys: ["pageup", "pagedown"],
+    hint: "PgDn",
+    label: "page",
+    step: (key) => (key === "pageup" ? -10 : 10),
+  }),
+  placing({
+    keys: ["home", "end", "g", "G"],
+    hint: "Home",
+    label: "first / last",
+    step: (key) => (key === "home" || key === "g" ? "first" : "last"),
+  }),
+  {
     keys: UP_DOWN,
     hint: "↑↓",
     label: "move",
@@ -763,7 +857,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     keys: ["ctrl+c"],
     hint: "q",
     label: "quit",
-    view: ["menu", "confirm"],
+    view: ["menu", "confirm", "move"],
     whileLost: "run",
     when: always,
     run: (actions) => actions.quit(),

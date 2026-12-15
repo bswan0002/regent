@@ -9,7 +9,8 @@ import { type FleetThread, type Row } from "./fleetModel.ts";
 import type { ListLine } from "./inbox.ts";
 import { fitLine, type Line, seg, TextLine } from "./line.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
-import { rowLines } from "./rows.ts";
+import type { MoveMarks } from "./move.ts";
+import { markedLines, rowLines } from "./rows.ts";
 import { ThemeContext } from "./theme.ts";
 
 /** A run of the list's lines, from `from` up to `to`, counted from the first one shown. */
@@ -43,6 +44,8 @@ export interface BodyProps {
   readonly notice: ReadonlyArray<Line>;
   /** The tree is the last one before the Daemon was lost, so it is dimmed. */
   readonly dimmed: boolean;
+  /** What to mark while a Thread moves in the tree, or null. */
+  readonly marks: MoveMarks | null;
   /** The list, which the app measures for its height. */
   readonly listRef: Ref<DOMElement>;
 }
@@ -60,9 +63,17 @@ export const Body = ({
   columns,
   now,
   glyphs,
+  marks,
   ...list
 }: BodyProps): ReactElement => {
-  const lines = rowLines(rows, { width: columns, now, selected, threads, fresh, glyphs });
+  const drawn = rowLines(rows, { width: columns, now, selected, threads, fresh, glyphs });
+  const lines = marks
+    ? markedLines(drawn, rows, marks, {
+        firstShown: list.firstShown,
+        height: list.listHeight,
+        width: columns,
+      })
+    : drawn;
   const at = hovered === null ? -1 : rows.findIndex((row) => hoverKeyOf(row) === hovered);
   return h(ListBody, {
     ...list,

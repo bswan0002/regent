@@ -165,7 +165,7 @@ export const tuiCommand = Command.make("tui", {
         lifecycle,
         speaker,
       });
-      const { attach, archive, cancelWait, refreshPullRequests, inbox } = tuiDaemonCalls({
+      const { attach, archive, move, cancelWait, refreshPullRequests, inbox } = tuiDaemonCalls({
         current: link.current,
         origin: block,
         speaker,
@@ -181,6 +181,7 @@ export const tuiCommand = Command.make("tui", {
             feed: yield* connectionFeed(link),
             attach,
             archive,
+            move,
             layouts: () => layoutNamesIn(defaultConfigDir(env)),
             cancelWait,
             refreshPullRequests,

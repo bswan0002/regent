@@ -139,6 +139,11 @@ const threadViewFields = {
   /** The configured Wake budget. */
   wakeBudget: Schema.Number,
   createdAt: Schema.String,
+  /**
+   * Orders it among its siblings, in every client. Absent from an older Daemon, which orders them by
+   * creation.
+   */
+  position: Schema.optionalKey(Schema.Number),
   archivedAt: Schema.NullOr(Schema.String),
   /**
    * The pull requests on its isolated workspace's branch (#792), with their last-known state: only
@@ -662,6 +667,12 @@ const MovedParent = Schema.NullOr(Schema.Struct({ id: Schema.String, thread: Sch
 export const ThreadMove = Schema.Struct({ from: MovedParent, to: MovedParent });
 export type ThreadMove = typeof ThreadMove.Type;
 
+/** Which side of a sibling a Thread is placed on. */
+export const PlaceSide = Schema.Literals(["before", "after"]);
+/** A place among siblings: just before or after the one with this Thread id. */
+export const ThreadPlace = Schema.Struct({ side: PlaceSide, sibling: Schema.String });
+export type ThreadPlace = typeof ThreadPlace.Type;
+
 export const SetResult = Schema.Struct({
   /** As it is now: a Thread that changes harness is still on its old one. */
   thread: ThreadView,
@@ -676,6 +687,10 @@ export const SetResult = Schema.Struct({
   ),
   /** Present when its parent changed (#850). */
   moved: Schema.optionalKey(ThreadMove),
+  /** Present when its place among its siblings changed: the side of which one, by id and address. */
+  placed: Schema.optionalKey(
+    Schema.Struct({ side: PlaceSide, id: Schema.String, thread: Schema.String }),
+  ),
   /** Set for a pi Thread's permission mode, which pi records but does not enforce. */
   note: Schema.optionalKey(Schema.String),
 });
@@ -697,6 +712,10 @@ export const ThreadSet = commandOperation(THREAD_SET, {
     permissionMode: Schema.optionalKey(PermissionMode),
     /** The new parent's Thread id, or null for none; absent leaves it (ADR-0024). */
     parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /** Its place among the children of its parent, the new one when it moves. Else it goes last. */
+    place: Schema.optionalKey(ThreadPlace),
+    /** Refuse unless this is still its parent: what the user was shown before they confirmed. */
+    expectedParent: Schema.optionalKey(Schema.NullOr(Schema.String)),
     /** An agent's credentials, when an agent asks: the change records its Thread (#765). */
     from: Schema.optionalKey(AgentCredentials),
   }),

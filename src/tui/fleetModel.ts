@@ -17,23 +17,20 @@ export type FleetThread = ThreadView;
 export interface FleetState {
   /** False until the first snapshot arrives. */
   readonly loaded: boolean;
-  /** In fleet order: by project, then by creation. */
+  /** In fleet order: by project, then by position. */
   readonly threads: ReadonlyArray<FleetThread>;
   readonly attention: ReadonlyArray<AttentionItemView>;
 }
 
 export const emptyFleet: FleetState = { loaded: false, threads: [], attention: [] };
 
+const compared = <T>(a: T, b: T) => (a < b ? -1 : a > b ? 1 : 0);
+
 const byFleetOrder = (a: FleetThread, b: FleetThread) =>
-  a.project === b.project
-    ? a.createdAt < b.createdAt
-      ? -1
-      : a.createdAt > b.createdAt
-        ? 1
-        : 0
-    : a.project < b.project
-      ? -1
-      : 1;
+  compared(a.project, b.project) ||
+  (a.position === undefined || b.position === undefined
+    ? compared(a.createdAt, b.createdAt)
+    : a.position - b.position);
 
 export const applyFleetEvent = (state: FleetState, event: FleetEvent<FleetThread>): FleetState => {
   switch (event.type) {

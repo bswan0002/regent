@@ -236,6 +236,111 @@ describe("regent set --parent", () => {
   );
 });
 
+describe("a Thread's place among its siblings", () => {
+  const order = (fixture: CreateFixture) =>
+    fixture.regent.list().pipe(Effect.map((threads) => threads.map((thread) => thread.name)));
+
+  it.effect("starts as creation left it, and --before and --after change it in every client", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate();
+      const regent = cliIn(fixture);
+      const lead = yield* made(fixture, "lead");
+      for (const name of ["a", "b", "c"]) yield* made(fixture, name, lead.id);
+      expect(yield* order(fixture)).toEqual(["lead", "a", "b", "c"]);
+
+      const moved = yield* regent("set", "c", "--before", "a");
+      expect(moved).toMatchObject({
+        code: 0,
+        stderr: "",
+        stdout: "alpha:c: now before alpha:a.\n",
+      });
+      expect(yield* order(fixture)).toEqual(["lead", "c", "a", "b"]);
+      yield* regent("set", "c", "--after", "b");
+      expect(yield* order(fixture)).toEqual(["lead", "a", "b", "c"]);
+      // It is there already.
+      const again = yield* regent("set", "c", "--after", "b");
+      expect(again.stdout).toBe("alpha:c already has those settings.\n");
+
+      // A new Thread goes last, whatever the order is.
+      yield* regent("set", "c", "--before", "a");
+      yield* made(fixture, "d", lead.id);
+      expect(yield* order(fixture)).toEqual(["lead", "c", "a", "b", "d"]);
+      // A reorder tells nobody.
+      expect(yield* fixture.regent.show("lead")).toMatchObject({ parent: null, inboxCount: 0 });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is last under a new parent, or where the move puts it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate();
+      const { human } = fixture.world.verbs;
+      const one = yield* made(fixture, "one");
+      const two = yield* made(fixture, "two");
+      const x = yield* made(fixture, "x", one.id);
+      yield* made(fixture, "y", one.id);
+      yield* made(fixture, "p", two.id);
+      yield* made(fixture, "q", two.id);
+      yield* human.set({ thread: { ref: "x" }, parent: { ref: two.id } });
+      expect(yield* order(fixture)).toEqual(["one", "two", "y", "p", "q", "x"]);
+      const { set } = yield* human.set({
+        thread: { ref: "y" },
+        parent: { ref: two.id },
+        place: { side: "before", sibling: { ref: "q" } },
+      });
+      expect(set).toMatchObject({
+        moved: { from: { id: one.id }, to: { id: two.id } },
+        placed: { side: "before", thread: "alpha:q" },
+      });
+      const threads = yield* fixture.regent.list();
+      expect(
+        threads.filter((thread) => thread.parent === two.id).map((thread) => thread.name),
+      ).toEqual(["p", "y", "q", "x"]);
+      expect(set.thread.position).toBe(threads.find((each) => each.name === "y")?.position);
+      // To the project's root, first of all.
+      yield* human.set({
+        thread: { ref: x.id },
+        parent: null,
+        place: { side: "before", sibling: { ref: one.id } },
+      });
+      expect((yield* order(fixture))[0]).toBe("x");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is refused beside itself, a Thread elsewhere, or after the tree changed", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate();
+      const { human } = fixture.world.verbs;
+      const lead = yield* made(fixture, "lead");
+      const other = yield* made(fixture, "other");
+      yield* made(fixture, "a", lead.id);
+      yield* made(fixture, "b", lead.id);
+      const gone = yield* made(fixture, "gone", lead.id);
+      yield* fixture.world.regent.archive(gone.id);
+      const before = yield* fixture.regent.list();
+      const refusal = (input: Omit<Parameters<typeof human.set>[0], "thread">) =>
+        rejected(human.set({ thread: { ref: "a" }, ...input })).pipe(
+          Effect.map(({ error }) => error.message),
+        );
+      const beside = (ref: string) => ({ side: "after", sibling: { ref } }) as const;
+      expect(yield* refusal({ place: beside("a") })).toBe("alpha:a cannot be placed after itself.");
+      expect(yield* refusal({ place: beside("other") })).toBe(
+        "alpha:other is not a child of alpha:lead, so alpha:a cannot be placed after it there.",
+      );
+      expect(yield* refusal({ place: beside(gone.id) })).toBe(
+        "alpha:gone is archived, so alpha:a cannot be placed after it.",
+      );
+      // The whole command is refused, so the parent stays too.
+      expect(yield* refusal({ parent: { ref: other.id }, place: beside("b") })).toContain(
+        "alpha:b is not a child of alpha:other",
+      );
+      expect(yield* refusal({ parent: null, expectedParent: other.id })).toBe(
+        "alpha:a has moved to another parent meanwhile, so it was left there.",
+      );
+      expect(yield* fixture.regent.list()).toEqual(before);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("regent unarchive with a parent flag", () => {
   it.effect("brings an advisor back standalone while its old parent stays archived", () =>
     Effect.gen(function* () {

@@ -1367,6 +1367,21 @@ const deliveryEvidence = Effect.gen(function* () {
   yield* sql`ALTER TABLE deliveries ADD COLUMN skill_loaded TEXT`;
 });
 
+/**
+ * Where a Thread stands among its siblings, which the user can change. Each starts where its creation
+ * put it, so the order every client showed stays.
+ */
+const threadPosition = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN position INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`
+    UPDATE threads SET position = ranked.place FROM (
+      SELECT thread_id, ROW_NUMBER() OVER (ORDER BY created_at, rowid) AS place FROM threads
+    ) AS ranked
+    WHERE ranked.thread_id = threads.thread_id
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1425,4 +1440,5 @@ export const migrations = {
   "55_drop_settled": dropSettled,
   "56_message_mentions": messageMentions,
   "57_delivery_evidence": deliveryEvidence,
+  "58_thread_position": threadPosition,
 };

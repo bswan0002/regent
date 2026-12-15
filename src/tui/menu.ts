@@ -19,6 +19,7 @@ export type MenuAction =
   | { readonly kind: "open" }
   | { readonly kind: "open-in"; readonly layout: string }
   | { readonly kind: "refresh-pull-requests" }
+  | { readonly kind: "move" }
   | { readonly kind: "archive" };
 
 /** An item: an action, or a submenu of them. */
@@ -32,7 +33,7 @@ const OPEN_IN = "Open in";
 /**
  * The Thread's items, in order, each only where it applies: Open (Focus when attached), Open in ▸
  * while it is not attached, Refresh pull requests on the owner of an isolated workspace
- * (#798), and Archive. Chat comes first where the TUI has it, and Open is then Attach. An archived
+ * (#798), Move Thread, and Archive. Chat comes first where the TUI has it, and Open is then Attach. An archived
  * Thread has only Chat.
  */
 export const menuItems = (
@@ -60,6 +61,7 @@ export const menuItems = (
     ...(thread.workspace.provider === "shared"
       ? []
       : [{ label: "Refresh pull requests", action: { kind: "refresh-pull-requests" } } as const]),
+    { label: "Move Thread…", action: { kind: "move" } },
     { label: "Archive…", action: { kind: "archive" } },
   ];
 };

@@ -22,10 +22,16 @@ const menu = (fields: Partial<Menu> = {}): Menu => ({
 
 describe("the menu's items", () => {
   it("are those that apply to the Thread", () => {
-    expect(labels(menuItems(thread("worker"), LAYOUTS))).toEqual(["Open", "Open in", "Archive…"]);
+    expect(labels(menuItems(thread("worker"), LAYOUTS))).toEqual([
+      "Open",
+      "Open in",
+      "Move Thread…",
+      "Archive…",
+    ]);
     // An attached Thread is focused, not opened elsewhere.
     expect(labels(menuItems(thread("lead", { attach: "running" }), LAYOUTS))).toEqual([
       "Focus",
+      "Move Thread…",
       "Archive…",
     ]);
     // The owner of an isolated workspace refreshes its pull requests (#798).
@@ -33,6 +39,7 @@ describe("the menu's items", () => {
       "Open",
       "Open in",
       "Refresh pull requests",
+      "Move Thread…",
       "Archive…",
     ]);
     const archived = { ...thread("gone"), archivedAt: "2026-12-04T11:00:00.000Z" };
@@ -50,18 +57,18 @@ describe("the menu's boxes", () => {
 
   it("open at the anchor, and stay on the screen", () => {
     const { main } = menuBoxes(menu(), items, { columns: 80, rows: 24 });
-    expect(main).toMatchObject({ left: 9, top: 4, width: 14 });
+    expect(main).toMatchObject({ left: 9, top: 4, width: 18 });
     const corner = menuBoxes(menu({ anchor: { column: 80, row: 24 } }), items, {
       columns: 80,
       rows: 24,
     }).main;
-    expect(corner).toMatchObject({ left: 66, top: 19 });
+    expect(corner).toMatchObject({ left: 62, top: 18 });
   });
 
   it("put the submenu beside its item, on the left when the right has no room", () => {
     const open = menu({ index: 1, sub: 0 });
     expect(menuBoxes(open, items, { columns: 80, rows: 24 }).sub).toMatchObject({
-      left: 23,
+      left: 27,
       top: 5,
     });
     const atEdge = menuBoxes({ ...open, anchor: { column: 70, row: 5 } }, items, {
@@ -90,7 +97,7 @@ describe("the menu's boxes", () => {
     // The menu's first item is on the row under its top border.
     expect(menuHit(boxes, 12, 6)).toEqual({ box: "main", index: 0 });
     expect(menuHit(boxes, 12, 5)).toEqual({ box: "main", index: null });
-    expect(menuHit(boxes, 27, 8)).toEqual({ box: "sub", index: 1 });
+    expect(menuHit(boxes, 31, 8)).toEqual({ box: "sub", index: 1 });
     expect(menuHit(boxes, 1, 1)).toBeUndefined();
   });
 });
@@ -111,12 +118,13 @@ describe("moving through the menu", () => {
     });
     expect(menuKey(at, items, "back").menu!.sub).toBeNull();
     // Down stops at the last item.
-    expect(menuKey(menu({ index: 2 }), items, "down").menu!.index).toBe(2);
-    expect(menuKey(menu({ index: 2 }), items, "choose").run).toEqual({ kind: "archive" });
+    expect(menuKey(menu({ index: 3 }), items, "down").menu!.index).toBe(3);
+    expect(menuKey(menu({ index: 3 }), items, "choose").run).toEqual({ kind: "archive" });
+    expect(menuKey(menu({ index: 2 }), items, "choose").run).toEqual({ kind: "move" });
   });
 
   it("runs a clicked item, opens a clicked submenu, and closes on a click outside", () => {
-    expect(menuClick(menu(), items, { box: "main", index: 2 }).run).toEqual({ kind: "archive" });
+    expect(menuClick(menu(), items, { box: "main", index: 3 }).run).toEqual({ kind: "archive" });
     expect(menuClick(menu(), items, { box: "main", index: 1 }).menu).toMatchObject({
       index: 1,
       sub: 0,

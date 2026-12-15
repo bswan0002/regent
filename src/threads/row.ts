@@ -43,6 +43,8 @@ export interface ThreadRow {
   readonly launch_harness: string | null;
   readonly role_instructions: string | null;
   readonly parent: string | null;
+  /** Its place among its siblings: no two Threads share one, and a new or moved one's is the last. */
+  readonly position: number;
   /** Who created it: a Thread's id, `human`, or a hook's sender; null before #48. */
   readonly creator: string | null;
   /** What the next delivered prompt opens with: who stopped the Thread, and why (#50). */

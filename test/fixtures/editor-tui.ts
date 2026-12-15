@@ -26,6 +26,7 @@ NodeRuntime.runMain(
       layouts: () => [],
       cancelWait: unused,
       refreshPullRequests: unused,
+      move: unused,
       inbox: NO_INBOX,
       configFiles: configFiles({ configDir: process.argv[2]!, env: process.env }),
       home: "regent",

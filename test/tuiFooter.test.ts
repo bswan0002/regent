@@ -163,16 +163,16 @@ const HELP_80 = `
  │ c       cancel its oldest wait          b       reset the Wake budget      │
  │ m       menu (or right-click a row)     ⏎       open the item's Thread     │
  │ X       archive, once you confirm       o       attach to its native TUI   │
- │                                         a       show read Messages         │
- │ View                                                                       │
- │ p       this project / all projects     Legend                             │
- │ a       show archived Threads           ●  working                         │
- │ R       refresh pull requests in view   ◐  waiting on a Reply or a wait    │
- │ r       reconnect to a lost Daemon now  ○  idle                            │
- │ Ctrl+P  find a Thread or command        ◌  cut off                         │
- │ ?       this help                       ■  needs approval                  │
- │ q Esc   quit                            ◆  attached in Rex                 │
- │                                         !2 open items in your inbox        │
+ │ M       move in tree (or drag a row)    a       show read Messages         │
+ │                                                                            │
+ │ View                                    Legend                             │
+ │ p       this project / all projects     ●  working                         │
+ │ a       show archived Threads           ◐  waiting on a Reply or a wait    │
+ │ R       refresh pull requests in view   ○  idle                            │
+ │ r       reconnect to a lost Daemon now  ◌  cut off                         │
+ │ Ctrl+P  find a Thread or command        ■  needs approval                  │
+ │ ?       this help                       ◆  attached in Rex                 │
+ │ q Esc   quit                            !2 open items in your inbox        │
  │                                         •  new: you have yet to see it     │
  │                                         »  a Message to you                │
  │                                         ?  a question for you              │
@@ -200,6 +200,7 @@ const HELP_48 = `
  │ c       cancel its oldest wait             │
  │ m       menu (or right-click a row)        │
  │ X       archive, once you confirm          │
+ │ M       move in tree (or drag a row)       │
  │                                            │
  │ Menu                                       │
  │ ↑↓ jk   previous / next item               │
