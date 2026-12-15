@@ -57,4 +57,25 @@ describe("bin/regent.ts", () => {
     expect((await runCli(["create", "--name", "one", "--json"], env, configDir)).code).toBe(0);
     expect({ code: await exited, stderr }).toEqual({ code: 0, stderr: "" });
   });
+
+  it("keeps Node's compile cache under XDG_CACHE_HOME, unless NODE_DISABLE_COMPILE_CACHE is set", async () => {
+    const env = scratchEnv();
+    const cacheHome = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rgcc-"));
+    onTestFinished(() => NodeFS.rmSync(cacheHome, { recursive: true, force: true }));
+    const cacheDir = NodePath.join(cacheHome, "regent", "compile-cache");
+    const cached = () =>
+      NodeFS.existsSync(cacheDir) ? NodeFS.readdirSync(cacheDir, { recursive: true }).length : 0;
+
+    // No inherited environment: this process's NODE_COMPILE_CACHE or NODE_DISABLE_COMPILE_CACHE
+    // would decide the CLI's cache in place of the test's.
+    const run = (extra: Record<string, string>) =>
+      runCli(["--version"], { ...env, XDG_CACHE_HOME: cacheHome, ...extra }, undefined, {
+        inherit: false,
+      });
+    const off = await run({ NODE_DISABLE_COMPILE_CACHE: "1" });
+    expect({ code: off.code, cached: cached() }).toEqual({ code: 0, cached: 0 });
+
+    expect(await run({})).toEqual({ ...off, code: 0 });
+    expect(cached()).toBeGreaterThan(0);
+  });
 });
