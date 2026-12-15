@@ -106,96 +106,36 @@ describe("the example layout scripts", () => {
       return { run: { code, stderr }, rex };
     });
 
-  /** The floating layer a float layout asks for. It passes no PATH: regent gives the TUI the Thread's (#497). */
-  const layer = (bounds: ReadonlyArray<number>, focus: boolean) => ({
-    window_id: "window:origin",
-    bounds,
-    focus,
-    layout: {
-      block: {
-        flavor: "com.superlogical.terminal.shell",
-        label: "reviewer-1",
-        options: { command, cwd },
-      },
-    },
-  });
-
-  it.effect("float.sh floats the TUI over the origin's tab, focused when the request says", () =>
-    Effect.gen(function* () {
-      const { run, rex } = yield* layout("float.sh", "block:origin", true);
-      expect(run).toEqual({ code: 0, stderr: "" });
-      expect(rex.argvs()).toEqual([
-        ["block", "inspect", "-s", "block:origin", "block:origin", "--json"],
-        ["api", "call", "-s", "block:origin", "session.new_layer", "-"],
-      ]);
-      expect(rex.inputs()).toEqual([layer([0.1, 0.1, 0.8, 0.8], true)]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("float-minimized.sh floats it over the origin's tab, then minimizes it", () =>
-    Effect.gen(function* () {
-      const { run, rex } = yield* layout("float-minimized.sh", "block:origin", true);
-      expect(run).toEqual({ code: 0, stderr: "" });
-      expect(rex.argvs()).toEqual([
-        ["block", "inspect", "-s", "block:origin", "block:origin", "--json"],
-        ["api", "call", "-s", "block:origin", "session.new_layer", "-"],
-        ["api", "call", "-s", "block:origin", "session.set_layer_state", "-"],
-      ]);
-      expect(rex.inputs()).toEqual([
-        layer([0.5, 0.05, 0.48, 0.9], false),
-        { layer_id: "layer:new", state: "minimized" },
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("tab-after-origin.sh opens a tab in the origin's session, right after its tab", () =>
-    Effect.gen(function* () {
-      const { run, rex } = yield* layout("tab-after-origin.sh", "block:origin", false);
-      expect(run).toEqual({ code: 0, stderr: "" });
-      expect(rex.argvs()).toEqual([
-        ["block", "inspect", "-s", "block:origin", "block:origin", "--json"],
-        [
-          "window",
-          "new",
-          "-s",
-          "session:alpha",
-          "reviewer-1",
-          "-c",
-          cwd,
-          "--focus=false",
-          "--json",
-          "--",
-          ...command,
-        ],
-        ["window", "move", "-s", "session:alpha", "window:new", "--after", "window:origin"],
-      ]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("split.sh splits the origin, putting the TUI on its right", () =>
-    Effect.gen(function* () {
-      const { run, rex } = yield* layout("split.sh", "block:origin", true);
-      expect(run).toEqual({ code: 0, stderr: "" });
-      expect(rex.argvs()).toEqual([
-        [
-          "split",
-          "-s",
-          "block:origin",
-          "-b",
-          "block:origin",
-          "--split=right",
-          "--ratio",
-          "40",
-          "--label",
-          "reviewer-1",
-          "-c",
-          cwd,
-          "--focus=true",
-          "--",
-          ...command,
-        ],
-      ]);
-    }).pipe(Effect.scoped),
+  /**
+   * Each layout hands the whole request to one `rex do` on the origin, whose Lua does every Rex
+   * step. The fake runs no Lua: `workflowGuide.live.test.ts` runs each script in real Rex.
+   */
+  it.effect.each([
+    ["float.sh", "session.new_layer", true],
+    ["float-minimized.sh", "session.set_layer_state", true],
+    ["tab-after-origin.sh", "session.move_window", false],
+    ["split.sh", "session.new_split", true],
+  ] as const)(
+    "%s hands the request to one rex do on the origin, which calls %s",
+    ([name, method, focus]) =>
+      Effect.gen(function* () {
+        const { run, rex } = yield* layout(name, "block:origin", focus);
+        expect(run).toEqual({ code: 0, stderr: "" });
+        expect(rex.argvs()).toEqual([
+          [
+            "do",
+            "-s",
+            "block:origin",
+            "-b",
+            "block:origin",
+            "--args",
+            "-",
+            "-e",
+            expect.stringContaining(`rex.call("${method}"`),
+          ],
+        ]);
+        expect(rex.inputs()).toEqual([JSON.parse(request("block:origin", focus, ALPHA))]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("each opens a Thread outside any project (project null) as it opens any other", () =>
@@ -205,7 +145,7 @@ describe("the example layout scripts", () => {
         const loose = yield* layout(name, "block:origin", true, null);
         expect(loose.run).toEqual({ code: 0, stderr: "" });
         expect(loose.rex.argvs()).toEqual(inAlpha.rex.argvs());
-        expect(loose.rex.inputs()).toEqual(inAlpha.rex.inputs());
+        expect(loose.rex.inputs()).toEqual([JSON.parse(request("block:origin", true, null))]);
       }
     }).pipe(Effect.scoped),
   );
@@ -284,6 +224,58 @@ const againstFakes = (
     const run = yield* runScript(script, `${dir}:${SYSTEM_PATH}`, options);
     return { run, regent, rex };
   });
+
+describe("rex/chat-zoom.sh, against a fake rex", () => {
+  const enter = (origin: string | null) =>
+    JSON.stringify({
+      version: 1,
+      event: "enter",
+      origin: origin === null ? null : { block: origin },
+      project: { name: "demo" },
+      thread: { id: "t-1", name: "editor" },
+      state: null,
+    }) + "\n";
+  const zoom = (origin: string | null, env: Record<string, string>) =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(dir, []);
+      const run = yield* runScript(example("rex", "chat-zoom.sh"), `${dir}:${SYSTEM_PATH}`, {
+        input: enter(origin),
+        env,
+      });
+      return { run, rex };
+    });
+
+  it.effect("outside Rex, with no REX_BLOCK, it calls no rex", () =>
+    Effect.gen(function* () {
+      const { run, rex } = yield* zoom(null, {});
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(rex.argvs()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("in Rex, it hands the event to one rex do on REX_BLOCK that starts no server", () =>
+    Effect.gen(function* () {
+      const { run, rex } = yield* zoom("block:7", { REX_BLOCK: "block:7" });
+      expect(run.code).toBe(0);
+      expect(rex.argvs()).toEqual([
+        [
+          "do",
+          "--autostart=false",
+          "-s",
+          "block:7",
+          "-b",
+          "block:7",
+          "--args",
+          "-",
+          "-e",
+          expect.stringContaining('rex.call("session.zoom_block"'),
+        ],
+      ]);
+      expect(rex.inputs()).toEqual([JSON.parse(enter("block:7"))]);
+    }).pipe(Effect.scoped),
+  );
+});
 
 describe("follow-parent.sh, against a fake regent", () => {
   const RUNNING = { id: "a-0", requestedBy: "human", origin: null, block: "block:parent" };

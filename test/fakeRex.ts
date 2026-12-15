@@ -25,7 +25,8 @@ const REX_API = { description: "x".repeat(100_000) };
  * A fake `rex` that logs every call's argv. `ls --json` lists `sessions`; `block inspect` places
  * the blocks in `blocks` (block id to session label and window), and fails for any other block;
  * `window new --json` names the new window `window:new`; `window move` fails after `window:closed`.
- * `api call` with `-` records its input, and `session.new_layer` names the new layer `layer:new`.
+ * `api call` with `-` and `do` record their input, and `session.new_layer` names the new layer
+ * `layer:new`. `do` runs no Lua.
  * `block call ... process` reports the cwd `cwds` gives the block. `client ls --json` lists
  * `clients`; `new --json` names the new session `session:<label>` and its tab `window:new`.
  * `inspectOutput` sets when `block inspect` prints a block it places: `late` prints it from a
@@ -87,6 +88,7 @@ export const fakeRex = (
       `if [ "$1 $2" = "window new" ]; then printf '%s' '{"window_id":"window:new"}'; fi`,
       'if [ "$1 $2 $7" = "window move window:closed" ]; then echo "window not found" >&2; exit 3; fi',
       `if [ "$1 $2 $6" = "api call -" ]; then cat >> '${inputs}'; printf '\\036' >> '${inputs}'; fi`,
+      `if [ "$1" = do ]; then cat >> '${inputs}'; printf '\\036' >> '${inputs}'; fi`,
       `if [ "$1 $2 $5" = "api call session.new_layer" ]; then printf '%s' '{"layer_id":"layer:new","block_ids":["block:new"],"revision":1}'; fi`,
       'if [ "$1 $2 $7" = "block call process" ]; then',
       '  case "$4" in',
@@ -110,7 +112,7 @@ export const fakeRex = (
     argvs,
     /** Each call's argv, joined by spaces. */
     calls: () => argvs().map((argv) => argv.join(" ")),
-    /** Each `api call` input, parsed. */
+    /** Each `api call` and `do` input, parsed. */
     inputs: () =>
       NodeFS.existsSync(inputs)
         ? NodeFS.readFileSync(inputs, "utf8")

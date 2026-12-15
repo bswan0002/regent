@@ -159,7 +159,7 @@ The Thread starts its turn without waiting for the summary. Until the hook is do
 
 ## Example layouts
 
-A layout gets the layout request on stdin and starts its `command` in a Rex block, as [Config files](../reference/config.md#layouts) describes. Set one as a role's or project's `layout`, such as `layout = "~/.config/regent/layouts/split.sh"`. Each example places the TUI beside the origin, the block the [attach](../reference/glossary.md#attach) was asked from, and fails with a reason when there is none.
+A layout gets the layout request on stdin and starts its `command` in a Rex block, as [Config files](../reference/config.md#layouts) describes. Set one as a role's or project's `layout`, such as `layout = "~/.config/regent/layouts/split.sh"`. Each example places the TUI beside the origin, the block the [attach](../reference/glossary.md#attach) was asked from, and fails with a reason when there is none. Each passes the request to one Lua script that `rex do` runs, which opens the pane sooner than a separate `rex` command for each step.
 
 A floating pane over the origin's tab:
 
