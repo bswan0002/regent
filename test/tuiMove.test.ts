@@ -14,6 +14,7 @@ import {
 import {
   describeDrop,
   type Drop,
+  dropAbove,
   dropOn,
   marksOf,
   type MovePlan,
@@ -79,6 +80,19 @@ describe("what a drop on a row means", () => {
       kind: "invalid",
       key: "project:elsewhere",
     });
+  });
+
+  it("is the place above the first row on the line above the list", () => {
+    expect(dropAbove(FLEET, ROWS, BRAVO)).toEqual(slot(null, "lead"));
+    expect(dropAbove(FLEET, ROWS, LEAD)).toEqual({ kind: "none" });
+    // Above a project's heading: first at its root, or refused for another project's Thread.
+    const every = treeRows(FLEET, { ...OPEN, project: null });
+    const first = every[0]?.kind === "project" ? every[0].project : undefined;
+    const mine = FLEET.threads.find((each) => each.project === first && each.parent !== null)!;
+    const root = FLEET.threads.find((each) => each.project === first && each.parent === null)!;
+    expect(dropAbove(FLEET, every, mine)).toEqual(slot(null, root.id));
+    const stranger = FLEET.threads.find((each) => each.project !== first)!;
+    expect(dropAbove(FLEET, every, stranger)).toMatchObject({ kind: "invalid" });
   });
 
   it("is nothing on itself, and refused below itself, elsewhere, and on an archived Thread", () => {
@@ -353,6 +367,28 @@ describe("dragging a Thread", () => {
       expect(tui.frames().some((frame) => frame.includes("Move Thread?"))).toBe(false);
       expect(tui.selectedLine()).toContain("charlie");
       expect(tui.attached).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("places a Thread first from anywhere on the line above the list (#925)", () =>
+    Effect.gen(function* () {
+      const tui = yield* setup({});
+      const above = tui.rowOf("lead") - 1;
+      // The top row's name is still inside it.
+      yield* tui.carry("other", "lead", NAME - 4);
+      yield* tui.says("Move other inside lead, last…");
+      for (const column of [1, NAME, 40, 79]) {
+        yield* tui.dragTo(EDGE, tui.rowOf("alpha"));
+        yield* tui.says("before alpha");
+        yield* tui.dragTo(column, above);
+        yield* tui.says("≡ Place other before lead");
+        expect(tui.lines()[tui.rowOf("lead") - 1]).toMatch(/^▔▔/);
+      }
+      yield* tui.release(40, above);
+      yield* tui.says("✓ Moved other.");
+      expect(tui.moved).toEqual([
+        { name: "other", place: { side: "before", sibling: "lead" }, expectedParent: null },
+      ]);
     }).pipe(Effect.scoped),
   );
 

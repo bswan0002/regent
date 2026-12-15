@@ -157,6 +157,23 @@ export const dropOn = (
   };
 };
 
+/**
+ * What a drop on the line above the list's first row means: the place above that row, across the
+ * whole line, so the top keeps a target as wide as the list beside the first row's name (#925).
+ */
+export const dropAbove = (
+  state: FleetState,
+  rows: ReadonlyArray<Row>,
+  thread: FleetThread,
+): Drop => {
+  const row = rows[0];
+  if (row?.kind !== "project") return dropOn(state, rows, thread, 0, false);
+  // Above a project's heading: first at its root.
+  if (row.project !== thread.project) return dropOn(state, rows, thread, 0, false);
+  const first = siblingsAt(state, thread, null)[0];
+  return { kind: "slot", slot: { parent: null, before: first?.id ?? null } };
+};
+
 /** The Threads above one, nearest first, `id` itself included. */
 const chainFrom = (state: FleetState, id: string | null): ReadonlyArray<FleetThread> => {
   const chain: Array<FleetThread> = [];

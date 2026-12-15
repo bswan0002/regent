@@ -208,6 +208,7 @@ Drag a Thread's row to change its order or its [parent](../reference/glossary.md
 | Another Thread's name                    | Inside that Thread, last                                   |
 | The rest of that row, left or right      | Beside that Thread: above it going up, below it going down |
 | Its project's heading, or under the tree | To the project root, with no parent                        |
+| The line above the list's first row      | Above the first row                                        |
 
 The status line says what letting go would do. `≡` marks the Thread you hold, `▸` the parent it would have, and a line the place. `✗` marks a row that can't take it: one below it, archived, or in another project. Rest on a folded Thread's name to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click.
 
