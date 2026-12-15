@@ -140,7 +140,7 @@ import {
 } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 import { dimmedTheme, ThemeContext } from "./theme.ts";
-import { nameCells } from "./rows.ts";
+import { nameCells, rowLines } from "./rows.ts";
 import {
   firstShownFor,
   placeScroll,
@@ -236,6 +236,8 @@ export interface AppProps {
 interface Pointer {
   readonly column: number | null;
   readonly row: number;
+  /** Whether it is on the name of the Thread row it is over, as that row was drawn. */
+  readonly onName: boolean;
 }
 
 /** A Thread that moves in the tree, until it is dropped or the move is cancelled. */
@@ -250,6 +252,7 @@ interface Moving {
     readonly collapsed: ReadonlySet<string>;
     readonly collapsedProjects: ReadonlySet<string>;
     readonly scroll: TreeScroll;
+    readonly selected: string | null;
   };
 }
 
@@ -384,6 +387,8 @@ export const App = ({
   const [moving, setMoving, movingNow] = useInputState<Moving | null>(null);
   // A left press on a Thread's row: a click once let go there, a drag once on another row.
   const pressed = useRef<{ readonly threadId: string; readonly row: number } | null>(null);
+  /** The selection before a right click chose the Thread its menu is on. */
+  const selectedBeforeMenu = useRef<string | null>(null);
   // The clickable element under the pointer (#788). Set only when it changes, so motion within
   // one target draws nothing.
   const [hover, setHoverState] = useState<Hover | null>(null);
@@ -713,13 +718,10 @@ export const App = ({
 
   const movingThread = fleet.threads.find((thread) => thread.id === moving?.threadId);
   /** What letting go at a 1-based cell would do. Past the list's ends it scrolls, and holds on. */
-  const dropAt = (thread: FleetThread, { column, row }: Pointer): Drop => {
+  const dropAt = (thread: FleetThread, { column, row, onName }: Pointer): Drop => {
     const line = row - 1 - listStart;
     if (column === null || line < 0 || line >= listHeight) return { kind: "none" };
-    const at = firstShown + line;
-    const over = rows[at];
-    const [from, to] = over?.kind === "thread" ? nameCells(over) : [0, 0];
-    return dropOn(fleet, rows, thread, at, column - 1 >= from && column - 1 < to);
+    return dropOn(fleet, rows, thread, firstShown + line, onName);
   };
   const dropOf = (thread: FleetThread, { pointer, slot }: Moving): Drop =>
     slot !== null
@@ -736,7 +738,12 @@ export const App = ({
       threadId: thread.id,
       pointer,
       slot: pointer === null ? slotOf(fleet, thread) : null,
-      before: { collapsed, collapsedProjects, scroll: scrollNow.current },
+      before: {
+        collapsed,
+        collapsedProjects,
+        scroll: scrollNow.current,
+        selected: menu === null ? selectedNow.current : selectedBeforeMenu.current,
+      },
     });
   };
   const endMove = (next: Status | null) => {
@@ -746,6 +753,7 @@ export const App = ({
     setCollapsed(was.before.collapsed);
     setCollapsedProjects(was.before.collapsedProjects);
     setScroll(was.before.scroll);
+    setSelected(was.before.selected);
     setStatus(next);
   };
   const commitMove = (thread: FleetThread, slot: Slot) => {
@@ -1035,6 +1043,7 @@ export const App = ({
       // Beside the selected row: under it, a little in from the left.
       const at = rows.findIndex((row) => row.kind === "thread" && row.thread.id === thread.id);
       const line = Math.max(0, at - firstShown);
+      selectedBeforeMenu.current = selectedNow.current;
       openMenu(thread, { column: 4, row: listStart + line + 2 });
     },
     menuKey: (key) => {
@@ -1581,10 +1590,24 @@ export const App = ({
   // Cleared, not only hidden, so the old layout coming back does not bring back its hover.
   if (hover !== null && hovered === null) setHover(null);
 
-  const pointerAt = ({ column, row }: Motion): Pointer => ({
-    column: column > listWidth ? null : column,
-    row,
-  });
+  const pointerAt = ({ column, row }: Motion): Pointer => {
+    const line = row - 1 - listStart;
+    const at = firstShown + line;
+    const over = rows[at];
+    if (column > listWidth || over?.kind !== "thread" || line < 0 || line >= listHeight) {
+      return { column: column > listWidth ? null : column, row, onName: false };
+    }
+    const drawn = rowLines(rows, {
+      width: listWidth,
+      now: clock,
+      selected: null,
+      threads: fleet.threads,
+      fresh: withNewItems(fleet.attention),
+      glyphs,
+    })[at]!;
+    const [from, to] = nameCells(over, drawn);
+    return { column, row, onName: column - 1 >= from && column - 1 < to };
+  };
   const fleetMouse: MouseHandlers = {
     viewport: { columns, rows: screenRows },
     onWheel: (direction) => {
@@ -1669,6 +1692,7 @@ export const App = ({
       }
       if (button === "right") {
         if (target?.kind !== "row" || target.row.kind !== "thread") return;
+        if (menu === null) selectedBeforeMenu.current = selectedNow.current;
         choose(target.row.thread.id);
         return openMenu(target.row.thread, { column, row: screenRow });
       }

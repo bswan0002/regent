@@ -1,15 +1,7 @@
 /**
- * Moving a Thread in the Fleet's tree: where it can go, what a row under the pointer means, and what
- * a move changes. Pure functions over the fleet, shared by the drag and the keys, so both reach the
- * same places and say the same things about them.
- *
- * A row is one cell high, so it has no edges to drop on above and below its middle. Its name is the
- * middle: a drop there goes inside that Thread. The rest of the row is its edge: a drop there goes
- * beside it, on the far side from where the Thread came, as a sortable list gives way. The status
- * line says which before the drop.
- *
- * Prior art: OpenCode's session tabs (`packages/tui/src/component/session-tabs.tsx`) keep the press
- * a click until the pointer reaches another tab, and save one move on release.
+ * Where a Thread can move in the Fleet's tree, shared by the drag and the keys. A row is one cell
+ * high, so its name stands in for its middle (inside) and the rest of it for its edge (beside), as
+ * ADR-0024 records.
  */
 import { descendantsOf, isLive } from "../fleet/scope.ts";
 import type { ThreadPlace } from "../threads/operations.ts";
@@ -295,6 +287,13 @@ export const marksOf = (
       parent,
       line: row?.kind === "thread" ? { above, depth: row.depth } : null,
     };
+  }
+  // Last means after the last live sibling: an archived one below it keeps its place after it.
+  const lastLive = siblingsAt(state, thread, parent).at(-1);
+  const lastAt = lastLive === undefined ? -1 : rowOf(lastLive.id);
+  const lastRow = rows[lastAt];
+  if (lastRow?.kind === "thread") {
+    return { ...marks, parent, line: { above: endOf(rows, lastAt), depth: lastRow.depth } };
   }
   if (parent === null) {
     const last = rows.findLastIndex(

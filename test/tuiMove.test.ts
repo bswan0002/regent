@@ -5,7 +5,12 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { type FleetState, type FleetThread, treeRows } from "../src/tui/fleetModel.ts";
+import {
+  type FleetState,
+  type FleetThread,
+  type ThreadRow,
+  treeRows,
+} from "../src/tui/fleetModel.ts";
 import {
   describeDrop,
   type Drop,
@@ -21,7 +26,7 @@ import {
   slotsOf,
 } from "../src/tui/move.ts";
 import { cells } from "../src/tui/line.ts";
-import { markedLines, rowLines } from "../src/tui/rows.ts";
+import { markedLines, nameCells, rowLines } from "../src/tui/rows.ts";
 import { moveLines } from "../src/tui/moveDialog.ts";
 import { err } from "../src/tui/statusLine.ts";
 import { KEYS, renderTui, type RenderOptions } from "./tuiRender.ts";
@@ -212,6 +217,35 @@ describe("what a move changes", () => {
     // Its own place has no line.
     expect(marks(slot("lead", "charlie"), BRAVO)).toMatchObject({ parent: null, line: null });
     expect([...marks({ kind: "none" }, ALPHA).moving]).toEqual(["alpha", "deep"]);
+
+    // Last goes after the last live sibling, so the line is above an archived one after it.
+    const gone = { ...CHARLIE, archivedAt: "2026-12-04T11:00:00.000Z" };
+    const shown = fleet(LEAD, ALPHA, DEEP, BRAVO, gone, OTHER);
+    const rows = treeRows(shown, { ...OPEN, project: "regent" });
+    const charlie = rows.findIndex((row) => row.kind === "thread" && row.thread.id === "charlie");
+    expect(marksOf(shown, rows, ALPHA, slot("lead", null)).line).toEqual({
+      above: charlie,
+      depth: 1,
+    });
+    expect(moveRequest(shown, ALPHA, { parent: "lead", before: null })).toMatchObject({
+      place: { side: "after", sibling: "bravo" },
+    });
+  });
+
+  it("takes a name's cells as drawn, cut to fit", () => {
+    const long = thread("a-name-much-too-long-for-the-row", { parent: "lead" });
+    const shown = fleet(LEAD, long);
+    const rows = treeRows(shown, { ...OPEN, project: "regent" });
+    const cellsAt = (width: number) =>
+      nameCells(
+        rows[1] as ThreadRow,
+        rowLines(rows, { width, now: NOW, selected: null, threads: shown.threads })[1]!,
+      );
+    expect(cellsAt(80)).toEqual([6, 6 + long.name.length]);
+    const [from, to] = cellsAt(20);
+    expect(from).toBe(6);
+    expect(to).toBeLessThanOrEqual(19);
+    expect(to).toBeLessThan(6 + long.name.length);
   });
 
   it("draws the line under the row above it, from the depth it is at, with a mark beside it", () => {
@@ -533,6 +567,22 @@ describe("moving a Thread with the keys", () => {
       yield* tui.press(ESC);
       yield* tui.idle;
       expect(tui.moved).toHaveLength(1);
+      expect(tui.selectedLine()).toContain("bravo");
+
+      // A right click chose charlie for its menu; a cancel chooses bravo again.
+      const charlie = tui.lines().findIndex((line) => line.includes("charlie")) + 1;
+      yield* tui.click(30, charlie, "right");
+      yield* tui.says("│ Move Thread…");
+      yield* tui.click(
+        tui
+          .lines()
+          .find((line) => line.includes("Move Thread…"))!
+          .indexOf("Move Thread…") + 1,
+        tui.lines().findIndex((line) => line.includes("Move Thread…")) + 1,
+      );
+      yield* tui.says("Leave charlie where it is");
+      yield* tui.press(ESC);
+      yield* tui.idle;
       expect(tui.selectedLine()).toContain("bravo");
     }).pipe(Effect.scoped),
   );

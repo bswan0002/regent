@@ -27,7 +27,7 @@ Only the Threads that receive the Reply wake.
 
 A create can name any live Thread, in any [project](../reference/glossary.md#project), as the parent, or none. The child is created in the parent's project, under its roles and limits. The parent's next turn brings a notice of it.
 
-`regent set` moves a Thread, with those below it, to another parent in its project or to none, or before or after a sibling. A Reply it owes still goes where promised. You can also [drag it](../guides/watch-the-fleet.md#move-a-thread) in `regent tui`.
+`regent set` moves a Thread, with those below it, to another parent in its project or to none. A Reply it owes still goes where promised.
 
 ## Several tasks make a batch
 

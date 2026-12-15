@@ -290,11 +290,23 @@ const threadLine = (
   return trimEnd(line);
 };
 
-/** The 0-based cells of a Thread row that hold its name, up to the second, which is not one. */
-export const nameCells = ({ thread, depth }: ThreadRow): readonly [number, number] => {
+/**
+ * The 0-based cells of a Thread row's drawn line that hold its name, up to the second, which is not
+ * one. A name cut to fit ends in its ellipsis.
+ */
+export const nameCells = ({ thread, depth }: ThreadRow, line: Line): readonly [number, number] => {
   // The bar, two cells of guides a level, and the glyph with its space.
   const from = 2 + 2 * depth + 2;
-  return [from, from + cells(thread.name)];
+  const shown = [
+    ...splitLine(line, from)[1]
+      .map(({ text }) => text)
+      .join(""),
+  ];
+  const name = [...thread.name];
+  let kept = 0;
+  while (kept < name.length && shown[kept] === name[kept]) kept++;
+  const cut = kept < name.length && shown[kept] === "…" ? 1 : 0;
+  return [from, from + cells(name.slice(0, kept).join("")) + cut];
 };
 
 /** The line from its cell `from` on, with the cells before it. */
