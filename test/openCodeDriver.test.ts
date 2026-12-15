@@ -130,6 +130,23 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("gives the adapter the compile cache's variables (#931)", () =>
+    Effect.gen(function* () {
+      const cache = {
+        XDG_CACHE_HOME: "/scripted/cache",
+        TMPDIR: "/scripted/tmp",
+        NODE_DISABLE_COMPILE_CACHE: "1",
+      };
+      const { server, process } = yield* start({ env: { ...cache, UNRELATED: "x" } });
+      expect(JSON.parse(server.options.config).mcp.servers.regent.environment).toEqual({
+        ...OPENCODE_ENV,
+        ...cache,
+        REGENT_HEADLESS: "1",
+        [OPENCODE_SESSION_VARIABLE]: process.sessionRef,
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses to start on a model OpenCode cannot name, or a role config not JSON", () =>
     Effect.gen(function* () {
       const opencode = yield* scriptOpenCode;
