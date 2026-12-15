@@ -216,11 +216,42 @@ const waitLine = (
   );
 };
 
+/** An item's lines at a form: its summary, then its hint if the form keeps hints. */
+type ItemLines = (each: AttentionItemView, form: PaneForm) => ReadonlyArray<Line>;
+
+/**
+ * Wraps each item once per wrapping it is asked for, since the pane tries several forms and each
+ * draws every item it keeps.
+ */
+const itemLinesIn = (room: number): ItemLines => {
+  const wrapped = new Map<AttentionItemView, Map<string, ReadonlyArray<Line>>>();
+  return (each, form) => {
+    const key = `${form.item}:${form.hints}`;
+    const forItem = wrapped.get(each) ?? new Map<string, ReadonlyArray<Line>>();
+    wrapped.set(each, forItem);
+    const known = forItem.get(key);
+    if (known !== undefined) return known;
+    const indent = [seg("  ")];
+    const lines = [
+      ...wrapLine([...bang(each), seg(flat(each.summary))], room, { maxLines: form.item, indent }),
+      ...(form.hints
+        ? wrapLine([seg("  "), seg(flat(each.hint), "muted")], room, {
+            maxLines: form.item,
+            indent,
+          })
+        : []),
+    ];
+    forItem.set(key, lines);
+    return lines;
+  };
+};
+
 const threadPane = (
   thread: FleetThread,
   context: DetailContext,
   room: number,
   form: PaneForm,
+  itemLines: ItemLines,
 ): ReadonlyArray<Line> => {
   const wrap = (line: Line, maxLines: number, indent: Line = []) =>
     wrapLine(line, room, { maxLines, indent });
@@ -256,14 +287,7 @@ const threadPane = (
             seg("i", "accent", true),
             seg(" to act", "muted"),
           ],
-          ...items
-            .slice(0, form.items)
-            .flatMap((each) => [
-              ...wrap([...bang(each), seg(flat(each.summary))], form.item, [seg("  ")]),
-              ...(form.hints
-                ? wrap([seg("  "), seg(flat(each.hint), "muted")], form.item, [seg("  ")])
-                : []),
-            ]),
+          ...items.slice(0, form.items).flatMap((each) => itemLines(each, form)),
           ...(items.length > form.items
             ? wrap([seg(`+${items.length - form.items} more`, "muted")], 1)
             : []),
@@ -334,6 +358,23 @@ const threadPane = (
 };
 
 /**
+ * The most items, of `count`, that fit, or none when even none does. Without hints each item takes
+ * one line, and the `+N more` that replaces the dropped ones takes one, so keeping fewer never
+ * takes more lines: a search by halves finds what trying each count from the most would, in
+ * log(count) tries rather than count, each of which draws the pane.
+ */
+const mostKept = (count: number, fits: (items: number) => boolean): number => {
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fits(middle)) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+};
+
+/**
  * The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. Too
  * tall as the spec wraps them, they give way as `PaneForm` says, so what needs you still shows.
  */
@@ -346,18 +387,12 @@ export const paneLines = (
   // A cell of margin each side.
   const room = Math.max(1, width - 2);
   const count = itemsOf(selected.thread, context).length;
-  const forms = [
-    FULL,
-    TIGHT,
-    COMPACT,
-    ...Array.from({ length: count + 1 }, (_, dropped) => ({
-      ...COMPACT,
-      hints: false,
-      items: count - dropped,
-    })),
-  ];
-  const linesIn = (form: PaneForm) => threadPane(selected.thread, context, room, form);
-  const form = forms.find((each) => linesIn(each).length <= height) ?? forms.at(-1)!;
+  const itemLines = itemLinesIn(room);
+  const linesIn = (form: PaneForm) => threadPane(selected.thread, context, room, form, itemLines);
+  const fits = (form: PaneForm) => linesIn(form).length <= height;
+  const keeping = (items: number): PaneForm => ({ ...COMPACT, hints: false, items });
+  const form =
+    [FULL, TIGHT, COMPACT].find(fits) ?? keeping(mostKept(count, (n) => fits(keeping(n))));
   const free = height - linesIn({ ...form, request: 0 }).length;
   return inPane(linesIn({ ...form, request: Math.max(1, free) })).slice(0, height);
 };

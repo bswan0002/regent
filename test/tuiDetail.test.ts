@@ -600,6 +600,18 @@ describe("the detail's lines", () => {
       " Needs You  i to act",
       " +3 more",
     ]);
+    expect(text(paneLines(threadRow(fix), context(state), 48, 8)).slice(5)).toEqual([
+      " Needs You  i to act",
+      " ! Bash wants approval: vp test run…",
+      " +2 more",
+    ]);
+    // Every item takes the line `+1 more` would, so all of them show.
+    expect(text(paneLines(threadRow(fix), context(state), 48, 9)).slice(5)).toEqual([
+      " Needs You  i to act",
+      " ! Bash wants approval: vp test run…",
+      " ! A second item",
+      " ! A third item",
+    ]);
   });
 });
 
