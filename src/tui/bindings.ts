@@ -3,6 +3,7 @@
  * handling dispatches through it, the footer reads its hints from it, and help its entries.
  */
 import type { Key } from "ink";
+import type { DragMode } from "./move.ts";
 import { isLive } from "../fleet/scope.ts";
 import { type ComposePurpose, replyPurpose } from "./composer.ts";
 import type { FleetThread, ThreadRow } from "./fleetModel.ts";
@@ -165,6 +166,8 @@ export interface FleetActions {
   readonly dropMove: () => void;
   /** Puts the tree back as it was. */
   readonly cancelMove: () => void;
+  /** Switches a drag between reorder and reparent. */
+  readonly switchDrag: () => void;
   /** Opens the help overlay, or closes it. */
   readonly toggleHelp: () => void;
   /** Scrolls the help overlay by `by` lines. */
@@ -232,8 +235,8 @@ export interface BindingContext {
   /** False leaves out the hints a screen can do without. */
   readonly hints?: boolean;
   readonly conversation?: ChatState;
-  /** The Thread that moves is held with the mouse, which places it. */
-  readonly dragging?: boolean;
+  /** The Thread that moves is held with the mouse, which places it, and what the drag does. */
+  readonly dragging?: DragMode;
 }
 
 /** A label, fixed or read from the selection and the view's state. */
@@ -598,7 +601,7 @@ const placing = (
 ): Binding => ({
   ...binding,
   view: "move",
-  when: (_selected, { dragging }) => dragging !== true,
+  when: (_selected, { dragging }) => dragging === undefined,
   run: (actions, _selected, key) => actions.moveStep(binding.step(key)),
 });
 
@@ -744,8 +747,17 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     short: "move",
     priority: 0,
     view: "move",
-    when: (_selected, { dragging }) => dragging !== true,
+    when: (_selected, { dragging }) => dragging === undefined,
     run: (actions) => actions.dropMove(),
+  },
+  {
+    keys: ["tab"],
+    hint: "Tab",
+    label: (_selected, { dragging }) => (dragging === "reparent" ? "reorder" : "reparent"),
+    priority: 0,
+    view: "move",
+    when: (_selected, { dragging }) => dragging !== undefined,
+    run: (actions) => actions.switchDrag(),
   },
   {
     keys: ["escape", "q"],

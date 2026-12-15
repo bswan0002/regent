@@ -5,16 +5,10 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import {
-  type FleetState,
-  type FleetThread,
-  type ThreadRow,
-  treeRows,
-} from "../src/tui/fleetModel.ts";
+import { type FleetState, type FleetThread, treeRows } from "../src/tui/fleetModel.ts";
 import {
   describeDrop,
   type Drop,
-  dropAbove,
   dropOn,
   marksOf,
   type MovePlan,
@@ -27,7 +21,7 @@ import {
   slotsOf,
 } from "../src/tui/move.ts";
 import { cells } from "../src/tui/line.ts";
-import { markedLines, nameCells, rowLines } from "../src/tui/rows.ts";
+import { markedLines, rowLines } from "../src/tui/rows.ts";
 import { moveLines } from "../src/tui/moveDialog.ts";
 import { err } from "../src/tui/statusLine.ts";
 import { KEYS, renderTui, type RenderOptions } from "./tuiRender.ts";
@@ -52,61 +46,82 @@ const FLEET = fleet(LEAD, ALPHA, DEEP, BRAVO, CHARLIE, OTHER, AWAY);
 const OPEN = { collapsed: new Set<string>(), collapsedProjects: new Set<string>() };
 const ROWS = treeRows(FLEET, { ...OPEN, project: "regent" });
 const at = (id: string) => ROWS.findIndex((row) => row.kind === "thread" && row.thread.id === id);
-const on = (moved: FleetThread, id: string, name: boolean) =>
-  dropOn(FLEET, ROWS, moved, at(id), name);
+const reorder = (moved: FleetThread, row: string | number) =>
+  dropOn(FLEET, ROWS, moved, typeof row === "number" ? row : at(row), "reorder");
+const reparent = (moved: FleetThread, row: string | number) =>
+  dropOn(FLEET, ROWS, moved, typeof row === "number" ? row : at(row), "reparent");
 const slot = (parent: string | null, before: string | null): Drop => ({
   kind: "slot",
   slot: { parent, before },
 });
+const NONE = { kind: "none" };
 
-describe("what a drop on a row means", () => {
-  it("is inside it on its name, and beside it, on its far side, elsewhere on the row", () => {
-    expect(on(BRAVO, "alpha", true)).toEqual(slot("alpha", null));
-    // Up takes the row's place; down goes after it.
-    expect(on(BRAVO, "alpha", false)).toEqual(slot("lead", "alpha"));
-    expect(on(BRAVO, "charlie", false)).toEqual(slot("lead", null));
-    expect(on(ALPHA, "bravo", false)).toEqual(slot("lead", "charlie"));
-    expect(on(BRAVO, "deep", false)).toEqual(slot("alpha", "deep"));
-    expect(on(BRAVO, "other", false)).toEqual(slot(null, null));
+describe("what a reorder over a row means (#938)", () => {
+  it("is before the sibling a row is in going up, and after it going down", () => {
+    expect(reorder(BRAVO, "alpha")).toEqual(slot("lead", "alpha"));
+    // Inside a sibling's subtree is that sibling's place.
+    expect(reorder(BRAVO, "deep")).toEqual(slot("lead", "alpha"));
+    expect(reorder(BRAVO, "charlie")).toEqual(slot("lead", null));
+    expect(reorder(ALPHA, "bravo")).toEqual(slot("lead", "charlie"));
+    expect(reorder(OTHER, "charlie")).toEqual(slot(null, "lead"));
   });
 
-  it("is the project's root in the space under the tree and on the project's heading", () => {
-    expect(dropOn(FLEET, ROWS, BRAVO, ROWS.length, false)).toEqual(slot(null, null));
+  it("is first above the first sibling and last below the last one's subtree", () => {
+    for (const row of ["lead", -1]) expect(reorder(BRAVO, row)).toEqual(slot("lead", "alpha"));
+    for (const row of ["other", ROWS.length]) {
+      expect(reorder(ALPHA, row)).toEqual(slot("lead", null));
+    }
+    for (const row of ["alpha", "deep", -1])
+      expect(reorder(OTHER, row)).toEqual(slot(null, "lead"));
+  });
+
+  it("is nothing on itself, below itself, or with no sibling that way", () => {
+    expect(reorder(ALPHA, "alpha")).toEqual(NONE);
+    expect(reorder(ALPHA, "deep")).toEqual(NONE);
+    expect(reorder(ALPHA, "lead")).toEqual(NONE);
+    expect(reorder(CHARLIE, "other")).toEqual(NONE);
+    expect(reorder(OTHER, ROWS.length)).toEqual(NONE);
+    expect(reorder(DEEP, "bravo")).toEqual(NONE);
+    // An archived sibling between it and the next live one is its own place.
+    const gone = { ...BRAVO, archivedAt: "2026-12-04T11:00:00.000Z" };
+    const shown = fleet(LEAD, ALPHA, gone, CHARLIE);
+    const rows = treeRows(shown, { ...OPEN, project: "regent" });
+    expect(dropOn(shown, rows, CHARLIE, 2, "reorder")).toEqual(NONE);
+    expect(dropOn(shown, rows, CHARLIE, 1, "reorder")).toEqual(slot("lead", "alpha"));
+  });
+});
+
+describe("what a reparent over a row means (#938)", () => {
+  it("is inside the row, last, and the root under the tree and on the project's heading", () => {
+    expect(reparent(BRAVO, "alpha")).toEqual(slot("alpha", null));
+    expect(reparent(BRAVO, "other")).toEqual(slot("other", null));
+    // The line above the list is the first row's.
+    expect(reparent(OTHER, -1)).toEqual(slot("lead", null));
+    expect(reparent(BRAVO, ROWS.length)).toEqual(slot(null, null));
     const every = treeRows(FLEET, { ...OPEN, project: null });
     const heading = (project: string) =>
       every.findIndex((row) => row.kind === "project" && row.project === project);
-    expect(dropOn(FLEET, every, BRAVO, heading("regent"), false)).toEqual(slot(null, null));
-    expect(dropOn(FLEET, every, BRAVO, heading("elsewhere"), false)).toMatchObject({
+    expect(dropOn(FLEET, every, BRAVO, heading("regent"), "reparent")).toEqual(slot(null, null));
+    expect(dropOn(FLEET, every, BRAVO, -1, "reparent")).toEqual(slot(null, null));
+    expect(dropOn(FLEET, every, BRAVO, heading("elsewhere"), "reparent")).toMatchObject({
       kind: "invalid",
       key: "project:elsewhere",
     });
   });
 
-  it("is the place above the first row on the line above the list", () => {
-    expect(dropAbove(FLEET, ROWS, BRAVO)).toEqual(slot(null, "lead"));
-    expect(dropAbove(FLEET, ROWS, LEAD)).toEqual({ kind: "none" });
-    // Above a project's heading: first at its root, or refused for another project's Thread.
-    const every = treeRows(FLEET, { ...OPEN, project: null });
-    expect(every[0]).toMatchObject({ kind: "project", project: "regent" });
-    expect(dropAbove(FLEET, every, BRAVO)).toEqual(slot(null, "lead"));
-    expect(dropAbove(FLEET, every, AWAY)).toMatchObject({ kind: "invalid" });
-  });
-
   it("is nothing on itself, and refused below itself, elsewhere, and on an archived Thread", () => {
-    expect(on(ALPHA, "alpha", true)).toEqual({ kind: "none" });
-    for (const name of [true, false]) {
-      expect(on(ALPHA, "deep", name)).toMatchObject({
-        kind: "invalid",
-        key: "deep",
-        reason: "deep is below alpha.",
-      });
-    }
+    expect(reparent(ALPHA, "alpha")).toEqual(NONE);
+    expect(reparent(ALPHA, "deep")).toMatchObject({
+      kind: "invalid",
+      key: "deep",
+      reason: "deep is below alpha.",
+    });
     const every = treeRows(FLEET, { ...OPEN, project: null });
     const away = every.findIndex((row) => row.kind === "thread" && row.thread.id === "away");
-    expect(dropOn(FLEET, every, BRAVO, away, true)).toMatchObject({ kind: "invalid" });
+    expect(dropOn(FLEET, every, BRAVO, away, "reparent")).toMatchObject({ kind: "invalid" });
     const archived = fleet(LEAD, BRAVO, { ...OTHER, archivedAt: "2026-12-04T11:00:00.000Z" });
     const rows = treeRows(archived, { ...OPEN, project: "regent" });
-    expect(dropOn(archived, rows, BRAVO, 2, false)).toMatchObject({
+    expect(dropOn(archived, rows, BRAVO, 2, "reparent")).toMatchObject({
       reason: "other is archived.",
     });
   });
@@ -225,6 +240,23 @@ describe("what a move changes", () => {
     // Nothing inside it to draw a line under.
     expect(marks(slot("bravo", null))).toMatchObject({ parent: "bravo", line: null });
     expect(marks(slot(null, null), BRAVO).line).toEqual({ above: ROWS.length, depth: 0 });
+    // A reparent marks the row it goes inside, or the project's heading, and draws no line.
+    expect(marksOf(FLEET, ROWS, OTHER, slot("lead", null), "reparent")).toMatchObject({
+      parent: "lead",
+      heading: null,
+      line: null,
+    });
+    const every = treeRows(FLEET, { ...OPEN, project: null });
+    expect(marksOf(FLEET, every, BRAVO, slot(null, null), "reparent")).toMatchObject({
+      parent: null,
+      heading: "project:regent",
+      line: null,
+    });
+    // With no heading in sight, the root keeps its line.
+    expect(marksOf(FLEET, ROWS, BRAVO, slot(null, null), "reparent").line).toEqual({
+      above: ROWS.length,
+      depth: 0,
+    });
     // Its own place has no line.
     expect(marks(slot("lead", "charlie"), BRAVO)).toMatchObject({ parent: null, line: null });
     expect([...marks({ kind: "none" }, ALPHA).moving]).toEqual(["alpha", "deep"]);
@@ -243,23 +275,7 @@ describe("what a move changes", () => {
     });
   });
 
-  it("takes a name's cells as drawn, cut to fit", () => {
-    const long = thread("a-name-much-too-long-for-the-row", { parent: "lead" });
-    const shown = fleet(LEAD, long);
-    const rows = treeRows(shown, { ...OPEN, project: "regent" });
-    const cellsAt = (width: number) =>
-      nameCells(
-        rows[1] as ThreadRow,
-        rowLines(rows, { width, now: NOW, selected: null, threads: shown.threads })[1]!,
-      );
-    expect(cellsAt(80)).toEqual([6, 6 + long.name.length]);
-    const [from, to] = cellsAt(20);
-    expect(from).toBe(6);
-    expect(to).toBeLessThanOrEqual(19);
-    expect(to).toBeLessThan(6 + long.name.length);
-  });
-
-  it("draws the line under the row above it, from the depth it is at, with a mark beside it", () => {
+  it("draws the line under the whole row above it, with a mark beside it", () => {
     const options = { firstShown: 0, height: 20, width: 40 };
     const drawn = (drop: Drop, moved = OTHER, view = options) => {
       const plain = rowLines(ROWS, {
@@ -286,12 +302,12 @@ describe("what a move changes", () => {
     };
     expect(drawn(slot("lead", "bravo"))).toEqual({
       bars: ["▸ ", "  ", "  ", "▔▔", "  ", "≡ "],
-      under: [[at("deep"), 4, 35]],
+      under: [[at("deep"), 0, 39]],
     });
     // The row below is the Thread itself, or out of sight, or there is none.
     expect(drawn(slot("lead", null)).bars).toEqual(["▸ ", "  ", "  ", "  ", "▁▁", "≡ "]);
     expect(drawn(slot("lead", "bravo"), OTHER, { ...options, height: 3 }).bars[2]).toBe("▁▁");
-    expect(drawn(slot(null, null), BRAVO)).toMatchObject({ under: [[at("other"), 2, 37]] });
+    expect(drawn(slot(null, null), BRAVO)).toMatchObject({ under: [[at("other"), 0, 39]] });
     expect(drawn({ kind: "invalid", key: "deep", reason: "" }, LEAD).bars[2]).toBe("✗ ");
   });
 
@@ -349,7 +365,7 @@ describe("dragging a Thread", () => {
     Effect.gen(function* () {
       const tui = yield* setup({});
       yield* tui.carry("charlie", "alpha", EDGE);
-      yield* tui.says("≡ Place charlie before alpha");
+      yield* tui.says("≡ Reorder: Place charlie before alpha  ·  Tab reparent  ·  Esc cancel");
       expect(tui.lines()[tui.rowOf("lead") - 1]).toMatch(/^▸ /);
       expect(tui.lines()[tui.rowOf("alpha") - 1]).toMatch(/^▔▔/);
       yield* tui.release(EDGE, tui.rowOf("alpha"));
@@ -367,25 +383,96 @@ describe("dragging a Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("places a Thread first from anywhere on the line above the list (#925)", () =>
+  it.effect("reorders from anywhere across a row, its name included (#938)", () =>
     Effect.gen(function* () {
       const tui = yield* setup({});
+      yield* tui.carry("charlie", "alpha", NAME);
+      for (const column of [1, NAME - 4, NAME, NAME + 2, 40, EDGE, 79]) {
+        yield* tui.dragTo(column, tui.rowOf("bravo"));
+        yield* tui.says("Reorder: Place charlie before bravo");
+        yield* tui.dragTo(column, tui.rowOf("alpha"));
+        yield* tui.says("Reorder: Place charlie before alpha");
+      }
+      // The line is across the whole row above the place.
+      const lead = tui.lines()[tui.rowOf("lead") - 1]!;
+      expect(lead).toMatch(/^▸ /);
+      yield* tui.release(NAME, tui.rowOf("alpha"));
+      yield* tui.says("✓ Moved charlie.");
+      expect(tui.moved).toEqual([
+        { name: "charlie", place: { side: "before", sibling: "alpha" }, expectedParent: "lead" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("goes first or last past the siblings, across a subtree in between", () =>
+    Effect.gen(function* () {
+      const tui = yield* setup({});
+      // Above the first sibling, its parent's row included: first.
+      yield* tui.carry("bravo", "lead", NAME);
+      yield* tui.says("Reorder: Place bravo before alpha");
+      // In the first sibling's subtree: before it.
+      yield* tui.dragTo(1, tui.rowOf("deep"));
+      yield* tui.says("Reorder: Place bravo before alpha");
+      // Below the last sibling, past the parent's subtree and under the tree: last.
+      for (const row of [tui.rowOf("other"), tui.rowOf("other") + 3]) {
+        yield* tui.dragTo(NAME, row);
+        yield* tui.says("Reorder: Place bravo last");
+      }
+      yield* tui.release(NAME, tui.rowOf("other") + 3);
+      yield* tui.says("✓ Moved bravo.");
+      // From the top across the subtree below: alpha and deep go below charlie.
+      yield* tui.carry("other", "deep", EDGE);
+      yield* tui.says("Reorder: Place other before lead");
       const above = tui.rowOf("lead") - 1;
-      // The top row's name is still inside it.
-      yield* tui.carry("other", "lead", NAME - 4);
-      yield* tui.says("Move other inside lead, last…");
       for (const column of [1, NAME, 40, 79]) {
-        yield* tui.dragTo(EDGE, tui.rowOf("alpha"));
-        yield* tui.says("before alpha");
         yield* tui.dragTo(column, above);
-        yield* tui.says("≡ Place other before lead");
+        yield* tui.says("≡ Reorder: Place other before lead");
         expect(tui.lines()[tui.rowOf("lead") - 1]).toMatch(/^▔▔/);
       }
       yield* tui.release(40, above);
       yield* tui.says("✓ Moved other.");
       expect(tui.moved).toEqual([
+        { name: "bravo", place: { side: "after", sibling: "charlie" }, expectedParent: "lead" },
         { name: "other", place: { side: "before", sibling: "lead" }, expectedParent: null },
       ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("switches to reparent and back with Tab, and starts each drag at reorder", () =>
+    Effect.gen(function* () {
+      const tui = yield* setup({});
+      yield* tui.carry("charlie", "alpha", EDGE);
+      yield* tui.says("Reorder: Place charlie before alpha");
+      yield* tui.press(KEYS.tab);
+      yield* tui.says(
+        "≡ Reparent: Move charlie inside alpha, last…  ·  Tab reorder  ·  Esc cancel",
+      );
+      // The parent row is marked, and no line is drawn.
+      expect(tui.lines()[tui.rowOf("alpha") - 1]).toMatch(/^▸ /);
+      expect(tui.lines()[tui.rowOf("lead") - 1]).not.toMatch(/^▸ /);
+      for (const column of [1, NAME, 79]) {
+        yield* tui.dragTo(column, tui.rowOf("bravo"));
+        yield* tui.says("Reparent: Move charlie inside bravo, last…");
+      }
+      yield* tui.press(KEYS.tab);
+      yield* tui.says("Reorder: Place charlie before bravo");
+      yield* tui.press(KEYS.tab);
+      yield* tui.says("Reparent: Move charlie inside bravo");
+      // Esc cancels and resets.
+      yield* tui.press(ESC);
+      yield* tui.idle;
+      yield* tui.carry("charlie", "alpha", EDGE);
+      yield* tui.says("Reorder: Place charlie before alpha");
+      yield* tui.press(KEYS.tab);
+      yield* tui.says("Reparent: Move charlie inside alpha");
+      // So does a release.
+      yield* tui.dragTo(EDGE, tui.rowOf("charlie"));
+      yield* tui.says("Reparent: Leave charlie where it is");
+      yield* tui.release(EDGE, tui.rowOf("charlie"));
+      yield* tui.idle;
+      yield* tui.carry("charlie", "alpha", EDGE);
+      yield* tui.says("Reorder: Place charlie before alpha");
+      expect(tui.moved).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
@@ -417,7 +504,8 @@ describe("dragging a Thread", () => {
       const tui = yield* setup({});
       const dropInside = Effect.gen(function* () {
         yield* tui.carry("alpha", "bravo", NAME);
-        yield* tui.says("Move alpha inside bravo, last…");
+        yield* tui.press(KEYS.tab);
+        yield* tui.says("Reparent: Move alpha inside bravo, last…");
         yield* tui.release(NAME, tui.rowOf("bravo"));
         yield* tui.asks;
       });
@@ -458,7 +546,9 @@ describe("dragging a Thread", () => {
       yield* tui.hold(NAME, tui.rowOf("bravo"));
       const under = tui.rowOf("other") + 2;
       yield* tui.dragTo(NAME, under);
-      yield* tui.says("Move bravo to the project root, last…");
+      yield* tui.says("Reorder: Place bravo last");
+      yield* tui.press(KEYS.tab);
+      yield* tui.says("Reparent: Move bravo to the project root, last…");
       yield* tui.release(NAME, under);
       yield* tui.asks;
       yield* tui.press(`${ESC}[C`);
@@ -472,6 +562,8 @@ describe("dragging a Thread", () => {
     Effect.gen(function* () {
       const tui = yield* setup({});
       yield* tui.carry("lead", "deep", NAME);
+      yield* tui.says("Reorder: Leave lead where it is");
+      yield* tui.press(KEYS.tab);
       yield* tui.says("Can't drop here: deep is below lead.");
       expect(tui.lines()[tui.rowOf("deep") - 1]).toMatch(/^✗ /);
       yield* tui.release(NAME, tui.rowOf("deep"));
@@ -489,6 +581,9 @@ describe("dragging a Thread", () => {
       yield* tui.select("bravo");
       const before = tui.lines();
       yield* tui.carry("charlie", "alpha", NAME);
+      yield* tui.says("Reorder: Place charlie before alpha");
+      expect(tui.tree()).not.toContain("deep");
+      yield* tui.press(KEYS.tab);
       yield* tui.renders("what is inside", () => tui.tree().includes("deep"));
       yield* tui.press(ESC);
       yield* tui.idle;
@@ -531,6 +626,8 @@ describe("dragging a Thread", () => {
       yield* tui.idle;
       expect(tui.frames().some((frame) => frame.includes("Find a Thread"))).toBe(false);
       yield* tui.carry("charlie", "alpha", NAME);
+      yield* tui.press(KEYS.tab);
+      yield* tui.says("Reparent:");
       yield* tui.release(NAME, tui.rowOf("alpha"));
       yield* tui.asks;
       yield* tui.update({ removed: ["charlie"] });
@@ -543,6 +640,8 @@ describe("dragging a Thread", () => {
     Effect.gen(function* () {
       const tui = yield* setup({ rows: 44, moves: err("Couldn't move charlie: refused.") });
       yield* tui.carry("charlie", "alpha", NAME);
+      yield* tui.press(KEYS.tab);
+      yield* tui.says("Reparent:");
       yield* tui.release(NAME, tui.rowOf("alpha"));
       yield* tui.asks;
       yield* tui.update({ threads: [{ ...ALPHA, parent: "other" }] });
