@@ -549,18 +549,29 @@ describe("Chat's reading position", () => {
   it.effect("still loads earlier history from a transcript that fits", () =>
     Effect.gen(function* () {
       let asked = 0;
+      // Chat drops a scroll while a page is on its way, so the third is held until it is seen.
+      const third = Promise.withResolvers<void>();
+      yield* Effect.addFinalizer(() => Effect.sync(() => third.resolve()));
       const chat = yield* openChat({
         items: [steps(3)],
-        page: () => {
+        page: async () => {
           asked++;
-          const items = asked === 4 ? [said("old", 0, "Long ago.\n".repeat(40))] : [];
-          return Promise.resolve([
-            { type: "native", session: "s", items, ...(asked < 4 ? { before: "p" + asked } : {}) },
-          ]);
+          const page = asked;
+          if (page === 3) await third.promise;
+          const items = page === 4 ? [said("old", 0, "Long ago.\n".repeat(40))] : [];
+          return [
+            { type: "native", session: "s", items, ...(page < 4 ? { before: "p" + page } : {}) },
+          ];
         },
       });
       // Chat looks a few pages back by itself to fill the screen. The rest waits for the reader.
-      yield* chat.renders("the first pages", () => asked === 3);
+      yield* chat.renders(
+        "the third page loading",
+        () => asked === 3 && chat.text().includes("Loading older history"),
+      );
+      third.resolve();
+      yield* chat.renders("the first pages", () => !chat.text().includes("Loading older history"));
+      expect(asked).toBe(3);
       yield* chat.press(wheel);
       yield* chat.renders("the old answer above", () => chat.text().includes("Long ago."));
       expect(chat.text()).toContain("Step 3.");

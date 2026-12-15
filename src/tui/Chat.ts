@@ -481,9 +481,10 @@ export const Chat = ({
     : start < end
       ? { lines: end - start }
       : undefined;
-  // With nothing below, there is no position to hold. Stay with what comes next.
+  // With nothing below, there is no position to hold. Stay with what comes next. In the same
+  // commit: a passive effect still pending when the next key arrives would undo its scroll.
   const following = !behind;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!keys && following) setAnchor(null);
   }, [keys, following]);
   const [focused, focus] = useState(false);
