@@ -68,11 +68,11 @@ Each command receives one line of JSON on standard input. For example, entering 
 }
 ```
 
-Outside Rex, `origin` is `null`. A Thread outside a project gets `project: null`. On exit, `event` is `"leave"`. Its `state` is what that visit's successful enter command printed, trimmed, or `null` if empty. Nothing is saved to disk.
+In Rex, the command's `REX_BLOCK` is the origin block. Outside Rex, `origin` is `null` and `REX_BLOCK` is unset. A Thread outside a project gets `project: null`. On exit, `event` is `"leave"`. Its `state` is what that visit's successful enter command printed, trimmed, or `null` if empty. Nothing is saved to disk.
 
 Commands run in order while you chat. Keep them short. Each gets two seconds and up to 4 KiB per output stream. A failure leaves chat usable. If commands pile up, the TUI skips new pairs and tells you. A forced exit can prevent cleanup.
 
-For example, to zoom a Rex pane and undo just that visit's zoom, save this script as `~/.config/regent/chat-zoom.sh` and make it executable. It uses `jq` and leaves an existing zoom alone.
+For example, to zoom a Rex pane and undo just that visit's zoom, save this script as `~/.config/regent/chat-zoom.sh` and make it executable. It runs one Lua script with `rex do` and leaves an existing zoom alone.
 
 ```toml
 [tui]
