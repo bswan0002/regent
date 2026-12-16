@@ -446,6 +446,35 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
     }).pipe(Effect.scoped),
   );
 
+  it.effect("pi: still gets them when the answer to a pushed Message's turn is lost (#847)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
+      const { thread } = yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        role: "lead",
+      });
+      const proxy = yield* socketProxy(fixture.world.socketPath);
+      const { pi } = yield* fixture.attachRunning(thread.id, { socket: proxy.path });
+      yield* fixture.world.verbs.human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+      yield* pi.received(1);
+
+      // The push lacks the block, and the answer that carried it never reaches pi.
+      proxy.cutAtNext({ forward: false });
+      yield* pi.emit("before_agent_start", {
+        messageType: "custom",
+        message: { customType: "regent", details: { deliveryId: pi.sent[0]!.deliveryId } },
+      });
+      proxy.release();
+      yield* pi.emit("agent_start");
+      yield* pi.reads(pi.sent[0]!.deliveryId);
+      yield* pi.settles();
+      expect(blocksIn(pi.sent.map((sent) => sent.content))).toBe(0);
+
+      yield* pi.humanTypes;
+      expect(pi.sent.at(-1)).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("Claude: gets them from the UserPromptSubmit hook, and only once", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ harness: "claude", roles: { lead: LEAD_ROLE } });
