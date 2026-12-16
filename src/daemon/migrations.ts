@@ -1388,6 +1388,15 @@ const threadPosition = Effect.gen(function* () {
   `;
 });
 
+/**
+ * The `<regent-role>` block a headless process put in its session's instructions (#849), so the
+ * reminder after a compaction leaves out a role the session already holds.
+ */
+const leaseSessionRole = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE leases ADD COLUMN session_role TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1448,4 +1457,5 @@ export const migrations = {
   "57_delivery_evidence": deliveryEvidence,
   "58_thread_position": threadPosition,
   "59_delivery_checkpoint": deliveryCheckpoint,
+  "60_lease_session_role": leaseSessionRole,
 };

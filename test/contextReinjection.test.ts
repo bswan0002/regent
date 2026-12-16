@@ -585,6 +585,60 @@ describe("a Codex Thread", () => {
   );
 });
 
+describe.each(["codex", "opencode"] as const)(
+  "a %s Thread whose session holds its role, after compaction (#849)",
+  (harness) => {
+    /** A lead on `harness` serving a Request, whose context its driver reports compacted. */
+    const compacted = (edit?: string) =>
+      Effect.gen(function* () {
+        const { world } = yield* setupCreate({ roles: { lead: LEAD_ROLE } });
+        const { human } = world.verbs;
+        const { thread } = yield* human.create({
+          where: { project: "alpha" },
+          role: "lead",
+          task: "Rename the module.",
+          overrides: {
+            harness,
+            model: harness === "codex" ? "gpt-6-luna" : "openai/gpt-6-luna",
+            effort: "low",
+          },
+        });
+        const process = yield* world.processOf(world[harness], thread.id);
+        expect(process.spec.roleInstructions).toBe(LEAD_BLOCK);
+        if (edit !== undefined) world.writeRole("lead", edit);
+        yield* process.startTurn;
+        yield* process.compact;
+        yield* process.handled;
+        yield* process.endTurn("interrupted", "Cut.");
+        yield* process.handled;
+        yield* human.send({ to: { ref: thread.id }, body: "Carry on." });
+        yield* world.drain();
+        expect(process.prompts).toHaveLength(2);
+        expect(process.prompts[1]).toMatch(
+          /^<regent-context>\n\[regent: Your context was compacted\./,
+        );
+        expect(process.prompts[1]).toContain("Rename the module.");
+        return process.prompts[1]!;
+      });
+
+    it.effect("leaves the role out of the reminder, since the session has it", () =>
+      Effect.gen(function* () {
+        expect(yield* compacted()).not.toContain("<regent-role");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("puts a role edited since the process started in the reminder", () =>
+      Effect.gen(function* () {
+        const prompt = yield* compacted(LEAD_ROLE.replace("Lead the project.", "Lead gently."));
+        expect(blocksIn([prompt])).toBe(1);
+        expect(prompt).toContain(
+          '<regent-role name="lead">\nLead gently.\n\nDelegate each ticket.\n</regent-role>',
+        );
+      }).pipe(Effect.scoped),
+    );
+  },
+);
+
 describe("a re-seeded lost session", () => {
   it.effect("on Codex, has its role in the new session's instructions alone (#844)", () =>
     Effect.gen(function* () {

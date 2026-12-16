@@ -58,6 +58,12 @@ export const seedOpening = Effect.fn("requests.seedOpening")(function* (
   };
 });
 
+/** The `<regent-role>` block the Thread's running process put in its session's instructions. */
+const sessionRole = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql<{ readonly session_role: string | null }>`
+    SELECT session_role FROM leases WHERE thread_id = ${threadId}
+  `.pipe(Effect.map((rows) => rows[0]?.session_role ?? undefined));
+
 /** How much of the task a reminder after compaction carries (#44: "the task's first ~2 KB"). */
 export const COMPACT_TASK_CHARS = 2048;
 
@@ -89,11 +95,16 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   if (thread === undefined) return undefined;
   const served = yield* servedRequests(sql, input.threadId);
   const outgoing = yield* openOutgoing(sql, input.threadId);
-  // A replacement session that holds the role in its own instructions starts with it (#844).
+  const current = threadRoleBlock(roles, thread);
+  // A session that holds the role in its own instructions is not told it again: a replacement
+  // session starts with the role as it is now (#844), and a running one with the role its
+  // process started with, so only a role edited since goes in (#849).
   const role =
-    input.kind === "reseed" && harnesses.get(thread.harness)?.roleInstructions === "session"
-      ? undefined
-      : threadRoleBlock(roles, thread);
+    harnesses.get(thread.harness)?.roleInstructions !== "session" || current === undefined
+      ? current
+      : input.kind === "reseed" || current === (yield* sessionRole(sql, input.threadId))
+        ? undefined
+        : current;
   if (role === undefined && served.length === 0 && outgoing.length === 0) return undefined;
 
   const ids = [...served.map((r) => r.requester), ...outgoing.map((r) => r.responder)].filter(

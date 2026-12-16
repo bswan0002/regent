@@ -738,6 +738,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           sessionRef: spawned.sessionRef,
           tokenHash: hashToken(token),
           ...(tipAt === undefined ? {} : { tipAt }),
+          ...(roleInstructions === undefined ? {} : { sessionRole: roleInstructions }),
         }),
       ),
     );

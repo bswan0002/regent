@@ -173,6 +173,8 @@ export const LeaseAcquired = eventDefinition("lease.acquired", {
     pid: Schema.Number,
     processStart: Schema.String,
     tokenHash: Schema.NullOr(Schema.String),
+    /** The `<regent-role>` block the process put in its session's instructions (#849). */
+    sessionRole: Schema.optionalKey(Schema.String),
   }),
 });
 /** The holder of `generation`'s lease is gone. `leftAt`: when it was last seen, if not now. */
