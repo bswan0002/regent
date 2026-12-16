@@ -38,6 +38,7 @@ import { type AdapterEvent, AdapterEventReport } from "./adapterEvent.ts";
 import {
   DeliveryMode,
   isDeliveryMode,
+  type JoinTaken,
   parseAfter,
   type SendResult,
 } from "../headless/operations.ts";
@@ -563,10 +564,13 @@ export interface AgentLink {
   ) => Effect.Effect<void>;
   /**
    * Reports that the harness is about to start a turn, on the delivery named if one starts it,
-   * and returns what joins it as text (`Inbox.joinPrompt`, #231), or undefined when nothing does
-   * or the daemon cannot say within a second.
+   * and returns what joins it (`Inbox.joinOffer`, #231): its text, and the receipt to report as
+   * `joined-taken` once the harness holds it (#846). Undefined when nothing does or the daemon
+   * cannot say within a second; what it would have joined then stays for the next turn.
    */
-  readonly turnStarting: (deliveryId: string | undefined) => Effect.Effect<string | undefined>;
+  readonly turnStarting: (
+    deliveryId: string | undefined,
+  ) => Effect.Effect<{ readonly text: string; readonly take?: JoinTaken } | undefined>;
   /**
    * Registers as the attached Thread's live adapter and hands each pushed frame to `onFrame`.
    * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
@@ -1213,9 +1217,18 @@ export const make = (options: AgentLinkOptions): AgentLink => {
 
   // A turn waits on this, so a slow daemon gets as long as Claude's hook gives it (#231).
   const turnStarting = (deliveryId: string | undefined) =>
-    report({ type: "turn-starting", ...(deliveryId === undefined ? {} : { deliveryId }) }).pipe(
+    report({
+      type: "turn-starting",
+      ...(deliveryId === undefined ? {} : { deliveryId }),
+      confirms: true,
+    }).pipe(
       Effect.timeoutOption(TURN_STARTING_TIMEOUT),
-      Effect.map((result) => (result._tag === "Some" ? result.value?.joined : undefined)),
+      Effect.map((result) => {
+        const joined = result._tag === "Some" ? result.value : undefined;
+        return joined === undefined || joined === null
+          ? undefined
+          : { text: joined.joined, ...(joined.take === undefined ? {} : { take: joined.take }) };
+      }),
     );
 
   const listen = Effect.fn("AgentLink.listen")(function* (

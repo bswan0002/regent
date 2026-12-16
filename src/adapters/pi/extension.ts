@@ -333,10 +333,14 @@ export const makeExtension =
             : { source: lastInput };
       lastInput = undefined;
       // What waits to join a turn joins this one, however it started (#231). The daemon counts it
-      // given when it answers, so only a pi that can take it asks.
+      // given once told pi holds it (#846), so an answer that came too late stays due; only a pi
+      // that can take it asks.
       if (pi.sendMessage === undefined) return;
       const joined = await inTurn(link.turnStarting(deliveryId));
-      if (joined !== undefined) forNextTurn(DELIVERY_MESSAGE_TYPE, joined);
+      if (joined === undefined) return;
+      forNextTurn(DELIVERY_MESSAGE_TYPE, joined.text);
+      // Not awaited: it goes out before the turn's start, as reports keep their order.
+      if (joined.take !== undefined) void report({ type: "joined-taken", take: joined.take });
     });
     pi.on("agent_start", () => {
       turnId = SecureRandom.uuidV4Unsafe();

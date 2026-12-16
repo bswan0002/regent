@@ -5,6 +5,7 @@
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import { commandOperation } from "../engine/Operation.ts";
+import { JoinTaken } from "../headless/operations.ts";
 import { AgentCredentials } from "./agentIdentity.ts";
 
 export const ADAPTER_EVENT = "adapter.event";
@@ -31,13 +32,22 @@ export const AdapterEventPayload = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("input"), source: Schema.String }),
     /**
      * pi is about to start a turn, whatever started it. The result carries what joins it, as
-     * text, which counts as given (`Inbox.joinPrompt`, #231).
+     * text (`Inbox.joinPrompt`, #231), which counts as given at once, unless `confirms`
+     * (`Inbox.joinOffer`, #846).
      */
     Schema.Struct({
       type: Schema.Literal("turn-starting"),
       /** The delivery whose prompt starts it. */
       deliveryId: Schema.optionalKey(Schema.String),
+      /**
+       * The adapter reports `joined-taken` once pi holds the text, and only that counts it given:
+       * an answer the adapter stopped waiting for leaves it due for the next turn (#846). An
+       * adapter from before #846 leaves it out.
+       */
+      confirms: Schema.optionalKey(Schema.Boolean),
     }),
+    /** pi holds the text a `turn-starting` answer joined: its receipt, `take`, counts it given. */
+    Schema.Struct({ type: Schema.Literal("joined-taken"), take: JoinTaken }),
     Schema.Struct({
       type: Schema.Literal("turn-started"),
       turnId: Schema.String,
@@ -66,8 +76,13 @@ export const AdapterEventPayload = Schema.Struct({
 });
 export type AdapterEvent = typeof AdapterEventPayload.Type.event;
 
-/** `joined`: what a `turn-starting` report took (`Inbox.joinPrompt`), as text for the turn's prompt. */
+/**
+ * `joined`: what joins a `turn-starting` report's turn (`Inbox.joinOffer`), as text for its
+ * prompt; `take`, when the report `confirms`, the receipt `joined-taken` hands back.
+ */
 export const AdapterEventReport = commandOperation(ADAPTER_EVENT, {
   payload: AdapterEventPayload,
-  result: Schema.NullOr(Schema.Struct({ joined: Schema.String })),
+  result: Schema.NullOr(
+    Schema.Struct({ joined: Schema.String, take: Schema.optionalKey(JoinTaken) }),
+  ),
 });
