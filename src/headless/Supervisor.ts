@@ -50,6 +50,7 @@ import { qualifiedName } from "../threads/vocabulary.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { seedOpening } from "../requests/reminder.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
+import { sessionHoldsRole } from "../harness/HarnessDefinition.ts";
 import {
   type ApprovalAnswer,
   DriverError,
@@ -195,6 +196,12 @@ interface Live {
    * finds it idle restarts it, so the new launch gets them.
    */
   staleSettings: boolean;
+  /**
+   * The role's `<regent-role>` block the session's instructions hold, for a harness whose registry
+   * entry says `roleInstructions: "session"` or `"live"` (#844); undefined otherwise, or when the role had no
+   * instructions. A delivery puts an edited role in its place where the driver can (#848).
+   */
+  roleInstructions: string | undefined;
   /**
    * A TUI shares this process (Codex, #60): it is never stopped for idleness or new settings
    * while the TUI is on it.
@@ -687,10 +694,11 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     // lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
     const role = threadLaunchSettings(options, thread);
-    const roleInstructions =
-      harness.roleInstructions === "session" ? threadRoleBlock(options, thread) : undefined;
+    const roleInstructions = sessionHoldsRole(harness.roleInstructions)
+      ? threadRoleBlock(options, thread)
+      : undefined;
     const seed =
-      forTui && harness.roleInstructions === "session"
+      forTui && sessionHoldsRole(harness.roleInstructions)
         ? yield* seedOpening(sql, options, threadId).pipe(Effect.orDie)
         : undefined;
     const env = launchEnv({
@@ -789,6 +797,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       unansweredCause: undefined,
       shuttingDown: false,
       staleSettings: false,
+      roleInstructions,
       tuiAttached: false,
       silence: undefined,
       silenceWatches: 0,
@@ -937,6 +946,30 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     );
   });
 
+  /**
+   * Puts the role as it is now in the session's instructions, when it changed since the process
+   * started and the driver takes it live (OpenCode, #848). Codex takes instructions only when a
+   * thread starts or resumes, so an edit reaches it at its next launch, as documented. A failure
+   * leaves the old role and the delivery goes ahead: the role is a standing instruction, not the
+   * Message, and the next delivery tries again.
+   */
+  const refreshRole = Effect.fn("Supervisor.refreshRole")(function* (entry: Live) {
+    const set = entry.process.setRoleInstructions;
+    if (set === undefined) return;
+    const thread = yield* readThread(sql, entry.threadId).pipe(Effect.orDie);
+    if (thread === undefined) return;
+    const block = threadRoleBlock(options, thread);
+    if (block === entry.roleInstructions) return;
+    const applied = yield* Effect.result(set(block));
+    if (applied._tag === "Failure") {
+      return yield* Effect.logWarning("Could not put the edited role in the session", {
+        threadId: entry.threadId,
+        cause: applied.failure.message,
+      });
+    }
+    entry.roleInstructions = block;
+  });
+
   /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
   const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
     threadId: string,
@@ -952,6 +985,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       yield* stopEntry(current);
     }
     const entry = live.get(threadId) ?? (yield* start(threadId));
+    yield* refreshRole(entry);
     yield* track(entry, { type: "prompt-writing", deliveryId });
     const accepted = yield* writeTo(entry, deliveryId, prompt, entry.process.prompt).pipe(
       Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })),
@@ -1017,6 +1051,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
+          yield* refreshRole(entry);
           const accepted = yield* writeTo(entry, deliveryId, prompt, entry.process.steer);
           yield* track(entry, {
             type: "steer-returned",

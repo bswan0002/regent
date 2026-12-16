@@ -99,6 +99,25 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("puts an edited role in the session's entry, keeping the seed (#848)", () =>
+    Effect.gen(function* () {
+      const before = '<regent-role name="lead">\nLead.\n</regent-role>';
+      const after = '<regent-role name="lead">\nLead, edited.\n</regent-role>';
+      const { server, process } = yield* start({ roleInstructions: before, seed: "The brief." });
+      const entries = () =>
+        server.requests("PUT /api/experimental/session/:id/instructions/entries/regent");
+      expect(entries()).toHaveLength(1);
+      yield* process.setRoleInstructions!(after);
+      expect(entries()).toHaveLength(2);
+      const value = entries()[1]?.body?.["value"];
+      expect(value).toMatch(/regent_ask[^]*Lead, edited\.[^]*The brief\.$/);
+      expect(value).not.toContain("Lead.\n");
+      // A role whose instructions were removed leaves regent's own.
+      yield* process.setRoleInstructions!(undefined);
+      expect(entries()[2]?.body?.["value"]).not.toContain("<regent-role");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("gives the server regent's MCP server, naming the Thread and its session", () =>
     Effect.gen(function* () {
       const { server, process } = yield* start({

@@ -107,7 +107,7 @@ export interface StartSpec {
   readonly hasParent?: boolean;
   /**
    * The role's `<regent-role>` block, for the session's instructions. Only for a harness whose
-   * registry entry says `roleInstructions: "session"`, and only when the role has instructions.
+   * registry entry says `roleInstructions: "session"` or `"live"`, and only when the role has instructions.
    */
   readonly roleInstructions?: string;
   /**
@@ -415,6 +415,14 @@ export interface HeadlessProcess {
    * launch, and the Supervisor restarts it when it is idle.
    */
   readonly applySettings?: (settings: LiveSettings) => Effect.Effect<void, DriverError>;
+  /**
+   * Puts the role's current `<regent-role>` block (undefined: the role has no instructions) in
+   * place of the one the session's instructions hold, for the session's next request (#848). Only
+   * for a harness whose registry entry says `roleInstructions: "live"`: its session takes
+   * new instructions live (OpenCode); without it, a role edit reaches the session at its next
+   * launch.
+   */
+  readonly setRoleInstructions?: (block: string | undefined) => Effect.Effect<void, DriverError>;
   /**
    * Whether work the harness runs by itself is pending: background tasks or a scheduled wakeup
    * that would start a turn later. Idle teardown waits for it, up to a cap (amendment 12 of #1).

@@ -37,6 +37,7 @@ const FAKE_DEFAULTS: HarnessFacts = {
   dropsQueuedPromptsOnInterrupt: false,
   promptId: undefined,
   answersWrites: false,
+  liveRoleInstructions: false,
 };
 
 const ENTRIES: ReadonlyArray<DriverEntry> = [
@@ -243,6 +244,14 @@ describe.each(ENTRIES)("$name", (entry) => {
       );
       expect(beforeSteer).toEqual({ prompts: ["Work."], steers: [] });
       expect(yield* driver.received(2)).toEqual({ prompts: ["Work."], steers: ["Change course."] });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(`takes an edited role in the session live: ${entry.facts.liveRoleInstructions}`, () =>
+    Effect.gen(function* () {
+      const driver = yield* entry.script;
+      const process = yield* driver.start();
+      expect(process.setRoleInstructions !== undefined).toBe(entry.facts.liveRoleInstructions);
     }).pipe(Effect.scoped),
   );
 

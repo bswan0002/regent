@@ -139,6 +139,8 @@ export interface FakeProcess {
   readonly answers: Array<{ readonly requestId: string; readonly answer: ApprovalAnswer }>;
   /** Settings `regent set` applied live, in order. */
   readonly settings: Array<LiveSettings>;
+  /** Role blocks the Supervisor put in the session live (`setRoleInstructions`, #848), in order. */
+  readonly roleInstructions: Array<string | undefined>;
   /** The process exits by itself, as on a crash. */
   readonly exit: (code?: number) => Effect.Effect<void>;
   /**
@@ -170,6 +172,8 @@ export interface FakeDriverOptions {
   readonly lateTurnStarts?: boolean;
   /** No live settings at all, so `regent set` restarts the process. */
   readonly noLiveSettings?: boolean;
+  /** The session takes an edited role live (`setRoleInstructions`), as OpenCode's does (#848). */
+  readonly liveRoleInstructions?: boolean;
   /**
    * The settings it applies live, as a real driver does (`notLive`): any other fails, so
    * `regent set` restarts the process. Absent: it records every setting.
@@ -454,6 +458,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           },
           answers: [],
           settings: [],
+          roleInstructions: [],
           exit: (code = 1) => exit(code),
           failResume: (detail) => exit(1, new SessionLost({ sessionRef, detail })),
         };
@@ -545,6 +550,14 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
               fake.answers.push({ requestId, answer });
               return true;
             }),
+          ...(options.liveRoleInstructions === true
+            ? {
+                setRoleInstructions: (block: string | undefined) =>
+                  Effect.sync(() => {
+                    fake.roleInstructions.push(block);
+                  }),
+              }
+            : {}),
           ...(options.noLiveSettings === true
             ? {}
             : {

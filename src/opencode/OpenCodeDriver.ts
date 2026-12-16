@@ -726,12 +726,20 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
       setModel ?? asModel(field(field(opened, "data"), "model")) ?? (yield* serverDefault);
     if (sessionModel !== undefined) yield* reportModel(sessionModel);
 
-    // regent's instructions and the role's (#844), kept with the session's system prompt.
-    yield* server
-      .request("PUT", `/api/experimental/session/${sessionId}/instructions/entries/${REGENT_KEY}`, {
-        value: sessionInstructions(OPENCODE_SUBAGENT_TOOL, spec),
-      })
-      .pipe(Effect.mapError(toDriverError("set regent's instructions")));
+    // regent's instructions and the role's (#844), kept with the session's system prompt. OpenCode
+    // ignores a put of the value it holds, and shows the model a changed one as superseding the
+    // last (`InstructionEntry.put`), so a role edit can reach the session live (#848).
+    const putInstructions = (value: string) =>
+      server
+        .request(
+          "PUT",
+          `/api/experimental/session/${sessionId}/instructions/entries/${REGENT_KEY}`,
+          {
+            value,
+          },
+        )
+        .pipe(Effect.mapError(toDriverError("set regent's instructions")));
+    yield* putInstructions(sessionInstructions(OPENCODE_SUBAGENT_TOOL, spec));
     // The agent's shells name the session (the registry's `shellSession`), and a nested
     // `opencode` started there gets the role's config, not regent's MCP server and its token.
     yield* server
@@ -938,6 +946,14 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
             );
         }),
       applySettings,
+      // The Supervisor calls it only for a block that differs from the one the session holds.
+      setRoleInstructions: (block) =>
+        putInstructions(
+          sessionInstructions(OPENCODE_SUBAGENT_TOOL, {
+            ...(block === undefined ? {} : { roleInstructions: block }),
+            ...(spec.seed === undefined ? {} : { seed: spec.seed }),
+          }),
+        ),
       setTuiAttached: (attached) =>
         Effect.suspend(() => {
           tuiAttached = attached;

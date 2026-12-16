@@ -163,7 +163,7 @@ import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { isArchived, isLive, readThread, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
-import type { EvidenceSpec } from "../harness/HarnessDefinition.ts";
+import { type EvidenceSpec, sessionHoldsRole } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, detach } from "../attach/detach.ts";
 import * as Phase from "../attach/phase.ts";
@@ -1361,7 +1361,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const role =
             thread === undefined ||
             hookJoins ||
-            harness?.roleInstructions === "session" ||
+            sessionHoldsRole(harness?.roleInstructions) ||
             seed?.givesRole === true ||
             !(yield* decisions.roleDue(threadId))
               ? undefined

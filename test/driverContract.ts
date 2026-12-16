@@ -62,6 +62,11 @@ export interface HarnessFacts {
    * every prompt with no reply.
    */
   readonly answersWrites: boolean;
+  /**
+   * The session takes an edited role's instructions live (`setRoleInstructions`, #848): OpenCode's
+   * instructions entry. Codex takes instructions only when a thread starts or resumes.
+   */
+  readonly liveRoleInstructions: boolean;
 }
 
 export const CLAUDE_FACTS: HarnessFacts = {
@@ -71,6 +76,7 @@ export const CLAUDE_FACTS: HarnessFacts = {
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: false,
   promptId: claudePromptUuid,
+  liveRoleInstructions: false,
   answersWrites: false,
 };
 
@@ -81,6 +87,7 @@ export const CODEX_FACTS: HarnessFacts = {
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: codexPromptId,
+  liveRoleInstructions: false,
   answersWrites: true,
 };
 
@@ -91,6 +98,7 @@ export const OPENCODE_FACTS: HarnessFacts = {
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: openCodePromptRef,
+  liveRoleInstructions: true,
   answersWrites: true,
 };
 
@@ -101,6 +109,7 @@ export const PI_FACTS: HarnessFacts = {
   redirectsChildQuestions: false,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: undefined,
+  liveRoleInstructions: false,
   answersWrites: true,
 };
 
@@ -150,6 +159,7 @@ export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   liveSettings: facts.liveSettings,
   noAskRedirect: !facts.redirectsChildQuestions,
   dropsQueuedPromptsOnInterrupt: facts.dropsQueuedPromptsOnInterrupt,
+  liveRoleInstructions: facts.liveRoleInstructions,
   ...(facts.promptId === undefined ? {} : { promptId: facts.promptId }),
 });
 
