@@ -25,7 +25,7 @@ import { makeCli } from "./cliInProcess.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import type { Drain } from "./harness.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
-import { readOutsideDaemon } from "./realWait.ts";
+import { readOutsideDaemon, realDeadline } from "./realWait.ts";
 
 /**
  * An attach fixture with one Thread whose `post-create` hook ("hand") stays running for the
@@ -451,13 +451,20 @@ const eventsOf = (stateDir: string, threadId: string, type: string): Array<unkno
  */
 /**
  * Waits for the attach's first watch, which hands its block to the Daemon's block watch, and for
- * that watch's Rex event stream.
+ * that watch's Rex event stream. The watch starts the stream on a fiber of its own, which a drain
+ * does not see (#940), so the stream's start is awaited, with a real-time deadline.
  */
 const watched = (layout: FakeLayout, drain: Drain) =>
   Effect.gen(function* () {
     yield* drain();
     yield* TestClock.adjust("2 seconds");
     yield* drain();
+    yield* Effect.raceFirst(
+      layout.streamed(1),
+      realDeadline(5_000).pipe(
+        Effect.andThen(Effect.die(new Error("the block watch never started its Rex event stream"))),
+      ),
+    );
     expect(layout.streams.running).toBe(1);
   });
 
