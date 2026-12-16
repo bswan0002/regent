@@ -416,6 +416,14 @@ export interface HeadlessProcess {
    */
   readonly applySettings?: (settings: LiveSettings) => Effect.Effect<void, DriverError>;
   /**
+   * Puts the role's current `<regent-role>` block (undefined: the role has no instructions) in
+   * place of the one the session's instructions hold, for the session's next request (#848). Only
+   * for a harness whose registry entry says `roleInstructions: "session"` and whose session takes
+   * new instructions live (OpenCode); without it, a role edit reaches the session at its next
+   * launch.
+   */
+  readonly setRoleInstructions?: (block: string | undefined) => Effect.Effect<void, DriverError>;
+  /**
    * Whether work the harness runs by itself is pending: background tasks or a scheduled wakeup
    * that would start a turn later. Idle teardown waits for it, up to a cap (amendment 12 of #1).
    */

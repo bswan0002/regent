@@ -50,7 +50,9 @@
  * - Headless only answers what the user can answer later: MCP elicitations and `request_user_input`
  *   are cancelled and reported, as the pi driver cancels extension dialogs.
  * - regent's instructions and the role's (#844) go as `developerInstructions`, which persist with
- *   the thread, in place of t3code's per-turn `additionalContext`.
+ *   the thread, in place of t3code's per-turn `additionalContext`. Only `thread/start`, `resume`
+ *   and `fork` take them (`turn/start` has no such field), so a role edited while the app-server
+ *   runs reaches the thread at its next launch: the driver has no `setRoleInstructions` (#848).
  * - The Thread's effort (#808) goes as `model_reasoning_effort` on start and resume and `effort`
  *   on every `turn/start`, as t3code's does; `regent set` changes it from the next turn, and a
  *   cleared one restarts the app-server when idle.

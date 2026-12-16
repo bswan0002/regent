@@ -196,6 +196,12 @@ interface Live {
    */
   staleSettings: boolean;
   /**
+   * The role's `<regent-role>` block the session's instructions hold, for a harness whose registry
+   * entry says `roleInstructions: "session"` (#844); undefined otherwise, or when the role had no
+   * instructions. A delivery puts an edited role in its place where the driver can (#848).
+   */
+  roleInstructions: string | undefined;
+  /**
    * A TUI shares this process (Codex, #60): it is never stopped for idleness or new settings
    * while the TUI is on it.
    */
@@ -789,6 +795,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       unansweredCause: undefined,
       shuttingDown: false,
       staleSettings: false,
+      roleInstructions,
       tuiAttached: false,
       silence: undefined,
       silenceWatches: 0,
@@ -938,6 +945,29 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   });
 
   /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
+  /**
+   * Puts the role as it is now in the session's instructions, when it changed since the process
+   * started and the driver takes it live (OpenCode, #848). Codex takes instructions only when a
+   * thread starts or resumes, so an edit reaches it at its next launch, as documented. A failure
+   * leaves the old role, not the delivery undone.
+   */
+  const refreshRole = Effect.fn("Supervisor.refreshRole")(function* (entry: Live) {
+    const set = entry.process.setRoleInstructions;
+    if (set === undefined) return;
+    const thread = yield* readThread(sql, entry.threadId).pipe(Effect.orDie);
+    if (thread === undefined) return;
+    const block = threadRoleBlock(options, thread);
+    if (block === entry.roleInstructions) return;
+    const applied = yield* Effect.result(set(block));
+    if (applied._tag === "Failure") {
+      return yield* Effect.logWarning("Could not put the edited role in the session", {
+        threadId: entry.threadId,
+        cause: applied.failure.message,
+      });
+    }
+    entry.roleInstructions = block;
+  });
+
   const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
     threadId: string,
     deliveryId: string,
@@ -952,6 +982,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       yield* stopEntry(current);
     }
     const entry = live.get(threadId) ?? (yield* start(threadId));
+    yield* refreshRole(entry);
     yield* track(entry, { type: "prompt-writing", deliveryId });
     const accepted = yield* writeTo(entry, deliveryId, prompt, entry.process.prompt).pipe(
       Effect.tapError(() => track(entry, { type: "prompt-failed", deliveryId })),
@@ -1017,6 +1048,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             const prompted = yield* deliverLocked(threadId, deliveryId, prompt);
             return { disposition: prompted.disposition, late: true };
           }
+          yield* refreshRole(entry);
           const accepted = yield* writeTo(entry, deliveryId, prompt, entry.process.steer);
           yield* track(entry, {
             type: "steer-returned",

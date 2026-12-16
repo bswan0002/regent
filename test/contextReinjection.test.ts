@@ -457,6 +457,37 @@ describe.each(["codex", "opencode"] as const)(
         expect(process.prompts[0]).not.toContain("<regent-role");
       }).pipe(Effect.scoped),
     );
+
+    it.effect(
+      `has a role edited after its process started in the session ${harness === "opencode" ? "by its next Message" : "at its next launch only"} (#848)`,
+      () =>
+        Effect.gen(function* () {
+          const { world } = yield* setupAttach({ harness, roles: { lead: LEAD_ROLE } });
+          const { human } = world.verbs;
+          const { thread } = yield* human.create({ where: { project: "alpha" }, role: "lead" });
+          yield* human.attach({ thread: { ref: thread.id } });
+          const process = yield* world.processOf(world[harness], thread.id);
+          expect(process.spec.roleInstructions).toBe(LEAD_BLOCK);
+
+          // An unchanged role is not put again.
+          yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+          yield* world.drain();
+          expect(process.roleInstructions).toEqual([]);
+          yield* piTurn(process, "On it.");
+          yield* world.drain();
+
+          world.writeRole("lead", `instructions = "Lead, edited."\n`);
+          yield* human.send({ to: { ref: thread.id }, body: "Take ticket 8." });
+          yield* world.drain();
+          // Neither harness gets the role in a prompt: the session's instructions carry it.
+          expect(blocksIn(process.prompts)).toBe(0);
+          expect(process.roleInstructions).toEqual(
+            harness === "opencode"
+              ? ['<regent-role name="lead">\nLead, edited.\n</regent-role>']
+              : [],
+          );
+        }).pipe(Effect.scoped),
+    );
   },
 );
 
