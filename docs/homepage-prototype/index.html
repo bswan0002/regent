@@ -19,6 +19,7 @@
     </script>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="hero.css" />
+    <link rel="stylesheet" href="review.css" />
     <script type="module">
       const $ = (selector) => document.querySelector(selector);
       const all = (selector) => [...document.querySelectorAll(selector)];
@@ -33,54 +34,6 @@
         applyTheme();
       };
       const range = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
-      const frames = [
-        [
-          " Regent · regent   Fleet  Inbox                                                                 ● 2 working  ◐ 1 waiting",
-          "────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────",
-          "  ◐ lead O #42 ◆                             lead      claude       │ check-api  ● working",
-          "▌ ├ ● check-api  Check API compatibility     reviewer  codex     2m │ reviewer · codex",
-          "  └ ● check-tests  Check timezone coverage   reviewer  Pi        2m │ headless",
-          "                                                                    │ Request  from lead · 2m",
-          "                                                                    │ Check API compatibility",
-          "────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────────",
-          " ⏎ open  v peek  s settle  p all projects                                                                         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox 1                                                    1 Message",
-          "───────────────────────────────────────────────────────────────────────────────────────────────",
-          " For you · 1",
-          "▌ »  lead  Both reviews are in. Shall I add a test for midnight UTC?                        5m",
-          "───────────────────────────────────────────────────────────────────────────────────────────────",
-          " » lead  Message · 5m ago",
-          " Both reviews are in. Shall I add a test for midnight UTC?",
-          "───────────────────────────────────────────────────────────────────────────────────────────────",
-          " r reply  x mark read  o open Thread  i fleet  a read Messages  q quit                  ? help",
-        ],
-      ];
-
-      // Ink fixture frames, cropped through blank columns and rows; ANSI colours restyled for the page.
-      function render(index) {
-        const lines = [...frames[index]];
-
-        return lines
-          .map((line, i) => {
-            const text = line.replace(/Regent|[◆◐▌]|●|O #42|Fleet|Inbox|[─┬┴│]+/g, (token) => {
-              if (token === "Fleet" || token === "Inbox")
-                return (token === "Inbox") === (index === 1) ? `<u>${token}</u>` : token;
-              if (token === "●" || token.startsWith("O")) return `<strong>${token}</strong>`;
-              if (/[─┬┴│]/.test(token)) return `<small>${token}</small>`;
-              return `<b>${token}</b>`;
-            });
-            return `<span class="${line.startsWith("▌") ? "selected" : i === lines.length - 1 ? "keys" : ""}">${text}</span>`;
-          })
-          .join("\n");
-      }
-
-      const wave = range(154, (i) => {
-        const t = i / 153;
-        return `<path d="M-50 ${-280 + 1430 * t} C180 ${280 + 920 * t} 380 ${-410 + 1460 * t} 760 ${40 + 1070 * t}"/>`;
-      });
-      all(".field").forEach((svg) => (svg.innerHTML = wave));
       // A rose engine: shift the cutter's phase between passes to braid the lines.
       function band(count, radius, spacing, amplitude, lobes, twist) {
         return range(count, (i) => {
@@ -103,8 +56,10 @@
       const home = $("#home");
       const rows = all("[data-worker]");
       function show(panel, tab) {
-        all(".workspace > *").forEach((el) => el.setAttribute("aria-hidden", el !== panel));
-        all(".chrome [aria-pressed]").forEach((el) => el.setAttribute("aria-pressed", el === tab));
+        all("header .workspace > *").forEach((el) => el.setAttribute("aria-hidden", el !== panel));
+        all("header .chrome [aria-pressed]").forEach((el) =>
+          el.setAttribute("aria-pressed", el === tab),
+        );
         tab.focus({ preventScroll: true });
       }
       home.onclick = () => show($("#lead"), home);
@@ -116,7 +71,7 @@
         pane.addEventListener("pointerdown", focusPane);
         pane.addEventListener("focusin", focusPane);
       }
-      for (const title of all(".pane")) {
+      for (const title of all("header .pane")) {
         title.insertAdjacentHTML(
           "beforeend",
           '<svg class="tools" aria-hidden="true" viewBox="0 0 114 16"><use href="#pane-tools"/></svg>',
@@ -186,165 +141,6 @@
           }
         };
       }
-      function select(selector, fn) {
-        const buttons = all(selector);
-        buttons.forEach(
-          (button, i) =>
-            (button.onclick = () => {
-              buttons.forEach((el) => el.setAttribute("aria-pressed", el === button));
-              fn(i);
-            }),
-        );
-        buttons[0].click();
-      }
-      select(".switch button", (i) => {
-        $("#zoom").innerHTML = render(i);
-        $("#detail").textContent = i
-          ? "Questions, approvals and messages land in one place. Reply here without opening a single agent."
-          : "Follow the tree from a lead to its reviewers. Select a Thread to see its request, harness and state.";
-        $(".screen").scrollLeft = 0;
-      });
-
-      const pieces = [
-        [
-          "Create a Thread",
-          "Give a task its own conversation. Add an isolated worktree if it needs to edit files.",
-          'regent create --name audit "Check PR #42"',
-          ["You", "audit"],
-          ["New Thread"],
-        ],
-        [
-          "Send a message",
-          "An idle Thread wakes up with its history intact. No need to explain the PR again.",
-          'regent send audit "Look at UTC dates too"',
-          ["You", "audit"],
-          ["Message"],
-        ],
-        [
-          "Ask for an answer",
-          "A task sent as a Request expects a Reply. The agent’s final message becomes the answer.",
-          'regent create --role reviewer "Check the API"',
-          ["You", "reviewer"],
-          ["Request"],
-        ],
-        [
-          "Wait for a reply",
-          "Pass the Request ID to a script and wait for the answer. An agent can end its turn and wake on the Reply.",
-          'regent wait "$request" --timeout 2h',
-          ["reviewer", "You"],
-          ["Reply"],
-        ],
-        [
-          "Work across projects",
-          "Start a Thread in another registered project. Let the SDK agent check what the API change means for its callers.",
-          'regent create --project sdk "Check API PR #42"',
-          ["API", "SDK"],
-          ["Request"],
-        ],
-        [
-          "Compose a workflow",
-          "Have a lead ask two reviewers in parallel, then wake it with both answers. Choose your own roles and tools.",
-          'regent create --role reviewer "Check API" "Check tests"',
-          ["lead", "check-api", "check-tests", "lead"],
-          ["Requests", "Replies"],
-        ],
-      ];
-      $("#list").innerHTML = pieces
-        .map(([name, body]) => `<button aria-expanded="false">${name}<span>${body}</span></button>`)
-        .join("");
-      function diagram(i) {
-        const [, , command, names, labels] = pieces[i];
-        const fan = i === 5;
-        const points = fan
-          ? [
-              [240, 40],
-              [120, 170],
-              [360, 170],
-              [240, 300],
-            ]
-          : [
-              [240, 80],
-              [240, 260],
-            ];
-        const edges = fan
-          ? [
-              [0, 1],
-              [0, 2],
-              [1, 3],
-              [2, 3],
-            ]
-          : [[0, 1]];
-        $("#graph").innerHTML =
-          edges
-            .map(([a, b]) => {
-              const [x, y] = points[a],
-                [u, v] = points[b];
-              return `<path class="signal" d="M${x} ${y} C${x} ${(v + y) / 2} ${u} ${(v + y) / 2} ${u} ${v}"/><path fill="#c5a567" d="M${u - 6} ${v - 37}h12l-6 10z"/>`;
-            })
-            .join("") +
-          names
-            .map(
-              (name, n) =>
-                `<g transform="translate(${points[n].join(" ")})"><rect x="-84" y="-24" width="168" height="48" rx="24"/><text y="6">${name}</text></g>`,
-            )
-            .join("") +
-          labels
-            .map(
-              (l, n) =>
-                `<text class="label" x="${fan ? 240 : 310}" y="${fan ? 112 + n * 130 : 175}">${l}</text>`,
-            )
-            .join("");
-        $("#command").textContent = command;
-        all("#list button").forEach((el, n) => el.setAttribute("aria-expanded", i === n));
-      }
-      select("#list button", diagram);
-
-      const workflows = [
-        [
-          "Second opinion",
-          "A fresh pair of eyes",
-          "Get a critique from a different harness before you commit.",
-          "Use Regent to ask a different coding agent to review my diff. Have it report one risk and the smallest test that would expose it. Don’t change files.",
-        ],
-        [
-          "Implementation",
-          "One change, two reviews",
-          "Keep the implementation on its own branch. Let reviewers disagree before you decide.",
-          "Use Regent to put a date filter on its own branch. Ask one reviewer to check API compatibility and another to check time zones. Bring me both replies before merging.",
-        ],
-        [
-          "Advisor",
-          "A sounding board on call",
-          "Give design questions a home outside the implementation conversation.",
-          "Set up a Regent advisor Thread for this project. Give it a floating Rex layout. Ask it to challenge my plan before I start coding, without editing files.",
-        ],
-        [
-          "Cross-repo",
-          "Check both ends of the API",
-          "Give the SDK project a say before changing the server contract.",
-          "Use Regent to ask a Thread in the SDK project which callers rely on the old date format. Send the findings back to the API Thread before proposing a migration.",
-        ],
-        [
-          "Parallel research",
-          "Compare the evidence",
-          "Send independent readers into the code, the docs and the issue history.",
-          "Use three Regent Threads to trace our slow builds. Check CI logs, recent dependency changes and cache settings separately. Compare the evidence and suggest one experiment.",
-        ],
-        [
-          "Overnight",
-          "Come back to a diagnosis",
-          "Let the agent wait for CI instead of watching a progress bar yourself.",
-          "Use Regent to wait on tonight’s CI run. If it fails, investigate the first failing test. Send me a morning summary in my Inbox. Don’t push or merge.",
-        ],
-      ];
-      $("#gallery").innerHTML = workflows.map(([title]) => `<button>${title}</button>`).join("");
-      select("#gallery button", (i) => {
-        const [, title, body, prompt] = workflows[i];
-        $("#example").textContent = title;
-        $("#benefit").textContent = body;
-        $("#workflow").textContent = prompt;
-        $("#workflow").nextElementSibling.textContent = "Copy prompt";
-      });
       $("#tools").innerHTML = ["Claude Code", "Codex", "OpenCode", "Pi"]
         .map((name) => `<button aria-pressed="false">${name}</button>`)
         .join("");
@@ -560,82 +356,202 @@
         </div>
       </div>
     </header>
-    <nav>
-      <a class="brand" href="#top"><span class="seal">R</span> Regent</a
-      ><a href="#pieces">How it works</a><a href="#workflows">Workflows</a
-      ><a href="https://regent.benswanson.dev/concepts/threads-and-modes">Docs ↗</a
-      ><a class="primary" href="#setup">Set up</a>
-    </nav>
     <main>
-      <section class="philosophy">
-        <h2>
-          Stop carrying messages<br />
-          <em>between agents.</em>
-        </h2>
-        <p>
-          When Claude needs a second opinion, let it ask Codex directly. Regent gives each agent a
-          conversation that lasts, called a Thread. Threads can pass work back and forth even when
-          they use different harnesses.
-        </p>
-      </section>
-      <section class="panel closeup">
-        <div>
-          <div class="eyebrow">Inside Regent</div>
-          <h2>See who’s waiting <em>on whom.</em></h2>
-          <div class="switch">
-            <button aria-pressed="true">Fleet</button><button aria-pressed="false">Inbox</button>
+      <!-- Throwaway study for #859: one Rex action starts a review two ways. Every name, PR and result is invented. -->
+      <section id="review" class="review" aria-labelledby="review-title">
+        <div class="review-intro">
+          <p class="kicker">One arrangement, built from Regent’s pieces</p>
+          <h2 id="review-title">Start a review <em>from wherever you are.</em></h2>
+          <p>
+            One Rex action, <b>Start Review Thread…</b>, reviews your own worker’s pull request or a
+            teammate’s. Where the reviewer opens, what it can see and who gets its report are
+            separate choices. Try both.
+          </p>
+        </div>
+        <ol class="paths">
+          <li>
+            <button data-path="worker"><span>1</span>From a worker’s tab</button>
+            <p>Review <b>frontend</b>’s pull request. The reviewer opens beside it.</p>
+          </li>
+          <li>
+            <button data-path="elsewhere"><span>2</span>From anywhere else</button>
+            <p>Pick a teammate’s pull request from GitHub. They don’t need Regent.</p>
+          </li>
+        </ol>
+        <div class="bench">
+          <div class="window">
+            <p class="caption">Rex</p>
+            <div class="rex stage" aria-label="Simulated Rex window">
+              <div class="chrome">
+                <span class="lights" aria-hidden="true"></span>
+                <div class="track tabs" role="group" aria-label="Rex tabs"></div>
+                <button class="palette-open" aria-haspopup="dialog">Command palette</button>
+              </div>
+              <div class="workspace panes"></div>
+              <div class="overlay" role="dialog" aria-modal="false" hidden>
+                <div class="overlay-title"></div>
+                <input
+                  class="overlay-input"
+                  role="combobox"
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <ul class="overlay-list" role="listbox"></ul>
+                <div class="overlay-keys"><b>↑↓</b> move <b>⏎</b> run <b>esc</b> close</div>
+              </div>
+            </div>
           </div>
-          <p id="detail"></p>
+          <div class="window">
+            <p class="caption">Regent, in any terminal: <code>regent tui</code></p>
+            <div class="rex tui" aria-label="Simulated Regent Fleet and Inbox">
+              <div class="tui-head">
+                <span><b>Regent</b> · all projects</span>
+                <button data-view="fleet" aria-pressed="true">Fleet</button>
+                <button data-view="inbox" aria-pressed="false">
+                  Inbox<span class="count"></span>
+                </button>
+              </div>
+              <div class="tui-body"></div>
+              <div class="tui-detail" aria-live="polite"></div>
+              <div class="tui-keys"></div>
+            </div>
+          </div>
         </div>
-        <div class="screen" tabindex="0" aria-label="Scrollable terminal close-up">
-          <pre id="zoom"></pre>
+        <p class="announce" role="status" id="announce">
+          Choose a path above, or open the command palette yourself.
+        </p>
+        <div class="ledger-wrap">
+          <table class="ledger">
+            <caption>
+              What each path did
+            </caption>
+            <thead>
+              <tr>
+                <td></td>
+                <th scope="col">From a worker’s tab</th>
+                <th scope="col">From anywhere else</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
-      </section>
-      <section class="panel split" id="pieces">
-        <div>
-          <div class="eyebrow">The building blocks</div>
-          <h2>Program the way <em>you work.</em></h2>
-          <p>Use the CLI yourself, or ask an agent to put the pieces together for you.</p>
-          <div id="list"></div>
-        </div>
-        <div class="diagram">
-          <svg viewBox="0 0 480 340" id="graph" aria-hidden="true"></svg><code id="command"></code>
-        </div>
-      </section>
-      <section id="workflows">
-        <div class="eyebrow">A few starting points</div>
-        <h2>What would <em>you</em> delegate?</h2>
-        <p>Choose an example. Copy the prompt into an agent with Regent set up.</p>
-        <div id="gallery"></div>
-        <div class="panel example">
-          <div>
-            <h3 id="example"></h3>
-            <p id="benefit"></p>
-            <a class="inline" href="https://regent.benswanson.dev/guides/compose-workflows"
-              >Read the workflow guide ↗</a
+        <p class="why">
+          The reviewer of a worker’s pull request is that worker’s child. A hook opens it beside its
+          parent whenever the parent is open, and closes it with the parent. A review with no parent
+          opens in a tab. Either way, the role sends the report to you, so the worker never waits on
+          it.
+        </p>
+        <details class="config">
+          <summary>How it’s configured</summary>
+          <div class="config-body">
+            <p>
+              Nothing here is a Regent workflow. It is three kinds of configuration that you, or an
+              agent you ask, can write and change.
+            </p>
+            <h3>A Rex action: your shortcut</h3>
+            <p>
+              Rex runs this Lua when you choose <b>Start Review Thread…</b>. It asks Regent which
+              worker the focused block belongs to. Elsewhere it shows a picker of workers and the
+              open pull requests your own script fetches from GitHub. Regent doesn’t ship it.
+            </p>
+            <pre><code>-- ~/.config/rex/review.lua (invented helpers: worker_at, workers, open_prs, regent)
+rex.action{
+  name = "start_review", title = "Start Review Thread…", category = "Regent",
+  run = function(ctx)
+    local target = worker_at(ctx.block_id)       -- regent list --json
+    if not target then
+      local items = {}
+      for _, w in ipairs(workers()) do table.insert(items, w.item) end
+      for _, pr in ipairs(open_prs()) do table.insert(items, pr.item) end  -- gh pr list
+      local id = rex.ui.pick{ title = "Start review", items = items,
+        placeholder = "Filter workers and pull requests" }
+      if not id then return end
+      target = lookup(id)
+    end
+    local args = { "create", "--role", "reviewer", "--name", "review-" .. target.pr,
+      "--rex-block", ctx.block_id }
+    if target.worker then           -- a child: shares the checkout, opens beside it
+      table.insert(args, "--parent"); table.insert(args, target.worker)
+    else                            -- no parent: opens in a tab
+      table.insert(args, "--attach"); table.insert(args, "--layout"); table.insert(args, "tab")
+    end
+    table.insert(args, target.background)
+    regent(args)
+  end,
+}
+rex.bind("cmd+shift+r", "start_review")</code></pre>
+            <h3>A Regent role: who reviews, and who hears back</h3>
+            <p>
+              The role picks Pi, the parent’s checkout, read-only instructions and you as the
+              Reply’s recipient. A worker that asks for a review doesn’t receive the report, so it
+              can tell its lead the pull request is open straight away.
+            </p>
+            <pre><code># ~/.config/regent/roles/reviewer.toml
+description = "Reviews one pull request without editing it."
+harness = "pi"
+isolation = "shared"       # a child works in its parent's checkout
+reply = ["human"]          # the report goes to your Inbox
+layout = "~/.config/regent/layouts/split.sh"
+instructions = """
+Review the pull request you are given. Read the diff and run the tests,
+but don't edit files. Reply with problems, most severe first, each with
+its file and line.
+"""
+
+[hooks.pre-start]
+follow = "hooks/follow-parent.sh"
+[hooks.post-parent-attach]
+follow = "hooks/follow-parent.sh"
+[hooks.post-parent-detach]
+follow = "hooks/follow-parent.sh"
+[hooks.post-request-end]
+follow = "hooks/follow-parent.sh"</code></pre>
+            <h3>Hooks and a layout: where it opens</h3>
+            <p>
+              <a
+                href="https://github.com/bswan0002/regent/blob/main/docs/user/examples/hooks/follow-parent.sh"
+                >follow-parent.sh</a
+              >
+              attaches a working reviewer beside its parent while the parent is open, and closes it
+              when the parent closes or the review ends. The
+              <a
+                href="https://github.com/bswan0002/regent/blob/main/docs/user/examples/layouts/split.sh"
+                >split.sh</a
+              >
+              layout tells Rex to give it the right 40%. A review without a parent asks for the
+              built-in <code>tab</code> layout instead.
+            </p>
+            <h3 id="summary-recipe">A summary hook: what Fleet shows</h3>
+            <p>
+              The Rex action sends the reviewer its background first, so Fleet would show “Here’s
+              the background on…” on its row. Your <code>post-request-start</code> hook sends the
+              start of each new Request to Claude Haiku and saves the line it writes with
+              <code>regent summarize</code>. You choose the model. The hook skips a Request that
+              already has a summary, and if it fails, Fleet keeps the first line. The reviewer
+              doesn’t wait for it.
+            </p>
+            <pre><code># ~/.config/regent/config.toml
+[hooks.post-request-start]
+summarize = "hooks/summarize-request.sh"</code></pre>
+            <a
+              class="inline"
+              href="https://github.com/bswan0002/regent/blob/main/docs/user/examples/hooks/summarize-request.sh"
+              >Read the example summary hook ↗</a
             >
           </div>
+        </details>
+        <div class="adapt">
+          <h3>Ask your agent for your own version.</h3>
           <div class="prompt">
-            <code id="workflow"></code><button class="copy">Copy prompt</button>
+            <code
+              >Add a Rex action to review the current worker’s PR or let me pick an open PR from
+              GitHub. Use Pi for reviews and send the report straight to my Regent Inbox. Ask me
+              before changing my existing shortcuts.</code
+            ><button class="copy">Copy prompt</button>
           </div>
         </div>
-      </section>
-      <section class="continuity panel">
-        <div class="eyebrow">In and out of the terminal</div>
-        <h2>Close the pane.<br /><em>Keep the Thread.</em></h2>
-        <p>
-          Press Enter in Fleet to open the agent’s own terminal UI in Rex. Talk to it there. Close
-          it and the agent can keep working in the background.
-        </p>
-        <a class="inline" href="https://regent.benswanson.dev/guides/watch-the-fleet"
-          >Explore Fleet and Inbox ↗</a
-        >
-        <svg
-          class="field"
-          aria-hidden="true"
-          viewBox="0 0 700 900"
-          preserveAspectRatio="none"
-        ></svg>
       </section>
       <section id="setup">
         <div class="brand"><span class="seal">R</span> Regent</div>
@@ -655,5 +571,758 @@
       <a href="#top">Regent ↑</a><a href="https://github.com/bswan0002/regent">GitHub ↗</a
       ><a href="https://www.superlogical.com/rex">Design inspired by Rex ↗</a>
     </footer>
+    <script type="module">
+      // Throwaway study for #859: one Rex action, Start Review Thread…, two ways.
+      // Everything is staged in memory with invented names. Reload to reset.
+      const $ = (selector, root = document) => root.querySelector(selector);
+      const section = $("#review");
+      const stage = $(".stage", section);
+      const tabsEl = $(".tabs", section);
+      const panesEl = $(".panes", section);
+      const overlay = $(".overlay", section);
+      const input = $(".overlay-input", section);
+      const list = $(".overlay-list", section);
+      const esc = (text) =>
+        String(text).replace(
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+
+      const targets = {
+        frontend: {
+          worker: "frontend",
+          repo: "storefront",
+          pr: 318,
+          title: "Checkout keyboard navigation",
+          topic: "the checkout changes",
+          summary: "Review checkout keyboard navigation",
+          work: ["$ gh pr diff 318", "$ pnpm test checkout", "8 passed"],
+          reply:
+            "1 problem: Escape in the address dialog leaves focus behind it. checkout/AddressDialog.tsx:88",
+        },
+        components: {
+          worker: "components",
+          repo: "design-system",
+          pr: 77,
+          title: "Rounded button corners",
+          topic: "the button corner change",
+          summary: "Review rounded button corners",
+          work: ["$ gh pr diff 77", "$ pnpm test Button", "12 passed"],
+          reply: "No problems. All 12 Button variants keep their focus ring.",
+        },
+        pr322: {
+          author: "mira",
+          repo: "storefront",
+          pr: 322,
+          title: "Round cart totals in the shopper’s currency",
+          topic: "the cart rounding fix",
+          summary: "Review cart currency rounding",
+          work: ["$ gh pr diff 322", "$ pnpm test cart", "15 passed"],
+          reply: "1 problem: yen totals still show two decimals. cart/total.ts:41",
+        },
+        pr79: {
+          author: "jon",
+          repo: "design-system",
+          pr: 79,
+          title: "Add a compact table density",
+          topic: "the compact tables",
+          summary: "Review compact table density",
+          work: ["$ gh pr diff 79", "$ pnpm test Table", "9 passed"],
+          reply: "No problems. Compact rows keep a 24 px touch target.",
+        },
+      };
+      for (const t of Object.values(targets)) {
+        t.name = "review-" + t.pr;
+        t.firstLine = `Here’s the background on ${t.topic}…`;
+        t.task =
+          `Here’s the background on ${t.topic}. ` +
+          (t.worker
+            ? `${t.worker}’s pull request ${t.repo}#${t.pr}, “${t.title}”, is open against main. `
+            : `@${t.author} opened ${t.repo}#${t.pr}, “${t.title}”, against main. No Regent worker owns it. `) +
+          "Review it. Read the diff and run the tests, but don’t edit files. Reply with problems, most severe first, each with its file and line.";
+      }
+
+      let state;
+      const timers = new Set();
+      const later = (ms, fn) => {
+        const id = setTimeout(() => {
+          timers.delete(id);
+          fn();
+        }, ms);
+        timers.add(id);
+      };
+
+      function reset() {
+        timers.forEach(clearTimeout);
+        timers.clear();
+        state = {
+          order: ["lead", "frontend"],
+          active: "frontend",
+          attached: new Set(["lead", "frontend"]),
+          focus: "frontend",
+          view: "fleet",
+          selected: "frontend",
+          inbox: [],
+          unread: 0,
+          leadNews: [],
+          runs: {},
+          threads: {
+            lead: {
+              name: "lead",
+              project: "storefront",
+              role: "lead",
+              harness: "Claude Code",
+              status: "idle",
+            },
+            frontend: {
+              name: "frontend",
+              project: "storefront",
+              parent: "lead",
+              role: "worker",
+              harness: "Codex",
+              status: "idle",
+              pr: 318,
+              line: "Make checkout keyboard-friendly",
+              log: [],
+            },
+            components: {
+              name: "components",
+              project: "design-system",
+              role: "worker",
+              harness: "Pi",
+              status: "idle",
+              pr: 77,
+              line: "Round the button corners",
+            },
+          },
+        };
+        closeOverlay(false);
+        render();
+      }
+
+      // ---------- Start Review Thread… ----------
+      function startReview(target, origin) {
+        const t = targets[target];
+        const existing = state.threads[t.name];
+        if (existing) {
+          announce(`${t.name} already reviews #${t.pr}.`);
+          select(t.name);
+          return;
+        }
+        const parent = t.worker && state.threads[t.worker];
+        const thread = {
+          name: t.name,
+          project: t.repo,
+          parent: parent ? parent.name : null,
+          role: "reviewer",
+          harness: "Pi",
+          status: "working",
+          target,
+          line: null,
+          origin,
+          started: Date.now(),
+          progress: 0,
+        };
+        state.threads[t.name] = thread;
+        const besideParent = parent && state.attached.has(parent.name);
+        if (besideParent) {
+          state.attached.add(t.name);
+          state.active = parent.name;
+          state.focus = t.name;
+        } else if (!parent) {
+          state.attached.add(t.name);
+          state.order.push(t.name);
+          state.active = t.name;
+          state.focus = t.name;
+        }
+        state.selected = t.name;
+        state.view = "fleet";
+        state.runs[parent ? "worker" : "elsewhere"] = {
+          from: origin,
+          parent: parent
+            ? `${parent.name}, a ${parent.harness} worker`
+            : "None. A standalone reviewer.",
+          checkout: parent
+            ? `Shares ${parent.name}’s worktree`
+            : `${t.repo}’s own checkout. Reads the PR with gh.`,
+          opens: besideParent
+            ? `A 40% split beside ${parent.name}`
+            : parent
+              ? `Headless: ${parent.name} isn’t open. It joins when you open ${parent.name}.`
+              : "A new tab",
+          report: "Your Inbox",
+        };
+        announce(
+          `Started ${t.name}. ` +
+            (besideParent
+              ? `It opened beside ${parent.name}.`
+              : parent
+                ? "It runs headless."
+                : "It opened in a new tab."),
+        );
+        render();
+        // The summary hook answers after the reviewer has already started.
+        later(1800, () => {
+          thread.line = t.summary;
+          thread.fresh = true;
+          render();
+          later(1600, () => {
+            thread.fresh = false;
+            render();
+          });
+        });
+        if (parent?.name === "frontend") {
+          later(2600, () => {
+            parent.log.push(`Sent lead: storefront#318 is open. Its review goes to you.`);
+            state.leadNews.push(
+              "frontend: storefront#318 is open. A reviewer is on it; its report goes to you.",
+            );
+            render();
+          });
+        }
+        t.work.forEach((_, i) =>
+          later(1200 + i * 1500, () => {
+            thread.progress = i + 1;
+            render();
+          }),
+        );
+        later(6800, () => {
+          thread.status = "done";
+          thread.done = Date.now();
+          state.inbox.unshift({ from: t.name, text: t.reply, at: Date.now() });
+          state.unread++;
+          state.runs[parent ? "worker" : "elsewhere"].report =
+            "Your Inbox ✓" + (parent ? ` · ${parent.name} didn’t wait for it.` : "");
+          announce(`${t.name} finished. Its report is in your Inbox.`);
+          render();
+          // follow-parent.sh on post-request-end: the finished reviewer's pane closes.
+          later(2600, () => {
+            if (state.attached.has(t.name))
+              announce(
+                `The review ended, so follow-parent.sh closed ${t.name}’s ${parent ? "pane" : "tab"}. Its report is in your Inbox.`,
+              );
+            detach(t.name);
+            render();
+          });
+        });
+      }
+
+      function detach(name) {
+        if (!state.attached.has(name)) return;
+        const hadFocus = stage.contains(document.activeElement) && state.focus === name;
+        state.attached.delete(name);
+        const i = state.order.indexOf(name);
+        if (i >= 0) {
+          state.order.splice(i, 1);
+          if (state.active === name) state.active = state.order[Math.max(0, i - 1)] ?? null;
+        }
+        if (state.focus === name) state.focus = state.active;
+        if (hadFocus) pendingFocus = "tab";
+      }
+
+      function closeTab(name) {
+        detach(name);
+        const working = Object.values(state.threads).filter(
+          (c) => c.parent === name && state.attached.has(c.name) && c.status === "working",
+        );
+        announce(
+          working.length
+            ? `Closed ${name}. ${working[0].name} closed with it and keeps working. Open ${name} from Fleet to bring both back.`
+            : `Closed ${name}’s tab. The Thread keeps running; open it again from Fleet.`,
+        );
+        // follow-parent.sh on post-parent-detach: children close with their parent, and keep working.
+        for (const child of Object.values(state.threads))
+          if (child.parent === name) detach(child.name);
+        pendingFocus = "tab";
+        render();
+      }
+
+      function attach(name) {
+        const thread = state.threads[name];
+        if (thread.role === "reviewer" && thread.parent) {
+          // A reviewer opens beside its parent, so open the parent first.
+          openTab(thread.parent);
+          state.attached.add(name);
+          state.focus = name;
+        } else openTab(name);
+        pendingFocus = "tab";
+        render();
+      }
+      function openTab(name) {
+        if (!state.attached.has(name)) {
+          state.attached.add(name);
+          state.order.push(name);
+          // follow-parent.sh on post-parent-attach: a working child opens beside it again.
+          for (const child of Object.values(state.threads))
+            if (child.parent === name && child.status === "working") state.attached.add(child.name);
+        }
+        state.active = name;
+        state.focus = name;
+      }
+
+      // ---------- the palette and rex.ui.pick ----------
+      let overlayItems = [];
+      let overlayIndex = 0;
+      let overlayReturn = null;
+      function openOverlay(title, placeholder, items, query = "") {
+        overlayReturn ??= document.activeElement;
+        overlay.hidden = false;
+        $(".overlay-title", overlay).textContent = title;
+        input.placeholder = placeholder;
+        input.value = query;
+        overlayItems = items;
+        overlayIndex = 0;
+        input.setAttribute("aria-label", title);
+        filterOverlay();
+        input.focus({ preventScroll: true });
+      }
+      function closeOverlay(restore = true) {
+        overlay.hidden = true;
+        if (restore && overlayReturn?.isConnected) overlayReturn.focus({ preventScroll: true });
+        overlayReturn = null;
+      }
+      let shown = [];
+      function filterOverlay() {
+        const q = input.value.trim().toLowerCase();
+        shown = overlayItems.filter((item) =>
+          (item.label + " " + (item.subtitle ?? "") + " " + (item.detail ?? ""))
+            .toLowerCase()
+            .includes(q),
+        );
+        overlayIndex = Math.min(overlayIndex, Math.max(0, shown.length - 1));
+        let group;
+        list.innerHTML =
+          shown
+            .map((item, i) => {
+              const head =
+                item.group && item.group !== group
+                  ? `<li class="group" role="presentation">${esc((group = item.group))}</li>`
+                  : "";
+              return (
+                head +
+                `<li role="option" id="opt-${i}" data-i="${i}" aria-selected="${i === overlayIndex}"${item.muted ? ' class="muted"' : ""}>` +
+                `<span class="label">${esc(item.label)}</span>` +
+                (item.subtitle ? `<span class="subtitle">${esc(item.subtitle)}</span>` : "") +
+                (item.detail ? `<span class="detail">${esc(item.detail)}</span>` : "") +
+                `</li>`
+              );
+            })
+            .join("") || '<li class="empty">No matches</li>';
+        input.setAttribute("aria-activedescendant", shown.length ? "opt-" + overlayIndex : "");
+        $(`#opt-${overlayIndex}`, list)?.scrollIntoView({ block: "nearest" });
+      }
+      input.addEventListener("input", () => {
+        overlayIndex = 0;
+        filterOverlay();
+      });
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          overlayIndex =
+            (overlayIndex + (e.key === "ArrowDown" ? 1 : -1) + shown.length) %
+            Math.max(1, shown.length);
+          filterOverlay();
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          if (shown[overlayIndex]) runItem(shown[overlayIndex]);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          closeOverlay();
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+        }
+      });
+      list.addEventListener("pointermove", (e) => {
+        const li = e.target.closest("[data-i]");
+        if (li && +li.dataset.i !== overlayIndex) {
+          overlayIndex = +li.dataset.i;
+          filterOverlay();
+        }
+      });
+      list.addEventListener("click", (e) => {
+        const li = e.target.closest("[data-i]");
+        if (li) runItem(shown[+li.dataset.i]);
+      });
+      document.addEventListener("pointerdown", (e) => {
+        if (
+          !overlay.hidden &&
+          !overlay.contains(e.target) &&
+          !e.target.closest(".palette-open, [data-path]")
+        )
+          closeOverlay(false);
+      });
+      function runItem(item) {
+        closeOverlay(false);
+        item.run();
+        // Rex hands focus back to the focused pane unless a picker took it.
+        if (overlay.hidden)
+          $(`[data-pane="${state.focus}"]`, panesEl)?.focus({ preventScroll: true });
+      }
+
+      function openPalette(query = "") {
+        openOverlay(
+          "Command palette",
+          "Search actions",
+          [
+            {
+              label: "Start Review Thread…",
+              subtitle: "Regent",
+              detail: "⌘⇧R",
+              run: startReviewAction,
+            },
+            {
+              label: "Open Worker…",
+              subtitle: "Regent",
+              detail: "⌘⇧O",
+              run: notStaged,
+              muted: true,
+            },
+            { label: "Open Lead…", subtitle: "Regent", detail: "⌘O", run: notStaged, muted: true },
+            { label: "Split Right", subtitle: "Rex", detail: "⌘D", run: notStaged, muted: true },
+          ],
+          query,
+        );
+      }
+      function notStaged() {
+        announce("This study stages only Start Review Thread….");
+        pendingFocus = "pane";
+        render();
+      }
+
+      // The Lua action: the focused block's worker, else a picker.
+      function startReviewAction() {
+        const here = state.threads[state.focus];
+        const worker = here?.role === "worker" ? here.name : null;
+        if (worker) return startReview(worker, `${worker}’s tab, with no picker`);
+        const from = state.focus ? `${state.focus}’s tab` : "an empty window";
+        const pick = (key, t, group, detail) => ({
+          group,
+          label: t.worker ? t.worker : `${t.repo}#${t.pr}`,
+          subtitle: t.worker ? `${t.repo}#${t.pr} ${t.title}` : t.title,
+          detail: state.threads[t.name] ? `${t.name} exists` : detail,
+          run: () => startReview(key, `${from}, then picked ${t.worker ?? "#" + t.pr}`),
+        });
+        openOverlay("Start review", "Filter workers and pull requests", [
+          pick("frontend", targets.frontend, "Workers", "Codex · storefront"),
+          pick("components", targets.components, "Workers", "Pi · design-system"),
+          pick(
+            "pr322",
+            targets.pr322,
+            "Open pull requests · from your gh script",
+            "@mira · no Regent worker",
+          ),
+          pick(
+            "pr79",
+            targets.pr79,
+            "Open pull requests · from your gh script",
+            "@jon · no Regent worker",
+          ),
+        ]);
+      }
+
+      // ---------- rendering ----------
+      let pendingFocus = null;
+      const harnessTile = { "Claude Code": "burst", Codex: "chevron", Pi: "pixel" };
+      function paneHead(thread, title, working) {
+        return (
+          `<div class="pane"><span><i class="tile ${harnessTile[thread.harness]}" aria-hidden="true"></i>${thread.harness}</span>${esc(title)}` +
+          (working ? '<span class="working" aria-hidden="true"><i></i><i></i><i></i></span>' : "") +
+          "</div>"
+        );
+      }
+      function leadPane() {
+        const lead = state.threads.lead;
+        return (
+          `<div class="conversation" data-pane="lead" tabindex="-1" role="group" aria-label="lead, Claude Code">` +
+          paneHead(lead, "Checkout keyboard support") +
+          `<div class="ask">❯ Have a worker make checkout work without a mouse.</div>` +
+          `<div class="answer">● frontend is on it, in its own worktree.</div>` +
+          state.leadNews
+            .map(
+              (n) =>
+                `<div class="tool"><strong>●</strong> Message from <b>frontend</b></div><div class="message">${esc(n.replace(/^frontend: /, ""))}</div>`,
+            )
+            .join("") +
+          `<div class="input">❯ ▊</div><div class="status"><b>~/storefront</b> main · <mark>Opus</mark></div></div>`
+        );
+      }
+      function workerPane(name) {
+        const w = state.threads[name];
+        if (name === "components")
+          return (
+            `<div class="conversation pi" data-pane="components" tabindex="-1" role="group" aria-label="components, Pi">` +
+            paneHead(w, "Button corners") +
+            `<div class="ask">Round the button corners and open a pull request.</div>` +
+            `<div class="tool"><strong>✓</strong> gh pr create</div><div class="message">design-system#77 Rounded button corners</div>` +
+            `<div class="input">▊</div><div class="status">~/design-system-wt/components (components)</div></div>`
+          );
+        return (
+          `<div class="conversation codex" data-pane="frontend" tabindex="-1" role="group" aria-label="frontend, Codex">` +
+          paneHead(w, "Checkout keyboard navigation") +
+          `<div class="ask">› lead: Make checkout work without a mouse. Open a PR when the tests pass.</div>` +
+          `<div class="tool">• Ran pnpm test checkout</div><div class="message">8 passed</div>` +
+          `<div class="tool">• Ran gh pr create</div><div class="message">storefront#318 Checkout keyboard navigation</div>` +
+          w.log.map((l) => `<div class="answer">• ${esc(l)}</div>`).join("") +
+          `<div class="input">› ▊</div><div class="status">~/storefront-wt/frontend · frontend</div></div>`
+        );
+      }
+      function reviewerPane(name) {
+        const r = state.threads[name];
+        const t = targets[r.target];
+        return (
+          `<div class="conversation pi" data-pane="${name}" tabindex="-1" role="group" aria-label="${name}, Pi reviewer">` +
+          paneHead(r, r.line ?? t.firstLine, r.status === "working") +
+          `<div class="ask">${esc(t.task)}</div>` +
+          t.work
+            .slice(0, r.progress)
+            .map((w) =>
+              w.startsWith("$")
+                ? `<div class="tool">${esc(w)}</div>`
+                : `<div class="message">${esc(w)}</div>`,
+            )
+            .join("") +
+          (r.status === "done"
+            ? `<div class="tool"><strong>✓</strong> Reply to <b>your Inbox</b></div><div class="message reply">${esc(t.reply)}</div>`
+            : "") +
+          `<div class="input">▊</div><div class="status">${
+            r.parent ? `~/${t.repo}-wt/${r.parent} · shared with ${r.parent}` : `~/${t.repo} (main)`
+          }</div></div>`
+        );
+      }
+      function mainPane(name) {
+        if (name === "lead") return leadPane();
+        if (state.threads[name].role === "worker") return workerPane(name);
+        return reviewerPane(name);
+      }
+      function renderRex() {
+        tabsEl.innerHTML = state.order
+          .map((name) => {
+            const thread = state.threads[name];
+            const on = name === state.active;
+            return (
+              `<div class="slot"><button aria-pressed="${on}" data-tab="${name}"><i class="tile ${harnessTile[thread.harness]}" aria-hidden="true"></i><span>${name}</span></button>` +
+              `<button class="dismiss" data-close="${name}" aria-label="Close ${name} tab">×</button></div>`
+            );
+          })
+          .join("");
+        const name = state.active;
+        if (!name) {
+          panesEl.innerHTML = `<div class="empty-window">No tabs open. Open a Thread from Fleet.</div>`;
+          return;
+        }
+        const child = Object.values(state.threads).find(
+          (t) => t.parent === name && t.role === "reviewer" && state.attached.has(t.name),
+        );
+        panesEl.innerHTML = child
+          ? `<div class="rsplit">${mainPane(name)}${reviewerPane(child.name)}</div>`
+          : `<div class="rsplit single">${mainPane(name)}</div>`;
+        if (!child && state.focus !== name) state.focus = name;
+        panesEl
+          .querySelectorAll("[data-pane]")
+          .forEach((el) => el.classList.toggle("focused", el.dataset.pane === state.focus));
+        panesEl.classList.toggle("has-split", Boolean(child));
+      }
+
+      const marks = { working: "●", idle: "○", done: "○" };
+      function fleetRows() {
+        const projects = ["storefront", "design-system"];
+        const threads = Object.values(state.threads);
+        const rows = [];
+        const walk = (thread, depth, last, prefix) => {
+          rows.push({ thread, tree: depth ? prefix + (last ? "└ " : "├ ") : "" });
+          const kids = threads.filter((t) => t.parent === thread.name);
+          kids.forEach((k, i) =>
+            walk(k, depth + 1, i === kids.length - 1, depth ? prefix + (last ? "  " : "│ ") : ""),
+          );
+        };
+        let out = "";
+        for (const project of projects) {
+          const roots = threads.filter((t) => t.project === project && !t.parent);
+          const count = threads.filter((t) => t.project === project).length;
+          out += `<div class="group">▾ <b>${project}</b> ${count}</div>`;
+          rows.length = 0;
+          roots.forEach((r) => walk(r, 0, true, ""));
+          for (const { thread, tree } of rows) {
+            const t = thread.target && targets[thread.target];
+            const line = thread.line ?? t?.firstLine ?? "";
+            out +=
+              `<button class="row${thread.name === state.selected ? " current" : ""}${thread.fresh ? " fresh" : ""}" data-thread="${thread.name}" aria-label="${thread.name}: ${esc(line)}">` +
+              `<span class="who"><span class="tree">${tree}</span><strong class="${thread.status}">${marks[thread.status]}</strong> ${thread.name}` +
+              (state.attached.has(thread.name) ? " <b>◆</b>" : "") +
+              (thread.pr ? ` <i>#${thread.pr}</i>` : "") +
+              `</span><span class="line">${esc(line)}</span><span class="role">${thread.role}</span><span class="harness">${thread.harness}</span></button>`;
+          }
+        }
+        return out;
+      }
+      function renderTui() {
+        const tui = $(".tui", section);
+        tui
+          .querySelectorAll("[data-view]")
+          .forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === state.view));
+        $(".count", tui).textContent = state.unread ? " " + state.unread : "";
+        $("[data-view=inbox]", tui).classList.toggle("unread", state.unread > 0);
+        const body = $(".tui-body", tui);
+        const detail = $(".tui-detail", tui);
+        if (state.view === "fleet") {
+          body.innerHTML = fleetRows();
+          const s = state.threads[state.selected];
+          const t = s.target && targets[s.target];
+          detail.innerHTML = t
+            ? `<div><b>${s.name}</b> · ${s.role} · ${s.harness} · ${s.status === "working" ? "<strong>● working</strong>" : "○ idle"}</div>` +
+              `<div class="dim">${s.parent ? `child of ${s.parent} · shares its checkout` : "no parent · its project’s checkout"} · Reply to <b>your Inbox</b></div>` +
+              `<div class="label">Request · from you, via Rex</div><div class="task">${esc(t.task)}</div>` +
+              `<div class="dim">${
+                s.line
+                  ? `Fleet’s line came from your <a href="#summary-recipe">summary hook</a> (Claude Haiku).`
+                  : `Fleet shows the first line until your <a href="#summary-recipe">summary hook</a> answers.`
+              }</div>`
+            : `<div><b>${s.name}</b> · ${s.role} · ${s.harness} · ${state.attached.has(s.name) ? "◆ open in Rex" : "headless"}</div>` +
+              (s.pr ? `<div class="dim">${s.project}#${s.pr} is open.</div>` : "") +
+              `<div class="dim">Select a reviewer to read its Request.</div>`;
+          $(".tui-keys", tui).innerHTML =
+            `<span><b>⏎</b> ${state.attached.has(s.name) ? "focus tab" : "attach"}  <b>↑↓</b> select  <b>i</b> inbox</span>`;
+        } else {
+          body.innerHTML =
+            `<div class="group">For you · ${state.inbox.length}</div>` +
+            (state.inbox
+              .map(
+                (m, i) =>
+                  `<button class="row msg${i === 0 ? " current" : ""}" data-msg="${i}"><span class="who">» ${m.from}</span><span class="line">${esc(m.text)}</span><span class="harness">Reply</span></button>`,
+              )
+              .join("") ||
+              `<div class="dim empty">Nothing yet. Reviewers’ reports land here.</div>`);
+          const m = state.inbox[0];
+          detail.innerHTML = m
+            ? `<div><b>» ${m.from}</b> · Reply</div><div class="task">${esc(m.text)}</div><div class="dim">You decide what to fix. The worker never saw this.</div>`
+            : "";
+          $(".tui-keys", tui).innerHTML =
+            `<span><b>r</b> reply  <b>o</b> open Thread  <b>f</b> fleet</span>`;
+        }
+      }
+      function renderLedger() {
+        const rows = [
+          ["Started from", "from"],
+          ["Parent", "parent"],
+          ["Checkout", "checkout"],
+          ["Opened in", "opens"],
+          ["Report", "report"],
+        ];
+        $(".ledger tbody", section).innerHTML = rows
+          .map(
+            ([label, key]) =>
+              `<tr><th scope="row">${label}</th>${["worker", "elsewhere"]
+                .map(
+                  (p) =>
+                    `<td>${state.runs[p] ? esc(state.runs[p][key]) : '<span class="dim">—</span>'}</td>`,
+                )
+                .join("")}</tr>`,
+          )
+          .join("");
+      }
+      function render() {
+        renderRex();
+        renderTui();
+        renderLedger();
+        if (pendingFocus === "tab")
+          $(`[data-tab="${state.active}"]`, tabsEl)?.focus({ preventScroll: true });
+        if (pendingFocus === "pane")
+          $(`[data-pane="${state.focus}"]`, panesEl)?.focus({ preventScroll: true });
+        pendingFocus = null;
+      }
+      function announce(text) {
+        $("#announce").textContent = text;
+      }
+      function select(name) {
+        state.selected = name;
+        state.view = "fleet";
+        render();
+      }
+
+      // ---------- events ----------
+      tabsEl.addEventListener("click", (e) => {
+        const close = e.target.closest("[data-close]");
+        if (close) return closeTab(close.dataset.close);
+        const tab = e.target.closest("[data-tab]");
+        if (tab) {
+          state.active = tab.dataset.tab;
+          state.focus = state.active;
+          pendingFocus = "tab";
+          render();
+        }
+      });
+      panesEl.addEventListener("pointerdown", (e) => {
+        const pane = e.target.closest("[data-pane]");
+        if (pane && pane.dataset.pane !== state.focus) {
+          state.focus = pane.dataset.pane;
+          panesEl
+            .querySelectorAll("[data-pane]")
+            .forEach((el) => el.classList.toggle("focused", el === pane));
+        }
+      });
+      panesEl.addEventListener("focusin", (e) => {
+        const pane = e.target.closest("[data-pane]");
+        if (pane) {
+          state.focus = pane.dataset.pane;
+          panesEl
+            .querySelectorAll("[data-pane]")
+            .forEach((el) => el.classList.toggle("focused", el === pane));
+        }
+      });
+      $(".palette-open", section).onclick = () => openPalette();
+      section.querySelectorAll("[data-path]").forEach((button) => {
+        button.onclick = () => {
+          const tab = button.dataset.path === "worker" ? "frontend" : "lead";
+          if (!state.attached.has(tab)) attach(tab);
+          state.active = tab;
+          state.focus = tab;
+          render();
+          $(".bench", section).scrollIntoView({
+            block: "center",
+            behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+          });
+          openPalette("review");
+        };
+      });
+      const tui = $(".tui", section);
+      tui.addEventListener("click", (e) => {
+        const view = e.target.closest("[data-view]");
+        if (view) {
+          state.view = view.dataset.view;
+          if (state.view === "inbox") state.unread = 0;
+          return render();
+        }
+        const row = e.target.closest("[data-thread]");
+        if (row) {
+          const name = row.dataset.thread;
+          if (state.selected === name || e.detail === 0) attach(name);
+          else select(name);
+          $(`[data-thread="${name}"]`, tui)?.focus({ preventScroll: true });
+        }
+        const msg = e.target.closest("[data-msg]");
+        if (msg) select(state.inbox[+msg.dataset.msg].from);
+      });
+      tui.addEventListener("keydown", (e) => {
+        const rows = [...tui.querySelectorAll(".tui-body button")];
+        const i = rows.indexOf(document.activeElement);
+        if ((e.key === "ArrowDown" || e.key === "ArrowUp") && i >= 0) {
+          e.preventDefault();
+          const next = rows[(i + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length];
+          if (next.dataset.thread) select(next.dataset.thread);
+          tui
+            .querySelector(
+              `[data-thread="${next.dataset.thread}"], [data-msg="${next.dataset.msg}"]`,
+            )
+            ?.focus();
+        } else if (e.key === "i" || e.key === "f") {
+          state.view = e.key === "i" ? "inbox" : "fleet";
+          if (state.view === "inbox") state.unread = 0;
+          render();
+          tui.querySelector(".tui-body button")?.focus();
+        }
+      });
+
+      reset();
+    </script>
   </body>
 </html>

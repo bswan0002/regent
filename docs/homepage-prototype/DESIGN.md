@@ -38,3 +38,14 @@ Open [paper](http://127.0.0.1:4186/?theme=light) and [ink](http://127.0.0.1:4186
 - Hover, tap, or move keyboard focus between the Fleet and Claude Code blocks. The blue border follows focus. Select a worker by click, tap, or Enter. Selecting an attached worker focuses its existing tab.
 - Close the active worker with **×** or Tab then Enter. Focus returns to its Fleet row. Touch users always see **×**. Closing an inactive tab keeps the current tab active.
 - Tests finish 8 seconds after first attachment. Closing a running tab resets its timer to 1.1 seconds. Reattach to see the result. With reduced motion, pulses and transitions stop. The timers still run.
+
+## Study: Start a review (#859)
+
+Below the hero, one Rex action, **Start Review Thread…**, starts a review two ways. The old below-fold sections are gone; the setup section stays only so the hero's button has a target.
+
+- **From a worker's tab**, the action reads the worker's pull request. A Pi reviewer becomes the worker's child, shares its worktree and opens in a 40% split on the right. The worker tells the lead its PR is open without waiting. The report goes to the human's Inbox.
+- **From anywhere else**, a `rex.ui.pick` picker lists workers and open GitHub PRs. A teammate's PR with no worker gets a standalone reviewer in a new tab.
+
+Fleet shows the reviewer's first line, "Here's the background on…", until the summary hook's line replaces it. The detail pane shows the full Request. When a review ends, `follow-parent.sh` closes its pane or tab and the Inbox count rises. Closing `frontend` closes its working reviewer with it; opening `frontend` from Fleet brings both back. A ledger fills in each path's origin, parent, checkout, placement and report. **How it's configured** separates the Rex action, the Regent role, the hooks and layout, and the summary hook.
+
+Select path 1 or 2 above the windows to switch tabs and open the palette. Click a Fleet row to select it, and click again or press Enter to attach. The Rex window, Fleet and Inbox take pointer and keyboard. Every name, PR, command and result is invented. Reload to reset.
