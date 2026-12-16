@@ -644,9 +644,9 @@ export const threadLaunchSettings = (
 });
 
 /**
- * The block a Thread's first delivered prompt opens with, carrying its role's standing
- * instructions (#44, story 87), or a turn the user typed first takes from the harness's hook
- * (`Inbox.joinPrompt`, #842). In the first Message, not Claude's `--append-system-prompt`,
+ * The block a Thread's first prompt opens with, carrying its role's standing instructions (#44,
+ * story 87); in an attached pi or Claude TUI the harness's hook adds it (`Inbox.joinPrompt`,
+ * #842, #847). In the first prompt, not Claude's `--append-system-prompt`,
  * which is fixed at birth and absent from an attached TUI's resume. Codex and OpenCode hold it in
  * the session's instructions instead (the registry's `roleInstructions`, #844).
  */

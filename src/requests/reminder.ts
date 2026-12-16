@@ -20,6 +20,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import * as Decisions from "../headless/decisions.ts";
 import { type RoleSource, threadRoleBlock } from "../roles/Roles.ts";
 import { readThread, readThreads } from "../threads/row.ts";
 import { nameSeenFrom } from "../threads/vocabulary.ts";
@@ -89,9 +90,13 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   if (thread === undefined) return undefined;
   const served = yield* servedRequests(sql, input.threadId);
   const outgoing = yield* openOutgoing(sql, input.threadId);
-  // A replacement session that holds the role in its own instructions starts with it (#844).
+  const inSession = harnesses.get(thread.harness)?.roleInstructions === "session";
+  // A replacement session that holds the role in its own instructions starts with it (#844). A
+  // session cleared before any turn took the role leaves it to the first turn, which gives it
+  // (`Inbox.joinPrompt`), so the new session gets it once (#847).
   const role =
-    input.kind === "reseed" && harnesses.get(thread.harness)?.roleInstructions === "session"
+    (input.kind === "reseed" && inSession) ||
+    (input.kind === "clear" && !inSession && (yield* Decisions.make(sql).roleDue(input.threadId)))
       ? undefined
       : threadRoleBlock(roles, thread);
   if (role === undefined && served.length === 0 && outgoing.length === 0) return undefined;

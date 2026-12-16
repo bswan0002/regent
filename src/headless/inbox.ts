@@ -856,9 +856,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * The role block a turn regent did not deliver must carry, when the Thread has not had it: the
-   * user typed the first turn of an attached TUI (#842). A delivery that is under way but did not
-   * start this turn does not count, though one already sent may then repeat the block.
+   * The role block a turn the hook joins must carry, while the Thread has not had it (#842). The
+   * first turn to start takes it, even with a delivery under way (#847).
    */
   const joiningRole = Effect.fn("inbox.joiningRole")(function* (threadId: string) {
     const thread = yield* threadById(threadId);
@@ -875,7 +874,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
    */
   const joinOffer = Effect.fn("inbox.joinOffer")(function* (
     threadId: string,
-    /** The delivery whose prompt starts the turn, if one does: it carries the role block itself. */
+    /**
+     * The delivery whose prompt starts the turn, if one does: a headless one carries the role and
+     * seed itself; one pushed to an attached TUI carries neither (#847).
+     */
     startedBy: string | undefined,
   ) {
     const blockedSenders = new Set<string>();
@@ -887,12 +889,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       if (!isQuiet(row)) blockedSenders.add(row.sender);
       else if (!blockedSenders.has(row.sender)) joining.push(row);
     }
-    const seed =
-      startedBy === undefined
-        ? yield* seedOpening(sql, { configDir, harnesses }, threadId)
-        : undefined;
+    const joins = startedBy === undefined || (yield* phases.is(threadId, Phase.takenFromHeadless));
+    const seed = joins ? yield* seedOpening(sql, { configDir, harnesses }, threadId) : undefined;
     const givesRole = seed?.givesRole === true;
-    const role = startedBy === undefined && !givesRole ? yield* joiningRole(threadId) : undefined;
+    const role = joins && !givesRole ? yield* joiningRole(threadId) : undefined;
     const parts = [role, seed?.text].filter((part) => part !== undefined);
     if (joining.length > 0) parts.push((yield* promptFor(threadId, joining)).prompt);
     return {

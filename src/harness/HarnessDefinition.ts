@@ -48,8 +48,8 @@ export type ContextReinjection = "hook" | "adapter" | "driver";
  * - `session`: the driver puts them beside regent's own in the session's instructions
  *   (`StartSpec.roleInstructions`), so any first turn has them, the user's from a shared TUI
  *   included (#844).
- * - `prompt`: the first prompt carries them, a Message's or, through the harness's hook, a typed
- *   one (`Inbox.joinPrompt`, #842).
+ * - `prompt`: the first prompt carries them: a headless Message's, or, through the harness's
+ *   hook, the first turn of an attached TUI, typed or a Message (`Inbox.joinPrompt`, #842, #847).
  */
 export type RoleInstructions = "session" | "prompt";
 
