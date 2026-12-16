@@ -636,6 +636,43 @@ describe("a Thread whose TUI opens before the first Message after a harness swap
       }).pipe(Effect.scoped),
   );
 
+  it.effect("pi: a session made new before the first turn has the brief and the role, once", () =>
+    Effect.gen(function* () {
+      const { thread, attachRunning, loadExtension } = yield* swappedTo("pi");
+      const { wrapper, tui } = yield* attachRunning(thread.id);
+      const previous = tui.args[1]!;
+      const next = loadExtension(wrapper.env, `${previous}.new`);
+      yield* next.emit("session_start", { reason: "new", previousSessionFile: previous });
+      yield* next.humanTypes;
+      yield* next.settles();
+      const texts = next.sent.map((sent) => sent.content);
+      expect(texts.join("\n")).toContain(BRIEF);
+      expect(blocksIn(texts)).toBe(1);
+      // The seed's reminder holds what a /new's would: the session gets it once.
+      expect(texts.join("\n").split("<regent-create-guidance>").length - 1).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("Claude: /clear before the first turn leaves the brief and the role to it, once", () =>
+    Effect.gen(function* () {
+      const { thread, world, wrapperFor } = yield* swappedTo("claude");
+      yield* world.verbs.human.attach({ thread: { ref: thread.id } });
+      yield* world.layout.opened(1);
+      const wrapper = wrapperFor(world.layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      const sessionRef = (yield* world.regent.show(thread.id)).session.current as string;
+      const hooks = hooksOf({ sessionRef, spec: { env: wrapper.env } });
+      yield* hooks.fire("SessionEnd", { reason: "clear" });
+      const printed = yield* hooks.sessionStart("clear", "cleared-session");
+      const cleared = hooksOf({ sessionRef: "cleared-session", spec: { env: wrapper.env } });
+      const first = yield* cleared.prompt("t1", "Where are we?");
+      expect(first).toContain(BRIEF);
+      expect(blocksIn([printed, first])).toBe(1);
+      expect(`${printed}${first}`.split("<regent-create-guidance>").length - 1).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("Claude: the turn the user types has the brief and the role, once", () =>
     Effect.gen(function* () {
       const { thread, world, wrapperFor } = yield* swappedTo("claude");
