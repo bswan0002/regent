@@ -110,6 +110,12 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   const harnesses = roles.harnesses;
   const thread = yield* readThread(sql, input.threadId);
   if (thread === undefined) return undefined;
+  // A session cleared while a seed that reminds is pending leaves the reminder to that seed: the
+  // first turn's prompt or hook opens with it, made then (`seedOpening`), so the new session gets
+  // the role and the task once (#847).
+  if (input.kind === "clear" && thread.session_seed !== null && thread.seed_reminds === 1) {
+    return undefined;
+  }
   const served = yield* servedRequests(sql, input.threadId);
   const outgoing = yield* openOutgoing(sql, input.threadId);
   const current = threadRoleBlock(roles, thread);
