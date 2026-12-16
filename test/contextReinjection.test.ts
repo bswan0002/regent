@@ -588,12 +588,15 @@ describe("a Codex Thread", () => {
 describe.each(["codex", "opencode"] as const)(
   "a %s Thread whose session holds its role, after compaction (#849)",
   (harness) => {
-    /** A lead on `harness` serving a Request, whose context its driver reports compacted. */
+    const EDITED = LEAD_ROLE.replace("Lead the project.", "Lead gently.");
+    const EDITED_BLOCK =
+      '<regent-role name="lead">\nLead gently.\n\nDelegate each ticket.\n</regent-role>';
+
+    /** A lead on `harness` serving a Request, whose turn ends after its context is compacted. */
     const compacted = (edit?: string) =>
       Effect.gen(function* () {
         const { world } = yield* setupCreate({ roles: { lead: LEAD_ROLE } });
-        const { human } = world.verbs;
-        const { thread } = yield* human.create({
+        const { thread } = yield* world.verbs.human.create({
           where: { project: "alpha" },
           role: "lead",
           task: "Rename the module.",
@@ -609,31 +612,63 @@ describe.each(["codex", "opencode"] as const)(
         yield* process.startTurn;
         yield* process.compact;
         yield* process.handled;
+        yield* world.drain();
         yield* process.endTurn("interrupted", "Cut.");
         yield* process.handled;
-        yield* human.send({ to: { ref: thread.id }, body: "Carry on." });
         yield* world.drain();
-        expect(process.prompts).toHaveLength(2);
-        expect(process.prompts[1]).toMatch(
-          /^<regent-context>\n\[regent: Your context was compacted\./,
-        );
-        expect(process.prompts[1]).toContain("Rename the module.");
-        return process.prompts[1]!;
+        return { world, thread, process };
+      });
+
+    /** The prompt `process` gets for the next Message: the reminder, then the Message. */
+    const nextPrompt = (
+      world: CreateFixture["world"],
+      threadId: string,
+      process: FakeProcess,
+      count: number,
+    ) =>
+      Effect.gen(function* () {
+        yield* world.verbs.human.send({ to: { ref: threadId }, body: "Carry on." });
+        yield* world.drain();
+        expect(process.prompts).toHaveLength(count);
+        const prompt = process.prompts[count - 1]!;
+        expect(prompt).toMatch(/^<regent-context>\n\[regent: Your context was compacted\./);
+        expect(prompt).toContain("Rename the module.");
+        return prompt;
       });
 
     it.effect("leaves the role out of the reminder, since the session has it", () =>
       Effect.gen(function* () {
-        expect(yield* compacted()).not.toContain("<regent-role");
+        const { world, thread, process } = yield* compacted();
+        expect(yield* nextPrompt(world, thread.id, process, 2)).not.toContain("<regent-role");
       }).pipe(Effect.scoped),
     );
 
     it.effect("puts a role edited since the process started in the reminder", () =>
       Effect.gen(function* () {
-        const prompt = yield* compacted(LEAD_ROLE.replace("Lead the project.", "Lead gently."));
+        const { world, thread, process } = yield* compacted(EDITED);
+        const prompt = yield* nextPrompt(world, thread.id, process, 2);
         expect(blocksIn([prompt])).toBe(1);
-        expect(prompt).toContain(
-          '<regent-role name="lead">\nLead gently.\n\nDelegate each ticket.\n</regent-role>',
+        expect(prompt).toContain(EDITED_BLOCK);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("leaves out a role edited after the compaction, which a new process holds", () =>
+      Effect.gen(function* () {
+        const { world, thread, process } = yield* compacted();
+        world.writeRole("lead", EDITED);
+        yield* process.exit(0);
+        yield* process.released;
+        yield* world.drain();
+        yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Carry on." });
+        yield* world.drain();
+        const next = world[harness].latest;
+        expect(next).not.toBe(process);
+        expect(next.spec.roleInstructions).toBe(EDITED_BLOCK);
+        expect(next.prompts).toHaveLength(1);
+        expect(next.prompts[0]).toMatch(
+          /^<regent-context>\n\[regent: Your context was compacted\./,
         );
+        expect(next.prompts[0]).not.toContain("<regent-role");
       }).pipe(Effect.scoped),
     );
   },

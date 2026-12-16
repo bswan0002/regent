@@ -2513,8 +2513,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid),
       ),
-      // The next prompt opens with it, as with a replacement session's seed, and the turn it
-      // starts clears it. A second compaction before then replaces the first's reminder; a
+      // The next prompt opens with it, made again then (`seedOpening`), as with a replacement
+      // session's seed, and the turn it starts clears it. A second compaction before then replaces the first's reminder; a
       // replacement session's seed, which carries its own, stays.
       projector(ContextOwed, (event) =>
         sql`
