@@ -76,6 +76,11 @@ export interface LeaseRow {
   readonly acquired_at: number;
   /** The SHA-256 of the holder's launch token, once the holder has one. */
   readonly token_hash: string | null;
+  /**
+   * The `<regent-role>` block the holder's session has in its instructions, for a harness whose
+   * registry entry says `roleInstructions: "session"` (#849). Null: none, or not known.
+   */
+  readonly session_role: string | null;
 }
 
 /** Whether a delivery's prompt goes after the running turn or into it. */

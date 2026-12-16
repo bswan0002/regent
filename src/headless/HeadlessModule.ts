@@ -1059,6 +1059,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         pid: payload.pid,
         processStart: payload.processStart,
         tokenHash: payload.tokenHash ?? null,
+        ...(payload.sessionRole === undefined ? {} : { sessionRole: payload.sessionRole }),
       }),
     ];
     const effects: Array<NewEffect> = [];
@@ -2366,15 +2367,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         const p = event.payload;
         return sql`
             INSERT INTO leases (
-              thread_id, holder_kind, generation, pid, process_start, acquired_at, token_hash
+              thread_id, holder_kind, generation, pid, process_start, acquired_at, token_hash,
+              session_role
             ) VALUES (
               ${event.threadId!}, ${p.holderKind}, ${p.generation}, ${p.pid}, ${p.processStart},
-              ${event.occurredAt}, ${p.tokenHash}
+              ${event.occurredAt}, ${p.tokenHash}, ${p.sessionRole ?? null}
             )
             ON CONFLICT (thread_id) DO UPDATE SET
               holder_kind = excluded.holder_kind, generation = excluded.generation, pid = excluded.pid,
               process_start = excluded.process_start, acquired_at = excluded.acquired_at,
-              token_hash = excluded.token_hash
+              token_hash = excluded.token_hash, session_role = excluded.session_role
           `.pipe(Effect.asVoid);
       }),
       projector(
@@ -2511,8 +2513,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid),
       ),
-      // The next prompt opens with it, as with a replacement session's seed, and the turn it
-      // starts clears it. A second compaction before then replaces the first's reminder; a
+      // The next prompt opens with it, made again then (`seedOpening`), as with a replacement
+      // session's seed, and the turn it starts clears it. A second compaction before then replaces the first's reminder; a
       // replacement session's seed, which carries its own, stays.
       projector(ContextOwed, (event) =>
         sql`

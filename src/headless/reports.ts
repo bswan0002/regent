@@ -77,6 +77,8 @@ export const StartedPayload = Schema.Struct({
   tokenHash: Schema.optionalKey(Schema.String),
   /** When the resumed session's transcript last had an entry, read before the process began. */
   tipAt: Schema.optionalKey(Schema.Number),
+  /** The `<regent-role>` block the process put in its session's instructions (#849). */
+  sessionRole: Schema.optionalKey(Schema.String),
 });
 export const ExitedPayload = Schema.Struct({
   generation: Schema.String,
