@@ -106,6 +106,17 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
     Effect.promise(() =>
       Promise.all((handlers.get(event) ?? []).map((handler) => handler(payload, ctx))),
     ).pipe(Effect.asVoid);
+  /** The user types a prompt and pi starts a turn on it; `around` brackets `before_agent_start`. */
+  const typedTurn = (
+    around: { readonly beforeStart?: () => void; readonly afterStart?: () => void } = {},
+  ) =>
+    Effect.gen(function* () {
+      yield* emit("input", { source: "interactive", text: "hello" });
+      around.beforeStart?.();
+      yield* emit("before_agent_start", { messageType: "user" });
+      around.afterStart?.();
+      yield* emit("agent_start");
+    });
   return {
     api,
     sent,
@@ -135,25 +146,16 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
         })),
       ),
     /** The user types a prompt and pi starts a turn on it. */
-    humanTypes: Effect.suspend(() =>
-      Effect.all([
-        emit("input", { source: "interactive", text: "hello" }),
-        emit("before_agent_start", { messageType: "user" }),
-        emit("agent_start"),
-      ]),
-    ).pipe(Effect.asVoid),
+    humanTypes: Effect.suspend(() => typedTurn()),
     /**
      * The user types a prompt and pi starts a turn on it, but the daemon's answer to the turn's
      * start is lost on its way back, as when the extension stopped waiting for it (#846). The
      * extension reaches the daemon through `proxy` (`attachRunning`'s `socket`).
      */
     humanTypesAnswerLost: (proxy: Pick<SocketProxy, "cutAtNext" | "release">) =>
-      Effect.gen(function* () {
-        yield* emit("input", { source: "interactive", text: "hello" });
-        proxy.cutAtNext({ forward: false });
-        yield* emit("before_agent_start", { messageType: "user" });
-        proxy.release();
-        yield* emit("agent_start");
+      typedTurn({
+        beforeStart: () => proxy.cutAtNext({ forward: false }),
+        afterStart: () => proxy.release(),
       }),
     /** pi starts a turn on a delivery it was pushed, and reads it. */
     runsDelivery: (deliveryId: string) =>

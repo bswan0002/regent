@@ -28,8 +28,8 @@
  * caller stages it after.
  *
  * A quiet Message (#227) never starts a turn: no delivery carries only quiet Messages. It goes
- * with the next prompt regent delivers, or `joinPrompt` adds it to the prompt of a Claude turn
- * or an attached pi turn that started otherwise (#231). It is never steered, since a late steer
+ * with the next prompt regent delivers, or `joinPrompt` adds it to the prompt of a Claude turn,
+ * and `joinOffer` to an attached pi turn, that started otherwise (#231, #846). It is never steered, since a late steer
  * runs as a prompt of its own. It spends no Wake budget. t3code has no counterpart: every queued
  * message there runs a turn.
  *

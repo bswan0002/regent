@@ -32,7 +32,8 @@ export const AdapterEventPayload = Schema.Struct({
     Schema.Struct({ type: Schema.Literal("input"), source: Schema.String }),
     /**
      * pi is about to start a turn, whatever started it. The result carries what joins it, as
-     * text (`Inbox.joinPrompt`, #231), which counts as given at once, unless `confirms`.
+     * text (`Inbox.joinPrompt`, #231), which counts as given at once, unless `confirms`
+     * (`Inbox.joinOffer`, #846).
      */
     Schema.Struct({
       type: Schema.Literal("turn-starting"),
@@ -76,7 +77,7 @@ export const AdapterEventPayload = Schema.Struct({
 export type AdapterEvent = typeof AdapterEventPayload.Type.event;
 
 /**
- * `joined`: what joins a `turn-starting` report's turn (`Inbox.joinPrompt`), as text for its
+ * `joined`: what joins a `turn-starting` report's turn (`Inbox.joinOffer`), as text for its
  * prompt; `take`, when the report `confirms`, the receipt `joined-taken` hands back.
  */
 export const AdapterEventReport = commandOperation(ADAPTER_EVENT, {

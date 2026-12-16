@@ -564,7 +564,7 @@ export interface AgentLink {
   ) => Effect.Effect<void>;
   /**
    * Reports that the harness is about to start a turn, on the delivery named if one starts it,
-   * and returns what joins it (`Inbox.joinPrompt`, #231): its text, and the receipt to report as
+   * and returns what joins it (`Inbox.joinOffer`, #231): its text, and the receipt to report as
    * `joined-taken` once the harness holds it (#846). Undefined when nothing does or the daemon
    * cannot say within a second; what it would have joined then stays for the next turn.
    */

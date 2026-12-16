@@ -4,8 +4,9 @@
  * source, where `interactive` is the user typing), who stopped one, and which pushed deliveries pi
  * dropped unread, since pi folds prompts it holds into the running turn. This file states only
  * that translation; the rules are `../../headless/TurnLedger.ts`'s. A turn about to start also
- * takes what waits to join it (`Inbox.joinPrompt`, #231), which the extension adds to it; it
- * counts as given once the extension reports pi holds it (`joined-taken`, #846).
+ * takes what waits to join it (`Inbox.joinOffer`, #231), which the extension adds to it; it
+ * counts as given once the extension reports pi holds it (`joined-taken`, `Inbox.joinTake`, #846).
+ * An extension from before #846 does not confirm, and `Inbox.joinPrompt` counts it at once.
  *
  * A headless process's adapter only exposes tools: its driver keeps the ledger.
  */
