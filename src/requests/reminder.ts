@@ -39,9 +39,13 @@ export type ReminderKind = "compact" | "clear" | "reseed";
 /** The kinds an adapter or hook asks for: a re-seed is regent's own. */
 export type HarnessReminderKind = Exclude<ReminderKind, "reseed">;
 
+/** What a reminder opens with, and so what marks a seed that is one. */
+const REMINDER_OPEN = "<regent-context>";
+
 /**
  * What the Thread's next prompt opens with, or undefined: its stored seed, and, when the seed asks
- * for one, the reminder as it is now, so it names no Request that ended since (#851). `givesRole`:
+ * for one, the reminder as it is now, so it names no Request that ended since (#851). A seed that
+ * is a compaction's reminder is replaced by the reminder as it is now. `givesRole`:
  * the reminder has the role, so the prompt does not repeat it.
  */
 export const seedOpening = Effect.fn("requests.seedOpening")(function* (
@@ -51,13 +55,31 @@ export const seedOpening = Effect.fn("requests.seedOpening")(function* (
 ) {
   const thread = yield* readThread(sql, threadId);
   if (thread === undefined || thread.session_seed === null) return undefined;
-  if (thread.seed_reminds === 0) return { text: thread.session_seed, givesRole: false };
+  if (thread.seed_reminds === 0) {
+    if (!thread.session_seed.startsWith(REMINDER_OPEN)) {
+      return { text: thread.session_seed, givesRole: false };
+    }
+    // A reminder owed since a compaction is made again, so it holds the role only if the session
+    // holding it now lacks it, even after a restart or an edit since (#849).
+    const reminder = yield* contextReminder(sql, roles, { threadId, kind: "compact" });
+    return reminder === undefined ? undefined : { text: reminder, givesRole: false };
+  }
   const reminder = yield* contextReminder(sql, roles, { threadId, kind: "reseed" });
   return {
     text: reminder === undefined ? thread.session_seed : `${thread.session_seed}\n\n${reminder}`,
     givesRole: true,
   };
 });
+
+/**
+ * The `<regent-role>` block the Thread's session has in its instructions: the one its running
+ * process started with, or, with no process running, `current`, which the process the next prompt
+ * starts will have.
+ */
+const sessionRole = (sql: SqlClient.SqlClient, threadId: string, current: string) =>
+  sql<{ readonly session_role: string | null }>`
+    SELECT session_role FROM leases WHERE thread_id = ${threadId}
+  `.pipe(Effect.map((rows) => (rows.length === 0 ? current : rows[0]!.session_role)));
 
 /** How much of the task a reminder after compaction carries (#44: "the task's first ~2 KB"). */
 export const COMPACT_TASK_CHARS = 2048;
@@ -90,15 +112,21 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   if (thread === undefined) return undefined;
   const served = yield* servedRequests(sql, input.threadId);
   const outgoing = yield* openOutgoing(sql, input.threadId);
-  const inSession = harnesses.get(thread.harness)?.roleInstructions === "session";
-  // A replacement session that holds the role in its own instructions starts with it (#844). A
-  // session cleared before any turn took the role leaves it to the first turn, which gives it
-  // (`Inbox.joinPrompt`), so the new session gets it once (#847).
+  const current = threadRoleBlock(roles, thread);
+  // A session that holds the role in its own instructions is not told it again: a replacement
+  // session starts with the role as it is now (#844), and a running one with the role its
+  // process started with, so only a role edited since goes in (#849). A compaction's reminder is
+  // made when the next prompt is (`seedOpening`), before that prompt starts any process. A session
+  // cleared before any turn took the role leaves it to the first turn's hook, so it gets it once
+  // (`Inbox.joinOffer`, #847).
   const role =
-    (input.kind === "reseed" && inSession) ||
-    (input.kind === "clear" && !inSession && (yield* Decisions.make(sql).roleDue(input.threadId)))
-      ? undefined
-      : threadRoleBlock(roles, thread);
+    harnesses.get(thread.harness)?.roleInstructions !== "session" || current === undefined
+      ? input.kind === "clear" && (yield* Decisions.make(sql).roleDue(input.threadId))
+        ? undefined
+        : current
+      : input.kind === "reseed" || current === (yield* sessionRole(sql, input.threadId, current))
+        ? undefined
+        : current;
   if (role === undefined && served.length === 0 && outgoing.length === 0) return undefined;
 
   const ids = [...served.map((r) => r.requester), ...outgoing.map((r) => r.responder)].filter(
@@ -159,5 +187,5 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
     ];
     parts.push(["Your open Requests. Their Replies wake you; don't poll:", ...lines].join("\n"));
   }
-  return `<regent-context>\n${parts.join("\n\n")}\n</regent-context>`;
+  return `${REMINDER_OPEN}\n${parts.join("\n\n")}\n</regent-context>`;
 });
