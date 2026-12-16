@@ -1184,6 +1184,28 @@ const pullRequestsPerCheckout = Effect.gen(function* () {
 });
 
 /**
+ * A Thread's link to one pull request by URL (#948), apart from its workspace's branch, and the
+ * linked pull request's last successful read: null until the first.
+ */
+const pullRequestLinks = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE pull_request_links (
+      thread_id TEXT PRIMARY KEY,
+      host TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      url TEXT NOT NULL,
+      title TEXT,
+      state TEXT CHECK (state IN ('open', 'draft', 'merged', 'closed')),
+      updated_at TEXT,
+      closed_at TEXT,
+      merged_at TEXT
+    )
+  `;
+});
+
+/**
  * A Thread's effort (#808): its own field beside the model. A Codex Thread's model carried it after
  * the last `@` (`gpt-6-luna@low`), which is split off. A leading or trailing `@` named no effort
  * under that rule, so such a model stays as it is.
@@ -1458,4 +1480,5 @@ export const migrations = {
   "58_thread_position": threadPosition,
   "59_delivery_checkpoint": deliveryCheckpoint,
   "60_lease_session_role": leaseSessionRole,
+  "61_pull_request_links": pullRequestLinks,
 };

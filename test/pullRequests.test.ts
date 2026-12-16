@@ -155,15 +155,19 @@ describe("pull request refreshes", () => {
         const owner = [{ threadId: worker.id, name: "worker" }];
         expect(yield* fixture.world.dispatch(PullRequestsRefresh, {}, helper.id)).toEqual({
           workspaces: owner,
+          links: [],
         });
         expect(yield* fixture.world.dispatch(PullRequestsRefresh, {})).toEqual({
           workspaces: owner,
+          links: [],
         });
         expect(yield* fixture.world.dispatch(PullRequestsRefresh, { project: "alpha" })).toEqual({
           workspaces: owner,
+          links: [],
         });
         expect(yield* fixture.world.dispatch(PullRequestsRefresh, { project: "beta" })).toEqual({
           workspaces: [],
+          links: [],
         });
       }).pipe(Effect.scoped),
   );

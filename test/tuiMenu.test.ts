@@ -42,6 +42,12 @@ describe("the menu's items", () => {
       "Move Thread…",
       "Archive…",
     ]);
+    // So does a shared Thread linked to a pull request (#948).
+    const linked = {
+      ...thread("worker"),
+      pullRequestLink: "https://github.com/acme/widgets/pull/12",
+    };
+    expect(labels(menuItems(linked, LAYOUTS))).toContain("Refresh pull requests");
     const archived = { ...thread("gone"), archivedAt: "2026-12-04T11:00:00.000Z" };
     expect(labels(menuItems(archived, LAYOUTS))).toEqual([]);
   });

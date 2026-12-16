@@ -518,6 +518,7 @@ interface Runtime {
   readonly wakeBudgetLeft: number;
   readonly waits: ReadonlyArray<PendingWait>;
   readonly pullRequests: ReadonlyArray<PullRequestView>;
+  readonly pullRequestLink: string | undefined;
 }
 
 /** The attach as `regent show` prints it: its facts, and whether its adapter is there or shared. */
@@ -548,6 +549,7 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   wakeBudgetLeft: settings.wakeBudget,
   waits: [],
   pullRequests: [],
+  pullRequestLink: undefined,
 });
 
 const swapView = (
@@ -612,6 +614,7 @@ const toView = (
   ...(row.position === undefined ? {} : { position: row.position }),
   archivedAt: iso(row.archived_at),
   ...(runtime.pullRequests.length === 0 ? {} : { pullRequests: runtime.pullRequests }),
+  ...(runtime.pullRequestLink === undefined ? {} : { pullRequestLink: runtime.pullRequestLink }),
   ...swapView(row),
 });
 
@@ -793,7 +796,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       attentionKinds: attention.map((row) => row.kind),
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
       waits: yield* pendingWaits(sql, threadId),
-      pullRequests: yield* pullRequestViews(sql, threadId),
+      ...(yield* pullRequestViews(sql, threadId).pipe(
+        Effect.map(({ pullRequests, link }) => ({ pullRequests, pullRequestLink: link })),
+      )),
     } satisfies Runtime;
   });
 

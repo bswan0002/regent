@@ -147,10 +147,16 @@ const threadViewFields = {
   archivedAt: Schema.NullOr(Schema.String),
   /**
    * The pull requests on its isolated workspace's branch (#792), with their last-known state: only
-   * on the Thread that owns the workspace, never on its shared descendants. Absent when there are
-   * none, and from an older Daemon.
+   * on the Thread that owns the workspace, never on its shared descendants. A Thread linked to a
+   * pull request (#948) has that one instead, once read. Absent when there are none, and from an
+   * older Daemon.
    */
   pullRequests: Schema.optionalKey(Schema.Array(PullRequestView)),
+  /**
+   * The pull request URL it is linked to (#948), shown in place of its workspace's once read. Absent
+   * without a link, and from an older Daemon.
+   */
+  pullRequestLink: Schema.optionalKey(Schema.String),
   /**
    * The harness it is changing to (#851), and whether its agent first writes a brief. Absent when it
    * is not changing harness, and from an older Daemon.

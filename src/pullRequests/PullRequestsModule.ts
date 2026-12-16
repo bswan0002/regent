@@ -2,8 +2,9 @@
  * Pull request state for the Fleet's badges (#792, #807): each isolated workspace's branch, in each
  * of its checkouts, has at most one pull request, found and kept fresh as t3code does.
  *
- * Only a Thread with an isolated workspace is looked up. Its shared descendants work in the same
- * workspace, so the badge is the owner's alone: the rootmost Thread of that workspace (#792).
+ * A branch is looked up only for a Thread with an isolated workspace. Its shared descendants work in
+ * the same workspace, so the branch's badge is the owner's alone: the rootmost Thread of that
+ * workspace (#792).
  *
  * Ported from t3code at commit 73c1866 (MIT, see THIRD_PARTY_NOTICES.md):
  * - `apps/server/src/orchestration-v2/ThreadPullRequestService.ts` (`synchronize`, `start`,
@@ -23,13 +24,19 @@
  * read records nothing, so a badge keeps its last-known state through an outage, a missing `gh`, a
  * missing login, or a rate limit, unless git now names another head for the branch.
  *
+ * A Thread can instead link to one pull request by URL (#948), as a reviewer of someone else's
+ * branch does: the link is the Thread's own, read by repository and number with no checkout, and
+ * its badge replaces the workspace's on that Thread alone. The sweep reads a link on `isDue`'s
+ * cadence, and every requested round reads the links of the Threads asked for.
+ *
  * Deviations (ADR-0022): regent has no settled Threads (ADR-0027), so it sweeps every live one, and
  * t3code's backfill of settled ones at start has nothing to do. t3code runs discovery and the link
- * sweep as two loops over two records (a branch's pull request, and a Thread's links); regent has
- * only the branch's, so one sweep applies `isDue` to a branch that has one and
- * `noPullRequestRechecks` to a branch that has none, and its read is the branch lookup. regent sweeps whether or not a client is connected, as its Fleet is
- * read by the TUI, the CLI and the Claude band alike. There are no stacks, watches, tracked
- * repositories, or links made from a shell command's output: an isolated workspace's checkouts take
+ * sweep as two loops over two records (a branch's pull request, and a Thread's links); regent's one
+ * sweep applies `isDue` to a branch that has a pull request and to a link, and
+ * `noPullRequestRechecks` to a branch that has none. regent sweeps whether or not a client is
+ * connected, as its Fleet is read by the TUI, the CLI and the Claude band alike. There are no
+ * stacks, watches, tracked repositories, or links made from a shell command's output, only links
+ * set by `regent pr link`: an isolated workspace's checkouts take
  * the place of tracked repositories, and a turn end refreshes in place of command matching.
  */
 import * as Cause from "effect/Cause";
@@ -51,6 +58,7 @@ import {
   reaction,
   stage,
 } from "../engine/Module.ts";
+import { CommandRejected } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { TurnEndedEvent } from "../headless/decisions.ts";
 import { ThreadRenamed, ThreadUnarchived } from "../threads/ThreadsModule.ts";
@@ -65,9 +73,16 @@ import {
 } from "./branchPullRequest.ts";
 import { type GhRunner, isUnavailable, makeGitHubApi } from "./github.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
-import { PULL_REQUESTS_REFRESH, PullRequestsRefresh } from "./operations.ts";
 import {
+  PULL_REQUESTS_LINK,
+  PULL_REQUESTS_REFRESH,
+  PullRequestsLink,
+  PullRequestsRefresh,
+} from "./operations.ts";
+import {
+  badgeState,
   isDue,
+  linkOf,
   isPullRequestUrl,
   PullRequestState,
   pullRequestPredatesThread,
@@ -77,10 +92,18 @@ import {
 } from "./pullRequests.ts";
 import { parsePullRequestUrl } from "./remotes.ts";
 import { PullRequestStateChanged } from "./stateChange.ts";
-import { storedPullRequests } from "./store.ts";
+import {
+  type LinkRow,
+  type LinkSnapshot,
+  LinkSnapshotSchema,
+  pullRequestLinks,
+  snapshotOfLink,
+  storedPullRequests,
+} from "./store.ts";
 
 const PULL_REQUESTS_START = "pull-requests.start";
 const PULL_REQUESTS_SYNC = "pull-requests.sync";
+const PULL_REQUESTS_LINK_SYNC = "pull-requests.link-sync";
 const PULL_REQUESTS_WATCH_EFFECT = "pull-requests.watch";
 const PULL_REQUESTS_REFRESH_EFFECT = "pull-requests.refresh";
 
@@ -116,6 +139,55 @@ const PullRequestSynced = eventDefinition("pull-requests.synced", {
     pullRequest: Schema.NullOr(StoredPullRequestSchema),
   }),
 });
+
+const PullRequestLinkSchema = Schema.Struct({
+  host: Schema.String,
+  repo: Schema.String,
+  number: Schema.Number,
+  url: Schema.String,
+});
+
+/** A Thread linked to a pull request by URL, or unlinked (`null`) (#948). */
+const PullRequestLinked = eventDefinition("pull-requests.linked", {
+  payload: Schema.Struct({
+    threadId: Schema.String,
+    link: Schema.NullOr(PullRequestLinkSchema),
+  }),
+});
+
+/** A read of a Thread's linked pull request changed what it last found. */
+const PullRequestLinkSynced = eventDefinition("pull-requests.link-synced", {
+  payload: Schema.Struct({
+    threadId: Schema.String,
+    url: Schema.String,
+    snapshot: LinkSnapshotSchema,
+  }),
+});
+
+/** The sweep's report for one link, with the snapshot it read over (`expected`). */
+const PullRequestsLinkSync = commandOperation(PULL_REQUESTS_LINK_SYNC, {
+  payload: Schema.Struct({
+    url: Schema.String,
+    expected: Schema.NullOr(LinkSnapshotSchema),
+    snapshot: LinkSnapshotSchema,
+  }),
+  result: NoResult,
+});
+
+const linkSnapshotsEqual = (a: LinkSnapshot | undefined, b: LinkSnapshot | undefined) =>
+  a === undefined || b === undefined
+    ? a === b
+    : a.title === b.title &&
+      a.state === b.state &&
+      a.updatedAt === b.updatedAt &&
+      a.closedAt === b.closedAt &&
+      a.mergedAt === b.mergedAt;
+
+/** What `isDue` reads of a link not yet read: only its missing cadence applies. */
+const UNREAD = { state: "open", updatedAt: null, closedAt: null, mergedAt: null } as const;
+
+/** The `missing`, `lastSyncedAt`, and `requested` key of a Thread's link. */
+const linkKey = (threadId: string) => `link:${threadId}`;
 
 const PullRequestsStart = commandOperation(PULL_REQUESTS_START, {
   payload: Schema.Struct({}),
@@ -172,7 +244,7 @@ const snapshotOf = (
     number: pr.number,
     url: pr.url,
     title: pr.title,
-    state: pr.state === "open" ? (pr.isDraft ? "draft" : "open") : pr.state,
+    state: badgeState(pr),
     updatedAt: pr.updatedAt,
     closedAt: pr.closedAt,
     mergedAt: pr.mergedAt,
@@ -187,10 +259,9 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
   Effect.fn("PullRequestsModule.makePullRequestsModule")(function* (options) {
     const sql = yield* SqlClient.SqlClient;
     const engine = yield* DaemonEngine;
+    const api = options.github === undefined ? undefined : yield* makeGitHubApi(options.github);
     const lookup =
-      options.github === undefined
-        ? undefined
-        : yield* makeBranchPullRequestLookup(yield* makeGitHubApi(options.github), options.env);
+      api === undefined ? undefined : yield* makeBranchPullRequestLookup(api, options.env);
 
     // The sweep's memory, which a restart clears, as t3code's does.
     const rechecks = makeNoPullRequestRechecks();
@@ -198,7 +269,10 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     const lastSyncedAt = new Map<string, number>();
     /** Groups the host answered not found for, or cannot read: read on the slow cadence. */
     const missing = new Set<string>();
-    /** Owners a Thread event or a refresh asked for, and whether past the read cache. */
+    /**
+     * Owners a Thread event or a refresh asked for, and whether past the read cache; and, by
+     * `linkKey`, linked Threads.
+     */
     const requested = new Map<string, boolean>();
 
     const watchEffect = (commandId: string): NewEffect => ({
@@ -280,6 +354,49 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         return [];
       }
     };
+
+    /** A Thread's own link, if it has one, as a refresh asks for it. */
+    const linkedOf = (threadIds: ReadonlyArray<string>) =>
+      pullRequestLinks(sql, threadIds).pipe(Effect.map((rows) => rows.map((row) => row.thread_id)));
+
+    /**
+     * Reads a Thread's linked pull request by number and, when it changed anything, records it.
+     * A failed read records nothing, so the badge keeps its last state; a link is never dropped.
+     */
+    const syncLink = Effect.fn("PullRequestsModule.syncLink")(function* (
+      row: LinkRow,
+      now: number,
+    ) {
+      const key = linkKey(row.thread_id);
+      const [owner, name] = row.repo.split("/") as [string, string];
+      const read = yield* Effect.result(
+        api!.byNumber({ locator: { host: row.host, owner, name }, number: row.number }),
+      );
+      lastSyncedAt.set(key, now);
+      if (read._tag === "Failure") {
+        const failure = read.failure;
+        if (isUnavailable(failure) || failure.reason === "not-found") missing.add(key);
+        return failure;
+      }
+      missing.delete(key);
+      const pr = read.success;
+      const snapshot: LinkSnapshot = {
+        title: pr.title,
+        state: badgeState(pr),
+        updatedAt: pr.updatedAt,
+        closedAt: pr.closedAt,
+        mergedAt: pr.mergedAt,
+      };
+      const expected = snapshotOfLink(row);
+      if (linkSnapshotsEqual(expected, snapshot)) return undefined;
+      yield* engine.dispatch({
+        commandId: `pull-requests:link-sync:${row.thread_id}:${SecureRandom.uuidV4Unsafe()}`,
+        type: PULL_REQUESTS_LINK_SYNC,
+        threadId: row.thread_id,
+        payload: { url: row.url, expected: expected ?? null, snapshot },
+      });
+      return undefined;
+    });
 
     /** The state the Thread's last record of the pull request at `url` gives it; null without one. */
     const recordedState = (threadId: string, url: string) =>
@@ -395,16 +512,19 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       const storedOf = (group: Group) => stored.get(group.owner.thread_id)?.get(group.checkout);
       const groups = found.flatMap(groupsOf);
 
+      const links = yield* pullRequestLinks(sql);
       const reads: Array<{
         readonly group: Group;
         readonly refresh: boolean;
         readonly scheduled: boolean;
       }> = [];
+      const linkReads: Array<LinkRow> = [];
       if (kind === "requested") {
         for (const group of groups) {
           const refresh = asked.get(group.owner.thread_id);
           if (refresh !== undefined) reads.push({ group, refresh, scheduled: false });
         }
+        for (const link of links) if (asked.has(linkKey(link.thread_id))) linkReads.push(link);
       } else {
         const activity = yield* activityOf(ownerIds);
         const activityAt = (owner: Owner) => activity.get(owner.thread_id) ?? owner.created_at;
@@ -426,14 +546,48 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
                 });
           if (due) reads.push({ group, refresh: false, scheduled: snapshot === undefined });
         }
-        const keys = new Set(groups.map((group) => group.key));
-        rechecks.retain(keys);
+        for (const link of links) {
+          const key = linkKey(link.thread_id);
+          const snapshot = snapshotOfLink(link);
+          const isMissing = missing.has(key);
+          // One not yet read is read each sweep, until the host cannot answer for it: then on
+          // the missing cadence, which reads no snapshot.
+          const due =
+            snapshot === undefined && !isMissing
+              ? true
+              : isDue({
+                  snapshot: snapshot ?? UNREAD,
+                  lastSyncedAt: lastSyncedAt.get(key),
+                  missing: isMissing,
+                  now,
+                });
+          if (due) linkReads.push(link);
+        }
+        const keys = new Set([
+          ...groups.map((group) => group.key),
+          ...links.map((link) => linkKey(link.thread_id)),
+        ]);
+        rechecks.retain(new Set(groups.map((group) => group.key)));
         for (const key of lastSyncedAt.keys()) if (!keys.has(key)) lastSyncedAt.delete(key);
         for (const key of missing) if (!keys.has(key)) missing.delete(key);
       }
-      if (reads.length === 0) return;
+      if (reads.length === 0 && linkReads.length === 0) return;
 
-      const failures = yield* Effect.forEach(
+      const linkFailures = yield* Effect.forEach(
+        linkReads,
+        (link) =>
+          syncLink(link, now).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not refresh a Thread's linked pull request", {
+                threadId: link.thread_id,
+                url: link.url,
+                cause: Cause.pretty(cause),
+              }).pipe(Effect.as(undefined)),
+            ),
+          ),
+        { concurrency: LOOKUP_CONCURRENCY },
+      );
+      const groupFailures = yield* Effect.forEach(
         reads,
         ({ group, refresh, scheduled }) =>
           syncGroup(group, storedOf(group), refresh, scheduled, now).pipe(
@@ -448,6 +602,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         { concurrency: LOOKUP_CONCURRENCY },
       );
       // One line per reason, as t3code's sweep logs its skips.
+      const failures = [...groupFailures, ...linkFailures];
       const skips = new Map<string, number>();
       for (const failure of failures) {
         if (failure === undefined) continue;
@@ -477,8 +632,12 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     ) {
       if (lookup === undefined || threadId === undefined) return [];
       const owner = yield* ownerOf(threadId);
-      if (owner === undefined) return [];
-      return yield* askRefresh([owner], refresh, id);
+      const linked = yield* linkedOf([threadId]);
+      return yield* askRefresh(
+        [...(owner === undefined ? [] : [owner]), ...linked.map(linkKey)],
+        refresh,
+        id,
+      );
     });
 
     return {
@@ -504,8 +663,16 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
                 ? row.thread_id === owner
                 : payload.project === undefined || row.project === payload.project,
             );
+            const links = (yield* pullRequestLinks(sql)).filter((row) =>
+              threadId !== undefined
+                ? row.thread_id === threadId
+                : payload.project === undefined || row.project === payload.project,
+            );
             const effects = yield* askRefresh(
-              chosen.map((row) => row.thread_id),
+              [
+                ...chosen.map((row) => row.thread_id),
+                ...links.map((row) => linkKey(row.thread_id)),
+              ],
               true,
               commandId,
             );
@@ -513,8 +680,61 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
               effects,
               result: {
                 workspaces: chosen.map((row) => ({ threadId: row.thread_id, name: row.name })),
+                links: links.map((row) => ({
+                  threadId: row.thread_id,
+                  name: row.name,
+                  url: row.url,
+                })),
               },
             };
+          }),
+        ),
+        [PULL_REQUESTS_LINK]: command(PullRequestsLink, ({ commandId, threadId, payload }) =>
+          Effect.gen(function* () {
+            if (threadId === undefined)
+              return yield* new CommandRejected({
+                reason: "Name the Thread to link a pull request to.",
+              });
+            const row = yield* readThread(sql, threadId);
+            if (row === undefined)
+              return yield* new CommandRejected({ reason: `No Thread ${threadId}.` });
+            const link = payload.url === null ? null : linkOf(payload.url);
+            if (link === undefined)
+              return yield* new CommandRejected({
+                reason: `${payload.url} is not a pull request's URL: give one such as https://github.com/OWNER/REPO/pull/123.`,
+              });
+            const before = (yield* pullRequestLinks(sql, [threadId]))[0];
+            const view =
+              link === null ? null : { repo: link.repo, number: link.number, url: link.url };
+            if (link === null ? before === undefined : before?.url === link.url)
+              return { result: { link: view, changed: false } };
+            yield* stage([newEvent(PullRequestLinked, { threadId, link })]);
+            const effects =
+              link === null ? [] : yield* askRefresh([linkKey(threadId)], true, commandId);
+            return { effects, result: { link: view, changed: true } };
+          }),
+        ),
+        [PULL_REQUESTS_LINK_SYNC]: command(PullRequestsLinkSync, ({ threadId, payload }) =>
+          Effect.gen(function* () {
+            if (threadId === undefined) return {};
+            const row = (yield* pullRequestLinks(sql, [threadId]))[0];
+            // Relinked or unlinked while the sweep read GitHub: its answer is for another link.
+            if (row === undefined || row.url !== payload.url) return {};
+            const before = snapshotOfLink(row);
+            const expected = payload.expected ?? undefined;
+            if (
+              !linkSnapshotsEqual(before, expected) ||
+              linkSnapshotsEqual(before, payload.snapshot)
+            )
+              return {};
+            yield* stage([
+              newEvent(PullRequestLinkSynced, {
+                threadId,
+                url: payload.url,
+                snapshot: payload.snapshot,
+              }),
+            ]);
+            return {};
           }),
         ),
         [PULL_REQUESTS_SYNC]: command(PullRequestsSync, ({ threadId, payload }) =>
@@ -590,6 +810,29 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         ),
       ],
       projectors: [
+        projector(PullRequestLinked, (event) =>
+          Effect.gen(function* () {
+            const { threadId, link } = event.payload;
+            yield* sql`DELETE FROM pull_request_links WHERE thread_id = ${threadId}`;
+            if (link === null) return;
+            yield* sql`
+              INSERT INTO pull_request_links (thread_id, host, repo, number, url)
+              VALUES (${threadId}, ${link.host}, ${link.repo}, ${link.number}, ${link.url})
+            `;
+          }),
+        ),
+        projector(PullRequestLinkSynced, (event) =>
+          Effect.gen(function* () {
+            const { threadId, url, snapshot } = event.payload;
+            yield* sql`
+              UPDATE pull_request_links SET
+                title = ${snapshot.title}, state = ${snapshot.state},
+                updated_at = ${snapshot.updatedAt}, closed_at = ${snapshot.closedAt},
+                merged_at = ${snapshot.mergedAt}
+              WHERE thread_id = ${threadId} AND url = ${url}
+            `;
+          }),
+        ),
         projector(PullRequestSynced, (event) =>
           Effect.gen(function* () {
             const { threadId, checkout, pullRequest: pull } = event.payload;

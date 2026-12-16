@@ -20,3 +20,6 @@ follow = "hooks/follow-parent.sh"
 
 [hooks.post-request-end]
 follow = "hooks/follow-parent.sh"
+
+[hooks.post-request-start]
+link-pr = "hooks/link-pr.sh"

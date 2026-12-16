@@ -1,6 +1,7 @@
 /**
- * Pull requests on a Thread's isolated workspace (#792, #807): what a badge shows, what the Daemon
- * stores of each, and when the sweep reads one again. Pure functions.
+ * Pull requests on a Thread's isolated workspace (#792, #807), or linked to a Thread by URL (#948):
+ * what a badge shows, what the Daemon stores of each, and when the sweep reads one again. Pure
+ * functions.
  *
  * Ported from t3code at commit 73c1866 (MIT, see THIRD_PARTY_NOTICES.md):
  * - `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts`: the cadence (`isDue` and its
@@ -11,11 +12,17 @@
  *   `pullRequestPredatesThread`.
  */
 import * as Schema from "effect/Schema";
-import { isApiHost } from "./remotes.ts";
+import { isApiHost, parsePullRequestUrl } from "./remotes.ts";
 
 /** A pull request's state as the badge shows it: a draft is an open pull request marked draft. */
 export const PullRequestState = Schema.Literals(["open", "draft", "merged", "closed"]);
 export type PullRequestState = typeof PullRequestState.Type;
+
+/** The state a badge shows for GitHub's: a draft is an open pull request marked draft. */
+export const badgeState = (pr: {
+  readonly state: "open" | "closed" | "merged";
+  readonly isDraft: boolean;
+}): PullRequestState => (pr.state === "open" ? (pr.isDraft ? "draft" : "open") : pr.state);
 
 /** What a Thread's view carries for each pull request on its workspace's branches. */
 export const PullRequestView = Schema.Struct({
@@ -46,6 +53,28 @@ export const isPullRequestUrl = (url: string): boolean => {
   } catch {
     return false;
   }
+};
+
+/** A Thread's link to one pull request by URL (#948): which one, and where it is. */
+export interface PullRequestLink {
+  readonly host: string;
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly number: number;
+  /** The pull request's page, `https://<host>/<owner>/<name>/pull/<number>`. */
+  readonly url: string;
+}
+
+/**
+ * The link a pull request URL names, or undefined when it names none: a page under the pull
+ * request, such as its files, links to the pull request itself.
+ */
+export const linkOf = (value: string): PullRequestLink | undefined => {
+  const parsed = parsePullRequestUrl(value);
+  if (parsed === null) return undefined;
+  const url = `https://${parsed.host}/${parsed.owner}/${parsed.name}/pull/${parsed.number}`;
+  if (!isPullRequestUrl(url)) return undefined;
+  return { host: parsed.host, repo: `${parsed.owner}/${parsed.name}`, number: parsed.number, url };
 };
 
 /**
@@ -156,7 +185,7 @@ const isOpen = (state: PullRequestState) => state === "open" || state === "draft
  * requested refresh and a failure's backoff are ruled out by the caller.
  */
 export const isDue = (input: {
-  readonly snapshot: StoredPullRequest;
+  readonly snapshot: Pick<StoredPullRequest, "state" | "updatedAt" | "closedAt" | "mergedAt">;
   /** When the host last answered for it, epoch milliseconds; undefined since a restart. */
   readonly lastSyncedAt: number | undefined;
   /** The host answered not found, or cannot be read (no CLI, signed out). */

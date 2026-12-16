@@ -58,7 +58,8 @@ export const menuItems = (
             })),
           },
         ]),
-    ...(thread.workspace.provider === "shared"
+    // A shared Thread has no workspace of its own to refresh, unless it links a pull request (#948).
+    ...(thread.workspace.provider === "shared" && thread.pullRequestLink === undefined
       ? []
       : [{ label: "Refresh pull requests", action: { kind: "refresh-pull-requests" } } as const]),
     { label: "Move Thread…", action: { kind: "move" } },

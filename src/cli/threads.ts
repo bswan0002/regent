@@ -807,11 +807,15 @@ const showCommand = Command.make("show", {
             thread.workspace.branch === thread.name
               ? []
               : [`  Branch           ${thread.workspace.branch}`]),
-            // Its isolated workspace's pull requests, with their last-known state (#792).
+            // Its linked pull request (#948), or else its isolated workspace's, with their last-known state.
             ...(thread.pullRequests ?? []).map(
               (pull) =>
                 `  Pull request     ${pull.repo} #${pull.number} ${pull.state}  ${pull.url}`,
             ),
+            // A linked pull request (#948) Regent has not yet read.
+            ...(thread.pullRequestLink === undefined || (thread.pullRequests ?? []).length > 0
+              ? []
+              : [`  Pull request     linked, not yet read  ${thread.pullRequestLink}`]),
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
             ...(thread.swap === undefined
