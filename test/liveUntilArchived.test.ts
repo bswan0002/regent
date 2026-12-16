@@ -120,6 +120,7 @@ const asBefore55 = (stateDir: string, kid: string, old: string) => {
     db.exec("ALTER TABLE threads DROP COLUMN position"); // 58
     db.exec("ALTER TABLE deliveries DROP COLUMN sent_checkpoint"); // 59
     db.exec("ALTER TABLE leases DROP COLUMN session_role"); // 60
+    db.exec("DROP TABLE pull_request_links"); // 61
     db.exec("DELETE FROM regent_migrations WHERE migration_id >= 55");
     db.prepare("UPDATE threads SET settled_at = 7 WHERE thread_id IN (?, ?)").run(kid, old);
     const event = db.prepare(
