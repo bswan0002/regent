@@ -37,6 +37,11 @@ export interface FakeLayout {
   /** How many `watchBlocks` streams run now, and how many have started. */
   readonly streams: { running: number; started: number };
   /**
+   * Resolves once `streams.started` is at least `count`. The block watch starts its stream on a
+   * fiber of its own, not an outbox effect, so a test awaits this, not a drain, for the stream.
+   */
+  readonly streamed: (count: number) => Effect.Effect<void>;
+  /**
    * Plays a Rex event in the session every block is in (`FAKE_REX_SESSION`) on each running
    * stream. Resolves once the watch has acted on it, which a drain cannot see.
    */
@@ -65,20 +70,25 @@ export const makeFakeLayout = (): FakeLayout => {
     readonly onChange: (session: string) => Effect.Effect<void>;
     readonly end: (detail: string) => void;
   }>();
-  const waiting = new Map<number, Deferred.Deferred<void>>();
-  const waiterFor = (count: number) => {
-    let waiter = waiting.get(count);
-    if (waiter === undefined) {
-      waiter = Deferred.makeUnsafe<void>();
-      waiting.set(count, waiter);
-    }
-    return waiter;
+  /** A deferred per count, done when the count reaches it: `opened` and `streamed` await one. */
+  const waitersFor = () => {
+    const waiting = new Map<number, Deferred.Deferred<void>>();
+    return (count: number) => {
+      let waiter = waiting.get(count);
+      if (waiter === undefined) {
+        waiter = Deferred.makeUnsafe<void>();
+        waiting.set(count, waiter);
+      }
+      return waiter;
+    };
   };
+  const openWaiterFor = waitersFor();
+  const streamWaiterFor = waitersFor();
   const fake: FakeLayout = {
     opens: [],
     opened: (count) =>
       Effect.suspend(() =>
-        fake.opens.length >= count ? Effect.void : Deferred.await(waiterFor(count)),
+        fake.opens.length >= count ? Effect.void : Deferred.await(openWaiterFor(count)),
       ),
     focuses: [],
     focusOrigins: [],
@@ -87,6 +97,10 @@ export const makeFakeLayout = (): FakeLayout => {
     blockOpenFails: false,
     checks: [],
     streams: { running: 0, started: 0 },
+    streamed: (count) =>
+      Effect.suspend(() =>
+        fake.streams.started >= count ? Effect.void : Deferred.await(streamWaiterFor(count)),
+      ),
     change: (session = FAKE_REX_SESSION) =>
       Effect.suspend(() =>
         Effect.forEach([...listeners], ({ onChange }) => onChange(session), { discard: true }),
@@ -110,7 +124,7 @@ export const makeFakeLayout = (): FakeLayout => {
         Effect.suspend(() => {
           fake.onOpen?.();
           fake.opens.push({ request, layout });
-          Deferred.doneUnsafe(waiterFor(fake.opens.length), Effect.void);
+          Deferred.doneUnsafe(openWaiterFor(fake.opens.length), Effect.void);
           if (fake.realOpen !== undefined) return fake.realOpen(request, layout);
           const failWith = fake.failWith;
           return (fake.whileOpen?.(request) ?? Effect.void).pipe(
@@ -174,6 +188,7 @@ export const makeFakeLayout = (): FakeLayout => {
           listeners.add(listener);
           fake.streams.running += 1;
           fake.streams.started += 1;
+          Deferred.doneUnsafe(streamWaiterFor(fake.streams.started), Effect.void);
           return Effect.sync(() => {
             if (listeners.delete(listener)) fake.streams.running -= 1;
           });
