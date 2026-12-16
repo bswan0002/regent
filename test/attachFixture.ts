@@ -565,3 +565,12 @@ export const awaitingToolBoundary = <E>(peek: Stream.Stream<PeekEvent, E>) =>
     yield* Deferred.await(live);
     return Fiber.join(fiber).pipe(Effect.asVoid);
   });
+
+/** A lead role whose instructions run over several lines, as a role file's multiline string gives them. */
+export const LEAD_ROLE = `instructions = """\nLead the project.\n\nDelegate each ticket.\n"""\n`;
+/** The `<regent-role>` block `LEAD_ROLE` gives. */
+export const LEAD_BLOCK =
+  '<regent-role name="lead">\nLead the project.\n\nDelegate each ticket.\n</regent-role>';
+/** How many `<regent-role>` blocks the texts hold in all. */
+export const roleBlocksIn = (texts: ReadonlyArray<string | undefined>) =>
+  texts.join("\n").split("<regent-role ").length - 1;

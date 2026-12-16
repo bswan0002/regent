@@ -10,7 +10,7 @@ import * as AgentLink from "../src/adapters/AgentLink.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
 import { COMPACT_TASK_CHARS } from "../src/requests/reminder.ts";
-import { setupAttach } from "./attachFixture.ts";
+import { LEAD_BLOCK, LEAD_ROLE, roleBlocksIn, setupAttach } from "./attachFixture.ts";
 import { type CreateFixture, hooksOf, setupCreate, single } from "./createFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { accepted, rejected } from "./harness.ts";
@@ -324,20 +324,15 @@ describe("a pi Thread", () => {
   );
 });
 
-/** Instructions written over several lines, as a role file's multiline string gives them. */
-const LEAD_ROLE = `instructions = """\nLead the project.\n\nDelegate each ticket.\n"""\n`;
-const LEAD_BLOCK =
-  '<regent-role name="lead">\nLead the project.\n\nDelegate each ticket.\n</regent-role>';
-const blocksIn = (prompts: ReadonlyArray<string>) =>
-  prompts.join("\n").split("<regent-role ").length - 1;
+const blocksIn = roleBlocksIn;
 
 describe("a Thread born attached, whose first turn the user types (#842)", () => {
   const piBornAttached = Effect.gen(function* () {
     const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
     const human = fixture.world.verbs.human;
     const { thread } = yield* human.create({ where: { project: "alpha" }, role: "lead" });
-    const { pi } = yield* fixture.attachRunning(thread.id);
-    return { human, thread, pi };
+    const attached = yield* fixture.attachRunning(thread.id);
+    return { fixture, human, thread, ...attached };
   });
 
   it.effect("pi: gets its role's instructions in that turn, and only once", () =>
@@ -370,22 +365,61 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
       const { human, thread, pi } = yield* piBornAttached;
       yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
       yield* pi.received(1);
-      expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
+      // The push leaves them to the turn it starts (#847).
+      expect(pi.sent[0]!.content).not.toContain("<regent-role");
       yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      expect(pi.sent[1]).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
       yield* pi.settles();
       yield* pi.humanTypes;
       expect(blocksIn(pi.sent.map((sent) => sent.content))).toBe(1);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("pi: gets them in a turn typed while a Message pushed to pi is still unread", () =>
+  it.effect(
+    "pi: gets them once in a turn typed while a Message pushed to pi is unread (#847)",
+    () =>
+      Effect.gen(function* () {
+        const { human, thread, pi } = yield* piBornAttached;
+        yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+        yield* pi.received(1);
+        yield* pi.humanTypes;
+        expect(pi.sent).toHaveLength(2);
+        expect(pi.sent[1]).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
+        // pi reads the Message into the running turn: it repeats nothing.
+        yield* pi.reads(pi.sent[0]!.deliveryId);
+        yield* pi.settles();
+        expect(blocksIn(pi.sent.map((sent) => sent.content))).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "pi: a session made new before the first turn gets them once, in that turn (#847)",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, wrapper, tui } = yield* piBornAttached;
+        const previous = tui.args[1]!;
+        const next = fixture.loadExtension(wrapper.env, `${previous}.new`);
+        yield* next.emit("session_start", { reason: "new", previousSessionFile: previous });
+        yield* next.humanTypes;
+        yield* next.settles();
+        yield* next.humanTypes;
+        expect(blocksIn(next.sent.map((sent) => sent.content))).toBe(1);
+        expect(next.sent.at(-1)!.content).toBe(LEAD_BLOCK);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("pi: a session made new after the first turn gets them back once (#847)", () =>
     Effect.gen(function* () {
-      const { human, thread, pi } = yield* piBornAttached;
-      yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
-      yield* pi.received(1);
+      const { fixture, wrapper, tui, pi } = yield* piBornAttached;
       yield* pi.humanTypes;
-      expect(pi.sent).toHaveLength(2);
-      expect(pi.sent[1]).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
+      yield* pi.settles();
+      const previous = tui.args[1]!;
+      const next = fixture.loadExtension(wrapper.env, `${previous}.new`);
+      yield* next.emit("session_start", { reason: "new", previousSessionFile: previous });
+      expect(next.sent).toHaveLength(1);
+      expect(next.sent[0]!.content).toContain("[regent: Your session was cleared.");
+      yield* next.humanTypes;
+      expect(blocksIn(next.sent.map((sent) => sent.content))).toBe(1);
     }).pipe(Effect.scoped),
   );
 
@@ -409,6 +443,35 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
       yield* pi.settles();
       yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("pi: still gets them when the answer to a pushed Message's turn is lost (#847)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
+      const { thread } = yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        role: "lead",
+      });
+      const proxy = yield* socketProxy(fixture.world.socketPath);
+      const { pi } = yield* fixture.attachRunning(thread.id, { socket: proxy.path });
+      yield* fixture.world.verbs.human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+      yield* pi.received(1);
+
+      // The push lacks the block, and the answer that carried it never reaches pi.
+      proxy.cutAtNext({ forward: false });
+      yield* pi.emit("before_agent_start", {
+        messageType: "custom",
+        message: { customType: "regent", details: { deliveryId: pi.sent[0]!.deliveryId } },
+      });
+      proxy.release();
+      yield* pi.emit("agent_start");
+      yield* pi.reads(pi.sent[0]!.deliveryId);
+      yield* pi.settles();
+      expect(blocksIn(pi.sent.map((sent) => sent.content))).toBe(0);
+
+      yield* pi.humanTypes;
+      expect(pi.sent.at(-1)).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
     }).pipe(Effect.scoped),
   );
 
@@ -553,6 +616,24 @@ describe("a Thread whose TUI opens before the first Message after a harness swap
         "it is attached. Run `regent detach alpha:lead`, or close its TUI, and then run this again",
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "pi: a turn typed while the first Message is unread has the brief and the role, once (#847)",
+    () =>
+      Effect.gen(function* () {
+        const { thread, world, attachRunning } = yield* swappedTo("pi");
+        const { pi } = yield* attachRunning(thread.id);
+        yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+        yield* pi.received(1);
+        expect(pi.sent[0]!.content).not.toContain(BRIEF);
+        yield* pi.humanTypes;
+        yield* pi.reads(pi.sent[0]!.deliveryId);
+        yield* pi.settles();
+        const texts = pi.sent.map((sent) => sent.content);
+        expect(texts.join("\n").split(BRIEF).length - 1).toBe(1);
+        expect(blocksIn(texts)).toBe(1);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("Claude: the turn the user types has the brief and the role, once", () =>

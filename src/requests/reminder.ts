@@ -21,6 +21,7 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { sessionHoldsRole } from "../harness/HarnessDefinition.ts";
+import * as Decisions from "../headless/decisions.ts";
 import { type RoleSource, threadRoleBlock } from "../roles/Roles.ts";
 import { readThread, readThreads } from "../threads/row.ts";
 import { nameSeenFrom } from "../threads/vocabulary.ts";
@@ -116,12 +117,16 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   // A session that holds the role in its own instructions is not told it again: a replacement
   // session starts with the role as it is now (#844), and a running one with the role its
   // process started with, so only a role edited since goes in (#849). A compaction's reminder is
-  // made when the next prompt is (`seedOpening`), before that prompt starts any process. A
-  // harness that takes an edit live has it in the session before that prompt goes (#848).
+  // made when the next prompt is (`seedOpening`), before that prompt starts any process. A session
+  // cleared before any turn took the role leaves it to the first turn's hook, so it gets it once
+  // (`Inbox.joinOffer`, #847). A harness that takes an edit live has it in the session before that
+  // prompt goes (#848).
   const mode = harnesses.get(thread.harness)?.roleInstructions;
   const role =
     !sessionHoldsRole(mode) || current === undefined
-      ? current
+      ? input.kind === "clear" && (yield* Decisions.make(sql).roleDue(input.threadId))
+        ? undefined
+        : current
       : mode === "live" ||
           input.kind === "reseed" ||
           current === (yield* sessionRole(sql, input.threadId, current))

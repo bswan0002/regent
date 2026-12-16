@@ -51,8 +51,8 @@ export type ContextReinjection = "hook" | "adapter" | "driver";
  * - `live`: as `session`, and before each delivery the driver puts a role edited since in the
  *   running session (`HeadlessProcess.setRoleInstructions`, #848), so the session always holds the
  *   role as it is now (OpenCode).
- * - `prompt`: the first prompt carries them, a Message's or, through the harness's hook, a typed
- *   one (`Inbox.joinPrompt`, #842).
+ * - `prompt`: the first prompt carries them: a headless Message's, or, through the harness's
+ *   hook, the first turn of an attached TUI, typed or a Message (`Inbox.joinPrompt`, #842, #847).
  */
 export type RoleInstructions = "session" | "live" | "prompt";
 
