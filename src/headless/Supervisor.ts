@@ -944,12 +944,12 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     );
   });
 
-  /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
   /**
    * Puts the role as it is now in the session's instructions, when it changed since the process
    * started and the driver takes it live (OpenCode, #848). Codex takes instructions only when a
    * thread starts or resumes, so an edit reaches it at its next launch, as documented. A failure
-   * leaves the old role, not the delivery undone.
+   * leaves the old role and the delivery goes ahead: the role is a standing instruction, not the
+   * Message, and the next delivery tries again.
    */
   const refreshRole = Effect.fn("Supervisor.refreshRole")(function* (entry: Live) {
     const set = entry.process.setRoleInstructions;
@@ -968,6 +968,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     entry.roleInstructions = block;
   });
 
+  /** Starts or reuses the Thread's process and hands it the prompt. Under the Thread's lock. */
   const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
     threadId: string,
     deliveryId: string,

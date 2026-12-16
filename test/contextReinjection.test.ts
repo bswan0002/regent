@@ -459,7 +459,7 @@ describe.each(["codex", "opencode"] as const)(
     );
 
     it.effect(
-      `has a role edited after its process started in the session ${harness === "opencode" ? "by its next Message" : "at its next launch only"} (#848)`,
+      `has a role edited after its TUI started the process, before the first Message, ${harness === "opencode" ? "put in the session by that Message" : "at its next launch only"} (#848)`,
       () =>
         Effect.gen(function* () {
           const { world } = yield* setupAttach({ harness, roles: { lead: LEAD_ROLE } });
@@ -469,23 +469,20 @@ describe.each(["codex", "opencode"] as const)(
           const process = yield* world.processOf(world[harness], thread.id);
           expect(process.spec.roleInstructions).toBe(LEAD_BLOCK);
 
-          // An unchanged role is not put again.
+          world.writeRole("lead", `instructions = "Lead, edited."\n`);
           yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
           yield* world.drain();
-          expect(process.roleInstructions).toEqual([]);
-          yield* piTurn(process, "On it.");
-          yield* world.drain();
-
-          world.writeRole("lead", `instructions = "Lead, edited."\n`);
-          yield* human.send({ to: { ref: thread.id }, body: "Take ticket 8." });
-          yield* world.drain();
+          const edited = '<regent-role name="lead">\nLead, edited.\n</regent-role>';
           // Neither harness gets the role in a prompt: the session's instructions carry it.
           expect(blocksIn(process.prompts)).toBe(0);
-          expect(process.roleInstructions).toEqual(
-            harness === "opencode"
-              ? ['<regent-role name="lead">\nLead, edited.\n</regent-role>']
-              : [],
-          );
+          expect(process.roleInstructions).toEqual(harness === "opencode" ? [edited] : []);
+
+          // The role the session holds now is not put again.
+          yield* piTurn(process, "On it.");
+          yield* human.send({ to: { ref: thread.id }, body: "Take ticket 8." });
+          yield* world.drain();
+          expect(process.prompts).toHaveLength(2);
+          expect(process.roleInstructions).toEqual(harness === "opencode" ? [edited] : []);
         }).pipe(Effect.scoped),
     );
   },
