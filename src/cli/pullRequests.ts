@@ -1,9 +1,6 @@
 /**
- * `regent pr refresh [<thread>]` (#798): refresh pull request badges now, past the cadence and the
- * read cache, as the TUI's `R` does. `regent pr link <thread> <url>` and `regent pr unlink
- * <thread>` (#948): link a Thread to one pull request by URL, as a reviewer hook does from its
- * task. A noun and its verbs, as `regent workspace rm` and `regent project add` are; `pr` is the
- * name `gh` gives it.
+ * `regent pr refresh` (#798), `regent pr link` and `regent pr unlink` (#948): a noun and its verbs,
+ * as `regent workspace rm` is; `pr` is the name `gh` gives it.
  */
 import { Argument, Command } from "effect/cli";
 import * as Console from "effect/Console";

@@ -2,8 +2,9 @@
  * Pull request state for the Fleet's badges (#792, #807): each isolated workspace's branch, in each
  * of its checkouts, has at most one pull request, found and kept fresh as t3code does.
  *
- * Only a Thread with an isolated workspace is looked up. Its shared descendants work in the same
- * workspace, so the badge is the owner's alone: the rootmost Thread of that workspace (#792).
+ * A branch is looked up only for a Thread with an isolated workspace. Its shared descendants work in
+ * the same workspace, so the branch's badge is the owner's alone: the rootmost Thread of that
+ * workspace (#792).
  *
  * Ported from t3code at commit 73c1866 (MIT, see THIRD_PARTY_NOTICES.md):
  * - `apps/server/src/orchestration-v2/ThreadPullRequestService.ts` (`synchronize`, `start`,
@@ -30,11 +31,12 @@
  *
  * Deviations (ADR-0022): regent has no settled Threads (ADR-0027), so it sweeps every live one, and
  * t3code's backfill of settled ones at start has nothing to do. t3code runs discovery and the link
- * sweep as two loops over two records (a branch's pull request, and a Thread's links); regent has
- * only the branch's, so one sweep applies `isDue` to a branch that has one and
- * `noPullRequestRechecks` to a branch that has none, and its read is the branch lookup. regent sweeps whether or not a client is connected, as its Fleet is
- * read by the TUI, the CLI and the Claude band alike. There are no stacks, watches, tracked
- * repositories, or links made from a shell command's output: an isolated workspace's checkouts take
+ * sweep as two loops over two records (a branch's pull request, and a Thread's links); regent's one
+ * sweep applies `isDue` to a branch that has a pull request and to a link, and
+ * `noPullRequestRechecks` to a branch that has none. regent sweeps whether or not a client is
+ * connected, as its Fleet is read by the TUI, the CLI and the Claude band alike. There are no
+ * stacks, watches, tracked repositories, or links made from a shell command's output, only links
+ * set by `regent pr link`: an isolated workspace's checkouts take
  * the place of tracked repositories, and a turn end refreshes in place of command matching.
  */
 import * as Cause from "effect/Cause";
@@ -69,7 +71,7 @@ import {
   lastKnownApplies,
   makeBranchPullRequestLookup,
 } from "./branchPullRequest.ts";
-import { type GhRunner, type GitHubFailure, isUnavailable, makeGitHubApi } from "./github.ts";
+import { type GhRunner, isUnavailable, makeGitHubApi } from "./github.ts";
 import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   PULL_REQUESTS_LINK,
@@ -78,6 +80,7 @@ import {
   PullRequestsRefresh,
 } from "./operations.ts";
 import {
+  badgeState,
   isDue,
   linkOf,
   isPullRequestUrl,
@@ -92,6 +95,7 @@ import { PullRequestStateChanged } from "./stateChange.ts";
 import {
   type LinkRow,
   type LinkSnapshot,
+  LinkSnapshotSchema,
   pullRequestLinks,
   snapshotOfLink,
   storedPullRequests,
@@ -141,14 +145,6 @@ const PullRequestLinkSchema = Schema.Struct({
   repo: Schema.String,
   number: Schema.Number,
   url: Schema.String,
-});
-
-const LinkSnapshotSchema = Schema.Struct({
-  title: Schema.String,
-  state: PullRequestState,
-  updatedAt: Schema.NullOr(Schema.String),
-  closedAt: Schema.NullOr(Schema.String),
-  mergedAt: Schema.NullOr(Schema.String),
 });
 
 /** A Thread linked to a pull request by URL, or unlinked (`null`) (#948). */
@@ -248,7 +244,7 @@ const snapshotOf = (
     number: pr.number,
     url: pr.url,
     title: pr.title,
-    state: pr.state === "open" ? (pr.isDraft ? "draft" : "open") : pr.state,
+    state: badgeState(pr),
     updatedAt: pr.updatedAt,
     closedAt: pr.closedAt,
     mergedAt: pr.mergedAt,
@@ -386,7 +382,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       const pr = read.success;
       const snapshot: LinkSnapshot = {
         title: pr.title,
-        state: pr.state === "open" ? (pr.isDraft ? "draft" : "open") : pr.state,
+        state: badgeState(pr),
         updatedAt: pr.updatedAt,
         closedAt: pr.closedAt,
         mergedAt: pr.mergedAt,
@@ -606,10 +602,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         { concurrency: LOOKUP_CONCURRENCY },
       );
       // One line per reason, as t3code's sweep logs its skips.
-      const failures: ReadonlyArray<GitHubFailure | undefined> = [
-        ...groupFailures,
-        ...linkFailures,
-      ];
+      const failures = [...groupFailures, ...linkFailures];
       const skips = new Map<string, number>();
       for (const failure of failures) {
         if (failure === undefined) continue;

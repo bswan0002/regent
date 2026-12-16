@@ -1,13 +1,6 @@
 /**
- * Pull request links (#948): a Thread linked to one pull request by URL shows that pull request's
- * badge, on that Thread alone, in place of its workspace's. Driven over the daemon socket with a
- * fake `gh` and real git checkouts.
- *
- * A reviewer hook links its Thread from the task, so the URL is read in hook policy, not by Regent;
- * two reviewers sharing a workspace keep their own badges, and the workspace owner keeps its
- * branch's. Linking reads the pull request by number: no checkout, worktree, or write to GitHub.
- * A link survives a restart, is read on the sweep's cadence, at a turn's end, and by `regent pr
- * refresh`, and keeps its last state through a failed read.
+ * Pull request links (#948), over the daemon socket with a fake `gh` and real git checkouts. The
+ * task's URL is found by a hook, as a user's would, never by Regent.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";

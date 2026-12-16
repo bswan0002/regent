@@ -6,9 +6,10 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as Schema from "effect/Schema";
 import {
   byRepoAndNumber,
-  type PullRequestState,
+  PullRequestState,
   type PullRequestView,
   type StoredPullRequest,
   viewOf,
@@ -83,13 +84,14 @@ export interface LinkRow {
 }
 
 /** What a link's last read found, or undefined before its first. */
-export interface LinkSnapshot {
-  readonly title: string;
-  readonly state: PullRequestState;
-  readonly updatedAt: string | null;
-  readonly closedAt: string | null;
-  readonly mergedAt: string | null;
-}
+export const LinkSnapshotSchema = Schema.Struct({
+  title: Schema.String,
+  state: PullRequestState,
+  updatedAt: Schema.NullOr(Schema.String),
+  closedAt: Schema.NullOr(Schema.String),
+  mergedAt: Schema.NullOr(Schema.String),
+});
+export type LinkSnapshot = typeof LinkSnapshotSchema.Type;
 
 export const snapshotOfLink = (row: LinkRow): LinkSnapshot | undefined =>
   row.state === null || row.title === null

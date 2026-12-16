@@ -18,6 +18,12 @@ import { isApiHost, parsePullRequestUrl } from "./remotes.ts";
 export const PullRequestState = Schema.Literals(["open", "draft", "merged", "closed"]);
 export type PullRequestState = typeof PullRequestState.Type;
 
+/** The state a badge shows for GitHub's: a draft is an open pull request marked draft. */
+export const badgeState = (pr: {
+  readonly state: "open" | "closed" | "merged";
+  readonly isDraft: boolean;
+}): PullRequestState => (pr.state === "open" ? (pr.isDraft ? "draft" : "open") : pr.state);
+
 /** What a Thread's view carries for each pull request on its workspace's branches. */
 export const PullRequestView = Schema.Struct({
   /** The pull request's repository, as `owner/name`. */
