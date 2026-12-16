@@ -50,6 +50,7 @@ import { qualifiedName } from "../threads/vocabulary.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { seedOpening } from "../requests/reminder.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
+import { sessionHoldsRole } from "../harness/HarnessDefinition.ts";
 import {
   type ApprovalAnswer,
   DriverError,
@@ -197,7 +198,7 @@ interface Live {
   staleSettings: boolean;
   /**
    * The role's `<regent-role>` block the session's instructions hold, for a harness whose registry
-   * entry says `roleInstructions: "session"` (#844); undefined otherwise, or when the role had no
+   * entry says `roleInstructions: "session"` or `"live"` (#844); undefined otherwise, or when the role had no
    * instructions. A delivery puts an edited role in its place where the driver can (#848).
    */
   roleInstructions: string | undefined;
@@ -693,10 +694,11 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     // lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
     const role = threadLaunchSettings(options, thread);
-    const roleInstructions =
-      harness.roleInstructions === "session" ? threadRoleBlock(options, thread) : undefined;
+    const roleInstructions = sessionHoldsRole(harness.roleInstructions)
+      ? threadRoleBlock(options, thread)
+      : undefined;
     const seed =
-      forTui && harness.roleInstructions === "session"
+      forTui && sessionHoldsRole(harness.roleInstructions)
         ? yield* seedOpening(sql, options, threadId).pipe(Effect.orDie)
         : undefined;
     const env = launchEnv({

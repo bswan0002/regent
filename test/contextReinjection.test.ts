@@ -695,13 +695,25 @@ describe.each(["codex", "opencode"] as const)(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("puts a role edited since the process started in the reminder", () =>
-      Effect.gen(function* () {
-        const { world, thread, process } = yield* compacted(EDITED);
-        const prompt = yield* nextPrompt(world, thread.id, process, 2);
-        expect(blocksIn([prompt])).toBe(1);
-        expect(prompt).toContain(EDITED_BLOCK);
-      }).pipe(Effect.scoped),
+    it.effect(
+      harness === "codex"
+        ? "puts a role edited since the process started in the reminder"
+        : "puts a role edited since the process started in the session, not the reminder (#848)",
+      () =>
+        Effect.gen(function* () {
+          const { world, thread, process } = yield* compacted(EDITED);
+          const prompt = yield* nextPrompt(world, thread.id, process, 2);
+          if (harness === "codex") {
+            // Codex takes instructions only at launch: the reminder is how the edit arrives.
+            expect(blocksIn([prompt])).toBe(1);
+            expect(prompt).toContain(EDITED_BLOCK);
+            expect(process.roleInstructions).toEqual([]);
+          } else {
+            // OpenCode's session gets the edit live before the prompt, so the reminder omits it.
+            expect(prompt).not.toContain("<regent-role");
+            expect(process.roleInstructions).toEqual([EDITED_BLOCK]);
+          }
+        }).pipe(Effect.scoped),
     );
 
     it.effect("leaves out a role edited after the compaction, which a new process holds", () =>

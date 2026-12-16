@@ -47,11 +47,18 @@ export type ContextReinjection = "hook" | "adapter" | "driver";
  * How a role's standing instructions reach the Thread:
  * - `session`: the driver puts them beside regent's own in the session's instructions
  *   (`StartSpec.roleInstructions`), so any first turn has them, the user's from a shared TUI
- *   included (#844).
+ *   included (#844). A role edited while the process runs reaches it at its next launch (Codex).
+ * - `live`: as `session`, and before each delivery the driver puts a role edited since in the
+ *   running session (`HeadlessProcess.setRoleInstructions`, #848), so the session always holds the
+ *   role as it is now (OpenCode).
  * - `prompt`: the first prompt carries them, a Message's or, through the harness's hook, a typed
  *   one (`Inbox.joinPrompt`, #842).
  */
-export type RoleInstructions = "session" | "prompt";
+export type RoleInstructions = "session" | "live" | "prompt";
+
+/** The session's own instructions hold the role, so no prompt needs to carry it (#844). */
+export const sessionHoldsRole = (roleInstructions: RoleInstructions | undefined): boolean =>
+  roleInstructions === "session" || roleInstructions === "live";
 
 /** A project as doctor's per-project checks see it. */
 export interface DoctorProject {

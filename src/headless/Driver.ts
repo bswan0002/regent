@@ -107,7 +107,7 @@ export interface StartSpec {
   readonly hasParent?: boolean;
   /**
    * The role's `<regent-role>` block, for the session's instructions. Only for a harness whose
-   * registry entry says `roleInstructions: "session"`, and only when the role has instructions.
+   * registry entry says `roleInstructions: "session"` or `"live"`, and only when the role has instructions.
    */
   readonly roleInstructions?: string;
   /**
@@ -418,7 +418,7 @@ export interface HeadlessProcess {
   /**
    * Puts the role's current `<regent-role>` block (undefined: the role has no instructions) in
    * place of the one the session's instructions hold, for the session's next request (#848). Only
-   * for a harness whose registry entry says `roleInstructions: "session"` and whose session takes
+   * for a harness whose registry entry says `roleInstructions: "live"`: its session takes
    * new instructions live (OpenCode); without it, a role edit reaches the session at its next
    * launch.
    */
