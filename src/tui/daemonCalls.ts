@@ -123,15 +123,23 @@ export const tuiDaemonCalls = (
             thread === undefined ? {} : { threadId: thread.id },
           )
           .pipe(
-            Effect.map(({ workspaces }) => {
+            Effect.map(({ workspaces, links = [] }) => {
               const names = workspaces.map((workspace) => workspace.name);
               if (thread === undefined) {
                 return ok(
-                  names.length === 0 ? "No isolated workspace to refresh." : workspacesOf(names),
+                  names.length === 0 && links.length === 0
+                    ? "No isolated workspace or linked pull request to refresh."
+                    : names.length === 0
+                      ? `Refreshing ${links.length === 1 ? "1 linked pull request" : `${links.length} linked pull requests`}.`
+                      : workspacesOf(names),
                 );
               }
+              // A linked Thread's badge is its link's (#948).
+              if (links.length > 0) return ok(`Refreshing ${thread.name}'s linked pull request.`);
               if (names.length === 0) {
-                return err(`${thread.name} has no isolated workspace to refresh.`);
+                return err(
+                  `${thread.name} has no isolated workspace or linked pull request to refresh.`,
+                );
               }
               return ok(
                 workspaces[0]!.threadId === thread.id

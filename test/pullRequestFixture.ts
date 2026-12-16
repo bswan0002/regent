@@ -73,6 +73,35 @@ if (state.offline) {
 if (state.answer) answer(state.answer.status, state.answer.body, state.answer.headers);
 const host = args[2];
 const rest = args.slice(4);
+// One pull request by number, as REST's repos/O/N/pulls/NUM answers it.
+const one = /^repos\\/([^/]+)\\/([^/]+)\\/pulls\\/(\\d+)$/.exec(rest[0]);
+if (one) {
+  const repo = one[1] + "/" + one[2];
+  const pull = state.pulls.find(
+    (pull) =>
+      (pull.host ?? "github.com") === host &&
+      (pull.repo ?? "acme/widgets") === repo &&
+      pull.number === Number(one[3]),
+  );
+  if (!pull) answer(404, { message: "Not Found" });
+  const headRepo = pull.headRepo ?? repo;
+  const merged = (pull.state ?? "OPEN") === "MERGED";
+  answer(200, {
+    number: pull.number,
+    title: "Pull " + pull.number,
+    html_url: "https://" + host + "/" + repo + "/pull/" + pull.number,
+    state: (pull.state ?? "OPEN") === "OPEN" ? "open" : "closed",
+    draft: pull.isDraft ?? false,
+    merged_at: merged ? (pull.mergedAt ?? null) : null,
+    closed_at: pull.closedAt ?? pull.mergedAt ?? null,
+    updated_at: pull.updatedAt ?? "2026-01-01T00:00:00Z",
+    base: { ref: "main", repo: { full_name: repo } },
+    head: {
+      ref: pull.head ?? "worker",
+      repo: { name: headRepo.split("/")[1], full_name: headRepo, owner: { login: headRepo.split("/")[0] } },
+    },
+  });
+}
 if (rest[0] !== "graphql") answer(404, { message: "Not Found" });
 const fields = {};
 for (let i = 1; i < rest.length; i += 2) {
@@ -110,8 +139,8 @@ answer(200, { data: { repository: { pullRequests: { nodes } } } });
 /**
  * A fake `gh`: `gh api --hostname H --include graphql` answers t3code's `PullRequestsByHead` query
  * from the pull requests the test lists, filtered by host, repository, head, and the states the
- * query asks for, newest first; `gh auth status --hostname H` succeeds for the hosts it lists. It
- * prints the status line and headers before the body, as `--include` does, and logs each call.
+ * query asks for, newest first; `gh api ... repos/O/N/pulls/NUM` answers one by number, or 404;
+ * `gh auth status --hostname H` succeeds for the hosts it lists. It prints the status line and headers before the body, as `--include` does, and logs each call.
  */
 export const fakeGh = Effect.gen(function* () {
   const dir = yield* tempStateDir;

@@ -555,6 +555,43 @@ describe("summarize-request.sh, against a fake claude and a fake regent", () => 
   );
 });
 
+describe("link-pr.sh, against a fake regent", () => {
+  const link = (request: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const regent = fakeRegent(dir);
+      const run = yield* runScript(example("hooks", "link-pr.sh"), `${dir}:${SYSTEM_PATH}`, {
+        input: `${JSON.stringify({ event: "post-request-start", thread: { id: "t-1" }, request })}\n`,
+      });
+      return { run, calls: regent.calls() };
+    });
+
+  it.effect("links the Thread to the first pull request URL in its task", () =>
+    Effect.gen(function* () {
+      const { run, calls } = yield* link({
+        kind: "create",
+        task: "Review https://github.com/acme/widgets/pull/12/files, then https://github.com/a/b/pull/3.",
+      });
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(calls).toEqual(["pr link t-1 https://github.com/acme/widgets/pull/12"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { what: "a task with no pull request URL", request: { kind: "create", task: "Tidy up." } },
+    {
+      what: "a question",
+      request: { kind: "question", task: "Is https://github.com/a/b/pull/3 ready?" },
+    },
+  ])("links nothing for $what", ({ request }) =>
+    Effect.gen(function* () {
+      const { run, calls } = yield* link(request);
+      expect(run.code).toBe(0);
+      expect(calls).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("nudge-stalled.sh, against a fake regent", () => {
   /** A post-attention input for an item `item` of `kind` on t-1, about Request r-1 if `request`. */
   const input = (
@@ -1053,6 +1090,7 @@ describe("the example roles", () => {
         ]),
       ).toEqual([
         ["reviewer", "pre-start", "follow", [script("follow-parent.sh")]],
+        ["reviewer", "post-request-start", "link-pr", [script("link-pr.sh")]],
         ["reviewer", "post-request-end", "follow", [script("follow-parent.sh")]],
         ["worker", "post-pr-change", "review", [script("review-pr.sh")]],
         ["advisor", "post-detach", "archive", [script("archive-when-closed.sh")]],

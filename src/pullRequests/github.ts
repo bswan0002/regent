@@ -429,6 +429,11 @@ export interface GitHubApi {
     readonly state: "open" | "all";
     readonly limit: number;
   }) => Effect.Effect<ReadonlyArray<PullRequestRecord>, GitHubFailure>;
+  /** One pull request by its repository and number, through REST (#948). */
+  readonly byNumber: (input: {
+    readonly locator: GitHubRepositoryLocator;
+    readonly number: number;
+  }) => Effect.Effect<PullRequestRecord, GitHubFailure>;
 }
 
 /** The GitHub client over `runner`, with each host's rate-limit pause. */
@@ -623,10 +628,26 @@ export const makeGitHubApi = Effect.fn("github.makeGitHubApi")(function* (runner
     });
   });
 
+  const byNumber: GitHubApi["byNumber"] = Effect.fn("github.byNumber")(function* ({
+    locator,
+    number,
+  }) {
+    const body = yield* rest(
+      locator.host,
+      `repos/${encodeURIComponent(locator.owner)}/${encodeURIComponent(locator.name)}/pulls/${number}`,
+    );
+    const record = toPullRequestRecord(restPullRequestNode(body));
+    // A malformed answer is a failed read, which keeps the badge.
+    if (record === null || record.number !== number)
+      return yield* failure(locator.host, "failed", "GitHub returned an invalid pull request.");
+    return record;
+  });
+
   return {
     rest,
     graphql,
     knowsHost: (host) => Cache.get(hosts, host),
     listByHead,
+    byNumber,
   } satisfies GitHubApi;
 });

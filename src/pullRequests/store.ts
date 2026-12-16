@@ -1,9 +1,11 @@
 /**
- * The stored pull requests (#792, #807), read by the Fleet and by the sweep. The `pull_requests`
- * table is written only by `PullRequestsModule`'s projector.
+ * The stored pull requests (#792, #807) and links (#948), read by the Fleet and by the sweep. The
+ * `pull_requests` and `pull_request_links` tables are written only by `PullRequestsModule`'s
+ * projectors.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import {
   byRepoAndNumber,
   type PullRequestState,
@@ -66,10 +68,83 @@ export const storedPullRequests = (sql: SqlClient.SqlClient, threadIds: Readonly
     }),
   );
 
-/** A Thread's pull requests as its view shows them, in repo and number order. */
-export const pullRequestViews = (sql: SqlClient.SqlClient, threadId: string) =>
-  storedPullRequests(sql, [threadId]).pipe(
-    Effect.map((byThread): ReadonlyArray<PullRequestView> =>
-      [...(byThread.get(threadId)?.values() ?? [])].sort(byRepoAndNumber).map(viewOf),
-    ),
-  );
+/** A Thread's link and the linked pull request's last read, as `pull_request_links` holds them. */
+export interface LinkRow {
+  readonly thread_id: string;
+  readonly host: string;
+  readonly repo: string;
+  readonly number: number;
+  readonly url: string;
+  readonly title: string | null;
+  readonly state: PullRequestState | null;
+  readonly updated_at: string | null;
+  readonly closed_at: string | null;
+  readonly merged_at: string | null;
+}
+
+/** What a link's last read found, or undefined before its first. */
+export interface LinkSnapshot {
+  readonly title: string;
+  readonly state: PullRequestState;
+  readonly updatedAt: string | null;
+  readonly closedAt: string | null;
+  readonly mergedAt: string | null;
+}
+
+export const snapshotOfLink = (row: LinkRow): LinkSnapshot | undefined =>
+  row.state === null || row.title === null
+    ? undefined
+    : {
+        title: row.title,
+        state: row.state,
+        updatedAt: row.updated_at,
+        closedAt: row.closed_at,
+        mergedAt: row.merged_at,
+      };
+
+/** A link with its Thread's name and project, for a refresh to report. */
+export type NamedLinkRow = LinkRow & { readonly name: string; readonly project: string | null };
+
+/** The links of the Threads `threadIds` names; without it, every live Thread's, oldest first. */
+export const pullRequestLinks = (
+  sql: SqlClient.SqlClient,
+  threadIds?: ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<NamedLinkRow>, SqlError> =>
+  threadIds === undefined
+    ? sql<NamedLinkRow>`
+        SELECT l.*, t.name, t.project FROM pull_request_links l
+        JOIN threads t ON t.thread_id = l.thread_id
+        WHERE t.archived_at IS NULL
+        ORDER BY t.created_at, t.rowid
+      `
+    : threadIds.length === 0
+      ? Effect.succeed([])
+      : sql<NamedLinkRow>`
+          SELECT l.*, t.name, t.project FROM pull_request_links l
+          JOIN threads t ON t.thread_id = l.thread_id
+          WHERE ${sql.in("l.thread_id", threadIds)}
+        `;
+
+/**
+ * A Thread's pull requests as its view shows them: its linked one once read (#948), or else its
+ * isolated workspace's, in repo and number order; and the URL it links to, read or not.
+ */
+export const pullRequestViews = Effect.fn("pullRequests.pullRequestViews")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+) {
+  const link = (yield* pullRequestLinks(sql, [threadId]))[0];
+  if (link !== undefined) {
+    const snapshot = snapshotOfLink(link);
+    const pullRequests: ReadonlyArray<PullRequestView> =
+      snapshot === undefined
+        ? []
+        : [{ repo: link.repo, number: link.number, state: snapshot.state, url: link.url }];
+    return { pullRequests, link: link.url };
+  }
+  const byThread = yield* storedPullRequests(sql, [threadId]);
+  const pullRequests: ReadonlyArray<PullRequestView> = [...(byThread.get(threadId)?.values() ?? [])]
+    .sort(byRepoAndNumber)
+    .map(viewOf);
+  return { pullRequests, link: undefined as string | undefined };
+});

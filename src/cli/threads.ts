@@ -812,6 +812,10 @@ const showCommand = Command.make("show", {
               (pull) =>
                 `  Pull request     ${pull.repo} #${pull.number} ${pull.state}  ${pull.url}`,
             ),
+            // A linked pull request (#948) Regent has not yet read.
+            ...(thread.pullRequestLink === undefined || (thread.pullRequests ?? []).length > 0
+              ? []
+              : [`  Pull request     linked, not yet read  ${thread.pullRequestLink}`]),
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
             ...(thread.swap === undefined

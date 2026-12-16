@@ -48,7 +48,7 @@ The script names the worker as the reviewer's parent, so the [Reply](../referenc
 
 ### Follow the implementor
 
-The reviewer role's four hooks run one script, which makes the reviewer follow its parent:
+The reviewer role's first four hooks run one script, which makes the reviewer follow its parent:
 
 <<< @/examples/hooks/follow-parent.sh{sh}
 
@@ -58,6 +58,14 @@ The reviewer role's four hooks run one script, which makes the reviewer follow i
 - **`post-request-end`** closes it once it has Replied.
 
 The script passes the parent's block as the [origin](../reference/glossary.md#origin), so the layout places the reviewer in the parent's tab. It accepts exit code 2 from `regent detach`, which means you opened or typed in that pane, so Regent left it open.
+
+### Show the pull request it reviews
+
+A reviewer in a shared workspace has no branch of its own, so `regent tui` shows it no pull request badge. Its fifth hook, `post-request-start`, links it to the first pull request URL in its task:
+
+<<< @/examples/hooks/link-pr.sh{sh}
+
+The badge is the reviewer's alone: the worker keeps its branch's, and two reviewers in one workspace each show their own. Regent keeps it fresh as it does a workspace's. Linking checks nothing out and writes nothing to GitHub. `regent pr link <thread> <url>` does the same by hand, and `regent pr unlink <thread>` removes it.
 
 To see what a hook would get without waiting for its event, run `regent hooks test pre-start <thread>`.
 

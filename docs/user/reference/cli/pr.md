@@ -2,7 +2,7 @@
 
 # regent pr
 
-Pull requests on isolated workspaces, as the Fleet's badges show them.
+Pull requests on isolated workspaces, or linked to a Thread, as the Fleet's badges show them.
 
 ```sh
 regent pr <subcommand> [flags]
@@ -10,11 +10,54 @@ regent pr <subcommand> [flags]
 
 ## Subcommands
 
-- [`regent pr refresh`](#regent-pr-refresh): Refresh the pull requests of a Thread's isolated workspace now, or of every workspace, without waiting for Regent's next check. It returns once the refresh is queued; `regent tui` shows what it finds. Exits nonzero when the Thread has no isolated workspace.
+- [`regent pr link`](#regent-pr-link): Link a Thread to one pull request by its URL. The Fleet shows that pull request's badge on this Thread alone, in place of its workspace's, and Regent keeps it fresh as it does a workspace's. Linking needs no checkout and writes nothing to GitHub. A new link replaces the old.
+- [`regent pr unlink`](#regent-pr-unlink): Remove a Thread's pull request link. The Fleet shows its workspace's pull requests again, if it owns one.
+- [`regent pr refresh`](#regent-pr-refresh): Refresh the pull requests of a Thread's isolated workspace and the one it links to now, or of every workspace and link, without waiting for Regent's next check. It returns once the refresh is queued; `regent tui` shows what it finds. Exits nonzero when the Thread has neither.
+
+## regent pr link
+
+Link a Thread to one pull request by its URL. The Fleet shows that pull request's badge on this Thread alone, in place of its workspace's, and Regent keeps it fresh as it does a workspace's. Linking needs no checkout and writes nothing to GitHub. A new link replaces the old.
+
+```sh
+regent pr link [flags] <thread> <url>
+```
+
+### Arguments
+
+| Argument | Value | Description |
+| --- | --- | --- |
+| `thread` | `string` | The Thread to link: name, project:name, :name for one outside any project, or id. |
+| `url` | `string` | The pull request's URL, such as https://github.com/OWNER/REPO/pull/123. A page under it, such as its files, names it too. |
+
+### Flags
+
+| Flag | Value | Description |
+| --- | --- | --- |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
+
+## regent pr unlink
+
+Remove a Thread's pull request link. The Fleet shows its workspace's pull requests again, if it owns one.
+
+```sh
+regent pr unlink [flags] <thread>
+```
+
+### Arguments
+
+| Argument | Value | Description |
+| --- | --- | --- |
+| `thread` | `string` | The Thread to unlink: name, project:name, :name for one outside any project, or id. |
+
+### Flags
+
+| Flag | Value | Description |
+| --- | --- | --- |
+| `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 ## regent pr refresh
 
-Refresh the pull requests of a Thread's isolated workspace now, or of every workspace, without waiting for Regent's next check. It returns once the refresh is queued; `regent tui` shows what it finds. Exits nonzero when the Thread has no isolated workspace.
+Refresh the pull requests of a Thread's isolated workspace and the one it links to now, or of every workspace and link, without waiting for Regent's next check. It returns once the refresh is queued; `regent tui` shows what it finds. Exits nonzero when the Thread has neither.
 
 ```sh
 regent pr refresh [flags] [<thread>]
@@ -24,7 +67,7 @@ regent pr refresh [flags] [<thread>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string, optional` | A Thread whose workspace to refresh: name, project:name, :name for one outside any project, or id. A shared child names its parent's workspace. Omitted: every workspace. |
+| `thread` | `string, optional` | A Thread whose pull requests to refresh: name, project:name, :name for one outside any project, or id. A shared child names its parent's workspace, and its own linked pull request. Omitted: every workspace and link. |
 
 ### Flags
 

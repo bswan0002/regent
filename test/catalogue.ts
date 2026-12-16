@@ -82,6 +82,7 @@ const operations = [
   Waits.WaitStart,
   Waits.WaitCancel,
   PullRequests.PullRequestsRefresh,
+  PullRequests.PullRequestsLink,
 ] as const;
 
 type Operations = (typeof operations)[number];
