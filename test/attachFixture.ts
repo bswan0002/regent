@@ -36,6 +36,7 @@ import { single } from "./createFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import type { Rejection } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
+import type { SocketProxy } from "./socketProxy.ts";
 import { makeWorld, type WorldOptions } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
@@ -141,6 +142,19 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
         emit("agent_start"),
       ]),
     ).pipe(Effect.asVoid),
+    /**
+     * The user types a prompt and pi starts a turn on it, but the daemon's answer to the turn's
+     * start is lost on its way back, as when the extension stopped waiting for it (#846). The
+     * extension reaches the daemon through `proxy` (`attachRunning`'s `socket`).
+     */
+    humanTypesAnswerLost: (proxy: Pick<SocketProxy, "cutAtNext" | "release">) =>
+      Effect.gen(function* () {
+        yield* emit("input", { source: "interactive", text: "hello" });
+        proxy.cutAtNext({ forward: false });
+        yield* emit("before_agent_start", { messageType: "user" });
+        proxy.release();
+        yield* emit("agent_start");
+      }),
     /** pi starts a turn on a delivery it was pushed, and reads it. */
     runsDelivery: (deliveryId: string) =>
       Effect.all([
@@ -450,8 +464,9 @@ export const setupAttach = ({
     /**
      * Attaches the Thread and plays the layout's wrapper and the TUI's pi extension until the
      * adapter is live. It does not drain: a caller may hold effects running, such as a hook.
+     * `socket` is where the extension reaches the daemon, when not its own socket: a proxy's.
      */
-    const attachRunning = (threadId: string) =>
+    const attachRunning = (threadId: string, options: { readonly socket?: string } = {}) =>
       Effect.gen(function* () {
         const before = layout.opens.length;
         yield* human.attach({ thread: { ref: threadId } });
@@ -464,7 +479,11 @@ export const setupAttach = ({
         // The TUI runs `--model`'s model, else pi's own default.
         const modelAt = tui.args.indexOf("--model");
         const pi = makeFakePi(session, modelAt === -1 ? undefined : tui.args[modelAt + 1]);
-        makeExtension(wrapper.env)(pi.api);
+        makeExtension(
+          options.socket === undefined
+            ? wrapper.env
+            : { ...wrapper.env, REGENT_SOCKET: options.socket },
+        )(pi.api);
         yield* pi.emit("session_start", { reason: "startup" });
         yield* readOutsideDaemon(
           "the pi extension's adapter registers with the daemon over its own socket",

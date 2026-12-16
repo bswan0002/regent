@@ -14,6 +14,7 @@ import { setupAttach } from "./attachFixture.ts";
 import { type CreateFixture, hooksOf, setupCreate, single } from "./createFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { accepted, rejected } from "./harness.ts";
+import { socketProxy } from "./socketProxy.ts";
 
 const REVIEWER_ROLE = [
   'description = "Reviews diffs."',
@@ -385,6 +386,29 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
       yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(2);
       expect(pi.sent[1]).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("pi: still gets them when the daemon's answer to its first turn is lost (#846)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
+      const { thread } = yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        role: "lead",
+      });
+      const proxy = yield* socketProxy(fixture.world.socketPath);
+      const { pi } = yield* fixture.attachRunning(thread.id, { socket: proxy.path });
+
+      yield* pi.humanTypesAnswerLost(proxy);
+      expect(pi.sent).toHaveLength(0);
+      yield* pi.settles();
+
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(1);
+      expect(pi.sent[0]).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
+      yield* pi.settles();
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 

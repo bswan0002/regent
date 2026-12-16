@@ -29,6 +29,18 @@ export const QUIET_MODE = "quiet";
 export const isQuiet = (message: { readonly requested_mode?: string | null }) =>
   message.requested_mode === QUIET_MODE;
 
+/**
+ * What a text joined to a turn gives (`Inbox.joinOffer`): the role block, a replacement
+ * session's seed, and the quiet Messages it carries. An adapter that confirms hands it back once
+ * its harness holds the text, and only then does it count as given (#846).
+ */
+export const JoinTaken = Schema.Struct({
+  role: Schema.Boolean,
+  seed: Schema.Boolean,
+  messageIds: Schema.Array(Schema.String),
+});
+export type JoinTaken = typeof JoinTaken.Type;
+
 /** `waiting`: idle with open outgoing Requests (tasks or questions), whose Replies wake it. */
 export const TurnState = Schema.Literals([
   "idle",

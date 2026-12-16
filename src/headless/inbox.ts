@@ -81,7 +81,13 @@ import { seedOpening } from "../requests/reminder.ts";
 import { threadRoleBlock } from "../roles/Roles.ts";
 import { isLive, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, nameSeenFrom } from "../threads/vocabulary.ts";
-import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
+import {
+  type DeliveryMode,
+  isDeliveryMode,
+  isQuiet,
+  type JoinTaken,
+  QUIET_MODE,
+} from "./operations.ts";
 import type { Mention } from "./mentions.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
@@ -863,11 +869,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * What a harness hook adds to the prompt that starts a turn (Claude's `UserPromptSubmit`, #227;
    * the pi extension's `before_agent_start`, #231), as text: the role's instructions, when still
-   * due (#842), a replacement session's seed (#851), then the quiet Messages waiting, delivered with it. One behind a waiting Message
-   * from its sender stays. Should the hook give up before the daemon answers, they are lost.
+   * due (#842), a replacement session's seed (#851), then the quiet Messages waiting. One behind a
+   * waiting Message from its sender stays. Stages nothing: `take` (the `JoinTaken` receipt)
+   * records what the text gave, once the harness holds it (#846).
    */
-  const joinPrompt = Effect.fn("inbox.joinPrompt")(function* (
-    commandId: string,
+  const joinOffer = Effect.fn("inbox.joinOffer")(function* (
     threadId: string,
     /** The delivery whose prompt starts the turn, if one does: it carries the role block itself. */
     startedBy: string | undefined,
@@ -888,19 +894,57 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const givesRole = seed?.givesRole === true;
     const role = startedBy === undefined && !givesRole ? yield* joiningRole(threadId) : undefined;
     const parts = [role, seed?.text].filter((part) => part !== undefined);
-    const events: Array<NewEvent> = [
-      ...(role === undefined && !givesRole ? [] : [newEvent(RoleGiven, {})]),
-      ...(seed === undefined ? [] : [newEvent(ThreadSeeded, { text: null, reminds: false })]),
-    ];
+    if (joining.length > 0) parts.push((yield* promptFor(threadId, joining)).prompt);
+    return {
+      text: parts.length === 0 ? undefined : parts.join("\n\n"),
+      take: {
+        role: role !== undefined || givesRole,
+        seed: seed !== undefined,
+        messageIds: joining.map((row) => row.message_id),
+      } satisfies JoinTaken,
+    };
+  });
+
+  /**
+   * Records what an offered text gave, once the harness holds it: the role block given, the seed
+   * spent, and the quiet Messages delivered, of those still waiting. A Message another delivery
+   * took meanwhile is not moved again, though the harness may then hold it twice.
+   */
+  const joinTake = Effect.fn("inbox.joinTake")(function* (
+    commandId: string,
+    threadId: string,
+    take: JoinTaken,
+  ) {
+    const events: Array<NewEvent> = [];
+    if (take.role) events.push(newEvent(RoleGiven, {}));
+    if (take.seed && ((yield* threadById(threadId))?.session_seed ?? null) !== null) {
+      events.push(newEvent(ThreadSeeded, { text: null, reminds: false }));
+    }
+    const offered = new Set(take.messageIds);
+    const joining =
+      offered.size === 0
+        ? []
+        : (yield* readModel.inbox(threadId)).filter(
+            (row) => offered.has(row.message_id) && deliverable(row),
+          );
     if (joining.length > 0) {
-      parts.push((yield* promptFor(threadId, joining)).prompt);
       events.push(...Transitions.joined(`delivery:${commandId}:joined`, joining));
     }
-    return {
-      events,
-      effects: [] as Array<NewEffect>,
-      text: parts.length === 0 ? undefined : parts.join("\n\n"),
-    };
+    return { events, effects: [] as Array<NewEffect> };
+  });
+
+  /**
+   * `joinOffer` taken at once, for a hook whose answer the harness always gets (Claude's) or an
+   * adapter that does not confirm: should the hook give up before the daemon answers, it is lost.
+   */
+  const joinPrompt = Effect.fn("inbox.joinPrompt")(function* (
+    commandId: string,
+    threadId: string,
+    startedBy: string | undefined,
+  ) {
+    const offer = yield* joinOffer(threadId, startedBy);
+    const taken = yield* joinTake(commandId, threadId, offer.take);
+    return { ...taken, text: offer.text };
   });
 
   /** The prompt for a delivery's Messages, with each sender's envelope, and its headline. */
@@ -996,6 +1040,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     holdOf,
     continueWith,
     promptFor,
+    joinOffer,
+    joinTake,
     joinPrompt,
   });
 };

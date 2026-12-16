@@ -11,6 +11,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { setupAttach } from "./attachFixture.ts";
+import { socketProxy } from "./socketProxy.ts";
 import {
   type CreateFixture,
   hooksOf,
@@ -238,6 +239,31 @@ describe("the quiet notice to an attached pi parent", () => {
       expect(pi.sent).toHaveLength(1);
       yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("still waits when the daemon's answer to the turn it joined is lost (#846)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const lead = yield* fixture.idleThread;
+      const proxy = yield* socketProxy(fixture.world.socketPath);
+      const { pi } = yield* fixture.attachRunning(lead.thread.id, { socket: proxy.path });
+      const impl = yield* fixture.idleThread;
+      const link = yield* fixture.world.linkOf(impl.process);
+      const reply = yield* link.create({ task: "Fix the bug.", parent: lead.thread.name });
+      expect(reply.isError, reply.text).toBe(false);
+      yield* fixture.world.drain();
+
+      yield* pi.humanTypesAnswerLost(proxy);
+      expect(pi.sent).toHaveLength(0);
+      yield* pi.settles();
+      yield* fixture.world.drain();
+      expect(yield* fixture.world.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 1 });
+
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(1);
+      expect(pi.sent[0]!.content).toContain("Fix the bug.");
+      expect(yield* fixture.world.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 0 });
     }).pipe(Effect.scoped),
   );
 });
