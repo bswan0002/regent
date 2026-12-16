@@ -82,13 +82,13 @@ export const makeFakeLayout = (): FakeLayout => {
       return waiter;
     };
   };
-  const waiterFor = waitersFor();
+  const openWaiterFor = waitersFor();
   const streamWaiterFor = waitersFor();
   const fake: FakeLayout = {
     opens: [],
     opened: (count) =>
       Effect.suspend(() =>
-        fake.opens.length >= count ? Effect.void : Deferred.await(waiterFor(count)),
+        fake.opens.length >= count ? Effect.void : Deferred.await(openWaiterFor(count)),
       ),
     focuses: [],
     focusOrigins: [],
@@ -124,7 +124,7 @@ export const makeFakeLayout = (): FakeLayout => {
         Effect.suspend(() => {
           fake.onOpen?.();
           fake.opens.push({ request, layout });
-          Deferred.doneUnsafe(waiterFor(fake.opens.length), Effect.void);
+          Deferred.doneUnsafe(openWaiterFor(fake.opens.length), Effect.void);
           if (fake.realOpen !== undefined) return fake.realOpen(request, layout);
           const failWith = fake.failWith;
           return (fake.whileOpen?.(request) ?? Effect.void).pipe(
