@@ -11,9 +11,10 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { setupAttach, tuiCommand } from "./attachFixture.ts";
+import { LEAD_BLOCK, LEAD_ROLE, roleBlocksIn, setupAttach, tuiCommand } from "./attachFixture.ts";
 import { type ChannelPush, channelPrompt, claudeSession, startChannel } from "./claudeSession.ts";
 import { failingSends } from "./failingSends.ts";
+import { hooksOf } from "./createFixture.ts";
 import { rejected, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import { socketProxy } from "./socketProxy.ts";
@@ -1642,5 +1643,136 @@ describe("Detach of an attached Claude Thread settles what its channel pushed (#
           "delivered",
         ]);
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("an attached Claude Thread's role block, once per session (#847)", () => {
+  const blocksIn = roleBlocksIn;
+
+  /**
+   * A lead born attached, its TUI and channel live, before any turn. Its hooks are the plugin's
+   * real script, whose output the test reads.
+   */
+  const bornAttachedWith = (options: Parameters<typeof setupClaude>[0] = {}) =>
+    Effect.gen(function* () {
+      const fixture = yield* setupClaude({ roles: { lead: LEAD_ROLE }, ...options });
+      const { verbs } = fixture.world;
+      const { thread } = yield* verbs.human.create({ where: { project: "alpha" }, role: "lead" });
+      const { channel, env, session, wrapper } = yield* fixture.attachRunning(thread.id);
+      const hooksIn = (sessionRef: string) => {
+        const hooks = hooksOf({ sessionRef, spec: { env } });
+        /** The `additionalContext` the `UserPromptSubmit` hook printed, or "". */
+        const prompt = (promptId: string, text: string) =>
+          hooks
+            .prompt(promptId, text)
+            .pipe(
+              Effect.map((stdout) =>
+                stdout === ""
+                  ? ""
+                  : (JSON.parse(stdout) as { hookSpecificOutput: { additionalContext: string } })
+                      .hookSpecificOutput.additionalContext,
+              ),
+            );
+        return { ...hooks, prompt };
+      };
+      const send = (body: string) =>
+        Effect.gen(function* () {
+          yield* verbs.human.send({ to: { ref: thread.id }, body });
+          yield* fixture.pushed(channel);
+          return channel.pushes[0]!;
+        });
+      /** `/clear`: what the new session's `SessionStart` hook printed, and its hooks. */
+      const clear = (hooks: ReturnType<typeof hooksIn>) =>
+        Effect.gen(function* () {
+          yield* hooks.fire("SessionEnd", { reason: "clear" });
+          const printed = yield* hooks.sessionStart("clear", "cleared-session");
+          return { printed, hooks: hooksIn("cleared-session") };
+        });
+      return {
+        ...fixture,
+        thread,
+        session,
+        wrapper,
+        hooks: hooksIn(session.sessionId),
+        send,
+        clear,
+      };
+    });
+  const bornAttached = bornAttachedWith();
+
+  it.effect("a Message pushed first leaves them to the turn it starts", () =>
+    Effect.gen(function* () {
+      const { hooks, send } = yield* bornAttached;
+      const push = yield* send("Take ticket 7.");
+      expect(push.content).not.toContain("<regent-role");
+      expect(yield* hooks.prompt("p1", channelPrompt(push))).toContain(LEAD_BLOCK);
+      yield* hooks.stop("p1", "Taken.");
+      expect(yield* hooks.prompt("p2", "Status?")).toBe("");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a turn typed while a pushed Message is unread takes them, and the Message does not",
+    () =>
+      Effect.gen(function* () {
+        const { hooks, send } = yield* bornAttached;
+        const push = yield* send("Take ticket 7.");
+        const typed = yield* hooks.prompt("p1", "What is your role?");
+        expect(typed).toContain(LEAD_BLOCK);
+        yield* hooks.stop("p1", "The lead.");
+        const delivered = yield* hooks.prompt("p2", channelPrompt(push));
+        expect(blocksIn([push.content, typed, delivered])).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("a typed first turn takes them, and the next Message does not repeat them", () =>
+    Effect.gen(function* () {
+      const { hooks, send } = yield* bornAttached;
+      expect(yield* hooks.prompt("p1", "What is your role?")).toContain(LEAD_BLOCK);
+      yield* hooks.stop("p1", "The lead.");
+      const push = yield* send("Take ticket 7.");
+      expect(push.content).not.toContain("<regent-role");
+      expect(yield* hooks.prompt("p2", channelPrompt(push))).toBe("");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("/clear before the first turn leaves them to that turn", () =>
+    Effect.gen(function* () {
+      const { hooks, clear } = yield* bornAttached;
+      const cleared = yield* clear(hooks);
+      const typed = yield* cleared.hooks.prompt("p1", "What is your role?");
+      expect(typed).toContain(LEAD_BLOCK);
+      expect(blocksIn([cleared.printed, typed])).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("/clear after the first turn puts them back once", () =>
+    Effect.gen(function* () {
+      const { hooks, clear } = yield* bornAttached;
+      expect(yield* hooks.prompt("p1", "What is your role?")).toContain(LEAD_BLOCK);
+      yield* hooks.stop("p1", "The lead.");
+      const cleared = yield* clear(hooks);
+      expect(cleared.printed).toContain(LEAD_BLOCK);
+      expect(yield* cleared.hooks.prompt("p2", "And now?")).toBe("");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a pushed Message whose turn's hook was lost leaves them due for the next prompt", () =>
+    Effect.gen(function* () {
+      const {
+        fake,
+        session,
+        send,
+        wrapper,
+        world: { drain },
+      } = yield* bornAttachedWith({ readsTranscripts: true, settle: () => undefined });
+      const push = yield* send("Take ticket 7.");
+      // Claude Code wrote the channel prompt's row, but its hook never reported.
+      yield* session.queued("p1", channelPrompt(push), "peer");
+      yield* wrapper.exited(0);
+      yield* drain();
+      expect(fake.latest.prompts).toHaveLength(1);
+      expect(fake.latest.prompts[0]).toContain(LEAD_BLOCK);
+    }).pipe(Effect.scoped),
   );
 });

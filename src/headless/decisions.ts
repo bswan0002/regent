@@ -247,7 +247,7 @@ export const TurnOriginCorrected = eventDefinition("turn.origin-corrected", {
   payload: Schema.Struct({ turnId: Schema.String, origin: TurnOrigin }),
 });
 /**
- * A turn regent did not deliver took the role's instructions (`Inbox.joinPrompt`, #842).
+ * A turn the harness's hook joined took the role's instructions (`Inbox.joinPrompt`, #842, #847).
  * `roleDue` reads it; nothing projects it.
  */
 export const RoleGiven = eventDefinition("role.given", { payload: Schema.Struct({}) });
@@ -488,12 +488,16 @@ export const make = (sql: SqlClient.SqlClient) => {
   const threadById = (threadId: string) => Row.readThread(sql, threadId);
 
   /**
-   * Whether the Thread's role block is still due: until a Message has reached it, which the block
-   * opened, or a turn regent did not deliver took the block (#842).
+   * Whether the Thread's role block is still due: until a delivery that carried it reached the
+   * Thread, or a turn the hook joined took it (#842). A push to an attached TUI carries none, so
+   * its turn's lost hook answer leaves the block due (#847). A send that predates `sent_text`
+   * counts as carrying it.
    */
   const roleDue = (threadId: string) =>
     sql`
-      SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered'
+      SELECT 1 FROM messages m LEFT JOIN deliveries d ON d.delivery_id = m.delivery_id
+      WHERE m.thread_id = ${threadId} AND m.status = 'delivered'
+        AND (d.sent_text IS NULL OR instr(d.sent_text, '<regent-role ') > 0)
       UNION ALL
       SELECT 1 FROM events WHERE thread_id = ${threadId} AND event_type = ${RoleGiven.name}
       LIMIT 1

@@ -1342,7 +1342,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // A replacement session's first prompt opens with its seed (#14), and the first prompt
           // after a driver-reported compaction with the context reminder (`ContextOwed`).
           const thread = yield* threadById(threadId);
-          const seed = yield* seedOpening(sql, options, threadId);
+          const harness = thread === undefined ? undefined : options.harnesses.get(thread.harness);
+          const attached = yield* phases.is(threadId, Phase.takenFromHeadless);
+          // An attached pi or Claude TUI's hook gives the role and seed to whichever turn starts
+          // first, so a Message pushed there carries neither (`Inbox.joinPrompt`, #847).
+          const hookJoins = attached && harness?.roleInstructions === "prompt";
+          const seed = hookJoins ? undefined : yield* seedOpening(sql, options, threadId);
           // A stopped Thread hears why with whatever next wakes it (#50).
           const note = thread?.pending_note ?? null;
           const {
@@ -1352,11 +1357,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             skills: messageSkills,
           } = yield* inbox.promptFor(threadId, messages);
           // The Thread's first Message opens with its role's instructions (#44, story 87), unless
-          // a turn the user typed took them first (`Inbox.joinPrompt`, #842) or the session holds
-          // them already (the registry's `roleInstructions`, #844).
+          // a turn the user typed took them first (#842) or the session holds them (#844).
           const role =
             thread === undefined ||
-            options.harnesses.get(thread.harness)?.roleInstructions === "session" ||
+            hookJoins ||
+            harness?.roleInstructions === "session" ||
             seed?.givesRole === true ||
             !(yield* decisions.roleDue(threadId))
               ? undefined
@@ -1373,7 +1378,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               .filter((part) => part !== undefined && part !== null && part !== "")
               .join("\n\n"),
           };
-          if (yield* phases.is(threadId, Phase.takenFromHeadless)) {
+          if (attached) {
             // Attached: through the TUI's adapter, the send recorded for the TUI's lease just
             // before the push. If it has no adapter, the Messages go back to the inbox, and the
             // next adapter's registration delivers them.
