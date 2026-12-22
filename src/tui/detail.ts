@@ -4,7 +4,7 @@
  * portrait rule weighs height as well as width.
  */
 import { causeIdOf, type AttentionItemView } from "../attention/attention.ts";
-import { ageOf } from "../fleet/age.ts";
+import { ageSegment } from "./age.ts";
 import { isArchived } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import { commandLine, durationText } from "../waits/waits.ts";
@@ -207,10 +207,14 @@ const waitLine = (
   room: number,
 ): Line => {
   const glyph = `${STATE_GLYPHS.waiting} `;
-  const age = ` · ${ageOf(wait.startedAt, now)}${wait.timeoutMs === null ? "" : ` of ${durationText(wait.timeoutMs)}`}`;
+  const age = [
+    seg(" · ", "muted"),
+    ageSegment(wait.startedAt, now),
+    ...(wait.timeoutMs === null ? [] : [seg(` of ${durationText(wait.timeoutMs)}`, "muted")]),
+  ];
   const label = clipMiddle(waitLabel(wait.command), room - cells(glyph) - cells(age));
   return clipLine(
-    [seg(glyph, STATE_ROLES.waiting), ...(label === "" ? [] : [seg(label)]), seg(age, "muted")],
+    [seg(glyph, STATE_ROLES.waiting), ...(label === "" ? [] : [seg(label)]), ...age],
     room,
     { ellipsis: true },
   );
@@ -266,10 +270,8 @@ const threadPane = (
           ...wrap(
             [
               ...heading("Request"),
-              seg(
-                `  from ${requesterOf(served.requester)} · ${ageOf(served.openedAt, context.now)}`,
-                "muted",
-              ),
+              seg(`  from ${requesterOf(served.requester)} · `, "muted"),
+              ageSegment(served.openedAt, context.now),
             ],
             1,
           ),
@@ -440,7 +442,8 @@ export const stripLines = (
   return [
     first,
     fit([
-      seg(`${requesterOf(served.requester)} · ${ageOf(served.openedAt, context.now)}`, "muted"),
+      seg(`${requesterOf(served.requester)} · `, "muted"),
+      ageSegment(served.openedAt, context.now),
       seg("  "),
       seg(flat(served.firstLine)),
     ]),

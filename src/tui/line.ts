@@ -6,10 +6,13 @@ import chalk from "chalk";
 import { Text } from "ink";
 import { createElement as h, type ReactElement, useContext } from "react";
 import stringWidth from "string-width";
+import { Age } from "./age.ts";
 import { isHex, type Role, type Theme, ThemeContext } from "./theme.ts";
 
 export interface Seg {
   readonly text: string;
+  /** The visible age, updated independently of this line. */
+  readonly age?: (now: number) => string;
   readonly role?: Role;
   readonly bold?: boolean;
   readonly underline?: boolean;
@@ -113,6 +116,14 @@ export const clipMiddle = (text: string, width: number): string => {
   return `${head}…${tail}`;
 };
 
+// Keep a partially visible age within its cut even when its digits change.
+const cut = (part: Seg, start: string, mark: string): Seg => {
+  const { age, ...style } = part;
+  const text = start + mark;
+  if (!age || start.length === 0) return { ...style, text };
+  return { ...style, text, age: (now) => age(now).slice(0, start.length) + mark };
+};
+
 export interface ClipOptions {
   /** End a clipped line in `…`, styled as the character before it. */
   readonly ellipsis?: boolean;
@@ -136,8 +147,8 @@ export const clipLine = (line: Line, width: number, options: ClipOptions = {}): 
     const last = kept.at(-1);
     // Cut at a segment's start, the mark ends the segment before, as Ink's `truncate-end` does.
     if (cells(start) === 0 && last !== undefined)
-      kept[kept.length - 1] = { ...last, text: last.text + mark };
-    else kept.push({ ...part, text: start + mark });
+      kept[kept.length - 1] = cut(last, last.text, mark);
+    else kept.push(cut(part, start, mark));
     break;
   }
   return kept;
@@ -224,7 +235,7 @@ export const wrapResult = (line: Line, width: number, options: WrapOptions = {})
     }
     if (lines.length + 1 >= maxLines) {
       // Words are left over, so the last line ends in `…`, in its last word's style.
-      lines.push([...clipLine(current, width - 1), { ...current.at(-1)!, text: "…" }]);
+      lines.push([...clipLine(current, width - 1), cut(current.at(-1)!, "", "…")]);
       return { lines, clipped: true };
     }
     emit();
@@ -296,7 +307,11 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
           ...(part.underline === undefined ? {} : { underline: part.underline }),
           ...(part.italic === undefined ? {} : { italic: part.italic }),
         },
-        part.link === undefined || part.text === "" ? part.text : hyperlink(part.link, part.text),
+        part.age
+          ? h(Age, { age: part.age, text: part.text })
+          : part.link === undefined || part.text === ""
+            ? part.text
+            : hyperlink(part.link, part.text),
       ),
     ),
   );

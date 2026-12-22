@@ -82,6 +82,7 @@ export const QUIET_CHAT: ChatSource = {
 } as unknown as ChatSource;
 
 export interface RenderOptions {
+  readonly clock?: { readonly now: () => number; readonly refreshMs: number };
   readonly all?: boolean;
   /** The TUI's own project: `regent` unless set. */
   readonly home?: string | null;
@@ -150,8 +151,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
               homeDir: HOME_DIR,
               home: options.home === undefined ? "regent" : options.home,
               all: options.all ?? false,
-              now: () => NOW,
-              refreshMs: 0,
+              ...(options.clock ?? { now: () => NOW, refreshMs: 0 }),
               ...(options.seenAfterMs === undefined ? {} : { seenAfterMs: options.seenAfterMs }),
               ...(options.unfoldAfterMs === undefined
                 ? {}

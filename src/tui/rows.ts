@@ -9,6 +9,7 @@
  * and is the only part of a row that ends in `…`. There is one row for every width, as k9s admits
  * columns by predicate (`internal/ui/table.go`) rather than switching layouts.
  */
+import { ageSegment } from "./age.ts";
 import { ageOf } from "../fleet/age.ts";
 import { isArchived } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
@@ -265,8 +266,12 @@ const threadLine = (
   const right: Array<Seg> = [];
   const served = thread.servedRequest;
   if (free >= GAP.length + widths.age) {
-    const age = served === null ? "" : ageOf(served.openedAt, now);
-    right.unshift(seg(GAP), seg(" ".repeat(widths.age - cells(age)) + age, "muted"));
+    right.unshift(
+      seg(GAP),
+      served === null
+        ? seg(" ".repeat(widths.age), "muted")
+        : ageSegment(served.openedAt, now, widths.age),
+    );
     free -= GAP.length + widths.age;
   }
   if (widths.width >= HARNESS_FROM && free >= widths.harness + 12) {
