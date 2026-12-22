@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import { watchFleet } from "./fleetProbe.ts";
 import * as Effect from "effect/Effect";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { PullRequestsLink } from "../src/pullRequests/operations.ts";
@@ -63,6 +64,7 @@ describe("pull request links", () => {
             pulls: [{ number: 7 }, { number: 12, head: "feature" }, { number: 13, head: "other" }],
           }),
         });
+        const fleet = yield* watchFleet(fixture);
         fixture.world.hooks.play(linkFromTask(fixture));
         const worktrees = gitIn(fixture.alpha, "worktree", "list");
         const branches = gitIn(fixture.alpha, "branch", "--list");
@@ -77,7 +79,7 @@ describe("pull request links", () => {
         single(
           yield* review("reviewer-b", "Review https://github.com/acme/widgets/pull/13/files."),
         );
-        yield* fixture.world.drain();
+        yield* fleet.matches;
 
         expect(yield* pullRequestsOf("reviewer-a")).toEqual([pull(12, "open")]);
         expect(yield* pullRequestsOf("reviewer-b")).toEqual([pull(13, "open")]);

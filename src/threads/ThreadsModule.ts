@@ -66,6 +66,7 @@
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
@@ -90,7 +91,7 @@ import {
 } from "../engine/Module.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { PullRequestView } from "../pullRequests/pullRequests.ts";
-import { pullRequestViews } from "../pullRequests/store.ts";
+import { pullRequestsByThread, pullRequestViews } from "../pullRequests/store.ts";
 import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import { settingsContribution } from "../headless/HeadlessModule.ts";
@@ -139,7 +140,14 @@ import { decodeLayout } from "../attach/Layout.ts";
 import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import type { PendingWait } from "../waits/operations.ts";
-import { isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
+import {
+  isWaitSender,
+  pendingWaits,
+  waitIdOfSender,
+  pendingWaitQuery,
+  waitView,
+  type WaitRow,
+} from "../waits/waits.ts";
 import { liveDescendants } from "./tree.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
@@ -747,7 +755,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ORDER BY r.rowid LIMIT 1
     `)[0];
     if (served === undefined) return null;
-    const responder = yield* threadById(threadId);
+    return servedView(served, yield* threadById(threadId));
+  });
+
+  const servedView = (
+    served: Requests.RequestRow & { readonly project: string | null; readonly name: string | null },
+    responder: ThreadRow | undefined,
+  ) => {
     // The left join's project and name are null together, for a requester that is no Thread.
     const requesterThread =
       served.name === null ? undefined : { project: served.project!, name: served.name };
@@ -765,7 +779,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ...(served.summary === null ? {} : { summary: served.summary }),
       openedAt: iso(served.created_at)!,
     } satisfies ServedRequest;
-  });
+  };
 
   const runtimeOf = Effect.fn("ThreadsModule.runtimeOf")(function* (
     threadId: string,
@@ -911,19 +925,117 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       readonly archived: boolean;
     },
   ) {
-    const rows = yield* sql<ThreadRow>`
-      SELECT * FROM threads
+    // Batch every dependency, including the other side of Requests and tree moves.
+    // No per-Thread SQL round trips or assumptions about which Thread an event names.
+    const rows = yield* sql<
+      ThreadRow & {
+        readonly turn_state: ReadModel.TurnState;
+        readonly inbox_count: number;
+        readonly held_count: number;
+        readonly spent: number;
+      }
+    >`
+      SELECT t.*,
+        CASE
+          WHEN EXISTS (SELECT 1 FROM approvals WHERE thread_id=t.thread_id AND status='pending')
+            THEN 'blocked-on-approval'
+          WHEN EXISTS (SELECT 1 FROM turns WHERE thread_id=t.thread_id AND status='open')
+            OR EXISTS (SELECT 1 FROM deliveries WHERE thread_id=t.thread_id AND status IN ('scheduled','sent'))
+            THEN 'working'
+          WHEN (SELECT status FROM turns WHERE thread_id=t.thread_id ORDER BY started_at DESC, rowid DESC LIMIT 1)='interrupted'
+            THEN 'cut-off'
+          WHEN t.thread_id IN (SELECT j.value FROM requests r, json_each(r.recipients) j WHERE r.state='open')
+            OR EXISTS (${pendingWaitQuery(sql, sql.literal("t.thread_id"))})
+            THEN 'waiting'
+          ELSE 'idle'
+        END AS turn_state,
+        (SELECT count(*) FROM messages WHERE thread_id=t.thread_id AND status IN ('pending','held','delivering')) AS inbox_count,
+        (SELECT count(*) FROM messages WHERE thread_id=t.thread_id AND status='held') AS held_count,
+        COALESCE((SELECT spent FROM wake_budgets WHERE thread_id=t.thread_id),0) AS spent
+      FROM threads t
       WHERE (${filter.project ?? null} IS NULL OR project = ${filter.project ?? null})
         AND (${filter.archived ? 1 : 0} = 1 OR archived_at IS NULL OR EXISTS (
           SELECT 1 FROM attention_items a
-          WHERE a.thread_id = threads.thread_id AND a.resolved_at IS NULL
+          WHERE a.thread_id = t.thread_id AND a.resolved_at IS NULL
         ))
       ORDER BY project, position
     `;
-    return {
-      threads: yield* Effect.forEach(rows, (row) => viewOf(row, settings)),
-      attention: yield* listItems(sql),
-    } satisfies Fleet<ThreadView>;
+    const attention = yield* listItems(sql);
+    const items = Map.groupBy(attention, (item) => item.threadId);
+    const attaches = new Map((yield* phases.snapshots).map((s) => [Phase.facts(s).threadId, s]));
+    const waits = Map.groupBy(
+      yield* sql<WaitRow>`
+      SELECT * FROM waits WHERE ended_at IS NULL ORDER BY started_at, rowid
+    `,
+      (wait) => wait.thread_id,
+    );
+    const served = Map.groupBy(
+      yield* sql<
+        Requests.RequestRow & {
+          readonly project: string | null;
+          readonly name: string | null;
+        }
+      >`
+      SELECT r.*, t.project, t.name FROM requests r
+      JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
+      LEFT JOIN threads t ON t.thread_id = r.requester
+      WHERE r.state = 'open' AND m.status IN ('delivered', 'delivering')
+      ORDER BY r.rowid
+    `,
+      (request) => request.responder,
+    );
+    const pulls = yield* pullRequestsByThread(
+      sql,
+      rows.map((r) => r.thread_id),
+    );
+    const threads = rows.map((row) => {
+      const id = row.thread_id;
+      const attached = attaches.get(id);
+      const open = items.get(id) ?? [];
+      const request = served.get(id)?.[0];
+      const { pullRequests, link } = pulls(id);
+      return toView(row, settings, {
+        mode: attached ? "attached" : "headless",
+        attach: attached
+          ? { status: Phase.shownStatus(attached), block: Phase.facts(attached).block }
+          : null,
+        turnState: row.turn_state,
+        blockedOnApproval: row.turn_state === "blocked-on-approval",
+        inboxCount: row.inbox_count,
+        heldCount: row.held_count,
+        servedRequest: request ? servedView(request, row) : null,
+        attentionCount: open.length,
+        attentionKinds: [...new Set(open.map((item) => item.kind))].sort(),
+        wakeBudgetLeft: Math.max(0, settings.wakeBudget - row.spent),
+        waits: (waits.get(id) ?? []).map(waitView),
+        pullRequests,
+        pullRequestLink: link,
+      });
+    });
+    return { threads, attention } satisfies Fleet<ThreadView>;
+  });
+
+  // The sequence and every row come from one read transaction. Slow subscribers can
+  // skip ahead, but never overwrite a new snapshot with an older notification.
+  const settingsNow = Config.settingsReader(options.configDir);
+  const gate = yield* Semaphore.make(1);
+  const snapshots = new Map<
+    boolean,
+    { sequence: number; budget: number; fleet: Fleet<ThreadView> }
+  >();
+  const sharedFleet = Effect.fn("ThreadsModule.sharedFleet")(function* (
+    settings: Config.DaemonSettings,
+    archived: boolean,
+  ) {
+    const [{ sequence } = { sequence: 0 }] = yield* sql<{ sequence: number }>`
+      SELECT COALESCE(MAX(sequence), 0) AS sequence FROM events
+    `;
+    const previous = snapshots.get(archived);
+    if (previous?.sequence === sequence && previous.budget === settings.wakeBudget)
+      return previous.fleet;
+    const fleet = yield* fleetOf(settings, { archived });
+    snapshots.set(archived, { sequence, budget: settings.wakeBudget, fleet });
+    return fleet;
   });
 
   const threadById = (threadId: string) => readThread(sql, threadId);
@@ -2873,14 +2985,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         FleetStream,
         (input) =>
           Effect.gen(function* () {
-            let { settings } = yield* loadValidConfig;
+            const initial = settingsNow();
+            if ("problem" in initial)
+              return yield* reject(`Invalid config. ${Config.formatProblem(initial)}`);
+            let settings = initial;
             // A config that turns invalid mid-stream keeps the last valid settings.
-            const read = loadConfig.pipe(
-              Effect.flatMap((config) => {
-                if (!("problem" in config.settings)) settings = config.settings;
-                return fleetOf(settings, { archived: input.archived === true });
-              }),
+            const read = Effect.suspend(() => {
+              const current = settingsNow();
+              if (!("problem" in current)) settings = current;
+              return sharedFleet(settings, input.archived === true);
+            }).pipe(
+              sql.withTransaction,
               NodeSqliteClient.readOnly,
+              gate.withPermits(1),
               Effect.orDie,
             );
             const committed = yield* engine.subscribe;

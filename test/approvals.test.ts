@@ -4,6 +4,7 @@
  * The adapter plugin's real hook script reports turn ends.
  */
 import { describe, expect, it } from "@effect/vitest";
+import { watchFleet } from "./fleetProbe.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -73,6 +74,7 @@ const setup = (
         return { process, approvalId: detail.approvals.at(-1)!.id };
       });
     return {
+      world,
       fake,
       notifier,
       regent,
@@ -154,7 +156,9 @@ describe("an approval", () => {
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+      const fleet = yield* watchFleet(fixture);
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
+      yield* fleet.matches;
       const answered = yield* fixture.regent.answer(approvalId.toUpperCase(), {
         decision: "allow",
       });
@@ -164,7 +168,7 @@ describe("an approval", () => {
         call: "Write: /tmp/out.txt",
         decision: "allow",
       });
-      yield* fixture.drain();
+      yield* fleet.matches;
       expect(process.answers).toEqual([
         { requestId: "toolu_1", answer: { decision: "allow", scope: "once" } },
       ]);
