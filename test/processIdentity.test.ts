@@ -5,7 +5,13 @@
 import { afterEach, describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Reads a start the way a build before #485 did.
 import * as NodeChildProcess from "node:child_process";
-import { isSameProcess, processStart } from "../src/headless/processIdentity.ts";
+import * as Effect from "effect/Effect";
+import {
+  isSameProcess,
+  processStart,
+  verifyProcess,
+  pidExists,
+} from "../src/headless/processIdentity.ts";
 
 const saved = { TZ: process.env["TZ"], LC_ALL: process.env["LC_ALL"] };
 
@@ -17,6 +23,13 @@ afterEach(() => {
 });
 
 describe("process identity", () => {
+  it.effect("checks a watch against its recorded start even when the pid exists", () =>
+    Effect.gen(function* () {
+      expect(pidExists(process.pid)).toBe(true);
+      expect(yield* verifyProcess(process.pid, processStart(process.pid)!)).toBe(true);
+      expect(yield* verifyProcess(process.pid, "different start")).toBe(false);
+    }),
+  );
   it("is the same process when the reader and the checker are in different zones", () => {
     process.env["TZ"] = "America/Los_Angeles";
     const start = processStart(process.pid)!;
