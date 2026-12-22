@@ -1,6 +1,6 @@
 /** The Inbox view at each terminal width (docs/research/tui-redesign.md). */
 import { type ApprovalView, callDetail } from "../approvals/approvals.ts";
-import { ageOf } from "../fleet/age.ts";
+import { ageSegment } from "./age.ts";
 import {
   approvalDirectory,
   GROUP_TITLES,
@@ -143,24 +143,17 @@ const rowLine = (
     ...(newRow(row) ? [seg(NEW_MARK, "accent", true), seg(" ")] : [seg(GAP)]),
     seg(padCells(row.name, nameWidth), read ? "faint" : undefined, chosen ? true : undefined),
   ];
-  const age = ageOf(row.createdAt, now).padStart(AGE_CELLS);
-  const textRoom = room - cells(head) - cells(GAP) - cells(GAP) - cells(age);
+  const age = ageSegment(row.createdAt, now, AGE_CELLS);
+  const textRoom = room - cells(head) - cells(GAP) - cells(GAP) - cells(age.text);
   if (textRoom >= TEXT_MIN) {
     const text = clipLine([seg(flat(itemText(row, details)), "muted")], textRoom, {
       ellipsis: true,
     });
-    return [
-      ...head,
-      seg(GAP),
-      ...text,
-      seg(" ".repeat(textRoom - cells(text))),
-      seg(GAP),
-      seg(age, "muted"),
-    ];
+    return [...head, seg(GAP), ...text, seg(" ".repeat(textRoom - cells(text))), seg(GAP), age];
   }
   // Too narrow for the text: the age if it fits, then the name cut.
-  const ageRoom = room - cells(head) - cells(GAP) - cells(age);
-  return clipLine(ageRoom >= 0 ? [...head, seg(GAP), seg(age, "muted")] : head, room);
+  const ageRoom = room - cells(head) - cells(GAP) - cells(age.text);
+  return clipLine(ageRoom >= 0 ? [...head, seg(GAP), age] : head, room);
 };
 
 /**
@@ -283,7 +276,9 @@ export const itemStrip = (row: InboxRow, context: ItemContext, width: number): I
       glyphSeg(row),
       seg(" "),
       seg(row.name, undefined, true),
-      seg(`  ${kind} · ${ageOf(row.createdAt, context.now)} ago`, "muted"),
+      seg(`  ${kind} · `, "muted"),
+      ageSegment(row.createdAt, context.now),
+      seg(" ago", "muted"),
     ],
     room,
     { ellipsis: true },
@@ -339,7 +334,7 @@ export const itemPane = (
   const room = Math.max(1, width - 2);
   const wrap = (line: Line, maxLines = Number.POSITIVE_INFINITY, indent: Line = []) =>
     wrapLine(line, room, { maxLines, indent });
-  const age = ageOf(row.createdAt, context.now);
+  const age = ageSegment(row.createdAt, context.now);
   const keyLines = keys.length === 0 ? [] : [[], ...wrap(keys)];
   const bodyRoom = Math.max(0, height - keyLines.length);
   let allow = false;
@@ -385,8 +380,10 @@ export const itemPane = (
               ...wrap(
                 [
                   seg("For", "muted", true),
+                  seg("  ", "muted"),
+                  ageSegment(served.openedAt, context.now),
                   seg(
-                    `  ${ageOf(served.openedAt, context.now)} · from ${served.requester === "human" ? "you" : served.requester}`,
+                    ` · from ${served.requester === "human" ? "you" : served.requester}`,
                     "muted",
                   ),
                 ],
@@ -404,7 +401,7 @@ export const itemPane = (
           ? [glyphSeg(row), seg(` ${row.name} asks`, undefined, true)]
           : [glyphSeg(row), seg(` From ${row.name}`, undefined, true)];
       lines.push(
-        ...wrap([...title, seg(` · ${age} ago`, "muted")], 2),
+        ...wrap([...title, seg(" · ", "muted"), age, seg(" ago", "muted")], 2),
         ...(row.path === null ? [] : wrap([seg(row.path, "muted")], 1)),
         [],
       );
@@ -425,7 +422,9 @@ export const itemPane = (
           [
             glyphSeg(row),
             seg(` ${row.name}`, undefined, true),
-            seg(`  ${KIND_WORDS[row.what]} · ${age} ago`, "muted"),
+            seg(`  ${KIND_WORDS[row.what]} · `, "muted"),
+            age,
+            seg(" ago", "muted"),
           ],
           2,
         ),

@@ -33,6 +33,7 @@ import {
   useState,
   type ReactElement,
 } from "react";
+import { AgeContext, ageClock } from "./age.ts";
 import { Chat, type ChatControls } from "./Chat.ts";
 import type { ConfigFiles } from "./configFiles.ts";
 import { useReceipts } from "./chatHistory.ts";
@@ -370,7 +371,8 @@ export const App = ({
   const [drafts] = useState(() => makeDrafts(chatError));
   const [lost, setLost] = useState<Lost | null>(null);
   const following = useRef<Following | null>(null);
-  const [clock, setClock] = useState(now);
+  const ages = useMemo(() => ageClock(now, refreshMs), [now, refreshMs]);
+  const clock = ages.read();
   const [opening, setOpening] = useState<Opening | null>(null);
   const [help, setHelp, helpNow] = useInputState(false);
   // The palette the keys or Settings were opened from, which closing them goes back to.
@@ -444,13 +446,6 @@ export const App = ({
       followed.stop();
     };
   }, [feed, archived]);
-
-  useEffect(() => {
-    if (refreshMs <= 0) return;
-    // @effect-diagnostics-next-line globalTimers:off -- A React effect's timer, cleared on unmount; no Effect runtime runs here.
-    const timer = setInterval(() => setClock(now()), refreshMs);
-    return () => clearInterval(timer);
-  }, [now, refreshMs]);
 
   // A layout fails after the daemon's reply, so its failure arrives as an attention item.
   useEffect(() => {
@@ -1771,7 +1766,11 @@ export const App = ({
     h(
       Box,
       { width: columns, height: screenRows, overflow: "hidden" },
-      h(ThemeContext, { key: "under", value: covered ? dimmed : theme }, under),
+      h(
+        ThemeContext,
+        { key: "under", value: covered ? dimmed : theme },
+        h(AgeContext, { value: ages }, under),
+      ),
       palette.view,
       settings.view,
       moveDialog.view,
