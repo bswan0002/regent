@@ -6,7 +6,6 @@
  * runtime, so the transport is a Unix socket with hand-framed, Schema-checked NDJSON.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Unlinks a stale socket file synchronously before node:net listens, and again on release.
-import { commandWorker } from "./commandWorker.ts";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as Cause from "effect/Cause";
@@ -106,7 +105,6 @@ export const listen: (
     /** Adapter builds that differ from the daemon's, each logged once. */
     const loggedAdapterBuilds = new Set<string>();
     const runFork = yield* FiberSet.runtime(fibers)<never>();
-    const commands = commandWorker(socketPath, handlers.versions.build);
     let generation = 0;
     const sockets = new Set<NodeNet.Socket>();
 
@@ -157,17 +155,11 @@ export const listen: (
       sockets.add(socket);
       socket.setEncoding("utf8");
       socket.on("error", () => {});
-      // Losing the caller interrupts reads too. Accepted writes still complete
-      // their transaction and publish any commit, even if the reply is lost.
-      const reads = new Set<Fiber.Fiber<unknown, unknown>>();
-      const trackRead = (fiber: Fiber.Fiber<unknown, unknown>) => {
-        reads.add(fiber);
-        fiber.addObserver(() => reads.delete(fiber));
-      };
+      const subscriptions = new Set<Fiber.Fiber<unknown, unknown>>();
       socket.on("close", () => {
         generation++;
         sockets.delete(socket);
-        for (const fiber of reads) runFork(Fiber.interrupt(fiber));
+        for (const fiber of subscriptions) runFork(Fiber.interrupt(fiber));
       });
       // `done` runs even when the frame cannot be written, so a stop whose caller left still stops.
       const write = (frame: unknown, done?: () => void) => {
@@ -193,7 +185,6 @@ export const listen: (
             return null;
           }),
         );
-      let shell: ((line: string) => void) | undefined;
       let greeted = false;
       let welcomed = false;
       let client: ClientKind = "cli";
@@ -202,13 +193,8 @@ export const listen: (
       socket.on(
         "data",
         makeLineSplitter((line) => {
-          if (shell) return shell(line);
           if (!greeted) {
             greeted = true;
-            if (line.startsWith("run/1 ")) {
-              shell = commands.accept(line, socket);
-              return;
-            }
             const hello = decodeHello(line);
             if (hello._tag === "Failure") {
               write({
@@ -335,10 +321,11 @@ export const listen: (
                 ),
               ),
             );
-            trackRead(fiber);
+            subscriptions.add(fiber);
+            fiber.addObserver(() => subscriptions.delete(fiber));
             return;
           }
-          const fiber = runFork(
+          runFork(
             Effect.exit(handle(call, hookCredential, unidentifiedAgent)).pipe(
               Effect.flatMap((exit) =>
                 Effect.sync(() =>
@@ -351,7 +338,6 @@ export const listen: (
               ),
             ),
           );
-          if (call.type === "query") trackRead(fiber);
         }),
       );
     };
@@ -373,10 +359,7 @@ export const listen: (
       () =>
         Effect.callback<void>((resume) => {
           for (const socket of sockets) socket.destroy();
-          server.close(() => {
-            commands.close();
-            resume(Effect.void);
-          });
+          server.close(() => resume(Effect.void));
         }).pipe(Effect.andThen(Effect.sync(() => NodeFS.rmSync(socketPath, { force: true })))),
     );
     // Detect even a short connection that came and went while the idle check slept.

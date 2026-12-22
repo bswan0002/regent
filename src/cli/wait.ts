@@ -13,7 +13,6 @@
  *   ends. Exit 2 is the timeout, which a script sets for itself.
  */
 import { Argument, Command, Flag } from "effect/cli";
-import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -23,8 +22,8 @@ import * as Stream from "effect/Stream";
 import type * as DaemonClient from "../client/DaemonClient.ts";
 import { type RequestView, RequestWait } from "../requests/operations.ts";
 import { CliHost } from "./CliHost.ts";
-import { followDaemon, Resubscribe, streamLine } from "./follow.ts";
-import { ExitCode, jsonFlag, jsonLine, printJson } from "./output.ts";
+import { followDaemon, Resubscribe } from "./follow.ts";
+import { ExitCode, jsonFlag, printJson } from "./output.ts";
 import { partyNamer } from "./shellIdentity.ts";
 
 const WAIT_TIMEOUT_EXIT_CODE = 2;
@@ -82,36 +81,23 @@ const waitCommand = Command.make("wait", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const { env, resume } = yield* CliHost;
-      const saved = resume?.command === "wait" ? resume : undefined;
+      const { env } = yield* CliHost;
       const timeout = Option.isSome(flags.timeout)
         ? { value: flags.timeout.value, duration: yield* parseTimeout(flags.timeout.value) }
         : undefined;
       const party = partyNamer(env);
-      const deadline =
-        timeout === undefined
-          ? null
-          : (saved?.deadline ??
-            (yield* Clock.currentTimeMillis) + Duration.toMillis(timeout.duration));
-      let waited: ReadonlyArray<string> = saved?.open ?? [flags.id];
-      const printed = new Set(saved?.printed);
-      let snapshots = saved?.snapshots ?? 0;
-      const stillOpen = () => waited.filter((id) => !printed.has(id));
-      const checkpoint = (line?: string) =>
-        streamLine(line, {
-          command: "wait",
-          deadline,
-          open: stillOpen(),
-          printed: [...printed],
-          snapshots,
-        });
+      /** Every Request waited on, from the latest snapshot, in the order they were sent. */
+      let waited: ReadonlyArray<RequestView> = [];
+      const printed = new Set<string>();
+      let snapshots = 0;
 
       const print = (request: RequestView) =>
         Effect.suspend(() => {
           if (request.state === "open" || printed.has(request.id)) return Effect.void;
           printed.add(request.id);
-          return checkpoint(flags.json ? jsonLine(request) : formatEnding(request, party));
+          return flags.json ? printJson(request) : Console.log(formatEnding(request, party));
         });
+      const stillOpen = () => waited.filter((request) => !printed.has(request.id));
 
       const follow = (daemon: DaemonClient.DaemonClient) =>
         daemon.subscribe(RequestWait, { requestId: flags.id }).pipe(
@@ -119,11 +105,10 @@ const waitCommand = Command.make("wait", {
             if (event.type === "dropped") return Effect.fail(new Resubscribe());
             if (event.type === "ended") return print(event.request);
             return Effect.gen(function* () {
-              waited = event.requests.map((request) => request.id);
+              waited = event.requests;
               snapshots++;
               yield* Effect.forEach(event.requests, print, { discard: true });
-              yield* checkpoint();
-              const open = stillOpen();
+              const open = stillOpen().map((request) => request.id);
               if (flags.json || open.length === 0) return;
               const what =
                 open.length === 1
@@ -144,15 +129,13 @@ const waitCommand = Command.make("wait", {
           ),
         );
 
-      yield* checkpoint();
       const wait = followDaemon(follow);
 
-      if (timeout === undefined || deadline === null) return yield* wait;
-      const remaining = Math.max(0, deadline - (yield* Clock.currentTimeMillis));
-      const ended = yield* Effect.timeoutOption(wait, Duration.millis(remaining));
+      if (timeout === undefined) return yield* wait;
+      const ended = yield* Effect.timeoutOption(wait, timeout.duration);
       if (Option.isSome(ended)) return;
       // Before the first snapshot, only the id given is known to be open.
-      const open = stillOpen();
+      const open = snapshots === 0 ? [flags.id] : stillOpen().map((request) => request.id);
       yield* flags.json
         ? printJson({ timedOut: true, open })
         : Console.log(`Timed out after ${timeout.value}; still open: ${open.join(", ")}.`);

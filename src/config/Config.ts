@@ -28,10 +28,7 @@ import { shellWords } from "./shellWords.ts";
 /** Where the user's config lives. One per user. */
 export const defaultConfigDir = (env: NodeJS.ProcessEnv = process.env): string =>
   env.REGENT_CONFIG_DIR ??
-  NodePath.join(
-    env.XDG_CONFIG_HOME ?? NodePath.join(env.HOME ?? NodeOS.homedir(), ".config"),
-    "regent",
-  );
+  NodePath.join(env.XDG_CONFIG_HOME ?? NodePath.join(NodeOS.homedir(), ".config"), "regent");
 
 /** One thing wrong with one config file. `key` is a dotted path, or absent for the whole file. */
 export interface ConfigProblem {
@@ -386,19 +383,14 @@ export const decode = <A>(
   };
 };
 
-export const expandHome = (path: string, home?: string): string =>
-  path === "~" || path.startsWith("~/")
-    ? NodePath.join(home ?? NodeOS.homedir(), path.slice(1))
-    : path;
+export const expandHome = (path: string): string =>
+  path === "~" || path.startsWith("~/") ? NodePath.join(NodeOS.homedir(), path.slice(1)) : path;
 
 /** The path a `layout` runs, `~` expanded, or undefined for a command PATH finds. */
-export const layoutPath = (
-  value: string | ReadonlyArray<string>,
-  home?: string,
-): string | undefined => {
-  if (typeof value === "string") return expandHome(value, home);
+export const layoutPath = (value: string | ReadonlyArray<string>): string | undefined => {
+  if (typeof value === "string") return expandHome(value);
   const program = value[0]!;
-  return program.includes("/") || program.startsWith("~") ? expandHome(program, home) : undefined;
+  return program.includes("/") || program.startsWith("~") ? expandHome(program) : undefined;
 };
 
 /**
@@ -408,9 +400,8 @@ export const layoutPath = (
 const commandArgv = (
   value: string | ReadonlyArray<string>,
   base: string,
-  home?: string,
 ): ReadonlyArray<string> => {
-  const program = layoutPath(value, home);
+  const program = layoutPath(value);
   if (program === undefined) return value as ReadonlyArray<string>;
   return [NodePath.resolve(base, program), ...(typeof value === "string" ? [] : value.slice(1))];
 };
@@ -423,20 +414,19 @@ const commandArgv = (
 export const resolveLayout = (
   value: string | ReadonlyArray<string>,
   root: string,
-  home?: string,
 ): { readonly argv: ReadonlyArray<string> } | { readonly problem: string } => {
-  const argv = commandArgv(value, root, home);
-  return layoutPath(value, home) === undefined || NodeFS.existsSync(argv[0]!)
+  const argv = commandArgv(value, root);
+  return layoutPath(value) === undefined || NodeFS.existsSync(argv[0]!)
     ? { argv }
     : { problem: `${argv[0]} does not exist` };
 };
 
 export const settingsFile = (configDir: string) => NodePath.join(configDir, "config.toml");
 
-export const loadSettings = (configDir: string, home?: string): DaemonSettings | ConfigProblem => {
+export const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   const file = settingsFile(configDir);
   if (!NodeFS.existsSync(file)) return DEFAULT_SETTINGS;
-  return settingsFrom(configDir, readToml(file), home);
+  return settingsFrom(configDir, readToml(file));
 };
 
 /** Fleet events only need settings. Compare contents so even same-size edits on
@@ -464,7 +454,6 @@ export const parseSettings = (configDir: string, text: string): DaemonSettings |
 const settingsFrom = (
   configDir: string,
   parsed: ReturnType<typeof readToml>,
-  home?: string,
 ): DaemonSettings | ConfigProblem => {
   const file = settingsFile(configDir);
   if (!parsed.ok) return parsed.problem;
@@ -482,15 +471,14 @@ const settingsFrom = (
             editor: commandArgv(
               typeof tui.editor === "string" ? shellWords(tui.editor)! : tui.editor,
               configDir,
-              home,
             ),
           }),
       ...(tui?.chat_enter === undefined
         ? {}
-        : { chatEnter: commandArgv(tui.chat_enter, configDir, home) }),
+        : { chatEnter: commandArgv(tui.chat_enter, configDir) }),
       ...(tui?.chat_leave === undefined
         ? {}
-        : { chatLeave: commandArgv(tui.chat_leave, configDir, home) }),
+        : { chatLeave: commandArgv(tui.chat_leave, configDir) }),
       ...(tui?.colors === undefined ? {} : { colors: tui.colors }),
     },
     wakeBudget: decoded.value.wake_budget ?? DEFAULT_SETTINGS.wakeBudget,
@@ -500,7 +488,7 @@ const settingsFrom = (
     layouts: Object.fromEntries(
       Object.entries(decoded.value.layouts ?? {}).map(([name, value]) => [
         name,
-        commandArgv(value, configDir, home),
+        commandArgv(value, configDir),
       ]),
     ),
     limits: {
@@ -535,14 +523,14 @@ export const realDirectory = (path: string): string | undefined => {
 };
 
 /** The `root` of a project file that failed to decode, if it still names a directory. */
-const salvageRoot = (value: unknown, home?: string): string | undefined => {
+const salvageRoot = (value: unknown): string | undefined => {
   if (typeof value !== "object" || value === null || !("root" in value)) return undefined;
   if (typeof value.root !== "string") return undefined;
-  const path = expandHome(value.root, home);
+  const path = expandHome(value.root);
   return NodePath.isAbsolute(path) ? realDirectory(path) : undefined;
 };
 
-const loadProject = (name: string, file: string, home?: string): Project | DisabledProject => {
+const loadProject = (name: string, file: string): Project | DisabledProject => {
   const disabled = (problem: ConfigProblem, root?: string): DisabledProject => ({
     ...problem,
     project: name,
@@ -557,9 +545,9 @@ const loadProject = (name: string, file: string, home?: string): Project | Disab
   const parsed = readToml(file);
   if (!parsed.ok) return disabled(parsed.problem);
   const decoded = decode(ProjectFile, file, parsed.value);
-  if (!decoded.ok) return disabled(decoded.problem, salvageRoot(parsed.value, home));
+  if (!decoded.ok) return disabled(decoded.problem, salvageRoot(parsed.value));
   const value = decoded.value;
-  const rootPath = expandHome(value.root, home);
+  const rootPath = expandHome(value.root);
   if (!NodePath.isAbsolute(rootPath)) {
     return disabled({
       file,
@@ -573,7 +561,7 @@ const loadProject = (name: string, file: string, home?: string): Project | Disab
   }
   const repos: Array<string> = [];
   for (const [index, repo] of (value.repos ?? ["."]).entries()) {
-    const path = NodePath.resolve(root, expandHome(repo, home));
+    const path = NodePath.resolve(root, expandHome(repo));
     const real = realDirectory(path);
     if (real === undefined) {
       return disabled(
@@ -585,7 +573,7 @@ const loadProject = (name: string, file: string, home?: string): Project | Disab
   }
   let layout: ReadonlyArray<string> | undefined;
   if (value.layout !== undefined) {
-    const resolved = resolveLayout(value.layout, root, home);
+    const resolved = resolveLayout(value.layout, root);
     if ("problem" in resolved) {
       return disabled({ file, key: "layout", problem: resolved.problem }, root);
     }
@@ -628,7 +616,7 @@ const isDisabled = (value: Project | DisabledProject): value is DisabledProject 
   "problem" in value;
 
 /** Reads every config file. Never fails: problems are returned for the caller to scope. */
-export const load = (configDir: string, home?: string): LoadedConfig => {
+export const load = (configDir: string): LoadedConfig => {
   const projectsDir = NodePath.join(configDir, "projects");
   let entries: Array<string> = [];
   try {
@@ -639,15 +627,11 @@ export const load = (configDir: string, home?: string): LoadedConfig => {
   const projects: Array<Project> = [];
   const projectProblems: Array<DisabledProject> = [];
   for (const entry of entries.toSorted()) {
-    const loaded = loadProject(
-      entry.slice(0, -".toml".length),
-      NodePath.join(projectsDir, entry),
-      home,
-    );
+    const loaded = loadProject(entry.slice(0, -".toml".length), NodePath.join(projectsDir, entry));
     if (isDisabled(loaded)) projectProblems.push(loaded);
     else projects.push(loaded);
   }
-  return { configDir, settings: loadSettings(configDir, home), projects, projectProblems };
+  return { configDir, settings: loadSettings(configDir), projects, projectProblems };
 };
 
 /** Whether `candidate` is `root` or a path below it. */

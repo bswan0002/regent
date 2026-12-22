@@ -93,9 +93,6 @@ export interface Connection {
 
 export interface ConnectOptions {
   readonly client: ClientKind;
-  /** A single subscription owns this connection until it closes. Apply
-   * backpressure at the socket, which a multiplexed client cannot do. */
-  readonly singleStream?: boolean;
   /** Overrides for tests that play an out-of-date client. */
   readonly protocol?: number;
   readonly build?: string;
@@ -204,7 +201,6 @@ export const connect: (
       if (stream !== undefined) {
         if ("event" in frame.value) {
           Queue.offerUnsafe(stream, frame.value.event);
-          if (options.singleStream && Queue.sizeUnsafe(stream) >= 8) socket.pause();
           return;
         }
         streams.delete(frame.value.id);
@@ -267,15 +263,7 @@ export const connect: (
           const queue = yield* Queue.unbounded<unknown, CallFailed | ConnectionLost | Cause.Done>();
           streams.set(id, queue);
           yield* write({ id, call: { type: "subscribe", name, input } });
-          const feed = Stream.fromQueue(queue);
-          if (!options.singleStream) return feed;
-          return feed.pipe(
-            Stream.tap(() =>
-              Effect.sync(() => {
-                if (socket.isPaused() && Queue.sizeUnsafe(queue) < 4) socket.resume();
-              }),
-            ),
-          );
+          return Stream.fromQueue(queue);
         }),
       ),
   } satisfies Connection;
