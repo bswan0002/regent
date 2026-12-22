@@ -247,7 +247,9 @@ export const open: (
   const context = yield* Layer.build(
     NodeSqliteClient.layer({
       filename: databasePath,
-      readerWorker: true,
+      // A single WAL reader avoids queuing interactive reads behind full-sync
+      // commits. bench/sqlite.ts measures this against sharing the writer.
+      readerWorkers: 1,
       writerWorker: true,
       onWriterExit: (detail) => onWriterExit(new DatabaseWriterExited({ databasePath, detail })),
     }),

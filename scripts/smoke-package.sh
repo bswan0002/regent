@@ -41,7 +41,13 @@ fail() {
   echo "smoke: $*" >&2
   exit 1
 }
-daemon_pid() { node -p "require('$state/daemon.json').pid"; }
+daemon_pid() {
+  local pid
+  pid=$(node -p "require('$state/daemon.json').pid")
+  ps -o command= -p "$pid" | grep -qF -- "--max-semi-space-size=1 $package/src/daemon/main.js" ||
+    fail "the installed daemon at pid $pid lacks the small heap flag"
+  echo "$pid"
+}
 daemon_build() { regent daemon status --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).build'; }
 cleanup() {
   if [ -f "$state/daemon.json" ]; then regent daemon stop >/dev/null 2>&1 || true; fi
@@ -205,7 +211,8 @@ if [ -n "$newer" ]; then
   upgraded=$(node -p "require('$package/package.json').version")
   [ "$upgraded" != "$version" ] || fail "the newer tarball has the same version, $version"
   regent list
-  [ "$(daemon_pid)" != "$old" ] || fail "the upgrade left the Daemon of $version (pid $old) running"
+  upgraded_pid=$(daemon_pid)
+  [ "$upgraded_pid" != "$old" ] || fail "the upgrade left the Daemon of $version (pid $old) running"
   ! kill -0 "$old" 2>/dev/null || fail "the upgraded Daemon's old pid $old is still alive"
   [ "$(daemon_build)" = "$upgraded" ] || fail "the Daemon reports build $(daemon_build), not $upgraded"
   regent daemon status
