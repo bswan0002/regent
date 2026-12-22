@@ -52,7 +52,8 @@ const manifest = {
   license: packageJson.license,
   type: packageJson.type,
   bin: { regent: `./${bin}` },
-  dependencies: packageJson.dependencies,
+  // Both SDK callers supply pathToClaudeCodeExecutable. Installing the SDK again
+  // would also install its unused platform executable.
   engines: packageJson.engines,
 };
 NodeFS.writeFileSync(
@@ -66,14 +67,48 @@ for (const file of AS_IS) {
   });
 }
 
+// Use the source maps to collect notices from the exact package versions in the chunks,
+// including transitive dependencies. Fail closed when a new package omits its licence.
+const notices = new Map<string, string>();
+for (const map of NodeFS.globSync("**/*.js.map", { cwd: PACKAGE })) {
+  const path = NodePath.join(PACKAGE, map);
+  const { sources }: { sources: string[] } = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+  for (const source of sources) {
+    const match = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(source);
+    if (!match) continue;
+    const dir = NodePath.resolve(NodePath.dirname(path), match[1]!);
+    const { name, version } = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(dir, "package.json"), "utf8"),
+    );
+    const id = `${name}@${version}`;
+    if (notices.has(id)) continue;
+    const files = NodeFS.readdirSync(dir)
+      .filter((file) => /^(licen[cs]e|notice|copyright)/i.test(file))
+      .sort()
+      .map((file) => NodePath.join(dir, file));
+    // https://github.com/facebook/yoga/blob/v3.2.1/LICENSE is omitted from npm.
+    if (id === "yoga-layout@3.2.1")
+      files.push(NodePath.join(import.meta.dirname, "yoga-LICENSE.txt"));
+    if (!files.length) throw new Error(`Missing licence for ${id}`);
+    notices.set(id, files.map((file) => NodeFS.readFileSync(file, "utf8")).join("\n"));
+  }
+}
+if (!notices.size) throw new Error("No bundled dependencies found in source maps");
+NodeFS.writeFileSync(
+  NodePath.join(PACKAGE, "BUNDLED-LICENSES.txt"),
+  [...notices.keys()]
+    .sort()
+    .map((id) => `=== ${id} ===\n\n${notices.get(id)}`)
+    .join("\n\n"),
+);
+
 // One tarball in dist/, so the smoke test cannot pick up an older one.
 for (const file of NodeFS.readdirSync(DIST)) {
   if (file.endsWith(".tgz")) NodeFS.rmSync(NodePath.join(DIST, file));
 }
-const packed: ReadonlyArray<{ readonly filename: string }> = JSON.parse(
-  NodeChildProcess.execFileSync("npm", ["pack", "--json", "--pack-destination", DIST], {
-    cwd: PACKAGE,
-    encoding: "utf8",
-  }),
-);
-console.log(NodePath.join(DIST, packed[0]!.filename));
+NodeChildProcess.execFileSync("npm", ["pack", "--silent", "--pack-destination", DIST], {
+  cwd: PACKAGE,
+});
+const tarballs = NodeFS.readdirSync(DIST).filter((file) => file.endsWith(".tgz"));
+if (tarballs.length !== 1) throw new Error("Expected one npm tarball");
+console.log(NodePath.join(DIST, tarballs[0]!));

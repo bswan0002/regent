@@ -88,8 +88,12 @@ package=$(cd "$prefix/lib/node_modules/regent" && pwd -P)
 
 ts_files=$(find "$package" -path "$package/node_modules" -prune -o -name '*.ts' -print)
 [ -z "$ts_files" ] || fail "the package has .ts files: $ts_files"
-naming_ts=$(grep -rlE '\.tsx?\b' --include='*.js' --exclude-dir=node_modules "$package" || true)
-[ -z "$naming_ts" ] || fail "these modules name a .ts file: $naming_ts"
+# The SDK contains literal TypeScript examples. Check module specifiers only.
+naming_ts=$(grep -rlE "(from|import|require) *[(]?['\"\`][^'\"\`]+\.tsx?['\"\`]" --include='*.js' "$package" || true)
+[ -z "$naming_ts" ] || fail "these modules import a .ts file: $naming_ts"
+[ ! -d "$package/node_modules" ] || fail "unexpected runtime dependencies"
+grep -q '^=== react@' "$package/BUNDLED-LICENSES.txt" || fail "missing React licence"
+[ -s "$package/bin/regent.js.map" ] || fail "missing CLI source map"
 
 regent --help >/dev/null || fail "regent --help failed"
 # doctor exits 1 when a check fails, as Rex's will on a CI runner; it must still report.
@@ -104,6 +108,31 @@ ps -o command= -p "$first" | grep -qF "$package/src/daemon/main.js" ||
 regent daemon status
 version=$(node -p "require('$package/package.json').version")
 [ "$(daemon_build)" = "$version" ] || fail "the Daemon reports build $(daemon_build), not the stamped version $version"
+
+# Exercise Ink, including Yoga and React's production reconciler, in a real terminal.
+machine TERM=xterm-256color REGENT_STATE_DIR="$state" REGENT_CONFIG_DIR="$scratch/config" python3 - <<'PYTHON'
+import fcntl, os, pty, select, struct, subprocess, termios, time
+master, slave = pty.openpty()
+fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
+with subprocess.Popen(["regent", "tui"], stdin=slave, stdout=slave, stderr=slave) as tui:
+    try:
+        output = b""
+        deadline = time.monotonic() + 20
+        while b"commands" not in output:
+            if tui.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(output[-2000:])
+            if select.select([master], [], [], .1)[0]:
+                chunk = os.read(master, 65536)
+                if b"\x1b[?u" in chunk:
+                    os.write(master, b"\x1b[?0u")
+                output += chunk
+    finally:
+        tui.terminate()
+        try:
+            tui.wait(5)
+        except subprocess.TimeoutExpired:
+            tui.kill()
+PYTHON
 
 regent daemon restart
 second=$(daemon_pid)
