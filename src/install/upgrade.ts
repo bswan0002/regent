@@ -367,8 +367,8 @@ const prune = Effect.fn("upgrade.prune")(function* (
 });
 
 /**
- * The environment the restart runs in: this shell's, without its Thread or hook identity, so
- * `regent daemon restart` acts as the human's, and without a pinned build.
+ * Restart as the human. Keep the shell's directories and Daemon idle timeout, dropping its
+ * Thread and hook credentials and any pinned build.
  */
 export const restartEnv = (env: UpgradeRequest["env"]): Record<string, string> =>
   Object.fromEntries(
@@ -377,7 +377,8 @@ export const restartEnv = (env: UpgradeRequest["env"]): Record<string, string> =
         !key.startsWith("REGENT_") ||
         key === "REGENT_STATE_DIR" ||
         key === "REGENT_CONFIG_DIR" ||
-        key === "REGENT_INSTALL_DIR",
+        key === "REGENT_INSTALL_DIR" ||
+        key === "REGENT_DAEMON_IDLE_SECONDS",
     ),
   );
 

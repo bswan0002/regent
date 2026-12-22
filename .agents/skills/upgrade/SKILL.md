@@ -5,7 +5,7 @@ description: "Upgrade Ben's packaged regent to the latest main, restart the Daem
 
 Workers land their own PRs, and a merge never touches Ben's running regent: his CLI, Daemon, and plugins run from a packaged install that changes only when you upgrade it (#555). You upgrade per batch, not per PR, and the live suite then checks the batch against the version that actually runs. An upgrade changes Ben's live install, so it is yours only under the live-install grant AGENTS.md names, and you log it as that grant asks.
 
-`upgrade.sh` beside this file runs `regent upgrade` with `REGENT_*` unset, as Ben, which installs the latest main and restarts the Daemon onto it without waiting for Threads to go idle. A turn the restart cuts off, yours included, resumes through continuation. The script then waits for the Daemon to report the build of the CLI on PATH.
+`upgrade.sh` beside this file runs `regent upgrade` as Ben, clearing every `REGENT_*` variable except `REGENT_DAEMON_IDLE_SECONDS`. It installs the latest main and restarts the Daemon onto it without waiting for Threads to go idle. A turn the restart cuts off, yours included, resumes through continuation. The script then waits for the Daemon to report the build of the CLI on PATH.
 
 ## Steps
 
