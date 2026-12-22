@@ -10,8 +10,6 @@
  * Deviation: t3code's thread CLI calls one tool per command. A command here first resolves the
  * Thread with a query, because an engine command is addressed by Thread id.
  */
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Compact list comparison across a Daemon restart.
-import * as NodeCrypto from "node:crypto";
 import type { DeliveryVerdict } from "../harness/HarnessDefinition.ts";
 import { Argument, Command, Flag } from "effect/cli";
 import * as Clock from "effect/Clock";
@@ -98,16 +96,8 @@ import { type BatchView, RequestSummarize, type RequestView } from "../requests/
 import { isArchived, projectWhere, scopeFleet, type Where } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
 import { CliHost, type CliHostShape, daemonClient, refuseInHookShell } from "./CliHost.ts";
-import { followDaemon, Resubscribe, streamLine, type FollowState } from "./follow.ts";
-import {
-  ExitCode,
-  jsonFlag,
-  jsonLine,
-  localClock,
-  localDate,
-  localTime,
-  printJson,
-} from "./output.ts";
+import { followDaemon, Resubscribe } from "./follow.ts";
+import { ExitCode, jsonFlag, localClock, localDate, localTime, printJson } from "./output.ts";
 import {
   partyNamer,
   refusedInHookShell,
@@ -635,29 +625,21 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
 
 /** The part of the list in `where`. */
 const listed = (list: ListResult, where: Where): ListResult => ({
-  // The resume record and the initial query can have different key orders.
-  // Keep the bytes stable for both JSON output and comparison.
-  project: list.project,
+  ...list,
   threads: scopeFleet({ threads: list.threads, attention: [] }, where).threads,
-  problems: list.problems,
 });
 
-const printList = Effect.fn("cli/threads.printList")(function* (
-  list: ListResult,
-  json: boolean,
-  state?: FollowState,
-) {
-  const write = (line: string) => (state ? streamLine(line, state) : Console.log(line));
-  if (json) return yield* write(jsonLine(list));
+const printList = Effect.fn("cli/threads.printList")(function* (list: ListResult, json: boolean) {
+  if (json) return yield* printJson(list);
   for (const problem of list.problems) {
     yield* Console.error(`regent: Project disabled: ${problem}`);
   }
   if (list.threads.length === 0) {
-    yield* write(
+    yield* Console.log(
       list.project === null ? "No Threads." : `No Threads ${scopePhrase(list.project)}.`,
     );
   } else {
-    yield* write(
+    yield* Console.log(
       table([
         ["NAME", "PROJECT", "HARNESS", "MODE", "TURN", "INBOX", "WAKE BUDGET"],
         ...list.threads.map((thread) => [
@@ -675,7 +657,7 @@ const printList = Effect.fn("cli/threads.printList")(function* (
 });
 
 /** A list as `list --watch` compares it with the one it printed last. */
-const encodeList = (list: ListResult) => NodeCrypto.hash("sha256", jsonLine(list));
+const encodeList = (list: ListResult) => JSON.stringify(list);
 
 /**
  * `list --watch` (#491): the list, then the list again each time it changes, read from the `fleet`
@@ -688,8 +670,8 @@ const watchList = Effect.fn("cli/threads.watchList")(function* (
   flags: { readonly archived: boolean; readonly json: boolean },
 ) {
   const { archived, json } = flags;
-  const { stdoutClosed, resume } = yield* CliHost;
-  let last = resume?.command === "list" ? resume.last : "";
+  const { stdoutClosed } = yield* CliHost;
+  let last = "";
   const print = (list: ListResult) =>
     Effect.suspend(() => {
       const encoded = encodeList(list);
@@ -697,16 +679,7 @@ const watchList = Effect.fn("cli/threads.watchList")(function* (
       // Each list after the first stands apart from the one before.
       const gap = last === "" || json ? Effect.void : Console.log("");
       last = encoded;
-      return Effect.andThen(
-        gap,
-        printList(list, json, {
-          command: "list",
-          project: first.project,
-          problems: first.problems,
-          where,
-          last,
-        }),
-      );
+      return Effect.andThen(gap, printList(list, json));
     });
   const follow = (daemon: DaemonClient) =>
     Effect.suspend(() => {
@@ -722,7 +695,7 @@ const watchList = Effect.fn("cli/threads.watchList")(function* (
         Effect.andThen(Effect.fail(new Resubscribe())),
       );
     });
-  if (!resume) yield* print(listed(first, where));
+  yield* print(listed(first, where));
   yield* followDaemon(follow).pipe(Effect.raceFirst(stdoutClosed));
 });
 
@@ -757,14 +730,6 @@ const listCommand = Command.make("list", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const { resume } = yield* CliHost;
-      if (flags.watch && resume?.command === "list") {
-        return yield* watchList(
-          { project: resume.project, problems: resume.problems, threads: [] },
-          resume.where,
-          flags,
-        );
-      }
       const found = yield* withDaemon((daemon) =>
         Effect.gen(function* () {
           if (Option.isNone(flags.descendantsOf)) {
@@ -817,7 +782,6 @@ const showCommand = Command.make("show", {
         const { ref, where } = yield* threadRef(flags.thread, flags.project);
         const thread = yield* daemon.query(ThreadShow, { ...where, ref });
         if (flags.json) return yield* printJson(thread);
-        const zone = (yield* CliHost).env["TZ"];
         const now = yield* Clock.currentTimeMillis;
         const waits = thread.waits ?? [];
         const none = "(none)";
@@ -879,7 +843,7 @@ const showCommand = Command.make("show", {
                 `    due ${message.dueAt}  from ${party(message.sender)}: ${firstLine(message.body)}`,
             ),
             `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
-            `  created          ${localTime(thread.createdAt, zone)}`,
+            `  created          ${localTime(thread.createdAt)}`,
             // oxlint-disable-next-line regent/no-hand-written-thread-state -- prints the time, only when present.
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
             `  Harness session  ${thread.session.current ?? none}${
@@ -903,11 +867,11 @@ const showCommand = Command.make("show", {
                     : [`    closing        asked by ${party(thread.attach.closingBy)}`]),
                 ]),
             `  recent turns     ${thread.recentTurns.length === 0 ? none : ""}`,
-            ...thread.recentTurns.map((turn) => `    ${formatTurn(turn, party, zone)}`),
+            ...thread.recentTurns.map((turn) => `    ${formatTurn(turn, party)}`),
             `  recent Messages  ${thread.recentMessages.length === 0 ? none : ""}`,
             ...thread.recentMessages.map(
               (message) =>
-                `    ${localTime(message.createdAt, zone)}  from ${message.waitId === undefined ? party(message.sender) : `regent, for ${message.waitId}`}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
+                `    ${localTime(message.createdAt)}  from ${message.waitId === undefined ? party(message.sender) : `regent, for ${message.waitId}`}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
             ),
             `  recent hook runs ${thread.recentHookRuns.length === 0 ? none : ""}`,
             ...thread.recentHookRuns.map(
@@ -1514,13 +1478,13 @@ const FAILURE_CLASS: Record<FailureClass, string> = {
  * Why a turn failed, or undefined when nothing is known. The reset time is UTC, as every time
  * the CLI prints, and dated only when it falls on another day than `at`.
  */
-const formatFailure = (failure: FailureView | null | undefined, at: string, zone?: string) => {
+const formatFailure = (failure: FailureView | null | undefined, at: string) => {
   if (failure == null) return undefined;
   // Claude names an error it cannot class `unknown` too.
   const label = failure.label === failure.class ? null : failure.label;
   if (failure.class === "unknown" && label === null) return undefined;
   const { resetsAt } = failure;
-  const reset = resetsAt === null ? "" : `, resets ${resetText(resetsAt, at, zone)}`;
+  const reset = resetsAt === null ? "" : `, resets ${resetText(resetsAt, at)}`;
   return `${FAILURE_CLASS[failure.class]}${label === null ? "" : ` (${label})`}${reset}`;
 };
 
@@ -1529,13 +1493,9 @@ const turnSummary = (failure: string | undefined, line: string | undefined) =>
   [failure, line].filter((part) => part !== undefined).join("; ");
 
 /** One of `regent show`'s recent turns. */
-export const formatTurn = (
-  turn: TurnView,
-  party: (id: string | undefined) => string,
-  zone?: string,
-) => {
+export const formatTurn = (turn: TurnView, party: (id: string | undefined) => string) => {
   const summary = turnSummary(
-    formatFailure(turn.failure, turn.endedAt ?? turn.startedAt, zone),
+    formatFailure(turn.failure, turn.endedAt ?? turn.startedAt),
     turn.finalText === null ? undefined : firstLine(turn.finalText),
   );
   return `${turn.startedAt}  ${turn.status} (${party(turn.origin)})${summary === "" ? "" : `: ${summary}`}`;
@@ -1551,10 +1511,12 @@ const accountWait = (paused: AccountPause) =>
         : `until ${paused.until}`
   }`;
 
+const clock = (at: string) => localClock(at);
+
 /** A reset time to the minute, with its date only when it isn't `at`'s day. */
-const resetText = (resetsAt: string, at: string, zone?: string): string => {
-  const day = localDate(resetsAt, zone);
-  return `${day === localDate(at, zone) ? "" : `${day} `}${localClock(resetsAt, zone).slice(0, 5)}`;
+const resetText = (resetsAt: string, at: string): string => {
+  const day = localDate(resetsAt);
+  return `${day === localDate(at) ? "" : `${day} `}${localClock(resetsAt).slice(0, 5)}`;
 };
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
@@ -1570,7 +1532,6 @@ const SETTLED: Readonly<Record<DeliveryVerdict, string>> = {
 export const formatPeek = (
   event: PeekEvent,
   party: (id: string | undefined) => string,
-  zone?: string,
 ): string | undefined => {
   if (event.type === "snapshot") {
     return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in inbox${event.paused === undefined ? "" : `, which ${accountWait(event.paused)}`}. Ctrl-C stops.`;
@@ -1589,7 +1550,7 @@ export const formatPeek = (
   }
   if (event.type === "dropped")
     return `           … ${event.count} event(s) dropped: Peek fell behind`;
-  const time = localClock(event.at, zone);
+  const time = clock(event.at);
   switch (event.type) {
     case "message":
       return `${time} Message from ${party(event.sender)} (${event.outcome}): ${String(event.body).split("\n")[0]}`;
@@ -1615,7 +1576,7 @@ export const formatPeek = (
       return `${time} turn started (${party(event.origin)})`;
     case "turn-ended": {
       const summary = turnSummary(
-        formatFailure(event.failure, event.at, zone),
+        formatFailure(event.failure, event.at),
         typeof event.finalText === "string" ? event.finalText.split("\n")[0] : undefined,
       );
       return `${time} turn ${event.outcome}${summary === "" ? "" : `: ${summary}`}`;
@@ -1661,11 +1622,11 @@ const peekCommand = Command.make("peek", {
       Effect.gen(function* () {
         const target = yield* resolveThread(daemon, flags.thread, flags.project);
         const party = yield* partyHere;
-        const zone = (yield* CliHost).env["TZ"];
         yield* daemon.subscribe(ThreadPeek, { threadId: target.id }).pipe(
           Stream.runForEach((event) => {
-            const line = flags.json ? jsonLine(event) : formatPeek(event, party, zone);
-            return line === undefined ? Effect.void : streamLine(line);
+            if (flags.json) return printJson(event);
+            const line = formatPeek(event, party);
+            return line === undefined ? Effect.void : Console.log(line);
           }),
         );
       }),

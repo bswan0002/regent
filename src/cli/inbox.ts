@@ -26,16 +26,16 @@ import { CliHost, daemonClient } from "./CliHost.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";
 
 /** An attention item as `regent inbox` prints it, under its kind as `--json` names it. */
-export const formatAttentionItem = (item: AttentionItemView, zone?: string): string =>
+export const formatAttentionItem = (item: AttentionItemView): string =>
   [
-    `${localTime(item.createdAt, zone)}  ${item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${localTime(item.resolvedAt, zone)}: ${item.resolution})`}`,
+    `${localTime(item.createdAt)}  ${item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${localTime(item.resolvedAt)}: ${item.resolution})`}`,
     `  ${item.summary}`,
     `  To resolve: ${item.hint}`,
   ].join("\n");
 
 /** A Message as `regent inbox` prints it. */
-const formatMessage = (message: HumanMessageView, zone?: string): string =>
-  `${localTime(message.createdAt, zone)}  from ${message.from}${message.readAt === null ? "" : "  (read)"}\n${message.body
+const formatMessage = (message: HumanMessageView): string =>
+  `${localTime(message.createdAt)}  from ${message.from}${message.readAt === null ? "" : "  (read)"}\n${message.body
     .split("\n")
     .map((line) => `  ${line}`)
     .join("\n")}`;
@@ -116,8 +116,7 @@ const inboxCommand = Command.make("inbox", {
   ),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
-      const { env } = yield* CliHost;
-      const hook = cliConnectOptions(env).hook !== undefined;
+      const hook = cliConnectOptions((yield* CliHost).env).hook !== undefined;
       const daemon = yield* daemonClient;
       const { items } = yield* daemon.query(AttentionList, { all });
       const { messages } = yield* daemon.query(HumanInbox, { all });
@@ -142,8 +141,8 @@ const inboxCommand = Command.make("inbox", {
         }
         yield* Console.log(
           each.entry.kind === "message"
-            ? formatMessage(each.entry.message, env["TZ"])
-            : formatAttentionItem(each.entry.item, env["TZ"]),
+            ? formatMessage(each.entry.message)
+            : formatAttentionItem(each.entry.item),
         );
       }
     }).pipe(Effect.scoped),

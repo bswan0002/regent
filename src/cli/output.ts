@@ -16,14 +16,13 @@ export const jsonFlag = Flag.Boolean("json").pipe(
  */
 export class ExitCode extends Schema.TaggedError<ExitCode>()("ExitCode", { code: Schema.Number }) {}
 
-export const jsonLine = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-export const printJson = (value: unknown) => Console.log(jsonLine(value));
+export const printJson = (value: unknown) => Console.log(JSON.stringify(value));
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
 /** The local date and time parts of a stored time (ISO 8601, UTC), if it is one. */
-const localParts = (iso: string, zone?: string) =>
-  DateTime.makeZoned(iso, { timeZone: zone || DateTime.zoneMakeLocal() }).pipe(
+const localParts = (iso: string) =>
+  DateTime.makeZoned(iso, { timeZone: DateTime.zoneMakeLocal() }).pipe(
     Option.map(DateTime.toParts),
   );
 
@@ -31,19 +30,18 @@ const localParts = (iso: string, zone?: string) =>
  * A stored time (ISO 8601, UTC) as a person reads it: the local date and time to the second,
  * `2026-12-01 14:32:10`. `--json` keeps the ISO string. Text that isn't a time comes back as is.
  */
-export const localTime = (iso: string, zone?: string): string =>
-  Option.match(localParts(iso, zone), {
+export const localTime = (iso: string): string =>
+  Option.match(localParts(iso), {
     onNone: () => iso,
     onSome: (p) =>
       `${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`,
   });
 
 /** The local date of a stored time, `2026-12-01`. */
-export const localDate = (iso: string, zone?: string): string => localTime(iso, zone).slice(0, 10);
+export const localDate = (iso: string): string => localTime(iso).slice(0, 10);
 
 /** The local time of day of a stored time, `14:32:10`. */
-export const localClock = (iso: string, zone?: string): string =>
-  localTime(iso, zone).slice(11, 19);
+export const localClock = (iso: string): string => localTime(iso).slice(11, 19);
 
 /**
  * Whether the command line asks for `--json`. Read from argv, because a failure can come before

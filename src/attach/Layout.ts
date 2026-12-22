@@ -28,7 +28,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { type LoadedConfig, loadSettings, type Project } from "../config/Config.ts";
+import { type LoadedConfig, load, type Project } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { LayoutRequest } from "./operations.ts";
 import { REX_UPGRADE_FIX, rexCliVersion, rexServerVersion, rexTooOld } from "./rexVersion.ts";
@@ -84,7 +84,7 @@ export const layoutNames = (layouts: NamedLayouts): ReadonlyArray<string> => [
 
 /** Every layout name as `config.toml` in `configDir` holds them now: the built-ins alone while it is invalid. */
 export const layoutNamesIn = (configDir: string): ReadonlyArray<string> => {
-  const settings = loadSettings(configDir);
+  const settings = load(configDir).settings;
   return layoutNames("problem" in settings ? {} : settings.layouts);
 };
 
@@ -340,19 +340,13 @@ const unexpectedJson = (command: string) => (error: { readonly message: string }
  * of stdout, and the cut JSON read as an origin Rex cannot place (#811). A process the command
  * started can keep its output open, so the wait after `exit` is bounded by STDIO_DRAIN_MS.
  */
-const runProcess = (
-  command: string,
-  args: ReadonlyArray<string>,
-  input?: string,
-  host?: RexLayoutOptions["host"],
-) =>
+const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
   Effect.callback<string, LayoutFailed>((resume) => {
     let stdout = "";
     let stderr = "";
     let settled = false;
     let drain: ReturnType<typeof setTimeout> | undefined;
     const child = NodeChildProcess.spawn(command, args, {
-      ...host,
       stdio: ["pipe", "pipe", "pipe"],
       timeout: COMMAND_TIMEOUT_MS,
     });
@@ -488,8 +482,6 @@ const followEvents = (command: string, onChange: (session: string) => Effect.Eff
   });
 
 export interface RexLayoutOptions {
-  /** A CLI subprocess runs in the calling shell, including when a Worker hosts it. */
-  readonly host?: { readonly cwd: string; readonly env: NodeJS.ProcessEnv };
   /** The `rex` command. Defaults to `rex` on PATH. */
   readonly rex?: string;
   /**
@@ -503,15 +495,13 @@ export interface RexLayoutOptions {
 const runCommand = (command: LayoutCommand, request: LayoutRequest) =>
   encodeJson(request).pipe(
     Effect.orDie,
-    Effect.flatMap((json) => runProcess(command[0]!, command.slice(1), `${json}\n`)),
+    Effect.flatMap((json) => run(command[0]!, command.slice(1), `${json}\n`)),
     Effect.asVoid,
   );
 
 /** The production executor: the `rex` CLI, or the Thread's layout command. */
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
-  const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
-    runProcess(command, args, input, options.host);
   const apps = options.apps ?? false;
   let supported = false;
   /**

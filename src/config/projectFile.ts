@@ -15,8 +15,7 @@ import * as NodePath from "node:path";
 import * as Toml from "smol-toml";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import { NAME_PATTERN } from "../threads/vocabulary.ts";
-import * as Effect from "effect/Effect";
-import { gitExit } from "../workspaces/git.ts";
+import { gitRead } from "../workspaces/git.ts";
 import { contains, type LoadedConfig, realDirectory } from "./Config.ts";
 
 /** The directory a project would take, found from the cwd. */
@@ -30,20 +29,11 @@ export interface DetectedRoot {
  * The git toplevel of `cwd`, or a linked worktree's main checkout (the parent of its common git
  * directory), or `cwd` itself outside git.
  */
-export const detectRoot = Effect.fn("projectFile.detectRoot")(function* (
-  cwd: string,
-  env: NodeJS.ProcessEnv,
-): Effect.fn.Return<DetectedRoot> {
-  // A disconnected shell must interrupt even a slow git before a project file is written.
-  const git = (args: ReadonlyArray<string>) =>
-    gitExit(cwd, args, 30_000, env).pipe(
-      Effect.map(({ exitCode, stdout }) => (exitCode === 0 ? stdout.trim() : undefined)),
-      Effect.orElseSucceed(() => undefined),
-    );
-  const toplevel = yield* git(["rev-parse", "--show-toplevel"]);
+export const detectRoot = (cwd: string): DetectedRoot => {
+  const toplevel = gitRead(cwd, ["rev-parse", "--show-toplevel"]);
   if (toplevel === undefined || toplevel === "") return { dir: realDirectory(cwd) ?? cwd };
-  const gitDir = yield* git(["rev-parse", "--path-format=absolute", "--git-dir"]);
-  const common = yield* git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const gitDir = gitRead(cwd, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+  const common = gitRead(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   const real = (path: string) => realDirectory(path) ?? path;
   // A bare repository's common directory is no checkout, so its worktree stays the root.
   if (
@@ -55,7 +45,7 @@ export const detectRoot = Effect.fn("projectFile.detectRoot")(function* (
     return { dir: real(NodePath.dirname(common)), worktree: real(toplevel) };
   }
   return { dir: real(toplevel) };
-});
+};
 
 /** `path` with the home directory written `~`, as a project file and `regent project list` show it. */
 export const tildeForm = (path: string, home: string): string => {
