@@ -191,6 +191,7 @@ packageExtensionsChecksum: sha256-+v8ntounVLrYFu5whiqOiF5wsCM8sIM8cT3HaXVONag=
 
 patchedDependencies:
   '@effect/vitest@4.1.6': f87ba071dd4f5cfa3b1ba14d5d59363e64372cd49af4d8282c322939e6bf3af2
+  ink@8.0.0: 19a47c1156a2b339ec10224d39d984c7f76480ba515b78b14d008e63a4cad8c9
 
 importers:
 
@@ -216,7 +217,7 @@ importers:
         version: 3.1.0
       ink:
         specifier: 8.0.0
-        version: 8.0.0(@types/react@19.3.3)(react@19.3.1)
+        version: 8.0.0(patch_hash=19a47c1156a2b339ec10224d39d984c7f76480ba515b78b14d008e63a4cad8c9)(@types/react@19.3.3)(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -3851,7 +3852,7 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.3
 
-  ink@8.0.0(@types/react@19.3.3)(react@19.3.1):
+  ink@8.0.0(patch_hash=19a47c1156a2b339ec10224d39d984c7f76480ba515b78b14d008e63a4cad8c9)(@types/react@19.3.3)(react@19.3.1):
     dependencies:
       '@alcalzone/ansi-tokenize': 0.3.2
       ansi-escapes: 7.3.0

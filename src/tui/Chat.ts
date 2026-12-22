@@ -2,15 +2,7 @@
  * Fleet keeps following while this screen owns input.
  * History, the reading position and the draft each have a different lifetime.
  */
-import {
-  Box,
-  Text,
-  useIsScreenReaderEnabled,
-  useCursor,
-  type Key,
-  useStdout,
-  useWindowSize,
-} from "ink";
+import { Box, Text, useIsScreenReaderEnabled, useCursor, type Key, useStdout } from "ink";
 import {
   createElement as h,
   useCallback,
@@ -85,6 +77,8 @@ export interface ChatControls {
 }
 
 interface ChatProps {
+  readonly columns: number;
+  readonly rows: number;
   readonly controls: RefObject<ChatControls | null>;
   readonly visit: Visit;
   /** Whether text arrived for an approval before Chat could take it. */
@@ -141,6 +135,8 @@ const KEYS_ROOM = 30;
 const RECEIPT_MS = 100;
 
 export const Chat = ({
+  columns,
+  rows,
   controls,
   visit,
   typedAhead,
@@ -165,7 +161,6 @@ export const Chat = ({
   status: appStatus,
   onError,
 }: ChatProps) => {
-  const { columns, rows } = useWindowSize();
   const { stdout } = useStdout();
   const plain = useIsScreenReaderEnabled();
   const theme = useContext(ThemeContext);

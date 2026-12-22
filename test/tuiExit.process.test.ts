@@ -66,24 +66,32 @@ const startKittyTui = (attempts = 5): Effect.Effect<TuiRun, never, Scope.Scope> 
 const type = (run: TuiRun, keys: string) => run.child.stdin.write(`${JSON.stringify(keys)}\n`);
 
 describe("regent tui's terminal", () => {
-  it.effect("repaints unchanged rows when a narrower terminal wraps the old frame", () =>
+  it.effect("repaints even unchanged rows in one synchronized frame on shrink", () =>
     Effect.gen(function* () {
       const run = yield* startTui;
       const connecting = "Connecting to the Daemon…";
       yield* waitOutsideDaemon(
         "the TUI process fills its original 40 columns",
-        () => run.output.includes(MOUSE_ON) && run.output.includes(connecting),
+        () =>
+          run.output.includes(MOUSE_ON) &&
+          run.output.includes(connecting) &&
+          run.output.includes("\u001B[?2026l", run.output.indexOf(connecting)),
         { timeoutMs: 15_000 },
       );
       const start = run.output.length;
       run.child.stdin.write("columns 32\n");
       const resized = () => NodeUtil.stripVTControlCharacters(run.output.slice(start));
-      // Ink can render the old 40-cell rules on the narrower terminal before
-      // useWindowSize commits. They wrap, so skipping unchanged rows leaves
-      // rule fragments in place of the connection status or approval details.
-      yield* waitOutsideDaemon("the 32-column frame", () =>
-        /(?:^|[^─])─{32}\r?\n +◌ Connecting to the Daemon…/.test(resized()),
+      yield* waitOutsideDaemon(
+        "the 32-column frame",
+        () =>
+          /(?:^|[^─])─{32}\r?\n +◌ Connecting to the Daemon…/.test(resized()) &&
+          run.output.endsWith("\u001B[?2026l"),
       );
+      // A standalone erase exposes a blank pane. Even inside a synchronized
+      // update, painting the old width first exposes wrapped rows on unzoom.
+      const paint = run.output.slice(start);
+      expect(paint.startsWith("\u001B[?2026h")).toBe(true);
+      expect(paint.match(/\u001B\[\?2026h/g)).toHaveLength(1);
       type(run, "q");
       yield* waitOutsideDaemon("the resized TUI exits", () => run.closed, { timeoutMs: 15_000 });
     }).pipe(Effect.scoped),
