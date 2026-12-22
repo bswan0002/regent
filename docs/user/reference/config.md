@@ -359,7 +359,8 @@ An agent's child gets the mode the role says, as yours does, even one broader th
 
 ## Environment variables
 
-| Variable            | Default                                                | What it sets                     |
-| ------------------- | ------------------------------------------------------ | -------------------------------- |
-| `REGENT_CONFIG_DIR` | `$XDG_CONFIG_HOME/regent`, else `~/.config/regent`     | The config directory             |
-| `REGENT_STATE_DIR`  | `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the daemon keeps its state |
+| Variable                     | Default                                                | What it sets                                                                                                                                         |
+| ---------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REGENT_CONFIG_DIR`          | `$XDG_CONFIG_HOME/regent`, else `~/.config/regent`     | The config directory                                                                                                                                 |
+| `REGENT_DAEMON_IDLE_SECONDS` | `600`                                                  | Idle interval in seconds. With no clients, live Threads or pending work, the daemon exits after one to two intervals. Set to `0` to keep it running. |
+| `REGENT_STATE_DIR`           | `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the daemon keeps its state                                                                                                                     |

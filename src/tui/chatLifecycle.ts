@@ -52,6 +52,7 @@ export const makeChatLifecycle = (
     XDG_DATA_HOME: env.XDG_DATA_HOME,
     REGENT_CONFIG_DIR: env.REGENT_CONFIG_DIR,
     REGENT_STATE_DIR: env.REGENT_STATE_DIR,
+    REGENT_TEST_RUNNER_PID: env.REGENT_TEST_RUNNER_PID,
   };
   let active: (() => void) | undefined;
   let pending = Promise.resolve();

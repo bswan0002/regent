@@ -26,6 +26,7 @@ import { waitOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { single } from "./createFixture.ts";
 
+const runnerPid = process.env.REGENT_TEST_RUNNER_PID;
 const REGENT_BIN = NodePath.resolve(import.meta.dirname, "..", "bin", "regent.ts");
 
 /**
@@ -90,6 +91,7 @@ describe("the layout request", () => {
             "/usr/bin/env",
             `REGENT_STATE_DIR=${fixture.world.stateDir}`,
             `REGENT_CONFIG_DIR=${fixture.world.configDir}`,
+            `REGENT_TEST_RUNNER_PID=${runnerPid}`,
             globalThis.process.execPath,
             REGENT_BIN,
             "attach",

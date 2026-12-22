@@ -27,6 +27,7 @@ import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION, makeLineSplitter, PROTOCOL_VERSION } from "../src/protocol.ts";
 
 /** The in-process daemon's PATH, which a headless launch gets. */
+const runnerPid = process.env.REGENT_TEST_RUNNER_PID;
 const daemonPath = process.env["PATH"];
 
 describe("Attach", () => {
@@ -56,6 +57,7 @@ describe("Attach", () => {
       expect((yield* regent.show(thread.id)).mode).toBe("attached");
       const { request, layout: command } = layout.opens[0]!;
       expect(command).toBeUndefined();
+      expect(request.command).toContain(`REGENT_TEST_RUNNER_PID=${runnerPid}`);
       expect(request).toMatchObject({
         thread: { id: thread.id },
         project: { name: "alpha", rexSession: "alpha-rex" },
