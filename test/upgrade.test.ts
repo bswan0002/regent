@@ -94,6 +94,7 @@ const setup = Effect.gen(function* () {
     ...process.env,
     FAKE_RECORD: record,
     REGENT_STATE_DIR: NodePath.join(root, "state"),
+    REGENT_DAEMON_IDLE_SECONDS: "0",
     // As in an agent's shell: the restart must not run as this Thread.
     REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
     REGENT_TOKEN: "token",
@@ -149,6 +150,7 @@ describe("regent upgrade", () => {
         expect(restart.env["REGENT_THREAD"]).toBeUndefined();
         expect(restart.env["REGENT_TOKEN"]).toBeUndefined();
         expect(restart.env["REGENT_STATE_DIR"]).toBe(request("main").env["REGENT_STATE_DIR"]);
+        expect(restart.env["REGENT_DAEMON_IDLE_SECONDS"]).toBe("0");
         expect(JSON.parse(NodeFS.readFileSync(paths.restartReport, "utf8"))).toMatchObject({
           restarted: true,
         });
@@ -369,7 +371,7 @@ describe("regent upgrade", () => {
 });
 
 describe("restartEnv", () => {
-  it("drops the shell's Regent identity and pinned build, and keeps its directories", () => {
+  it("drops the shell's Regent identity and pinned build, keeping directories and idle timeout", () => {
     expect(
       restartEnv({
         PATH: "/bin",
@@ -380,6 +382,7 @@ describe("restartEnv", () => {
         REGENT_STATE_DIR: "/s",
         REGENT_CONFIG_DIR: "/c",
         REGENT_INSTALL_DIR: "/i",
+        REGENT_DAEMON_IDLE_SECONDS: "17",
         UNSET: undefined,
       }),
     ).toEqual({
@@ -387,6 +390,41 @@ describe("restartEnv", () => {
       REGENT_STATE_DIR: "/s",
       REGENT_CONFIG_DIR: "/c",
       REGENT_INSTALL_DIR: "/i",
+      REGENT_DAEMON_IDLE_SECONDS: "17",
     });
   });
+
+  it.effect("the upgrade helper forwards only the idle setting among Regent variables", () =>
+    Effect.gen(function* () {
+      const root = yield* scratch;
+      NodeFS.writeFileSync(
+        NodePath.join(root, "regent"),
+        `#!/bin/sh
+case "$1" in
+  upgrade) env > "$HOME/upgrade-env" ;;
+  --version) echo 'regent vtest' ;;
+  daemon) echo '{"build":"test"}' ;;
+  *) exit 1 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+      const helper = NodePath.resolve(import.meta.dirname, "../.agents/skills/upgrade/upgrade.sh");
+      NodeChildProcess.execFileSync("/bin/sh", [helper], {
+        cwd: root,
+        env: {
+          HOME: root,
+          PATH: `${root}:/usr/bin:/bin`,
+          UPGRADE_WAIT: "0",
+          REGENT_THREAD: "t",
+          REGENT_TOKEN: "k",
+          REGENT_STATE_DIR: "/s",
+          REGENT_BUILD: "b",
+          REGENT_DAEMON_IDLE_SECONDS: "0",
+        },
+      });
+      const env = NodeFS.readFileSync(NodePath.join(root, "upgrade-env"), "utf8");
+      expect(env.match(/^REGENT_.*$/gm)).toEqual(["REGENT_DAEMON_IDLE_SECONDS=0"]);
+    }).pipe(Effect.scoped),
+  );
 });

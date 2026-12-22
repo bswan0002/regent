@@ -10,9 +10,10 @@
 #     runs out; prints what it does report
 set -u
 
-# Run as Ben, not as the agent: regent refuses `daemon restart` from an agent's shell, and Ben
-# lets the lead run any regent command with REGENT_* unset.
-for var in $(env | sed -n 's/^\(REGENT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$var"; done
+# Run as Ben against his install. Keep only the Daemon idle setting from Regent's environment.
+for var in $(env | sed -n 's/^\(REGENT_[A-Za-z0-9_]*\)=.*/\1/p'); do
+  [ "$var" = REGENT_DAEMON_IDLE_SECONDS ] || unset "$var"
+done
 
 if [ "${1:-}" != --check ]; then
   if ! out=$(regent upgrade "$@" 2>&1); then
