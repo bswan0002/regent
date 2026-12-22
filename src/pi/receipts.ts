@@ -225,6 +225,7 @@ const scanInWorker = (
     };
     const worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
+      resourceLimits: { maxYoungGenerationSizeMb: 1 },
       workerData: {
         path,
         checkpoints: checkpoints.map((checkpoint) => checkpoint ?? null),

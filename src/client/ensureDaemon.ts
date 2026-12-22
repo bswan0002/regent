@@ -149,12 +149,16 @@ const spawnDaemon = (paths: StatePaths) =>
     NodeFS.mkdirSync(paths.stateDir, { recursive: true, mode: 0o700 });
     const log = NodeFS.openSync(paths.log, "a", 0o600);
     try {
-      const child = NodeChildProcess.spawn(process.execPath, [DAEMON_ENTRY], {
-        detached: true,
-        stdio: ["ignore", log, log],
-        cwd: "/",
-        env: daemonEnv(process.env, { REGENT_STATE_DIR: paths.stateDir }),
-      });
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        ["--max-semi-space-size=1", DAEMON_ENTRY],
+        {
+          detached: true,
+          stdio: ["ignore", log, log],
+          cwd: "/",
+          env: daemonEnv(process.env, { REGENT_STATE_DIR: paths.stateDir }),
+        },
+      );
       const spawned: { readonly pid: number | undefined; code: number | null | undefined } = {
         pid: child.pid,
         code: undefined,

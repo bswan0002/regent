@@ -15,6 +15,7 @@
  * 3. Passes `onCommitFailure` to `Client.make`, rolling back after a failed COMMIT as
  *    Effect's `makeSqliteAcquirers` does, so the writer is not left inside a transaction.
  * 4. Service keys are named `regent/sqlite/NodeSqliteClient/...` instead of `@t3tools/...`.
+ * 5. regent: size the reader pool per client and limit young generations on all workers.
  */
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
@@ -52,7 +53,7 @@ export interface SqliteClientConfig {
   readonly readonly?: boolean | undefined;
   readonly spanAttributes?: Record<string, unknown> | undefined;
   /** Ignored for in-memory databases, which cannot share a second connection. */
-  readonly readerWorker?: boolean | undefined;
+  readonly readerWorkers?: number | undefined;
   /** Runs the writer and WAL checkpoints off the event loop. Ignored for in-memory databases. */
   readonly writerWorker?: boolean | undefined;
   /**
@@ -376,8 +377,6 @@ const failedWith = (
 // Read-transaction cleanup succeeds after worker exit because it can no longer change anything.
 const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test(sql);
 
-// WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
-const READER_POOL_SIZE = 4;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -410,6 +409,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   const start = () => {
     const worker = new NodeWorkerThreads.Worker(workerSource, {
       eval: true,
+      resourceLimits: { maxYoungGenerationSizeMb: 1 },
       workerData: {
         filename: options.filename,
         readOnly,
@@ -772,6 +772,7 @@ const startCheckpointWorker = Effect.fnUntraced(function* (filename: string) {
     () =>
       new NodeWorkerThreads.Worker(checkpointWorkerSource, {
         eval: true,
+        resourceLimits: { maxYoungGenerationSizeMb: 1 },
         workerData: { filename, frames: CHECKPOINT_FRAMES, idleMs: CHECKPOINT_IDLE_MS },
       }),
   );
@@ -985,8 +986,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
   }
   const readerPool = { unavailable: false };
   const readers =
-    options.readerWorker && isFileDatabase
-      ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
+    options.readerWorkers && isFileDatabase
+      ? yield* Effect.forEach(Array.from({ length: options.readerWorkers }), () =>
           Effect.map(
             Effect.all([makeReader(options.filename, readerPool), Semaphore.make(1)]),
             ([acquire, lock]) => ({

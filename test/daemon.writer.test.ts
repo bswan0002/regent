@@ -7,7 +7,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
+import { makeProbe, ProbeHistory } from "./probe.ts";
 
+const limits = vi.hoisted((): Array<{ reader: boolean; size: number | undefined }> => []);
 const writers = vi.hoisted((): Array<NodeWorkerThreads.Worker> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -16,6 +18,11 @@ vi.mock("node:worker_threads", async (importOriginal) => {
     constructor(...args: ConstructorParameters<typeof actual.Worker>) {
       super(...args);
       const data = args[1]?.workerData as { requireWal?: boolean; frames?: number } | undefined;
+      if (data !== undefined)
+        limits.push({
+          reader: data.requireWal === true,
+          size: args[1]?.resourceLimits?.maxYoungGenerationSizeMb,
+        });
       if (data !== undefined && data.requireWal === false && data.frames === undefined)
         writers.push(this);
     }
@@ -24,6 +31,23 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 });
 
 describe("Daemon database writer", () => {
+  it.live("shares one small reader across concurrent queries and caps every database worker", () =>
+    Effect.gen(function* () {
+      limits.length = 0;
+      const daemon = yield* bootDaemon({
+        stateDir: yield* tempStateDir,
+        modules: [makeProbe().module],
+      });
+      const client = yield* connect(daemon.socketPath);
+      yield* Effect.all(
+        Array.from({ length: 8 }, () => client.query(ProbeHistory, { threadId: "t-1" })),
+        { concurrency: "unbounded" },
+      );
+      expect(limits.filter((worker) => worker.reader)).toHaveLength(1);
+      expect(limits.every((worker) => worker.size === 1)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("ends the daemon, naming the cause, when the writer worker dies", () =>
     Effect.gen(function* () {
       const daemon = yield* bootDaemon({ stateDir: yield* tempStateDir });

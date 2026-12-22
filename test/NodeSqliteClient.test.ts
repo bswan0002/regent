@@ -2,7 +2,7 @@
  * Tests for the SQLite client. Copied from t3code
  * `packages/shared/src/nodeSqliteClient.test.ts` (commit 73c1866), MIT, see
  * THIRD_PARTY_NOTICES.md.
- * Changes: imports the client from its regent path, and the disable comment above
+ * Changes: keeps four readers explicitly for the pool concurrency tests, imports the client from its regent path, and the disable comment above
  * `eventLoopTurn` names the rule `regent/no-real-time-wait-in-tests`.
  */
 import * as NodeSqlite from "node:sqlite";
@@ -75,7 +75,7 @@ const withReaderClient = <A, E>(
       yield* sql`CREATE TABLE entries(name TEXT NOT NULL)`;
       yield* sql`INSERT INTO entries VALUES ('first')`;
       return yield* use(sql);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorkers: 4 })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 const countEntries = (sql: SqlClient.SqlClient) =>
@@ -248,9 +248,7 @@ it.effect.each([false, true])("batches worker results without losing rows (reade
         assert.deepEqual(narrowRows.at(-1), reader ? [10_000] : { n: 10_000 });
         assert.equal(batches.length, 1);
       }).pipe(Effect.ensuring(Effect.sync(() => worker.off("message", record))));
-    }).pipe(
-      Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
-    );
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorkers: 4 })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -666,7 +664,7 @@ const withFileClient = <A, E>(
     const filename = path.join(directory, "state.sqlite");
     return yield* Effect.gen(function* () {
       return yield* setup(yield* SqlClient.SqlClient, filename);
-    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorker: true })));
+    }).pipe(Effect.provide(SqliteClient.layer({ filename, readerWorkers: 4 })));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
 it.effect("uses the writer when the reader cannot open the database", () =>
