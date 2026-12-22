@@ -11,6 +11,7 @@
   // tests.
   "entry": [
     "src/daemon/main.ts!",
+    "src/cli/worker.ts!",
     "src/adapters/claude/main.ts!",
     "src/adapters/pi/extension.ts!",
     "src/adapters/codex/main.ts!",

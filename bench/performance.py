@@ -1,5 +1,5 @@
 """macOS: python3 bench/performance.py /absolute/path/to/installed/regent
-Run one at a time. Uses a temporary project, fake pi and private Daemon.
+Add --node for the standalone Node CLI. Run one at a time. Uses a temporary project, fake pi and private Daemon.
 Footprint is macOS physical footprint, RSS is resident size. Commit counts
 are observed data_version changes (a lower bound when commits coalesce).
 """
@@ -12,6 +12,7 @@ import pty
 import re
 import resource
 import select
+import socket
 import sqlite3
 import statistics
 import struct
@@ -24,6 +25,9 @@ import time
 root = Path(sys.argv[1]).resolve()
 node = sp.check_output(["node", "-p", "process.execPath"], text=True).strip()
 cli = [str(root / json.loads((root / "package.json").read_text())["bin"]["regent"])]
+standalone = "--node" in sys.argv[2:]
+if standalone:
+    cli = [node, root / "bin/regent.js"]
 results = {}
 
 
@@ -154,12 +158,44 @@ process.on("exit", () => console.error(files));
            sdk_binary_MB=size(root/"node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64")/1e6)
 
 
+def warm(expected):
+    """A list over the command socket without the client process startup."""
+    build = json.loads(Path("daemon.json").read_text())["build"]
+    request = b"\0".join([os.fsencode(os.getcwd()), b"2", b"list", b"--json",
+                          b"HOME", os.fsencode(os.environ["HOME"])])
+    samples = []
+    for _ in range(22):
+        started = time.perf_counter()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(10)
+            conn.connect(str(Path.cwd() / "daemon.sock"))
+            conn.sendall(f"run/1 {build} list\n".encode())
+            with conn.makefile("rb") as stream:
+                if stream.read(1) != b"R":
+                    raise RuntimeError("command worker refused the benchmark")
+                conn.sendall(request.hex().encode() + b"\n")
+                output = b""
+                while True:
+                    kind, size = struct.unpack(">cI", stream.read(5))
+                    if kind == b"X" and size == 0:
+                        break
+                    if kind != b"O":
+                        raise RuntimeError((kind, size))
+                    output += stream.read(size)
+                if output != expected:
+                    raise RuntimeError("warm output changed")
+        samples.append((time.perf_counter()-started)*1000)
+    report(warm_ms=statistics.median(samples[2:]))
+
+
 def measure():
     package()
     expected = run("list", "--json")
     pid = daemon()
     wall, usage = [], []
-    for _ in range(12):
+    for i in range(12):
+        if i == 2:
+            daemon_start = cpu(pid)
         start = time.perf_counter()
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         out = run("list", "--json")
@@ -168,6 +204,14 @@ def measure():
         usage.append((after.ru_utime+after.ru_stime-before.ru_utime-before.ru_stime)*1000)
         if out != expected:
             raise RuntimeError("list output changed")
+    report(daemon_list_cpu_ms=(cpu(pid) - daemon_start)*100)
+    if not standalone and (root / "bin/regent.js.pl").exists():
+        # The first warm-Daemon invocation also starts the lazy command worker.
+        report(worker_start_list_ms=wall[0])
+        warm(expected)
+        report(warm_MB=footprint(pid))
+        # Allow 30 s for a worker with no clients to retire.
+        time.sleep(30)
     time.sleep(4)
     report(list_ms=statistics.median(wall[2:]), list_cpu_ms=statistics.median(usage[2:]),
            idle_MB=footprint(pid))

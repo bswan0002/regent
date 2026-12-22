@@ -98,6 +98,7 @@ const projectHost = Effect.gen(function* () {
   const host = yield* CliHost;
   return {
     configDir: Config.defaultConfigDir(host.env),
+    env: host.env,
     // As `NodeOS.homedir()` reads it, but from the host's environment.
     home: host.env["HOME"] ?? NodeOS.homedir(),
     cwd: host.cwd,
@@ -109,7 +110,7 @@ type ProjectHost = Effect.Success<typeof projectHost>;
 /** The root a project would take: `[dir]` as given, else the one found from the cwd. */
 const chosenRoot = (host: ProjectHost, dir: Option.Option<string>) =>
   Option.match(dir, {
-    onNone: () => Effect.succeed(detectRoot(host.cwd)),
+    onNone: () => detectRoot(host.cwd, host.env),
     onSome: (typed) => {
       const real = typedDirectory(typed, host.cwd, host.home);
       return real === undefined
@@ -138,7 +139,7 @@ const addProject = Effect.fn("cli/project.addProject")(function* (
   host: ProjectHost,
   project: { readonly name: string; readonly root: string; readonly defaults: ProjectDefaults },
 ) {
-  const config = Config.load(host.configDir);
+  const config = Config.load(host.configDir, host.home);
   const problem =
     rootProblem(config, project.root, host.home) ?? projectNameProblem(config, project.name);
   if (problem !== undefined) return yield* new ProjectRefused({ reason: problem });
@@ -204,7 +205,7 @@ const listCommand = Command.make("list", { json: jsonFlag }).pipe(
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
       const host = yield* projectHost;
-      const config = Config.load(host.configDir);
+      const config = Config.load(host.configDir, host.home);
       const entries = [
         ...config.projects.map((project) => ({ ...project, status: "ok" as const })),
         ...config.projectProblems.map(({ project, root, ...problem }) => ({
@@ -472,7 +473,7 @@ export const initCommand = Command.make("init", {
         }
       }
 
-      const existing = projectWithRoot(Config.load(host.configDir), root.dir);
+      const existing = projectWithRoot(Config.load(host.configDir, host.home), root.dir);
       let project:
         | { readonly outcome: "existing"; readonly name: string }
         | ({ readonly outcome: "added" } & AddedProject);
@@ -482,7 +483,7 @@ export const initCommand = Command.make("init", {
         );
         project = { outcome: "existing", name: existing };
       } else {
-        const config = Config.load(host.configDir);
+        const config = Config.load(host.configDir, host.home);
         const basename = NodePath.basename(root.dir);
         const name = Option.isSome(flags.name)
           ? flags.name.value

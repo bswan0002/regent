@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { type LayoutExecutor, makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import { connectOrStart, type DaemonLauncher } from "../client/ensureDaemon.ts";
+import type { FollowState } from "./follow.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
 import {
@@ -31,6 +32,10 @@ export interface CliHostShape {
    * says so only when written to. A command that runs until stopped, `list --watch`, ends here.
    */
   readonly stdoutClosed: Effect.Effect<void>;
+  /** Hosted output for long-running subscriptions, and the position an
+   * independent CLI resumes from when its hosting Daemon goes away. */
+  readonly writeLine?: (line: string | undefined, state?: FollowState) => Effect.Effect<void>;
+  readonly resume?: FollowState;
   /**
    * Rex, for what only it knows: whether a block an attached Thread's TUI runs in is open, and
    * whether it is new enough to say (#755).
@@ -56,17 +61,17 @@ export const make = (
   stdoutClosed: host.stdoutClosed ?? Effect.never,
   rex: host.rex ?? {
     blockOpen: Effect.fn("CliHost.rex.blockOpen")(function* (block) {
-      return yield* (yield* hostRex(host.env)).blockOpen(block);
+      return yield* (yield* hostRex(host.env, host.cwd)).blockOpen(block);
     }),
-    supported: Effect.flatMap(hostRex(host.env), (rex) => rex.supported),
+    supported: Effect.flatMap(hostRex(host.env, host.cwd), (rex) => rex.supported),
   },
   paths: statePaths(defaultStateDir(host.env)),
 });
 
 /** The Rex the daemon would find from `env` (`rexCommand`). */
-const hostRex = (env: CliHostShape["env"]) =>
+const hostRex = (env: CliHostShape["env"], cwd: string) =>
   Effect.map(HostProcess.Platform, (platform) =>
-    makeRexLayout({ rex: rexCommand(hostRexSearch(env, platform)) }),
+    makeRexLayout({ rex: rexCommand(hostRexSearch(env, platform)), host: { env, cwd } }),
   );
 
 /** Fails with `ShellRefused` in a hook's shell, saying a hook cannot do `what` (ADR-0015). */
@@ -78,5 +83,12 @@ export const refuseInHookShell = (what: string) =>
  * A hook's only connects: its daemon must already run (`connectOrStart`).
  */
 export const daemonClient = CliHost.use((host) =>
-  connectOrStart(host.paths, cliConnectOptions(host.env), host.launcher),
+  connectOrStart(
+    host.paths,
+    {
+      ...cliConnectOptions(host.env),
+      singleStream: host.writeLine !== undefined,
+    },
+    host.launcher,
+  ),
 );
