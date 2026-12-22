@@ -1,0 +1,16 @@
+{
+  "list_ms": 199.32,
+  "list_cpu_ms": 250.21,
+  "idle_MB": 149.0,
+  "frame_ms": 553.9,
+  "tui_idle_pct": 1.18,
+  "tui_MB": 87.0,
+  "codex_MB": 78.0,
+  "event_cpu_ms": 62.25,
+  "loaded_MiB": 196.89,
+  "commits_24s": 60,
+  "wrapper_MB": 53.0,
+  "files": 375,
+  "install_MB": 519.58,
+  "sdk_binary_MB": 383.8
+}
