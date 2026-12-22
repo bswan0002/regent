@@ -108,6 +108,19 @@ echo "$doctor"
 grep -q '^ok *node:' <<<"$doctor" || fail "regent doctor did not report"
 
 regent list
+# With a matching Daemon the installed command must work even when Node
+# cannot start. Compare it byte for byte to the explicit Node entry.
+mkdir "$scratch/no-node"
+printf '#!/bin/sh\nexit 89\n' > "$scratch/no-node/node"
+chmod +x "$scratch/no-node/node"
+(
+  cd "$scratch/work"
+  machine REGENT_STATE_DIR="$state" REGENT_CONFIG_DIR="$scratch/config" \
+    node "$package/bin/regent.js" list --json > "$scratch/direct"
+  machine REGENT_STATE_DIR="$state" REGENT_CONFIG_DIR="$scratch/config" \
+    PATH="$scratch/no-node:$machine_path" regent list --json > "$scratch/hosted"
+  cmp "$scratch/direct" "$scratch/hosted"
+)
 first=$(daemon_pid)
 ps -o command= -p "$first" | grep -qF "$package/src/daemon/main.js" ||
   fail "the Daemon (pid $first) does not run from the install: $(ps -o command= -p "$first")"

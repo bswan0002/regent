@@ -26,8 +26,11 @@ const INHERITED_GIT = [
   "GIT_PREFIX",
 ];
 
-const cleanEnv = (extra: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv => {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+const cleanEnv = (
+  extra: Readonly<Record<string, string>> = {},
+  base = process.env,
+): NodeJS.ProcessEnv => {
+  const env: NodeJS.ProcessEnv = { ...base, ...extra };
   for (const key of INHERITED_GIT) delete env[key];
   return env;
 };
@@ -234,13 +237,14 @@ export const gitExit = (
   cwd: string,
   args: ReadonlyArray<string>,
   timeoutMs: number,
+  env?: NodeJS.ProcessEnv,
 ): Effect.Effect<{ readonly exitCode: number; readonly stdout: string }, WorkspaceCommandFailed> =>
   Effect.callback<{ readonly exitCode: number; readonly stdout: string }, WorkspaceCommandFailed>(
     (resume) => {
       const child = NodeChildProcess.execFile(
         "git",
         ["-C", cwd, ...args],
-        { cwd, env: cleanEnv(), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
+        { cwd, env: cleanEnv({}, env), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
         (error, stdout) => {
           if (error === null) return resume(Effect.succeed({ exitCode: 0, stdout }));
           const code = (error as { readonly code?: unknown }).code;

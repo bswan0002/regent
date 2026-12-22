@@ -32,6 +32,9 @@ export interface CliRun {
  */
 const asHuman = (env: Record<string, string>, inherit = true) => ({
   ...(inherit ? process.env : {}),
+  // The live suite simulates launchd's PATH, where Node is absent. Give
+  // the installed client's cold fallback the same Node as the source tests.
+  ...(process.env["REGENT_TEST_BIN"] ? { REGENT_NODE: process.execPath } : {}),
   REGENT_THREAD: "",
   REGENT_TOKEN: "",
   REGENT_HOOK_CREDENTIAL: "",
@@ -62,12 +65,18 @@ export const runCli = (
   }: { readonly bin?: string; readonly signal?: AbortSignal; readonly inherit?: boolean } = {},
 ): Promise<CliRun> =>
   new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(process.execPath, [bin, ...args], {
-      ...(cwd === undefined ? {} : { cwd }),
-      ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" }),
-      env: asHuman(env, inherit),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
+    // Exercise the installed executable, including its shebang and warm path.
+    const packed = bin === process.env["REGENT_TEST_BIN"];
+    const child = NodeChildProcess.spawn(
+      packed ? bin : process.execPath,
+      packed ? args : [bin, ...args],
+      {
+        ...(cwd === undefined ? {} : { cwd }),
+        ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" }),
+        env: asHuman(env, inherit),
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -81,10 +90,14 @@ export const runCli = (
  * and stdout piped and its stderr this process's, for a test that talks to it while it runs.
  */
 export const spawnCli = (args: ReadonlyArray<string>, env: Record<string, string>) =>
-  NodeChildProcess.spawn(process.execPath, [BIN, ...args], {
-    env: asHuman(env),
-    stdio: ["pipe", "pipe", "inherit"],
-  });
+  NodeChildProcess.spawn(
+    process.env["REGENT_TEST_BIN"] ? BIN : process.execPath,
+    process.env["REGENT_TEST_BIN"] ? args : [BIN, ...args],
+    {
+      env: asHuman(env),
+      stdio: ["pipe", "pipe", "inherit"],
+    },
+  );
 
 export const isAlive = (pid: number) => {
   try {

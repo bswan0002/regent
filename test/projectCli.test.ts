@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
 import { pluginStep } from "../src/cli/project.ts";
-import type { DoctorHost } from "../src/doctor/probe.ts";
+import { findOnPath, type DoctorHost } from "../src/doctor/probe.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { makeCli } from "./cliInProcess.ts";
@@ -44,6 +44,8 @@ const machine = Effect.gen(function* () {
     `#!/bin/sh\nprintf '%s\\n' "$*" >> '${claudeLog}'\n[ "$1" = "--version" ] && echo "2.1.336 (Claude Code)"\nexit 0\n`,
     0o755,
   );
+  // The caller owns PATH, including the git that discovers the root.
+  NodeFS.symlinkSync(findOnPath("git", process.env)!, NodePath.join(bin, "git"));
   // A Rex that cannot run, so doctor fails it whether or not this host has the Rex app (#534).
   write(NodePath.join(bin, "rex"), "#!/bin/sh\necho 'rex: broken' >&2\nexit 1\n", 0o755);
   const cli = makeCli({ root, stateDir });

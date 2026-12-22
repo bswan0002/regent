@@ -26,6 +26,7 @@ export const ENTRIES = {
   /** The CLI, which attach's wrapper runs. */
   cli: "bin/regent",
   daemon: "src/daemon/main",
+  cliWorker: "src/cli/worker",
   /** The Claude channel server, which the adapter plugin's launcher runs. */
   claudeChannel: "src/adapters/claude/main",
   /** A stdio MCP server, which Codex runs. */

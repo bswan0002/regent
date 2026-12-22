@@ -44,6 +44,13 @@ if (!NodeFS.existsSync(NodePath.join(PACKAGE, bin))) {
   throw new Error(`${PACKAGE} has no ${bin}. Run \`vp pack\` first, or \`vp run build:package\`.`);
 }
 
+// The same path is both a shell command (Perl shebang) and a Node entry
+// (upgrade, wrappers and scripts). Never redirect explicit Node invocations.
+const client = NodeFS.readFileSync(NodePath.join(REPO, "bin/regent.ts.pl"), "utf8");
+NodeFS.writeFileSync(
+  NodePath.join(PACKAGE, bin + ".pl"),
+  client.replace("my $stamp = '';", `my $stamp = '${version}';`),
+);
 const manifest = {
   name: packageJson.name,
   version,
