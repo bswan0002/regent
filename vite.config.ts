@@ -53,7 +53,7 @@
  */
 import "vite-plus/test/config";
 import { defineConfig } from "vite-plus";
-import { ENTRY_NAMES, entryPath } from "./src/regentFiles.ts";
+import { ENTRIES, ENTRY_NAMES, entryPath } from "./src/regentFiles.ts";
 
 const RESTRICTED_IMPORT_PATHS = [
   {
@@ -76,12 +76,19 @@ export default defineConfig({
     // Flaky tests are fixed, not retried.
     retry: 0,
   },
-  // The npm package's files (#397), which scripts/build-package.ts packs. As t3code's server
-  // (`apps/server/vite.config.ts`), but unbundled: each module keeps its path, so the package
-  // has the checkout's layout with `.js` for `.ts` (src/regentFiles.ts).
+  // Bundle as t3code's apps/server does. Shared chunks live one level below the root
+  // because regentFiles derives the installed root from import.meta.dirname.
   pack: {
-    entry: ENTRY_NAMES.map(entryPath),
-    unbundle: true,
+    entry: Object.fromEntries(ENTRY_NAMES.map((name) => [ENTRIES[name], entryPath(name)])),
+    format: "esm",
+    minify: true,
+    sourcemap: true,
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    deps: {
+      alwaysBundle: /^(?!react-devtools-core$)/,
+      neverBundle: ["react-devtools-core"],
+      onlyBundle: false,
+    },
     root: ".",
     outDir: "dist/package",
     fixedExtension: false,
@@ -89,7 +96,10 @@ export default defineConfig({
     report: false,
     // Comments name source files, which the package does not have. Licence comments stay.
     inputOptions: { experimental: { attachDebugInfo: "none" } },
-    outputOptions: { comments: { legal: true, annotation: true, jsdoc: false } },
+    outputOptions: {
+      chunkFileNames: "src/[name]-[hash].js",
+      comments: { legal: true, annotation: true, jsdoc: false },
+    },
   },
   staged: {
     // In order, so lint reads the formatted file. CI lint failures cost a full round trip.
