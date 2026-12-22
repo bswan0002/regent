@@ -498,6 +498,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     "/usr/bin/env",
     `REGENT_STATE_DIR=${NodePath.dirname(socketPath)}`,
     `REGENT_CONFIG_DIR=${options.configDir}`,
+    // Rex launches this from its own environment. A late wrapper can start another
+    // daemon after fixture cleanup has stopped the first one.
+    ...(process.env["REGENT_TEST_RUNNER_PID"]
+      ? [`REGENT_TEST_RUNNER_PID=${process.env["REGENT_TEST_RUNNER_PID"]}`]
+      : []),
     ...(PINNED_BUILD === undefined ? [] : [`REGENT_BUILD=${PINNED_BUILD}`]),
     process.execPath,
     REGENT_BIN,

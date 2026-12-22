@@ -8,8 +8,9 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { isAlive, killDaemonsIn } from "./cliProcess.ts";
-import { tempStateDir } from "./harness.ts";
+import { isAlive, killDaemonsIn, runCli } from "./cliProcess.ts";
+import { connect, tempStateDir } from "./harness.ts";
+import { statePaths } from "../src/paths.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 
 const RUNNER = NodePath.join(import.meta.dirname, "fixtures", "daemon-runner.ts");
@@ -84,6 +85,36 @@ describe("a daemon's lifetime", () => {
       yield* Effect.sleep("3 seconds");
 
       expect(isAlive(pid)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("an idle daemon exits and the next command starts a fresh one", () =>
+    Effect.gen(function* () {
+      const dir = yield* stateDir;
+      const status = Effect.promise(() =>
+        runCli(["daemon", "status", "--json"], {
+          REGENT_STATE_DIR: dir,
+          REGENT_DAEMON_IDLE_SECONDS: "1",
+        }),
+      ).pipe(
+        Effect.map((run) => {
+          expect(run.code, run.stderr).toBe(0);
+          return (JSON.parse(run.stdout) as { pid: number }).pid;
+        }),
+      );
+      const pid = yield* status;
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* connect(statePaths(dir).socket);
+          // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the real subprocess must cross multiple idle deadlines with this client connected.
+          yield* Effect.sleep("3 seconds");
+          expect((yield* client.status).pid).toBe(pid);
+        }),
+      );
+      yield* waitOutsideDaemon("idle daemon closes its process", () => !isAlive(pid), {
+        timeoutMs: 15_000,
+      });
+      expect(yield* status).not.toBe(pid);
     }).pipe(Effect.scoped),
   );
 

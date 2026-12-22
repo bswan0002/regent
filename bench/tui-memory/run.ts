@@ -9,6 +9,7 @@
  *        [--every N] [--turns N] [--threads N] [--recorded N] [--no-hooks] [--quick] [--keep]
  *        [--snapshot] [--passive] [--explore]
  */
+import { runnerEnv } from "../runner.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
@@ -70,6 +71,7 @@ const ENV: NodeJS.ProcessEnv = (() => {
   }
   return {
     ...env,
+    ...runnerEnv,
     REGENT_STATE_DIR: D.state,
     REGENT_CONFIG_DIR: D.config,
     FAKE_PI_LOG: NodePath.join(BENCH, "pi.log"),
@@ -323,6 +325,7 @@ interface Tui {
 const startTui = async (): Promise<Tui> => {
   const port = await freePort();
   const envArgs = [
+    ...Object.keys(runnerEnv),
     "REGENT_STATE_DIR",
     "REGENT_CONFIG_DIR",
     "PATH",

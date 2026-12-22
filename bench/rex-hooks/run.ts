@@ -11,6 +11,7 @@
  * Usage: node bench/rex-hooks/run.ts [--out DIR] [--only w1,w2,w2wt,w3chat,w3tui,w3layout,w3attach,w4] [--quick]
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A standalone benchmark script, no Effect runtime.
+import { runnerEnv } from "../runner.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -94,6 +95,7 @@ const baseEnv = (): NodeJS.ProcessEnv => {
   }
   return {
     ...env,
+    ...runnerEnv,
     REGENT_STATE_DIR: D.state,
     REGENT_CONFIG_DIR: D.config,
     FAKE_PI_LOG: NodePath.join(BENCH, "pi.log"),
@@ -852,6 +854,7 @@ const w3chat = async () => {
     LANG: ENV.LANG,
     REX_BLOCK: origin,
     REGENT_CONFIG_DIR: D.config,
+    ...runnerEnv,
     REGENT_STATE_DIR: D.state,
   };
   const req = {
@@ -1083,9 +1086,15 @@ const w3tui = async () => {
   regent("archive", "w3tui-target");
 };
 const envArgs = () =>
-  ["REGENT_STATE_DIR", "REGENT_CONFIG_DIR", "PATH", "PI_CODING_AGENT_DIR", "HOME", "LANG"].flatMap(
-    (k) => ["--env", `${k}=${ENV[k] ?? ""}`],
-  );
+  [
+    ...Object.keys(runnerEnv),
+    "REGENT_STATE_DIR",
+    "REGENT_CONFIG_DIR",
+    "PATH",
+    "PI_CODING_AGENT_DIR",
+    "HOME",
+    "LANG",
+  ].flatMap((k) => ["--env", `${k}=${ENV[k] ?? ""}`]);
 
 // ---------- W4: worker/reviewer pairs ----------
 const w4 = async () => {

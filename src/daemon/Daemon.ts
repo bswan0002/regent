@@ -49,6 +49,8 @@ export interface DaemonConfig {
 
 export interface RunningDaemon {
   readonly paths: StatePaths;
+  /** Production lifetime guard. Tests opt in so it never advances their TestClock. */
+  readonly untilIdle: (milliseconds: number) => Effect.Effect<void>;
   /** Completes when a client asks the daemon to stop; fails if the daemon can no longer run. */
   readonly untilStop: Effect.Effect<void, Database.DatabaseWriterExited>;
   /** Waits for the effect worker to go idle (`Worker.drain`). Only tests call it. */
@@ -190,7 +192,7 @@ export const start: (
     (module) => module.quiesce?.(SETTLE_LIMIT) ?? Effect.succeed([]),
     { concurrency: "unbounded" },
   ).pipe(Effect.map((unsettled) => unsettled.flat()));
-  yield* SocketServer.listen(paths.socket, {
+  const idleGeneration = yield* SocketServer.listen(paths.socket, {
     versions,
     engine,
     hookRuns,
@@ -214,5 +216,29 @@ export const start: (
     () => Effect.sync(() => NodeFS.rmSync(paths.runtime, { force: true })),
   );
 
-  return { paths, untilStop: Deferred.await(stop), drain: worker.drain };
+  // The global PR sweep schedules itself even with no targets. Every pollable target
+  // belongs to a live Thread. All other pending timers count, however far in the future.
+  const quiet = sql<{ busy: number }>`
+    SELECT EXISTS(SELECT 1 FROM threads WHERE archived_at IS NULL)
+      OR EXISTS(SELECT 1 FROM waits WHERE ended_at IS NULL)
+      OR EXISTS(SELECT 1 FROM messages WHERE not_before IS NOT NULL AND status = 'pending')
+      OR EXISTS(SELECT 1 FROM effect_outbox WHERE status = 'running'
+        OR (status = 'pending' AND effect_type <> 'pull-requests.watch')) AS busy
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows[0]?.busy === 0),
+    Effect.orElseSucceed(() => false),
+  );
+  const untilIdle = Effect.fn("Daemon.untilIdle")(function* (milliseconds: number) {
+    if (milliseconds === 0) return yield* Effect.never;
+    let previous = (yield* quiet) ? yield* idleGeneration : undefined;
+    while (true) {
+      yield* Effect.sleep(milliseconds);
+      const current = yield* idleGeneration;
+      const idle = current !== undefined && (yield* quiet) && current === (yield* idleGeneration);
+      if (idle && current === previous) return;
+      previous = idle ? current : undefined;
+    }
+  });
+  return { paths, untilIdle, untilStop: Deferred.await(stop), drain: worker.drain };
 });

@@ -34,6 +34,11 @@ scrubProcessEnv();
 process.once("SIGTERM", armGraceExit);
 process.once("SIGINT", armGraceExit);
 
+// Ten minutes keeps bursts of shell commands warm. Zero opts out.
+const seconds = Number(process.env["REGENT_DAEMON_IDLE_SECONDS"] ?? 600);
+const idleMs =
+  Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 2147483 ? seconds * 1000 : 600_000;
+
 const program = Effect.scoped(
   Effect.gen(function* () {
     yield* hydratePathFromLoginShell(process.env);
@@ -41,6 +46,7 @@ const program = Effect.scoped(
     const daemon = yield* Daemon.start({ stateDir: defaultStateDir() });
     yield* Effect.logInfo(`Regent daemon ready on ${daemon.paths.socket}`);
     yield* daemon.untilStop.pipe(
+      Effect.raceFirst(daemon.untilIdle(idleMs)),
       Effect.tapError((error) =>
         Effect.sync(() => {
           process.exitCode = 1;

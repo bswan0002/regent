@@ -7,6 +7,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A plain Node script that plays a test runner process.
 // @effect-diagnostics globalTimers:off -- Keeps the process alive until the test kills it.
+import { runnerEnv } from "../../bench/runner.ts";
 import { runCli } from "../cliProcess.ts";
 
 const mode = process.argv[2];
@@ -18,7 +19,7 @@ if (stateDir === undefined) throw new Error("REGENT_STATE_DIR is not set");
 
 const run = await runCli(["daemon", "status", "--json"], {
   REGENT_STATE_DIR: stateDir,
-  REGENT_TEST_RUNNER_PID: mode === "watched" ? String(process.pid) : "",
+  ...(mode === "watched" ? runnerEnv : { REGENT_TEST_RUNNER_PID: "" }),
 });
 if (run.code !== 0) throw new Error(`regent daemon status failed: ${run.stderr}`);
 process.stdout.write(run.stdout);

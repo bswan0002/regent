@@ -93,16 +93,19 @@ const toProtocolError = (cause: Cause.Cause<unknown>): ProtocolError => {
   };
 };
 
+type Idle = Effect.Effect<number | undefined>;
+
 /** Listens until the scope closes. The caller must hold the ownership lock: it unlinks a stale socket. */
 export const listen: (
   socketPath: string,
   handlers: ServerHandlers,
-) => Effect.Effect<void, SocketListenError, Scope.Scope> = Effect.fn("SocketServer.listen")(
+) => Effect.Effect<Idle, SocketListenError, Scope.Scope> = Effect.fn("SocketServer.listen")(
   function* (socketPath, handlers) {
     const fibers = yield* FiberSet.make<unknown, unknown>();
     /** Adapter builds that differ from the daemon's, each logged once. */
     const loggedAdapterBuilds = new Set<string>();
     const runFork = yield* FiberSet.runtime(fibers)<never>();
+    let generation = 0;
     const sockets = new Set<NodeNet.Socket>();
 
     const handle = (
@@ -148,11 +151,13 @@ export const listen: (
     };
 
     const onConnection = (socket: NodeNet.Socket) => {
+      generation++;
       sockets.add(socket);
       socket.setEncoding("utf8");
       socket.on("error", () => {});
       const subscriptions = new Set<Fiber.Fiber<unknown, unknown>>();
       socket.on("close", () => {
+        generation++;
         sockets.delete(socket);
         for (const fiber of subscriptions) runFork(Fiber.interrupt(fiber));
       });
@@ -356,6 +361,10 @@ export const listen: (
           for (const socket of sockets) socket.destroy();
           server.close(() => resume(Effect.void));
         }).pipe(Effect.andThen(Effect.sync(() => NodeFS.rmSync(socketPath, { force: true })))),
+    );
+    // Detect even a short connection that came and went while the idle check slept.
+    return Effect.map(FiberSet.size(fibers), (active) =>
+      active === 0 && sockets.size === 0 ? generation : undefined,
     );
   },
 );
