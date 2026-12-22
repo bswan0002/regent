@@ -58,6 +58,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script for the layout's command.
 import * as NodePath from "node:path";
+import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -150,7 +151,7 @@ import { resolveLaunchCommand } from "../harness/executable.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
 import { threadLaunchSettings } from "../roles/Roles.ts";
 import { withAttachEffort } from "../harness/effort.ts";
-import { isSameProcess } from "../headless/processIdentity.ts";
+import { pidExists, verifyProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { agentBlock } from "./agentAttach.ts";
@@ -1791,7 +1792,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             if (s.attachRow.status === "handoff") return;
             const running = s.attachRow.status === "running";
             const watched = Phase.watchedProcess(s);
-            if (watched === undefined || isSameProcess(watched.pid, watched.processStart)) {
+            if (
+              watched === undefined ||
+              (yield* verifyProcess(watched.pid, watched.processStart))
+            ) {
               const block = yield* blockState(s);
               if (block === "closed") return blockClosed(threadId, s.attachRow.attach_id);
               if (block !== "open") {
@@ -1807,9 +1811,44 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                   };
                 }
               }
-              return payload.missed
-                ? again(PID_WATCH_INTERVAL, { ...payload, missed: false })
-                : again(PID_WATCH_INTERVAL);
+              if (payload.missed) return again(PID_WATCH_INTERVAL, { ...payload, missed: false });
+              let verified = yield* Clock.currentTimeMillis;
+              return {
+                ...again(PID_WATCH_INTERVAL),
+                stillQuiet: Effect.fn("AttachModule.stillQuiet")(function* (dirty: boolean) {
+                  // A command can replace the wrapper with its TUI or close the attach.
+                  if (dirty) {
+                    const current = yield* snapshotById(threadId, payload.attachId).pipe(
+                      Effect.orDie,
+                    );
+                    if (
+                      current === undefined ||
+                      current.attachRow.status !== s.attachRow.status ||
+                      current.attachRow.block !== s.attachRow.block ||
+                      Phase.closing(current) !== Phase.closing(s)
+                    )
+                      return false;
+                    const owner = Phase.watchedProcess(current);
+                    if (
+                      owner?.pid !== watched?.pid ||
+                      owner?.processStart !== watched?.processStart
+                    )
+                      return false;
+                  }
+                  if (
+                    s.attachRow.block &&
+                    Phase.closesWithBlock(s) &&
+                    !blockWatch.quiet(s.attachRow.block) &&
+                    !payload.rexFailed
+                  )
+                    return false;
+                  if (watched === undefined) return true;
+                  const now = yield* Clock.currentTimeMillis;
+                  if (now - verified < 30_000) return pidExists(watched.pid);
+                  verified = now;
+                  return yield* verifyProcess(watched.pid, watched.processStart);
+                }),
+              };
             }
             if (!payload.missed) return again(PID_WATCH_INTERVAL, { ...payload, missed: true });
             // The abort ends the attach, and this watch with it: its block is watched no more.

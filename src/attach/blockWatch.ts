@@ -41,6 +41,8 @@ export type Observed = "open" | "closed" | { readonly failed: string };
 export interface BlockWatch {
   /** Follows the attach's block from now on, and says what Rex last said of it. */
   readonly observe: (attach: WatchedAttach) => Effect.Effect<Observed>;
+  /** A cheap peek must not consume a transient failure before the executor reports it. */
+  readonly quiet: (block: string) => boolean;
   /** Stops following the attach; the stream stops with the last one. */
   readonly forget: (attachId: string) => Effect.Effect<void>;
 }
@@ -254,6 +256,7 @@ export const makeBlockWatch = Effect.fn("BlockWatch.make")(function* <E>(
   };
 
   const watch: BlockWatch = {
+    quiet: (block) => !unread.has(block) && (states.get(block) ?? "open") === "open",
     observe: (attach) =>
       Effect.suspend(() => {
         const known = attaches.get(attach.attachId);

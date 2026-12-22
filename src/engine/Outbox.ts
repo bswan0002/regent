@@ -38,7 +38,16 @@ export interface Skip {
   readonly now: number;
 }
 
+/** A pending row with a cheaper way to tell whether its executor needs to run.
+ * Losing this map on restart makes the original deadline authoritative again. */
+export interface Watch {
+  due: number;
+  readonly interval: number;
+  readonly check: (commandsCommitted: boolean) => Effect.Effect<boolean>;
+}
+
 export interface Outbox {
+  readonly watches: Map<string, Watch>;
   /** Inside the command's transaction. */
   readonly enqueue: (input: {
     readonly commandId: string;
@@ -125,6 +134,7 @@ export interface Outbox {
 
 export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.fn("Outbox.make")(
   function* (sql) {
+    const watches = new Map<string, Watch>();
     const available = yield* Queue.dropping<void>(64);
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
     const notifyAvailable = Queue.offer(available, undefined).pipe(Effect.asVoid);
@@ -142,16 +152,22 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         : sql`NOT (candidate.available_at > ${skip.now} AND candidate.effect_id IN ${ids})`;
     };
 
+    // Sleeping watches neither claim a slot nor delay later work for the same Thread.
+    const awake = (alias: "active" | "candidate") =>
+      watches.size === 0
+        ? sql`1 = 1`
+        : sql`NOT (${sql.in(`${alias}.effect_id`, [...watches.keys()])})`;
+
     const claimable = (availableBefore: number | undefined, skip?: Skip) => sql`
       ${availableBefore === undefined ? sql`1 = 1` : sql`candidate.available_at <= ${availableBefore}`}
-      AND candidate.status = 'pending'
+      AND candidate.status = 'pending' AND ${awake("candidate")}
       AND NOT EXISTS (
         SELECT 1 FROM effect_outbox AS active
         WHERE active.thread_id IS candidate.thread_id
           AND (
             active.status = 'running'
             OR (
-              active.status = 'pending' AND active.rowid < candidate.rowid
+              active.status = 'pending' AND ${awake("active")} AND active.rowid < candidate.rowid
               AND NOT (active.attempt_count = 0 AND active.available_at > candidate.available_at)
               AND ${notSkipped(skip, "active")}
             )
@@ -184,6 +200,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
       );
 
     return {
+      watches,
       enqueue: ({ commandId, threadId, effects, now }) =>
         Effect.forEach(
           effects,
@@ -237,6 +254,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
             `.pipe(Effect.map((rows) => rows.map((row) => row.effect_id))),
       signalCancellations: Effect.fn("Outbox.signalCancellations")(function* (effectIds) {
         for (const effectId of effectIds) {
+          watches.delete(effectId);
           const signal = cancellationSignals.get(effectId);
           if (signal !== undefined) yield* Deferred.succeed(signal, undefined);
         }

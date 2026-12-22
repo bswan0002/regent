@@ -262,6 +262,9 @@ export interface FollowUp {
 export interface Again<P = unknown> {
   readonly _tag: "Again";
   readonly afterMs: number;
+  /** A read-only check. While true, leave the pending row alone. A false answer
+   * wakes its normal serialized executor, which revalidates before acting. */
+  readonly stillQuiet?: (commandsCommitted: boolean) => Effect.Effect<boolean>;
   readonly payload?: P;
 }
 

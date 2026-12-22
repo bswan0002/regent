@@ -202,6 +202,14 @@ def measure():
             if db.execute("select count(*) from effect_outbox where effect_type='attach.watch' and status in ('pending','running')").fetchone()[0] < 2:
                 raise RuntimeError("missing watches")
             report(commits_24s=count, wrapper_MB=footprint(a.pid))
+    # Losing the terminal and wrapper must not leave a Thread attached.
+    with contextlib.closing(sqlite3.connect("file:regent.sqlite?mode=ro", uri=True)) as db:
+        end = time.monotonic() + 12
+        while db.execute("select count(*) from attachments").fetchone()[0]:
+            if time.monotonic() > end:
+                raise RuntimeError("lost wrappers still attached")
+            time.sleep(.1)
+        report(detached=2)
     if daemon() != pid or ps(pid, "state").startswith("Z"):
         raise RuntimeError("Daemon died or restarted")
 

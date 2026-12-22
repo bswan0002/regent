@@ -10,6 +10,7 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- processStart is a synchronous `ps` check, called from plain predicates.
 import * as NodeChildProcess from "node:child_process";
+import * as Effect from "effect/Effect";
 
 const lstart = (pid: number, env: NodeJS.ProcessEnv): string | undefined => {
   try {
@@ -40,3 +41,39 @@ export const isSameProcess = (pid: number, start: string): boolean => {
   // for the leases a restarted Daemon still holds, is most often its own.
   return lstart(pid, process.env) === start;
 };
+
+/** The attach watch alone uses the cheap probe. Recovery and lease decisions always
+ * verify the start time. EPERM says a process exists but belongs to another user. */
+export const pidExists = (pid: number): boolean => {
+  if (pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+const readStart = (pid: number, env: NodeJS.ProcessEnv) =>
+  Effect.callback<string | undefined>((resume) => {
+    const child = NodeChildProcess.execFile(
+      "ps",
+      ["-o", "lstart=", "-p", String(pid)],
+      { env, timeout: 5000 },
+      (error, stdout) => resume(Effect.succeed(error ? undefined : stdout.trim() || undefined)),
+    );
+    return Effect.sync(() => {
+      child.kill();
+    });
+  });
+
+/** As isSameProcess, without blocking the Daemon on ps. */
+export const verifyProcess = Effect.fn("processIdentity.verifyProcess")(function* (
+  pid: number,
+  start: string,
+) {
+  if (!pidExists(pid)) return false;
+  const now = yield* readStart(pid, { ...process.env, TZ: "UTC", LC_ALL: "C" });
+  if (now === undefined) return false;
+  return now === start || (yield* readStart(pid, process.env)) === start;
+});

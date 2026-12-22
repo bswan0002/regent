@@ -469,6 +469,36 @@ const watched = (layout: FakeLayout, drain: Drain) =>
   });
 
 describe("a TUI whose Rex block was closed", () => {
+  it.effect("checks a quiet attach through drain without committing its unchanged answer", () =>
+    Effect.gen(function* () {
+      const {
+        idleThread,
+        attachRunning,
+        world: { layout, drain, stateDir, regent },
+      } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { wrapper } = yield* attachRunning(thread.id);
+      yield* watched(layout, drain);
+      const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database, { readOnly: true });
+      try {
+        const version = () => db.prepare("PRAGMA data_version").get()?.["data_version"];
+        const before = version();
+        for (let tick = 0; tick < 16; tick++) {
+          yield* TestClock.adjust("2 seconds");
+          expect(yield* drain()).toBeGreaterThanOrEqual(1);
+        }
+        expect(version()).toBe(before);
+        yield* wrapper.exited(0);
+        yield* drain({ advance: true });
+        expect((yield* regent.show(thread.id)).attach).toBeNull();
+        yield* TestClock.adjust("4 seconds");
+        expect(yield* drain()).toBe(0);
+      } finally {
+        db.close();
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is closed at Rex's event of it, and its exit detaches the Thread", () =>
     Effect.gen(function* () {
       const {

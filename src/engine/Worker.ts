@@ -11,7 +11,8 @@
  * when a slot's claim starts or ends, not on the outbox's notification: that is a queue the slots
  * take from, so a drain waiting on it would take their wakeups.
  * regent also adds watches (#343): an effect that returns `Again` goes back to pending as a timer,
- * so a daemon timer is an outbox row that drain reaches, where t3code sleeps in a fiber.
+ * unless it supplies a read-only stillQuiet check. The pending row survives a crash while
+ * its subsequent quiet deadlines live in memory. Slots and drain consult both schedules.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -199,18 +200,65 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         ? undefined
         : yield* encodeJson(outcome.payload).pipe(Effect.orDie);
     const changed = payloadJson !== undefined && payloadJson !== row.payload_json;
-    const settled = yield* outbox.again(row.effect_id, workerId, {
-      availableAt: now + outcome.afterMs,
-      payloadJson: changed ? payloadJson : undefined,
-      now,
-    });
+    // Install the exclusion before releasing the row: another slot can wake immediately.
+    if (!changed && outcome.stillQuiet !== undefined) {
+      outbox.watches.set(row.effect_id, {
+        due: now + outcome.afterMs,
+        interval: outcome.afterMs,
+        check: outcome.stillQuiet,
+      });
+    }
+    const settled = yield* outbox
+      .again(row.effect_id, workerId, {
+        availableAt: now + outcome.afterMs,
+        payloadJson: changed ? payloadJson : undefined,
+        now,
+      })
+      .pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (!Exit.isSuccess(exit) || !exit.value) outbox.watches.delete(row.effect_id);
+          }),
+        ),
+      );
     // An entry from before the last commit no longer marks its watch quiet.
     const commits = engine.commits();
     for (const [id, at] of quiet) if (at !== commits) quiet.delete(id);
     if (settled && !changed) quiet.set(row.effect_id, commitsAtClaim);
   });
 
+  const nextDue = (durable: number | undefined, drainAt?: number) => {
+    let next = durable;
+    for (const [id, watch] of outbox.watches) {
+      if (!Number.isFinite(watch.due)) continue;
+      if (drainAt !== undefined && watch.due > drainAt && quiet.get(id) === engine.commits())
+        continue;
+      next = Math.min(next ?? watch.due, watch.due);
+    }
+    return next;
+  };
+
   const claimAndRun = Effect.gen(function* () {
+    const nowAtClaim = yield* Clock.currentTimeMillis;
+    for (const [id, watch] of outbox.watches) {
+      if (watch.due > nowAtClaim) continue;
+      // Reserve synchronously, before another slot can take this check.
+      watch.due = Infinity;
+      const commits = engine.commits();
+      const same = yield* watch
+        .check(quiet.get(id) !== commits)
+        .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      // Cancellation can remove a watch while its check is in flight.
+      if (outbox.watches.get(id) !== watch) return true;
+      if (same) {
+        watch.due = (yield* Clock.currentTimeMillis) + watch.interval;
+        quiet.set(id, commits);
+      } else {
+        outbox.watches.delete(id);
+        quiet.delete(id);
+      }
+      return true;
+    }
     const row = yield* outbox.claimNext(workerId, yield* Clock.currentTimeMillis);
     if (row === undefined) return false;
     // A drain holding effects running waits until the claim is recorded, not only begun.
@@ -337,7 +385,10 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         const now = yield* Clock.currentTimeMillis;
         const commits = engine.commits();
         const effectIds = [...quiet].flatMap(([id, at]) => (at === commits ? [id] : []));
-        const next = yield* outbox.nextClaimableAt({ effectIds, now }).pipe(Effect.orDie);
+        const next = nextDue(
+          yield* outbox.nextClaimableAt({ effectIds, now }).pipe(Effect.orDie),
+          now,
+        );
         // A claim began or ended during the read, so the read may be stale.
         if (changed !== seen) continue;
         if (next === undefined) return ran - drained;
@@ -402,7 +453,9 @@ export const make = (engine: Engine, options: WorkerOptions) => {
           yield* Effect.sleep(Duration.millis(Math.min(1_000, livenessPollMs)));
           continue;
         }
-        const next = yield* outbox.nextClaimableAt().pipe(Effect.orElseSucceed(() => undefined));
+        const next = nextDue(
+          yield* outbox.nextClaimableAt().pipe(Effect.orElseSucceed(() => undefined)),
+        );
         const now = yield* Clock.currentTimeMillis;
         const sleepMs =
           next === undefined ? livenessPollMs : Math.min(livenessPollMs, Math.max(1, next - now));
