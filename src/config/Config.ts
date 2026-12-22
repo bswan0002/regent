@@ -429,6 +429,24 @@ export const loadSettings = (configDir: string): DaemonSettings | ConfigProblem 
   return settingsFrom(configDir, readToml(file));
 };
 
+/** Fleet events only need settings. Compare contents so even same-size edits on
+ * coarse-timestamp filesystems are visible. Keep just this Daemon's last file. */
+export const settingsReader = (configDir: string) => {
+  const file = settingsFile(configDir);
+  let previous: { text: string; settings: DaemonSettings | ConfigProblem } | undefined;
+  return () => {
+    if (!NodeFS.existsSync(file)) return DEFAULT_SETTINGS;
+    let text: string;
+    try {
+      text = NodeFS.readFileSync(file, "utf8");
+    } catch {
+      return loadSettings(configDir);
+    }
+    if (previous?.text !== text) previous = { text, settings: parseSettings(configDir, text) };
+    return previous.settings;
+  };
+};
+
 /** The settings `config.toml` would give if it held `text`. */
 export const parseSettings = (configDir: string, text: string): DaemonSettings | ConfigProblem =>
   settingsFrom(configDir, parseToml(settingsFile(configDir), text));

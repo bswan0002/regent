@@ -4,18 +4,12 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { fleetStream } from "../src/fleet/fleetStream.ts";
-import {
-  applyFleetEvent,
-  emptyFleet,
-  type FleetState,
-  type FleetThread,
-} from "../src/tui/fleetModel.ts";
-import { type CreateFixture, piTurn, setupCreate, single } from "./createFixture.ts";
+import type { FleetThread } from "../src/tui/fleetModel.ts";
+import { setupAttach } from "./attachFixture.ts";
+import { watchFleet } from "./fleetProbe.ts";
+import { piTurn, setupCreate, single } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
 const field = (text: string, key: string) =>
@@ -23,45 +17,6 @@ const field = (text: string, key: string) =>
     .split("\n")
     .find((line) => line.startsWith(`${key}: `))
     ?.slice(key.length + 2);
-
-/**
- * Reads the `fleet` stream in the background onto a queue, and applies each event as `regent tui`
- * does when the test takes it.
- */
-const watchFleet = (fixture: CreateFixture, input: { readonly archived?: boolean } = {}) =>
-  Effect.gen(function* () {
-    let state: FleetState = emptyFleet;
-    const events = yield* Queue.unbounded<FleetEvent<FleetThread>>();
-    yield* fixture.world.subscribe("fleet", input).pipe(
-      Stream.runForEach((event) => Queue.offer(events, event as FleetEvent<FleetThread>)),
-      Effect.forkScoped,
-    );
-    /** Applies the stream's events, waiting on each, until `check` holds. */
-    const until = (check: (state: FleetState) => boolean) =>
-      Effect.gen(function* () {
-        while (!check(state)) state = applyFleetEvent(state, yield* Queue.take(events));
-      });
-    yield* until((loaded) => loaded.loaded);
-    return {
-      state: () => state,
-      thread: (name: string) => state.threads.find((thread) => thread.name === name),
-      until,
-    };
-  });
-
-/**
- * Drains the daemon, then applies the stream's events until they match what `regent list` reads:
- * the daemon can commit a change the stream has not delivered yet.
- */
-const listMatches = (
-  fixture: CreateFixture,
-  fleet: Effect.Success<ReturnType<typeof watchFleet>>,
-) =>
-  Effect.gen(function* () {
-    yield* fixture.world.drain();
-    const listed = yield* fixture.regent.list();
-    yield* fleet.until(() => Equal.equals(fleet.state().threads, listed));
-  });
 
 describe("the fleet stream", () => {
   it.effect(
@@ -82,7 +37,7 @@ describe("the fleet stream", () => {
         const leadProcess = yield* fixture.world.wake(pi, lead.id);
         const link = yield* fixture.world.linkOf(leadProcess);
         const fleet = yield* watchFleet(fixture);
-        yield* listMatches(fixture, fleet);
+        yield* fleet.matches;
 
         const task = `Count the files.\nThen report.${" x".repeat(5_000)}`;
         const sent = yield* link.create({ task });
@@ -92,7 +47,7 @@ describe("the fleet stream", () => {
         const childProcess = yield* fixture.world.processOf(pi, child.id);
         expect(childProcess.prompts).toHaveLength(1);
         // What the stream built matches what `regent list` reads.
-        yield* listMatches(fixture, fleet);
+        yield* fleet.matches;
         // The child sits under its parent and serves the Request; the idle parent waits on it.
         expect(fleet.thread("general-1")).toMatchObject({
           parent: lead.id,
@@ -107,16 +62,61 @@ describe("the fleet stream", () => {
         });
         expect(fleet.thread("lead")?.turnState).toBe("waiting");
 
+        // Only the requester is renamed. The responder displays its name too.
+        yield* fixture.world.dispatch("thread.rename", { name: "owner" }, lead.id);
+        yield* fleet.matches;
+        expect(fleet.thread("general-1")?.servedRequest?.requester).toBe("owner");
+        yield* fixture.world.dispatch("thread.rename", { name: "lead" }, lead.id);
+        yield* fleet.matches;
         yield* piTurn(childProcess, "There are 42.");
-        yield* listMatches(fixture, fleet);
+        yield* fleet.matches;
         expect(leadProcess.prompts).toHaveLength(2);
         expect(fleet.thread("general-1")?.servedRequest).toBeNull();
         expect(fleet.thread("lead")?.turnState).not.toBe("waiting");
 
         yield* archive(child.id);
-        yield* listMatches(fixture, fleet);
+        yield* fleet.matches;
         expect(fleet.thread("general-1")).toBeUndefined();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("picks up same-size config edits and wait changes for both subscribers", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({ config: "wake_budget = 3" });
+      const { world } = fixture;
+      const clients = [yield* watchFleet(fixture), yield* watchFleet(fixture)];
+      const check = Effect.forEach(clients, (client) => client.matches);
+      const thread = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "one" }))
+        .thread;
+      yield* check;
+      world.writeConfig("wake_budget = 5");
+      yield* world.dispatch("thread.rename", { name: "two" }, thread.id);
+      yield* check;
+      expect(clients[0]!.thread("two")?.wakeBudget).toBe(5);
+      const process = yield* world.wake(world.pi, thread.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      yield* check;
+      const link = yield* world.linkOf(process);
+      const wait = yield* link.wait({ command: ["echo", "done"] });
+      yield* check;
+      yield* world.waits.end(field(wait.text, "wait_id")!, { code: 0 });
+      yield* check;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("follows an attach and the wrapper exit back to headless", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread } = yield* fixture.idleThread;
+      const fleet = yield* watchFleet(fixture);
+      const { wrapper } = yield* fixture.attachRunning(thread.id);
+      yield* fleet.matches;
+      expect(fleet.thread(thread.name)?.mode).toBe("attached");
+      yield* wrapper.exited(0);
+      yield* fleet.matches;
+      expect(fleet.thread(thread.name)?.mode).toBe("headless");
+    }).pipe(Effect.scoped),
   );
 
   it.effect("shows every client one order as Threads are placed and moved, kept by a restart", () =>
@@ -144,7 +144,7 @@ describe("the fleet stream", () => {
           { concurrency: "unbounded" },
         );
         for (const client of clients) {
-          yield* listMatches(fixture, client);
+          yield* client.matches;
           expect(names(client.state().threads)).toEqual(["b", "c", "a"]);
         }
         return clients[0]!.state().threads;
@@ -153,7 +153,7 @@ describe("the fleet stream", () => {
       const fleet = yield* watchFleet(again);
       expect(fleet.state().threads).toEqual(saved);
       yield* again.world.verbs.human.create({ where: { project: "alpha" }, name: "d" });
-      yield* listMatches(again, fleet);
+      yield* fleet.matches;
       expect(names(fleet.state().threads)).toEqual(["b", "c", "a", "d"]);
     }).pipe(Effect.scoped),
   );
@@ -182,7 +182,7 @@ describe("the fleet stream", () => {
       expect(fleet.state().attention[0]).toMatchObject({ kind: "message-to-human" });
 
       yield* archive(started.thread.id);
-      yield* listMatches(fixture, fleet);
+      yield* fleet.matches;
       expect(fleet.thread("general-1")?.archivedAt).not.toBeNull();
       expect(fleet.thread("general-1")).toBeDefined();
     }).pipe(Effect.scoped),

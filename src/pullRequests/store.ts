@@ -135,18 +135,31 @@ export const pullRequestViews = Effect.fn("pullRequests.pullRequestViews")(funct
   sql: SqlClient.SqlClient,
   threadId: string,
 ) {
-  const link = (yield* pullRequestLinks(sql, [threadId]))[0];
-  if (link !== undefined) {
-    const snapshot = snapshotOfLink(link);
-    const pullRequests: ReadonlyArray<PullRequestView> =
-      snapshot === undefined
-        ? []
-        : [{ repo: link.repo, number: link.number, state: snapshot.state, url: link.url }];
-    return { pullRequests, link: link.url };
-  }
-  const byThread = yield* storedPullRequests(sql, [threadId]);
-  const pullRequests: ReadonlyArray<PullRequestView> = [...(byThread.get(threadId)?.values() ?? [])]
-    .sort(byRepoAndNumber)
-    .map(viewOf);
-  return { pullRequests, link: undefined as string | undefined };
+  return (yield* pullRequestsByThread(sql, [threadId]))(threadId);
+});
+
+export const pullRequestsByThread = Effect.fn("pullRequests.byThread")(function* (
+  sql: SqlClient.SqlClient,
+  ids: ReadonlyArray<string>,
+) {
+  const links = new Map((yield* pullRequestLinks(sql, ids)).map((link) => [link.thread_id, link]));
+  const byThread = yield* storedPullRequests(sql, ids);
+  return (threadId: string) => {
+    const link = links.get(threadId);
+    if (link !== undefined) {
+      const snapshot = snapshotOfLink(link);
+      const pullRequests: ReadonlyArray<PullRequestView> =
+        snapshot === undefined
+          ? []
+          : [{ repo: link.repo, number: link.number, state: snapshot.state, url: link.url }];
+      return { pullRequests, link: link.url };
+    }
+
+    const pullRequests: ReadonlyArray<PullRequestView> = [
+      ...(byThread.get(threadId)?.values() ?? []),
+    ]
+      .sort(byRepoAndNumber)
+      .map(viewOf);
+    return { pullRequests, link: undefined };
+  };
 });

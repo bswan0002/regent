@@ -86,6 +86,15 @@ export const hasPendingWait = (
   sql: SqlClient.SqlClient,
   threadId: string,
 ): Effect.Effect<boolean, SqlError> =>
+  sql`SELECT 1 WHERE EXISTS (${pendingWaitQuery(sql, threadId)})`.pipe(
+    Effect.map((rows) => rows.length > 0),
+  );
+
+/** The Fleet correlates the same predicate with the outer Thread row. */
+export const pendingWaitQuery = (
+  sql: SqlClient.SqlClient,
+  threadId: string | ReturnType<typeof sql.literal>,
+) =>
   sql`
     SELECT 1 FROM waits WHERE thread_id = ${threadId} AND ended_at IS NULL
     UNION ALL
@@ -96,7 +105,7 @@ export const hasPendingWait = (
         SELECT 1 FROM inbox_holds WHERE thread_id = ${threadId} AND reason = 'stopped'
       )
     LIMIT 1
-  `.pipe(Effect.map((rows) => rows.length > 0));
+  `;
 
 /** The Thread's pending waits (#718), oldest first: those whose command has not yet ended. */
 export const pendingWaits = (
@@ -106,17 +115,15 @@ export const pendingWaits = (
   sql<WaitRow>`
     SELECT * FROM waits WHERE thread_id = ${threadId} AND ended_at IS NULL
     ORDER BY started_at, rowid
-  `.pipe(
-    Effect.map((rows) =>
-      rows.map((row) => ({
-        id: row.wait_id,
-        command: commandOf(row),
-        startedAt: DateTime.formatIso(DateTime.makeUnsafe(row.started_at)),
-        timeoutMs: row.timeout_ms,
-        logPath: row.log_path,
-      })),
-    ),
-  );
+  `.pipe(Effect.map((rows) => rows.map(waitView)));
+
+export const waitView = (row: WaitRow): PendingWait => ({
+  id: row.wait_id,
+  command: commandOf(row),
+  startedAt: DateTime.formatIso(DateTime.makeUnsafe(row.started_at)),
+  timeoutMs: row.timeout_ms,
+  logPath: row.log_path,
+});
 
 /** Every wait id starts with it, and no Request or batch id does, so `regent_cancel` tells them apart. */
 export const WAIT_ID_PREFIX = "wait-";

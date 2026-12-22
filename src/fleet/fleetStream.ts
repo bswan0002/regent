@@ -40,7 +40,16 @@ export type FleetEvent<T extends { readonly id: string }> =
     }
   | Dropped;
 
-const encode = (value: unknown) => JSON.stringify(value);
+// Snapshots are immutable. Subscribers seeing the same snapshot can reuse the
+// encodings, and replacing a snapshot makes its keys eligible for collection.
+const encoded = new WeakMap<object, string>();
+const encode = (value: object) => {
+  const previous = encoded.get(value);
+  if (previous !== undefined) return previous;
+  const text = JSON.stringify(value);
+  encoded.set(value, text);
+  return text;
+};
 
 /** A committed engine event, as a mark that the fleet may have changed. */
 const DIRTY = "dirty" as const;
