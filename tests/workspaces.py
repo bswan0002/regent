@@ -64,8 +64,11 @@ def simple():
     run("archive", a["id"])
     assert not subdir.exists()
     assert path.exists() and "unpushed" in read("show", a["id"])["checkout"]["reason"]
+    notice, = [item for item in read("_inbox")["items"] if item["kind"] == "workspace" and item["thread"] == a["id"]]
+    assert "unpushed" in notice["summary"]
     run("workspace", "rm", a["id"])
     assert not path.exists() and git(root, "rev-parse", "worker") == tip
+    assert not any(item["id"] == notice["id"] for item in read("_inbox")["items"])
     run("unarchive", a["id"])
     assert git(path, "rev-parse", "HEAD") == tip
     (path / "local").write_text("unsaved")
@@ -74,6 +77,7 @@ def simple():
     assert (path / "local").read_text() == "unsaved"
     run("workspace", "rm", a["id"], "--force")
     assert not path.exists() and git(root, "rev-parse", "worker") == tip
+    assert not any(item["id"] == notice["id"] for item in read("_inbox")["items"])
     run("unarchive", a["id"])
     shared = read("create", "--parent", a["id"], "--name", "shared", "-H", "none")
     run("set", shared["id"], "--no-parent")

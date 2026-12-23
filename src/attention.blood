@@ -1,0 +1,187 @@
+namespace regent
+
+/// The origin of an event survives asynchronous delivery. A hook inherits the
+/// first event's cap and increases its depth, including across daemon restarts.
+@derive(std.Json)
+pub struct Principal {
+    pub by: str = ""
+    pub owner: str = ""
+    pub event: str = ""
+    pub depth: u64 = 0
+    pub cap: str = ""
+}
+
+@derive(std.Json)
+pub struct Life {
+    pub event: str
+    pub agent: str
+    pub cause: Principal
+    pub request: str = ""
+    pub attention: str = ""
+    pub extra: str = ""
+}
+
+@derive(std.Json)
+pub struct Alert {
+    pub id: str = ""
+    pub key: str
+    pub kind: str
+    pub thread: str
+    pub summary: str
+    pub how: str
+    pub action: str = ""
+    pub request: str = ""
+    pub created: u64 = 0
+    pub seen: u64 = 0
+    pub resolved: u64 = 0
+    pub sticky: bool = false
+}
+
+pub fn Fleet.watch_agent(mut f: Fleet, a: Agent) {
+    if a.once { return }
+    let .Some(before) = f.agents.get_view(a.id) else {
+        f.events.push(Life { event: "pre-start", agent: a.id.clone(), cause: f.cause.clone() })
+        f.events.push(Life { event: "post-create", agent: a.id.clone(), cause: f.cause.clone() })
+        return
+    }
+    if !before.archived && a.archived { f.events.push(Life { event: "post-archive", agent: a.id.clone(), cause: f.cause.clone() }) }
+    if a.attached == before.attached { return }
+    let name = if a.attached { "attach" } else { "detach" }
+    let cause = if a.attached { a.attached_cause.clone() } else { before.attached_cause.clone() }
+    let block = if a.attached { a.block.clone() } else { before.block.clone() }
+    let extra = "{\"requestedBy\":${j(a.attached_by)},\"origin\":${optional_block(a.origin_block)},\"block\":${or_null(block)}}"
+    f.events.push(Life { event: "post-$name", agent: a.id.clone(), cause: cause.clone(), extra: extra.clone() })
+    for id in f.agents.keys_view() {
+        if f.agents.get_view(id) is .Some(child) && !child.archived && child.parent == a.id && !child.once {
+            f.events.push(Life { event: "post-parent-$name", agent: id.clone(), cause: cause.clone(), extra: extra.clone() })
+        }
+    }
+}
+
+pub fn or_null(value: str) -> str { if value.is_empty() { "null" } else { j(value) } }
+pub fn optional_block(block: str) -> str { if block.is_empty() { "null" } else { "{\"block\":${j(block)}}" } }
+
+pub fn Fleet.watch_message(mut f: Fleet, m: Message) {
+    if !(m.kind is .Request) || m.to == HUMAN { return }
+    if f.agents.get_view(m.to) is .Some(a) && a.once { return }
+    let name = if f.messages.get_view(m.id) is .Some(prev) {
+        if prev.state.is_open() && !m.state.is_open() { "post-request-end" } else { return }
+    } else { "post-request-start" }
+    f.events.push(Life { event: name, agent: m.to.clone(), request: m.id.clone(), cause: f.cause.clone() })
+}
+
+priv fn Fleet.save_alert(mut f: Fleet, item: Alert) {
+    f.dirty.insert("alert/${item.id}", std.json.encode(item))
+    if item.resolved == 0 { f.opened.insert(item.key.clone(), item.id.clone()) }
+    else { let _ = f.opened.remove(item.key) }
+    f.alerts.insert(item.id.clone(), item.clone())
+}
+
+pub fn Fleet.notice(mut f: Fleet, item: Alert) {
+    if f.opened.lookup(item.key) is .Some(id) {
+        let .Some(open) = f.alerts.get_view(id) else { return }
+        if open.summary == item.summary && open.action == item.action && open.how == item.how { return }
+        let changed = open.to_owned()
+        changed.summary = item.summary.clone()
+        changed.action = item.action.clone()
+        changed.how = item.how.clone()
+        changed.seen = 0
+        f.save_alert(changed)
+        return
+    }
+    let next = item.clone()
+    next.id = "attention-${f.alerts.len() + 1}"
+    next.created = f.now
+    f.save_alert(next)
+    f.events.push(Life { event: "post-attention", agent: next.thread.clone(), cause: f.cause.clone(), request: next.request.clone(), attention: next.id.clone() })
+}
+
+pub fn Fleet.resolve_notice(mut f: Fleet, key: str) {
+    let .Some(id) = f.opened.lookup(key) else { return }
+    let .Some(current) = f.alerts.get_view(id) else { return }
+    let item = current.to_owned()
+    item.resolved = f.now
+    f.save_alert(item)
+}
+
+pub fn Fleet.see(mut f: Fleet, id: str) fails { Fault } {
+    let item = f.alerts.get(id) catch { _ => fail Fault { text: "unknown attention item $id" } }
+    if item.seen == 0 { item.seen = f.now; f.save_alert(item) }
+}
+
+priv fn elapsed(now: u64, then: u64, delay: u64) -> bool { now >= then && now - then >= delay }
+
+/// Reconcile observations with existing items. Repeated observations neither
+/// mark an item new nor run its hook twice. History survives resolution.
+pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
+    let items: Vec<Alert> = []
+    for id in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(id) else { continue }
+        if a.checkout.state == "kept" || a.checkout.state == "failed" || (a.archived && !a.checkout.reason.is_empty()) {
+            items.push(Alert { key: "workspace/$id", kind: "workspace", thread: id.clone(), summary: a.checkout.reason.clone(), how: "inspect ${a.dir}, then workspace rm $id or unarchive $id" })
+        }
+        if a.archived { continue }
+        for p in a.approvals {
+            items.push(Alert { key: "approval/${p.id}", kind: "approval", thread: id.clone(), action: p.id.clone(), summary: "${p.tool}: ${p.detail}", how: "approve ${p.id} or deny ${p.id} [reason]" })
+        }
+        if !a.blocked.is_empty() {
+            items.push(Alert { key: "directory/$id", kind: "directory", thread: id.clone(), summary: a.blocked.clone(), how: "restore ${a.dir}, or archive $id" })
+        }
+        if !a.trouble.is_empty() && !a.stopped {
+            let kind = if a.trouble.contains("session") || a.trouble.contains("resume") { "session" } else { "failure" }
+            items.push(Alert { key: "failure/$id", kind, thread: id.clone(), summary: a.trouble.clone(), how: "check show $id, then send another message" })
+        }
+        let delay = if a.using_tool { cfg.tool_ms } else { cfg.silent_ms }
+        if !a.turn.is_empty() && !a.attached && !a.stopped && a.approvals.is_empty() && elapsed(f.now, a.last, delay) {
+            let activity = if a.using_tool { "tool" } else { "turn" }
+            items.push(Alert { key: "silent/$id", kind: "silent", thread: id.clone(), summary: "${a.name}'s $activity went quiet", how: "peek $id, attach $id or stop $id" })
+        }
+    }
+    for mid in f.pending {
+        let .Some(m) = f.messages.get_view(mid) else { continue }
+        if m.due > f.now { continue }
+        let id = if m.to == HUMAN { m.from.clone() } else { m.to.clone() }
+        let start = if m.due > m.created { m.due } else { m.created }
+        let label = if m.summary.is_empty() { clip(m.body, 200) } else { m.summary.clone() }
+        if m.question && (m.to == HUMAN || m.held || elapsed(f.now, start, cfg.question_ms)) {
+            items.push(Alert { key: "question/$mid", kind: "question", thread: m.from.clone(), summary: label, action: mid.clone(), request: mid.clone(), how: "answer $mid TEXT" })
+        } else if m.to == HUMAN && m.state is .Queued {
+            items.push(Alert { key: "mail/$mid", kind: "message", thread: id, summary: label, action: mid.clone(), how: if m.kind is .Request { "answer $mid TEXT" } else { "open inbox" } })
+        } else if f.agents.get_view(id) is .Some(a) && !a.archived && !a.stopped {
+            if m.held && a.budget == 0 {
+                items.push(Alert { key: "budget/$id", kind: "budget", thread: id.clone(), summary: "${a.name} spent its wake budget", how: "budget $id --reset or speak to ${a.name}" })
+            } else if m.kind is .Request && !m.question && a.turn.is_empty() && !a.busy && !a.once && !m.held && elapsed(f.now, start, cfg.request_ms) {
+                items.push(Alert { key: "request/$mid", kind: "request", thread: id, summary: label, request: mid.clone(), action: mid.clone(), how: "inspect requests $mid or cancel $mid" })
+            }
+        }
+    }
+    let still: Map<str, bool> = Map.new()
+    for item in items { still.insert(item.key.clone(), true); f.notice(item) }
+    for key in f.opened.keys_view().to_vec() {
+        if still.contains(key) { continue }
+        let .Some(id) = f.opened.lookup(key) else { continue }
+        if f.alerts.get_view(id) is .Some(item) && !item.sticky { f.resolve_notice(key) }
+    }
+}
+
+priv fn priority(kind: str) -> u64 {
+    match kind { "approval" => 0, "question" => 1, "message" => 2, _ => 3 }
+}
+
+pub fn Fleet.attention(f: Fleet, all: bool) -> Vec<Alert> {
+    let items: Vec<Alert> = []
+    for id in f.alerts.keys_view() {
+        let .Some(item) = f.alerts.get_view(id) else { continue }
+        if all || item.resolved == 0 { items.push(item.to_owned()) }
+    }
+    items.sort_by_key { item => (if item.resolved == 0 { 0u64 } else { 5u64 }) + priority(item.kind) }
+    items
+}
+
+pub fn reconcile(home: str, mut f: Fleet) needs { std.sys.Env, std.sys.Fs } {
+    if f.dirty.is_empty() && (f.pending.is_empty() || f.now < f.audited + 250) { return }
+    f.audited = f.now
+    let cfg = read_settings(home) catch { Fault { .. } => Settings { source: Table { origin: "defaults" } } }
+    f.inspect(cfg)
+    post_events(home, mut f, cfg)
+}

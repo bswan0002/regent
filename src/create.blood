@@ -189,7 +189,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     if args.has("--project") && args.get("--project") != .Some(project.clone()) { fail Fault { text: "--project disagrees with the parent" } }
     let p = project_for(home, project, if parent.is_empty() { c.cwd.clone() } else { f.agent(parent)?.dir })?
     let role = resolve_role(home, p, args.get("--role") ?? p.file.string("default_role", "general")?)?
-    if explicit.is_empty() && actor != HUMAN && !args.has("--no-parent") && role.parent == "creator" && scope == project { parent = actor.clone() }
+    if explicit.is_empty() && actor != HUMAN && !actor.starts_with("hook:") && !args.has("--no-parent") && role.parent == "creator" && scope == project { parent = actor.clone() }
     let dir = if parent.is_empty() { p.info.root.clone() } else { f.agent(parent)?.dir }
     let _ = directory(dir)?
     let isolation = args.get("--isolation") ?? role.isolation
@@ -240,6 +240,10 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     f.validate_parent(a, a.parent, actor)?
     apply(mut a, args)?
     validate_launch(a.harness, a.args)?
+    if actor.starts_with("hook:") {
+        if !args.after.is_empty() || args.has("--workspace") || args.has("--dir") { fail Fault { text: "hook create requires a configured launch" } }
+        a.permission = capped(a.permission, f.cause.cap, args.has("--permission-mode"))?
+    }
     let task = if cmd == "create" && !args.rest.is_empty() { body(args.rest, "")? } else { "" }
     let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? role.reply }, parent, actor)?
     let origin = sent_for(f, c)?

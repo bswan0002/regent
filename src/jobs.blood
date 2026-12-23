@@ -17,6 +17,8 @@ pub struct Job {
     pub ended: u64 = 0
     pub error: str = ""
     pub output: str = ""
+    pub principal: Principal = Principal {}
+    pub title: str = ""
 }
 
 pub fn Fleet.put_job(mut f: Fleet, job: Job) {
@@ -36,7 +38,8 @@ priv fn Fleet.finish_job(mut f: Fleet, mut job: Job, response: Response) fails {
     job.ended = f.now
     job.error = response.error.clone()
     job.output = response.output.clone()
-    finish_workspace(mut f, mut job)?
+    if job.op == "hook" { f.finish_hook(job) }
+    else { finish_workspace(mut f, mut job)? }
     job.body = ""
     job.run = ""
     f.put_job(job)
@@ -94,6 +97,14 @@ pub fn schedule_jobs(home: str, mut db: bsqlite.Database, mut f: Fleet, mut chil
             continue
         }
         if f.draining { continue }
+        if job.op == "hook" {
+            let a = f.agent(job.agent)?
+            if !a.barrier.is_empty() { continue }
+            if (a.archived && job.principal.event == "pre-start") || a.checkout.state == "failed" {
+                f.finish_job(mut job, result(""))?
+                continue
+            }
+        }
         if job.op == "archive" || job.op == "remove" {
             let a = f.agent(job.agent)?
             if !a.run.is_empty() || a.attached { continue }
@@ -105,6 +116,7 @@ pub fn schedule_jobs(home: str, mut db: bsqlite.Database, mut f: Fleet, mut chil
         job.run = new_session("claude")?
         job.started = f.now
         f.put_job(job)
+        reconcile(home, mut f)
         commit(mut db, mut f, "", Response {})?
         let launch = try spawn_worker(home, job)
         match launch {
@@ -116,15 +128,19 @@ pub fn schedule_jobs(home: str, mut db: bsqlite.Database, mut f: Fleet, mut chil
             .Err(std.sys.IoError { kind, path }) => f.finish_job(mut job, problem("$kind: $path"))?
         }
     }
+    reconcile(home, mut f)
     commit(mut db, mut f, "", Response {})?
 }
 
 /// This path is separate from ordinary agent and human commands.
-pub fn worker_call(mut f: Fleet, c: Call) -> Response fails { Fault } {
+pub fn worker_call(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
     let job = f.jobs.get(c.actor) catch { _ => fail Fault { text: "no pending work" } }
     if c.run.is_empty() || job.run != c.run || c.pid < 2 || (job.pid != 0 && job.pid != c.pid) { fail Fault { text: "work lease expired" } }
     if job.pid == 0 { job.pid = c.pid; f.put_job(job) }
-    if c.input.is_empty() { return result(std.json.encode(job)) }
+    if c.input.is_empty() {
+        if job.op == "hook" { prepare_hook(home, f, mut job)? }
+        return result(std.json.encode(job))
+    }
     let report = std.json.decode<Response>(c.input) catch { std.json.Bad { .. } => fail Fault { text: "invalid work result" } }
     f.finish_job(mut job, report)?
     result("")
@@ -138,7 +154,7 @@ pub fn worker(home: str) needs { std.sys.Host } fails { Fault, std.sys.IoError, 
     let link = Link { home: home.clone(), call }
     let raw = link.call_daemon("_work", "")?
     let job = std.json.decode<Job>(raw) catch { std.json.Bad { .. } => fail Fault { text: "invalid job" } }
-    let r = run_workspace(home, job) catch {
+    let r = try { if job.op == "hook" { run_hook(home, job)? } else { run_workspace(home, job)? } } catch {
         Fault { text } => problem(text)
         std.sys.IoError { kind, path } => problem("$kind: $path")
     }

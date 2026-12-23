@@ -218,6 +218,8 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     a.approvals = []
     if (a.harness == "exec" || a.restart) && !a.run.is_empty() { a.exit = true }
     a.activity = ""
+    a.using_tool = false
+    a.trouble = if ok { "" } else { clip(text, 480) }
     a.last = f.now
     f.put_agent(a)
 }
@@ -285,6 +287,8 @@ pub fn Fleet.collect(mut f: Fleet, id: str, by: str) fails { Fault } {
     let r = f.message(id)?
     if r.to != by || !(r.state is .Queued) { return }
     if !r.parent.is_empty() && f.message(r.parent)?.state is .Waiting { return }
+    r.read_at = f.now
+    r.delivery = "read"
     f.finish(r, .Done, "", false)
 }
 
@@ -351,7 +355,12 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 a.begun = true
                 f.put_agent(a)
             }
-            "read" => ()
+            "read" => {
+                for mid in a.turn {
+                    let m = f.message(mid)?
+                    if m.read_at == 0 && (p.id.is_empty() || mid == p.id) { m.read_at = f.now; m.delivery = "read"; f.put_message(m) }
+                }
+            }
             "user" => {
                 f.spoken_to(id)?
                 a = f.agent(id)?
@@ -367,6 +376,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "activity" | "tool" | "text" => {
+                a.using_tool = p.op == "tool"
                 a.activity = clip(p.text, 240)
                 f.put_agent(a)
             }

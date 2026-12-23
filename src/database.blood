@@ -6,6 +6,11 @@ pub struct Fleet {
     pub agents: Map<str, Agent> = Map.new()
     pub messages: Map<str, Message> = Map.new()
     pub pending: Vec<str> = []
+    pub alerts: Map<str, Alert> = Map.new()
+    pub opened: Map<str, str> = Map.new()
+    pub events: Vec<Life> = []
+    pub cause: Principal = Principal {}
+    pub audited: u64 = 0
     pub jobs: Map<str, Job> = Map.new()
     pub active: Vec<str> = []
     pub draining: bool = false
@@ -16,11 +21,13 @@ pub struct Fleet {
 }
 
 pub fn Fleet.put_agent(mut f: Fleet, a: Agent) {
+    f.watch_agent(a)
     f.dirty.insert("a/${a.id}", std.json.encode(a))
     f.agents.insert(a.id.clone(), a.clone())
 }
 
 pub fn Fleet.put_message(mut f: Fleet, m: Message) {
+    f.watch_message(m)
     if m.state.is_open() {
         if !f.pending.contains(m.id) { f.pending.push(m.id.clone()) }
     } else if f.pending.contains(m.id) {
@@ -64,6 +71,10 @@ pub fn restore(mut db: bsqlite.Database) -> Fleet needs { std.sys.Fs } fails { b
         } else if key.starts_with("a/") {
             let a = unpack<Agent>(value)?
             f.agents.insert(a.id.clone(), move a)
+        } else if key.starts_with("alert/") {
+            let item = unpack<Alert>(value)?
+            if item.resolved == 0 { f.opened.insert(item.key.clone(), item.id.clone()) }
+            f.alerts.insert(item.id.clone(), move item)
         } else if key.starts_with("j/") {
             let job = unpack<Job>(value)?
             if job.ended == 0 { f.active.push(job.id.clone()) }

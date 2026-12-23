@@ -1,0 +1,84 @@
+namespace regent
+
+/// Local argv integrations (hooks, layouts and chat visits). Write and drain
+/// concurrently with one monotonic deadline, including commands that never
+/// close a pipe. Only the child returned by this spawn belongs to this call.
+pub struct Script {
+    pub args: Vec<str>
+    pub cwd: str
+    pub env: Vec<str>
+    pub input: str = ""
+    pub limit: u64 = 65536
+    pub timeout_ms: u64 = 60000
+}
+
+pub fn run_script(s: Script) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if s.args.is_empty() { fail Fault { text: "missing command" } }
+    let cmd = captured(s.args)
+    std.sys.in_dir(mut cmd, s.cwd)
+    cmd.env = .Some(s.env.clone())
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true
+    })?
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    script_io(mut child, s, mut out, mut err) catch {
+        Fault { text } => {
+            std.sys.IoChild.abort(move child)
+            fail Fault { text }
+        }
+        std.sys.IoError { kind, path } => {
+            std.sys.IoChild.abort(move child)
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    let status = std.sys.IoChild.wait(move child)?
+    if !(status is .Code(0)) {
+        let detail = clip(std.sys.decode_utf8_lossy(err.view_of().to_vec()).trim(), 600)
+        fail Fault { text: "${s.args[0]} failed [$status] $detail" }
+    }
+    std.sys.decode_utf8_lossy(out.view_of().to_vec())
+}
+
+priv fn script_io(mut child: std.sys.IoChild, s: Script, mut out: std.bytes.Bytes, mut err: std.bytes.Bytes) needs { std.sys.Process, std.sys.Clock } fails { Fault, std.sys.IoError } {
+    let since = std.sys.Clock.now()
+    let payload = std.bytes.of_str(s.input)
+    let sent = 0u64
+    let stdout = true
+    let stderr = true
+    loop {
+        if std.sys.Clock.now() - since > s.timeout_ms * 1_000_000 { fail Fault { text: "${s.args[0]} timed out" } }
+        if sent < payload.len() {
+            sent += child.write_some(payload[sent..]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => 0u64
+                std.sys.IoError { kind: .BrokenPipe, .. } => payload.len() - sent
+                _ => ?
+            }
+        }
+        if sent == payload.len() { child.close_stdin() }
+        if stdout {
+            stdout = try { child.read_stdout_within(mut out, 3_000_000)? > 0 } catch {
+                std.sys.IoError { kind: .TimedOut, .. } => true
+                _ => ?
+            }
+        }
+        if stderr {
+            stderr = try { child.read_stderr_within(mut err, 3_000_000)? > 0 } catch {
+                std.sys.IoError { kind: .TimedOut, .. } => true
+                _ => ?
+            }
+        }
+        if out.len() > s.limit || err.len() > s.limit { fail Fault { text: "${s.args[0]} exceeded ${s.limit} bytes" } }
+        if !stdout && !stderr && child.wait_within(5_000_000)? is .Some(_) { return }
+    }
+}
+
+pub fn command_path(config: str, t: Table, key: str) -> Vec<str> needs { std.sys.Env } fails { Fault } {
+    let argv = t.argv(key)?
+    if argv.is_empty() { return argv }
+    let program = expand_path(argv[0])?
+    if !program.starts_with("/") && (t.value.get_str(key) is .Some(_) || program.contains("/")) {
+        argv[0] = std.path.join(config, program)
+    } else { argv[0] = program }
+    argv
+}

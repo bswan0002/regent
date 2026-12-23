@@ -165,12 +165,13 @@ pub fn report(r: Response, json: bool) -> u8 needs { std.sys.Stdio } fails { std
 }
 
 pub fn request(words: [str]) -> Call needs { std.sys.Host } fails { std.os.Errno, std.sys.IoError } {
+    let hook = (std.sys.Env.var_non_empty("REGENT_HOOK_CREDENTIAL") ?? "").split(":")
     Call {
         words: words.to_vec()
         id: new_session("claude")?
         cwd: std.sys.Fs.resolve(".")?
-        actor: std.sys.Env.var_non_empty("REGENT_THREAD_ID") ?? (std.sys.Env.var_non_empty("REGENT_AGENT") ?? HUMAN)
-        run: std.sys.Env.var_non_empty("REGENT_RUN") ?? ""
+        actor: if hook.len() == 2 { "hook:${hook[0]}" } else { std.sys.Env.var_non_empty("REGENT_THREAD_ID") ?? (std.sys.Env.var_non_empty("REGENT_AGENT") ?? HUMAN) }
+        run: if hook.len() == 2 { hook[1].clone() } else { std.sys.Env.var_non_empty("REGENT_RUN") ?? "" }
         message: std.sys.Env.var_non_empty("REGENT_MESSAGE") ?? ""
         origin: std.sys.Env.var_non_empty("REX_BLOCK") ?? ""
         pid: std.sys.Process.pid().to_u64()

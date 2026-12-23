@@ -63,6 +63,10 @@ pub struct Agent {
     pub host: u64 = 0
     pub started: u64 = 0
     pub activity: str = ""
+    pub using_tool: bool = false
+    pub trouble: str = ""
+    pub origin_block: str = ""
+    pub attached_cause: Principal = Principal {}
     pub attached_by: str = ""
     pub idle_wake: str = "channel"
     pub waiter: u64 = 0
@@ -165,6 +169,7 @@ pub struct Message {
     pub question: bool = false
     pub charged: bool = false
     pub delivery: str = ""
+    pub read_at: u64 = 0
     pub exempt: bool = false
     pub to: str
     pub from: str

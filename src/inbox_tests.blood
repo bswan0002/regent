@@ -322,3 +322,45 @@ test "interrupt is only issued once even after its ack and before the result" {
     f.advance("a")?
     assert f.agent("a")?.pending.is_empty()
 }
+
+test "attention opens once, seen is not read and resolution retains history" {
+    let f = world(["a"])
+    let cfg = Settings { source: Table { origin: "test" }, request_ms: 100, silent_ms: 50, tool_ms: 1000 }
+    f.now = 1000
+    let id = ask(mut f, HUMAN, "a", false)?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 101
+    f.inspect(cfg)
+    let first = f.attention(false)[0].clone()
+    assert first.kind == "request" && first.request == id
+    f.see(first.id)?
+    f.inspect(cfg)
+    assert f.attention(true).len() == 1 && f.attention(false)[0].seen == f.now
+    let _ = f.claim("a")?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 60
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "silent"
+    let a = f.agent("a")?
+    a.using_tool = true
+    f.put_agent(a)
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 1000
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "silent"
+    f.settle("a", true, "done")?
+    f.inspect(cfg)
+    let mail = f.attention(false)[0].clone()
+    assert mail.kind == "message"
+    f.see(mail.id)?
+    f.inspect(cfg)
+    assert f.message(mail.action)?.read_at == 0
+    f.collect(mail.action, HUMAN)?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    assert f.attention(true).len() == 4
+    assert f.message(mail.action)?.read_at == f.now
+}

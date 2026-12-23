@@ -112,13 +112,15 @@ test_batch() {
 
 test_question() {
   $R new parent -H none; $R new child -H none --parent parent
+  mkdir -p "$REGENT_CONFIG_DIR"
+  echo question_attention_after_seconds=1 > "$REGENT_CONFIG_DIR/config.toml"
   main=$($R send child work --ask)
   $R next child >/dev/null
   question=$(REGENT_AGENT=child $R ask "which one?")
   echo waiting | $R settle child
   has prompt "$($R next parent)" "which one"
   echo "not an answer" | $R settle parent
-  has pending "$($R inbox)" "which one"
+  until_ok 4 sh -c '"$R" inbox | grep -q "which one"'
   $R answer "$question" second || fail answer
   REGENT_AGENT=parent $R answer "$question" later 2>/dev/null && fail "a late answer won"
   has answer "$($R next child)" second
@@ -166,6 +168,16 @@ test_workspace_commands() { python3 "$here/workspaces.py" commands || fail "work
 test_worktrunk() {
   [ "${TEST_WT:-0}" != 1 ] || python3 "$here/workspaces.py" wt || fail "Worktrunk"
 }
+
+test_hook_timeouts() {
+  [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/hooks.py" timeouts || fail "hook timeouts"
+}
+test_hook_layers() { python3 "$here/hooks.py" layers || fail "hook layers"; }
+test_hook_permissions() { python3 "$here/hooks.py" permissions || fail "hook permissions"; }
+test_hook_prestart() { python3 "$here/hooks.py" prestart || fail "hook prestart"; }
+test_hook_failures() { python3 "$here/hooks.py" failures || fail "hook failures"; }
+test_hook_chain() { python3 "$here/hooks.py" chain || fail "hook chain"; }
+test_hook_modes() { python3 "$here/hooks.py" modes || fail "hook modes"; }
 
 test_tui() {
   $R new pilot -H none || { fail new; return; }
