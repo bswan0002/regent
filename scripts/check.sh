@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 blood=$(scripts/blood.sh)
 mkdir -p build
+"$blood" pkg fetch --frozen
 "$blood" check
 "$blood" lint
 scripts/build.sh
