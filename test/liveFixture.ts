@@ -45,7 +45,7 @@ import * as HostProcess from "../src/HostProcess.ts";
 import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import type { MessageView, TurnView } from "../src/threads/operations.ts";
-import { BIN, type CliRun, runCli } from "./cliProcess.ts";
+import { BIN, type CliRun, runCli, RUNTIME } from "./cliProcess.ts";
 import { turnAfter } from "./liveTurns.ts";
 import { removeOnExit } from "./onExit.ts";
 import {
@@ -542,7 +542,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
    * starting.
    */
   const peekTool = (ref: string) => {
-    const peek = NodeChildProcess.spawn(process.execPath, [BIN, "peek", ref, "--json"], {
+    const peek = NodeChildProcess.spawn(RUNTIME, [BIN, "peek", ref, "--json"], {
       env,
       stdio: ["ignore", "pipe", "ignore"],
     });

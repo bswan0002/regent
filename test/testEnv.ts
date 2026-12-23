@@ -19,6 +19,9 @@ const KEPT = new Set([
   "REGENT_TEST_RUNNER_PID",
   // The CLI the tests run (cliProcess.ts).
   "REGENT_TEST_BIN",
+  "REGENT_TEST_RUNTIME",
+  // The SQLite a run on Bun loads (scripts/bun/test.sh).
+  "REGENT_SQLITE_LIB",
   // The live tests' switch and workspace.
   "REGENT_LIVE",
   "REGENT_LIVE_CODEX_WORKSPACE",

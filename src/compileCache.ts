@@ -27,6 +27,8 @@ export const COMPILE_CACHE_VARIABLES: ReadonlyArray<string> = [
  * `NODE_DISABLE_COMPILE_CACHE` turns it off. A failure leaves it off.
  */
 export const enableCompileCache = (): void => {
+  // V8's cache. Bun has its own transpiler cache, and a compiled regent has nothing to compile.
+  if (process.versions["bun"] !== undefined) return;
   try {
     const cacheRoot =
       process.env["XDG_CACHE_HOME"] ||

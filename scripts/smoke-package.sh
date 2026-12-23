@@ -8,6 +8,8 @@
 #   newer: a tarball of a newer version, installed over the first with a Daemon running from it:
 #   the next command must move the Daemon to the newer build (#399), and Claude, which reads the
 #   plugin in place, must still read the install's.
+# A tarball of `vp run build:bun` holds one executable instead of JavaScript for Node. It runs the
+# same checks, on a machine with no Node on PATH.
 # Deviation from t3code's `scripts/smoke-cli-archive.ts`, an Effect program: this runs only
 # shell commands against the install, and imports nothing from the checkout it must not use.
 set -euo pipefail
@@ -28,8 +30,14 @@ prefix=$scratch/prefix
 state=$scratch/state
 tools=$scratch/tools
 mkdir -p "$scratch/home" "$scratch/work" "$tools"
-node_dir=$(dirname "$(node -p process.execPath)")
-machine_path="$prefix/bin:$tools:$node_dir:/usr/bin:/bin"
+node=$(node -p process.execPath)
+if tar -tzf "$tarball" package/bin/regent >/dev/null 2>&1; then
+  compiled=1
+  machine_path="$prefix/bin:$tools:/usr/bin:/bin"
+else
+  compiled=
+  machine_path="$prefix/bin:$tools:$(dirname "$node"):/usr/bin:/bin"
+fi
 
 # Runs a command as the machine with no checkout, adding the NAME=value arguments before it.
 machine() { env -i HOME="$scratch/home" PATH="$machine_path" "$@"; }
@@ -44,7 +52,9 @@ fail() {
 daemon_pid() {
   local pid
   pid=$(node -p "require('$state/daemon.json').pid")
-  ps -o command= -p "$pid" | grep -qF -- "--max-semi-space-size=1 $package/src/daemon/main.js" ||
+  # Asked each time: an upgrade can move a Node install to a compiled one.
+  [ -x "$package/bin/regent" ] ||
+    ps -o command= -p "$pid" | grep -qF -- "--max-semi-space-size=1 $package/src/daemon/main.js" ||
     fail "the installed daemon at pid $pid lacks the small heap flag"
   echo "$pid"
 }
@@ -99,7 +109,14 @@ naming_ts=$(grep -rlE "(from|import|require) *[(]?['\"\`][^'\"\`]+\.tsx?['\"\`]"
 [ -z "$naming_ts" ] || fail "these modules import a .ts file: $naming_ts"
 [ ! -d "$package/node_modules" ] || fail "unexpected runtime dependencies"
 grep -q '^=== react@' "$package/BUNDLED-LICENSES.txt" || fail "missing React licence"
-[ -s "$package/bin/regent.js.map" ] || fail "missing CLI source map"
+if [ -n "$compiled" ]; then
+  runtime=$package/bin/regent
+  [ "$(cd "$scratch/work" && "$node" "$package/bin/regent.js" --version)" = "$(regent --version)" ] ||
+    fail "the installed bin/regent.js does not hand over to the executable"
+else
+  runtime=$node
+  [ -s "$package/bin/regent.js.map" ] || fail "missing CLI source map"
+fi
 
 regent --help >/dev/null || fail "regent --help failed"
 # doctor exits 1 when a check fails, as Rex's will on a CI runner; it must still report.
@@ -153,20 +170,20 @@ regent daemon stop
 # Each Adapter, launched from the install as its Harness launches it. A session regent launched
 # has REGENT_THREAD; with no Daemon behind it, the Adapter starts and serves no tools.
 thread_env=REGENT_THREAD=00000000-0000-0000-0000-000000000000
-claude=$(machine "$thread_env" REGENT_NODE="$(command -v node)" \
+claude=$(machine "$thread_env" REGENT_NODE="$runtime" \
   REGENT_CHANNEL_SERVER="$package/src/adapters/claude/main.js" \
-  node -e "$MCP_PROBE" perl "$package/plugins/regent/channel/regent-channel.pl")
+  "$node" -e "$MCP_PROBE" perl "$package/plugins/regent/channel/regent-channel.pl")
 echo "smoke: Claude channel: $claude"
 # The launcher's own quiet server answers as version 0; the channel server, as regent's build.
 [[ $claude == "regent "* && $claude != "regent 0 "* && $claude != "regent 0" ]] ||
   fail "the plugin's launcher did not run the installed channel server: $claude"
-codex=$(machine "$thread_env" node -e "$MCP_PROBE" node "$package/src/adapters/codex/main.js")
+codex=$(machine "$thread_env" "$node" -e "$MCP_PROBE" "$runtime" "$package/src/adapters/codex/main.js")
 echo "smoke: Codex Adapter: $codex"
 [[ $codex == "regent "* ]] || fail "the Codex Adapter did not start: $codex"
-opencode=$(machine "$thread_env" node -e "$MCP_PROBE" node "$package/src/adapters/opencode/main.js")
+opencode=$(machine "$thread_env" "$node" -e "$MCP_PROBE" "$runtime" "$package/src/adapters/opencode/main.js")
 echo "smoke: OpenCode Adapter: $opencode"
 [[ $opencode == "regent "* ]] || fail "the OpenCode Adapter did not start: $opencode"
-pi=$(machine "$thread_env" node --input-type=module \
+pi=$(machine "$thread_env" "$node" --input-type=module \
   -e 'console.log(typeof (await import(process.argv[1])).default)' \
   "$package/src/adapters/pi/extension.js")
 [ "$pi" = function ] || fail "the pi extension's default export is a $pi, not a function"

@@ -11,25 +11,30 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { BUILD_VERSION } from "../src/protocol.ts";
-import { daemonsFor, isAlive, runCli } from "./cliProcess.ts";
+import { daemonsFor, isAlive, runCli, RUNS_CHECKOUT } from "./cliProcess.ts";
 import { stateDirPerTest, statusOf } from "./cliFixture.ts";
 
 const { newStateDir } = stateDirPerTest();
 
 describe("regent daemon", () => {
-  it("status starts the daemon when none is running and reports pid, version, and Thread count", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
+  // A package reports its stamped version, which scripts/smoke-package.sh checks.
+  it.skipIf(!RUNS_CHECKOUT)(
+    "status starts the daemon when none is running and reports pid, version, and Thread count",
+    async () => {
+      const env = { REGENT_STATE_DIR: newStateDir() };
 
-    const first = await statusOf(env);
-    const second = await statusOf(env);
+      const first = await statusOf(env);
+      const second = await statusOf(env);
 
-    expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 4, threads: 0 });
-    expect(BUILD_VERSION).toMatch(/^[0-9a-f]+@\d+$/);
-    expect(isAlive(first.pid)).toBe(true);
-    expect(second.pid).toBe(first.pid);
-  });
+      expect(first).toMatchObject({ build: BUILD_VERSION, protocol: 4, threads: 0 });
+      expect(BUILD_VERSION).toMatch(/^[0-9a-f]+@\d+$/);
+      expect(isAlive(first.pid)).toBe(true);
+      expect(second.pid).toBe(first.pid);
+    },
+  );
 
-  it("status prints a readable summary without --json", async () => {
+  // As above: the version it prints is a checkout's commit.
+  it.skipIf(!RUNS_CHECKOUT)("status prints a readable summary without --json", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);

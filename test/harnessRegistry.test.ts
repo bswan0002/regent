@@ -64,35 +64,39 @@ describe("the built-in harness registry", () => {
     }),
   );
 
-  it("loads no harness SDK, driver or terminal renderer into the CLI", () => {
-    // A fresh Node imports the CLI's entry module and lists every module it loaded.
-    const loaded = JSON.parse(
-      NodeChildProcess.execFileSync(
-        process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          `import { registerHooks } from "node:module";
+  // Bun has no `registerHooks` to list the loaded modules with (scripts/bun/test.sh).
+  it.skipIf(process.versions["bun"] !== undefined)(
+    "loads no harness SDK, driver or terminal renderer into the CLI",
+    () => {
+      // A fresh Node imports the CLI's entry module and lists every module it loaded.
+      const loaded = JSON.parse(
+        NodeChildProcess.execFileSync(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import { registerHooks } from "node:module";
            const loaded = [];
            registerHooks({ load(url, context, next) { loaded.push(url); return next(url, context); } });
            await import(${JSON.stringify(CLI_MAIN)});
            process.stdout.write(JSON.stringify(loaded));`,
-        ],
-        { encoding: "utf8" },
-      ),
-    ) as ReadonlyArray<string>;
-    expect(loaded).toContain(NodeURL.pathToFileURL(CLI_MAIN).href);
-    expect(loaded.filter((url) => /\/node_modules\/(ink|react)\//.test(url))).toEqual([]);
-    // The driver port (`src/headless/Driver.ts`) imports only Effect. The harnesses' drivers
-    // import their SDKs and process clients: Claude's Agent SDK, pi's RPC, Codex's app-server.
-    expect(
-      loaded.filter((url) =>
-        /claude-agent-sdk|\/src\/(claude|pi|codex|opencode)\/(\w*Driver|rpc|history)\.ts$|\/src\/codex\/appServer\//.test(
-          url,
+          ],
+          { encoding: "utf8" },
         ),
-      ),
-    ).toEqual([]);
-  });
+      ) as ReadonlyArray<string>;
+      expect(loaded).toContain(NodeURL.pathToFileURL(CLI_MAIN).href);
+      expect(loaded.filter((url) => /\/node_modules\/(ink|react)\//.test(url))).toEqual([]);
+      // The driver port (`src/headless/Driver.ts`) imports only Effect. The harnesses' drivers
+      // import their SDKs and process clients: Claude's Agent SDK, pi's RPC, Codex's app-server.
+      expect(
+        loaded.filter((url) =>
+          /claude-agent-sdk|\/src\/(claude|pi|codex|opencode)\/(\w*Driver|rpc|history)\.ts$|\/src\/codex\/appServer\//.test(
+            url,
+          ),
+        ),
+      ).toEqual([]);
+    },
+  );
 });
 
 /** Every member of a harness definition, sorted. */

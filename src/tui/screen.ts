@@ -7,6 +7,7 @@
 import * as Effect from "effect/Effect";
 import { render, type RenderOptions } from "ink";
 import type { ReactElement } from "react";
+import { BUN_VERSION } from "../regentFiles.ts";
 
 const rawMode = (stdin: NodeJS.ReadableStream | NodeJS.ReadStream, on: boolean) => {
   if (!("setRawMode" in stdin) || !stdin.isTTY) return false;
@@ -47,12 +48,16 @@ export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
         // useWindowSize commits. A wrapped rule displaces even unchanged rows.
         // Invalidate that frame so the next paint writes every row.
         stdout.on("resize", instance.clear);
+        // Ink hears of an uncaught error through signal-exit, which patches `process.emit`. Bun
+        // does not call the patch then, and would leave the terminal in the alternate screen.
+        if (BUN_VERSION !== undefined) process.once("exit", instance.unmount);
         return { stdout, instance };
       }),
       ({ instance }) => Effect.promise(() => instance.waitUntilExit()),
       ({ instance, stdout }) =>
         Effect.sync(() => {
           stdout.off("resize", instance.clear);
+          process.off("exit", instance.unmount);
           instance.unmount();
         }),
     ),

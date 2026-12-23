@@ -5,6 +5,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { defaultConfigDir } from "../config/Config.ts";
 import { type Check, currentHost, type Report, runDoctor } from "../doctor/doctor.ts";
+import { BUN_VERSION } from "../regentFiles.ts";
 import { CliHost } from "./CliHost.ts";
 import { ExitCode, jsonFlag, printJson } from "./output.ts";
 
@@ -46,6 +47,7 @@ export const cliDoctorHost = Effect.gen(function* () {
     // As `NodeOS.homedir()` reads it, but from the host's environment.
     home: env["HOME"] ?? NodeOS.homedir(),
     nodeVersion: process.versions.node,
+    bunVersion: BUN_VERSION,
     stateDir: paths.stateDir,
     configDir: defaultConfigDir(env),
   });

@@ -166,10 +166,51 @@ jobs:
           CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         run: claude plugin test plugins/regent
 
+  # The experimental compiled package (docs/research/bun-aot.md): `bun compile` on this runner, then
+  # the Package job's smoke test and upgrade, with no Node on the machine's PATH, the process tests
+  # against the installed executable, and the rest of the suite on Bun itself.
+  bun:
+    name: Bun
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # As in the Lint job.
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        env:
+          VP_DOWNLOAD_TIMEOUT: "120"
+        with:
+          node-version-file: .node-version
+          cache: true
+          run-install: true
+
+      # The version scripts/bun/build.ts requires, by path: Vite+ has a `bun` shim of its own.
+      - name: Install Bun
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bun" --no-audit --no-fund bun@1.5.0
+          echo "BUN=$RUNNER_TEMP/bun/node_modules/bun/bin/bun.exe" >> "$GITHUB_ENV"
+
+      - name: Build the tarballs
+        run: |
+          vp run build:bun --out "$RUNNER_TEMP/local"
+          vp run build:bun --version 0.0.1 --out "$RUNNER_TEMP/release"
+
+      - name: Install, run, and upgrade it
+        run: vp run smoke:package "$RUNNER_TEMP"/local/regent-*.tgz "$RUNNER_TEMP"/release/regent-0.0.1.tgz
+
+      - name: Test the executable
+        run: scripts/bun/test-compiled.sh "$RUNNER_TEMP"/local/regent-*.tgz
+
+      - name: Test on Bun
+        run: scripts/bun/test.sh
+
   check:
     name: Check
     if: ${{ always() }}
-    needs: [lint, test, package, plugin]
+    needs: [lint, test, package, plugin, bun]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
