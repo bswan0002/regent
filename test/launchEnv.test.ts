@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { paneEnv } from "../src/env.ts";
+import { tuiPaneEnv } from "../src/env.ts";
 import { launchEnv, threadEnv } from "../src/headless/launchEnv.ts";
 
 const base = { threadId: "t1", socketPath: "/s.sock", token: "tok" };
@@ -117,7 +117,7 @@ describe("launchEnv", () => {
         headless: false,
         thread: threadEnv(role, daemon),
         roleNames: Object.keys(role),
-        pane: paneEnv({ TERM: "xterm-rex", ...pane }),
+        pane: tuiPaneEnv({ TERM: "xterm-rex", ...pane }),
       });
 
     it("are not the daemon's when the pane has none, and the rest of its env is kept", () => {

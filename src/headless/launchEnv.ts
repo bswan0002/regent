@@ -20,12 +20,8 @@
  * Deviation: t3code owns its terminals, so it never has a pane to reconcile. Rex opens an attached
  * TUI's pane, and its environment is Rex's, whose PATH puts `/usr/bin` before Homebrew's. The
  * wrapper takes the Thread's environment from the daemon (`AttachLaunchEnv`), and the pane adds
- * only its terminal's kind, its color controls, and its own pane variables (`paneEnv`), never
- * PATH. The daemon's terminal kind and color controls are dropped even where the pane has none: a
- * daemon an agent's shell started holds that shell's `NO_COLOR`.
- *
- * Never taking the pane's PATH reverses #220, which put it first so that a PATH typed in a
- * terminal would win: in a layout's pane nothing was typed.
+ * only what `tuiPaneEnv` picks, never PATH. This reverses #220, which put the pane's PATH first so
+ * that a PATH typed in a terminal would win: in a layout's pane nothing was typed.
  *
  * A role's variables go over the daemon's and the pane's, so a role that names a `REX_*`
  * variable (the user's explicit choice) still wins, and under regent's, which a role cannot name
@@ -80,7 +76,7 @@ export const launchEnv = (input: {
   readonly headless: boolean;
   /** The Thread's environment, from the daemon (`threadEnv`). */
   readonly thread: Readonly<Record<string, string>>;
-  /** For an attached TUI: the variables of the pane it runs in (`paneEnv`). */
+  /** For an attached TUI: the variables of the pane it runs in (`tuiPaneEnv`). */
   readonly pane?: Readonly<Record<string, string>>;
   /** The variables the role's `[launch] env` names, already in `thread`: the pane's do not win. */
   readonly roleNames?: ReadonlyArray<string>;
