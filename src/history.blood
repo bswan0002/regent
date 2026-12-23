@@ -59,7 +59,7 @@ pub fn Fleet.record_mail(mut f: Fleet, m: Message) {
 
 pub fn Fleet.record_turn(mut f: Fleet, a: Agent, status: str, text: str) {
     let mid = a.turn.get_cloned(0) ?? ""
-    let source = if mid.is_empty() { HUMAN.clone() } else if f.messages.get_view(mid) is .Some(m) { m.from.clone() } else { "" }
+    let source = if mid.is_empty() { if a.turn_origin.is_empty() { HUMAN.clone() } else { a.turn_origin.clone() } } else if f.messages.get_view(mid) is .Some(m) { m.from.clone() } else { "" }
     f.record(Entry { thread: a.id.clone(), event: "turn", message: mid, source, text: clip(text, 32768), status: status.clone(), detail: a.session.clone() })
 }
 

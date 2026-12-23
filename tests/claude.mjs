@@ -20,6 +20,25 @@ export function query({ prompt, options }) {
       appendFileSync(home + "/turns-" + name, process.pid + "\n")
       writeFileSync(seen, "")
       emit({ type: "system", subtype: "init", session_id: session })
+      if (text.includes("background reviewer")) {
+        const review = { agent_id: "review-1" }
+        const task = { task_type: "local_agent" }
+        const hook = (name, input) => options.hooks[name][0].hooks[0](input)
+        await hook("SubagentStart", review)
+        await hook("SubagentStart", review)
+        await hook("SubagentStop", { agent_id: "unknown" })
+        await hook("Stop", { background_tasks: [task] })
+        emit({ type: "system", subtype: "background_tasks_changed", tasks: [task] })
+        finish("started review")
+        while (!closed && !existsSync(home + "/reviewed")) await new Promise(resolve => setTimeout(resolve, 30))
+        if (closed) break
+        await hook("SubagentStop", review)
+        emit({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_type: "watcher", ambient: true }] })
+        emit({ type: "system", subtype: "init", session_id: session })
+        await hook("Stop", { background_tasks: [{ kind: "Monitor" }, { type: "local_bash" }] })
+        finish("review complete")
+        continue
+      }
       if (text.includes("account fixture") && !existsSync(seen + "-limit")) {
         writeFileSync(seen + "-limit", "")
         const seconds = Math.ceil(Date.now() / 1000) + 3

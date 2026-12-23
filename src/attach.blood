@@ -249,18 +249,31 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         a.born = true
     }
     match c.words[1] {
+        "SubagentStart" | "SubagentStop" => {
+            let key = std.json.Cursor.new(c.input).str_or("agent_id", "") catch { std.json.Bad { .. } => "" }
+            a.background_event(if c.words[1] == "SubagentStart" { "subagent-start" } else { "subagent-end" }, key, "")?
+        }
         "UserPromptSubmit" => {
             a.busy = true
             a.waiter = 0
-            let ours = prompt.starts_with("<channel ") || prompt.starts_with("[regent") || prompt.starts_with("<task-notification")
-            if ours && !a.turn.is_empty() {
+            let automatic = prompt.trim().starts_with("<task-notification")
+            let envelope = automatic || prompt.starts_with("<channel ") || prompt.starts_with("[regent")
+            a.begun = false
+            if envelope && !a.turn.is_empty() {
                 let m = f.message(a.turn[0])?
                 m.from = f.sender(m.from, a.project)
                 if prompt.contains(heading(m)) || (!m.receipt.is_empty() && prompt.contains(m.receipt)) {
                     a.begun = true
+                    a.turn_origin = "regent"
                     f.evidence(a, m.receipt, "read", "")?
                 }
+            }
+            if a.begun { f.put_agent(a); return result("") }
+            if prompt.trim().starts_with("<agent-message") || automatic {
+                a.turn_origin = if automatic { "harness" } else { "subagent" }
+                f.record_turn(a, "started", "")
             } else {
+                a.turn_origin = "human"
                 f.spoken_to(a.id)?
                 let fresh = f.agent(a.id)?
                 a.budget = fresh.budget
@@ -268,6 +281,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 a.stop_reason = ""
                 a.failed_resumes = 0
                 a.user_at = f.now
+                f.record(Entry { event: "user", thread: a.id.clone(), text: prompt.clone(), source: HUMAN.clone() })
                 f.put_agent(a)
                 let notices = [m.clone() for m in f.open_messages() if m.to == a.id && m.category == "notice" && m.state is .Queued]
                 if !notices.is_empty() {
@@ -280,6 +294,13 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         "Interrupt" => a.busy = false
         "Stop" | "StopFailure" => {
             let ok = c.words[1] == "Stop"
+            if a.harness == "claude" {
+                let tasks = try {
+                    let root = std.json.Cursor.new(c.input)
+                    if root.opt_field("background_tasks")? is .Some(rows) { raw_json(rows)? } else { "[]" }
+                } catch { std.json.Bad { .. } => "[]" }
+                a.background_event("holds", "", tasks)?
+            }
             if ok { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
             else { f.turn_failure(a, error, said) }
             if !ok && (error == "rate_limit" || (a.harness == "pi" && pi_limit(error))) && (a.begun || a.turn.is_empty()) {
@@ -292,7 +313,10 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 f.settle(actor, ok, if ok || !said.is_empty() { said } else { error })?
                 return result("")
             }
+            if ok && a.busy && a.turn.is_empty() && a.turn_origin != "human" { f.hand_back(a, said)? }
+            f.record_turn(a, if ok { "done" } else { "failed" }, said)
             a.busy = false
+            a.turn_origin = ""
         }
         _ => ()
     }
@@ -317,6 +341,9 @@ pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } 
     if !shared {
         a.pid = 0
         a.exit = false
+        a.holding = []
+        a.background = false
+        a.scheduled = 0
     }
     a.closing_tui = false
     a.viewer = 0
@@ -365,7 +392,7 @@ priv fn next_delivery(home: str) -> Option<Delivery> needs { std.sys.Host } fail
 /// Claude Code options that load the adapter for one session and touch no settings of the user's.
 priv fn claude_adapter(cli: str, wake: bool, mut args: Vec<str>) {
     let hooks: Vec<str> = []
-    for event in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt"] {
+    for event in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "SubagentStart", "SubagentStop"] {
         let run = std.json.encode("'${cli.replace("'", "'\\''")}' _hook $event")
         let waiter = if wake && (event == "Stop" || event == "SessionStart") {
             let cmd = std.json.encode("'${cli.replace("'", "'\\''")}' _rewake")

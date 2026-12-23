@@ -44,7 +44,7 @@ async function call(verb, input = "") {
 }
 
 let ack = 0, number = 0, active = false, interrupted = false, closing = false
-const events = [], decisions = new Map()
+const events = [], decisions = new Map(), wakeups = new Set()
 let childClosed = Promise.resolve()
 const emit = (op, text = "", id = "", data = "") => events.push({ number: ++number, op, text, id, data })
 const pending = []
@@ -86,7 +86,14 @@ async function observe(query) {
         if (msg.state === "started") emit("read", "", msg.command_uuid)
         if (["cancelled", "discarded", "refused"].includes(msg.state)) emit("dropped", "", msg.command_uuid)
       }
-      if (msg.type === "system" && msg.subtype === "init") emit("session", msg.session_id)
+      if (msg.type === "system" && msg.subtype === "init") {
+        emit("session", msg.session_id)
+        emit(active ? "begun" : "autonomous")
+        active = true
+      }
+      if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
+        emit("background", "", "", JSON.stringify(msg.tasks || []))
+      }
       if (msg.type === "rate_limit_event" && msg.rate_limit_info?.status === "rejected") {
         reset = msg.rate_limit_info.resetsAt * 1000
       }
@@ -98,12 +105,19 @@ async function observe(query) {
         if (msg.error) error = msg.error
         for (const part of msg.message.content) {
           if (part.type === "text") emit("text", part.text)
-          if (part.type === "tool_use") emit("tool", part.name, part.id, JSON.stringify(part.input))
+          if (part.type === "tool_use") {
+            if (part.name === "ScheduleWakeup") wakeups.add(part.id)
+            emit("tool", part.name, part.id, JSON.stringify(part.input))
+          }
         }
       }
       if (msg.type === "user" && !msg.parent_tool_use_id && msg.uuid) emit("read", msg.uuid, msg.uuid)
       if (msg.type === "user" && Array.isArray(msg.message?.content)) {
-        for (const part of msg.message.content) if (part.type === "tool_result") emit("tool-end", "tool complete", part.tool_use_id)
+        for (const part of msg.message.content) {
+          if (part.type !== "tool_result") continue
+          if (wakeups.delete(part.tool_use_id)) emit("scheduled", "", "", String(msg.tool_use_result?.scheduledFor || 0))
+          emit("tool-end", "tool complete", part.tool_use_id)
+        }
       }
       if (msg.type === "result") {
         const detail = msg.result || msg.errors?.join("\n") || ""
@@ -146,6 +160,12 @@ async function start({ agent: a, instructions }) {
     allowDangerouslySkipPermissions: a.permission === "bypassPermissions",
     systemPrompt: { type: "preset", preset: "claude_code", append: instructions },
     settingSources: ["user", "project", "local"], canUseTool,
+    env: { CLAUDE_CODE_ARTIFACT: "1", ...process.env },
+    hooks: {
+      SubagentStart: [{ hooks: [async input => { emit("subagent-start", "", input.agent_id); return {} }] }],
+      SubagentStop: [{ hooks: [async input => { emit("subagent-end", "", input.agent_id); return {} }] }],
+      Stop: [{ hooks: [async input => { emit("holds", "", "", JSON.stringify(input.background_tasks || [])); return {} }] }],
+    },
     mcpServersDelivery: "initialize",
     mcpServers: { regent: { command: cli, args: ["_tools"],
       env: { REGENT_HOME: home, REGENT_THREAD_ID: actor, REGENT_RUN: run } } },

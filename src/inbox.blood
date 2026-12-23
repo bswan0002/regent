@@ -49,7 +49,11 @@ pub fn Fleet.origin(f: Fleet, message: str) -> str fails { Fault } {
 
 pub fn Fleet.serving(f: Fleet, id: str) -> str fails { Fault } {
     let .Some(a) = f.agents.get_view(id) else { return "" }
-    if a.turn.is_empty() || (a.attached && !a.begun) { return "" }
+    if a.turn.is_empty() {
+        if a.busy && a.turn_origin != "human" { return f.waiting_for(id) }
+        return ""
+    }
+    if a.attached && !a.begun { return "" }
     context(f.message(a.turn[0])?)
 }
 
@@ -154,6 +158,7 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     }
     if (turn.any { m => costly(m) }) { a.budget -= 1 }
     a.turn = [m.id.clone() for m in turn]
+    a.turn_origin = "regent"
     a.interrupt = false
     a.interrupt_sent = false
     a.last = f.now
@@ -227,6 +232,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     }
     a.pending = [p.clone() for p in a.pending if p.op != "steer" && p.op != "allow" && p.op != "session" && p.op != "deny"]
     f.record_turn(a, if ok { "done" } else { "failed" }, text)
+    if ok && a.turn.is_empty() && a.busy && a.turn_origin != "human" { f.hand_back(a, text)? }
     if !a.turn.is_empty() {
         a.backup = .None
         a.briefing = ""
@@ -238,7 +244,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
                 if r.question {
                     r.state = .Waiting
                     f.put_message(r)
-                } else if ok && has_open_children(r.id, rest) {
+                } else if ok && (has_open_children(r.id, rest) || !a.holding.is_empty() || (a.native() && text.trim().is_empty())) {
                     r.state = .Waiting
                     r.reply = text.clone()
                     f.put_message(r)
@@ -255,6 +261,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
         }
     }
     a.turn = []
+    a.turn_origin = ""
     a.busy = false
     a.begun = false
     a.interrupt = false
@@ -317,6 +324,7 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
         }
     }
     a.turn = []
+    a.turn_origin = ""
     a.busy = false
     a.begun = false
     a.interrupt = false
@@ -413,6 +421,10 @@ pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     a.exit = false
     a.interrupt_sent = false
     a.approvals = []
+    a.holding = []
+    a.background = false
+    a.scheduled = 0
+    if !a.attached { a.busy = false; a.turn_origin = "" }
     if a.once { a.archived = true }
     f.put_agent(a)
 }
@@ -437,6 +449,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "begun" => {
+                if a.scheduled <= f.now { a.scheduled = 0 }
                 a.begun = true
                 f.put_agent(a)
             }
@@ -446,10 +459,23 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.reclaimed(a, report)?
             }
             "read" | "unread" | "unknown" => f.evidence(a, p.id, p.op, p.text)?
+            "autonomous" => {
+                if a.scheduled <= f.now { a.scheduled = 0 }
+                a.busy = true
+                a.turn_origin = if p.text.is_empty() { "harness" } else { p.text.clone() }
+                if a.turn_origin == "continuation" && a.budget > 0 { a.budget -= 1 }
+                f.put_agent(a)
+                f.record_turn(a, "started", "")
+            }
+            "subagent-start" | "subagent-end" | "holds" | "background" | "scheduled" => {
+                a.background_event(p.op, p.id, p.data)?
+                f.put_agent(a)
+            }
             "user" => {
                 f.spoken_to(id)?
                 a = f.agent(id)?
                 a.user_at = f.now
+                a.turn_origin = "human"
                 a.busy = true
                 a.begun = false
                 f.put_agent(a)
@@ -457,6 +483,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "typed" | "typed-failed" => {
                 if p.op == "typed" { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
                 else { f.turn_failure(a, p.data, p.text) }
+                f.record_turn(a, if p.op == "typed" { "done" } else { "failed" }, p.text)
+                a.turn_origin = ""
                 a.busy = false
                 a.begun = false
                 a.activity = ""
@@ -612,7 +640,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
     let turn = f.claim(id)?
     if !turn.is_empty() {
         f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, turn[0].receipt)?
-    } else if !a.attached && a.yield_until <= f.now && !a.busy && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || f.now - a.last >= a.idle_ms) {
+    } else if !a.attached && a.yield_until <= f.now && !a.busy && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || a.expired(f.now)) {
         a.exit = true
         f.put_agent(a)
         f.issue(id, "close", "", "", "")?
@@ -804,4 +832,67 @@ pub fn Fleet.dropped(mut f: Fleet, agent: Agent, receipt: str) fails { Fault } {
     }
     if a.turn.is_empty() && !agent.turn.is_empty() { a.begun = false }
     f.put_agent(a)
+}
+
+/// The harness may start a turn itself, for example a Claude subagent handing
+/// its result back. Only one unambiguous, delivered Request can own that turn.
+pub fn Fleet.waiting_for(f: Fleet, id: str) -> str {
+    let found = ""
+    for key in f.pending {
+        let .Some(m) = f.messages.get_view(key) else { continue }
+        if m.to != id || !(m.kind is .Request) || !(m.state is .Waiting) || m.question { continue }
+        if !found.is_empty() { return "" }
+        found = key.clone()
+    }
+    found
+}
+
+pub fn Fleet.hand_back(mut f: Fleet, a: Agent, text: str) fails { Fault } {
+    if !a.holding.is_empty() || text.trim().is_empty() || a.turn_origin == "human" { return }
+    let mid = f.waiting_for(a.id)
+    if mid.is_empty() { return }
+    let open = f.open_messages()
+    if has_open_children(mid, open) || (open.any { m => m.from == a.id && m.kind is .Request && m.recipients.contains(a.id) }) { return }
+    f.finish(f.message(mid)?, .Done, text, true)
+}
+
+priv fn Agent.expired(a: Agent, now: u64) -> bool {
+    if now < a.last || now - a.last < a.idle_ms { return false }
+    if now - a.last >= 14_400_000 { return true }
+    a.holding.is_empty() && !a.background && a.scheduled <= now
+}
+
+pub fn Agent.background_event(mut a: Agent, op: str, key: str, data: str) fails { Fault } {
+    if op == "subagent-start" || op == "subagent-end" {
+        if key.is_empty() { return }
+        let id = "agent/$key"
+        if op == "subagent-start" {
+            if !a.holding.contains(id) { a.holding.push(id) }
+        } else { a.holding = [h.clone() for h in a.holding if h != id] }
+    } else if op == "scheduled" {
+        a.scheduled = std.num.parse_u64(data) ?? 0
+    } else {
+        let (warm, hold) = background_tasks(data) catch { std.json.Bad { .. } => fail Fault { text: "invalid background task report" } }
+        if op == "background" { a.background = warm }
+        else {
+            a.holding = [h.clone() for h in a.holding if h != "background"]
+            if hold { a.holding.push("background") }
+        }
+    }
+}
+
+/// Monitors and shells can live indefinitely. They keep the host warm when
+/// non-ambient, but only agents, tasks and unknown kinds defer the Reply.
+priv fn background_tasks(data: str) -> (bool, bool) fails { std.json.Bad } {
+    let tasks = std.json.Cursor.new(data)
+    let hold = false
+    let warm = false
+    if !(tasks.kind()? is .Array) { return (false, false) }
+    while tasks.next_elem()? is .Some(task) {
+        if !(task.kind()? is .Object) { hold = true; warm = true; continue }
+        if !task.bool_or("ambient", false)? { warm = true }
+        let kind = std.text.lower(task.str_or("type", task.str_or("kind", task.str_or("task_type", "")?)?)?)
+        if !(["bash", "shell", "command", "monitor"].any { s => kind.contains(s) }) { hold = true }
+    }
+    (warm, hold)
 }

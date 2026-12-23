@@ -836,3 +836,54 @@ test "an acknowledged steer the harness dropped waits for its own next turn" {
     f.pulse("a", Pulse { ack: 3, number: 4, op: "dropped", id: fresh })?
     assert f.message(next)?.state is .Running && f.message(next)?.verdict == "read"
 }
+
+test "native holds ignore duplicate starts, absent stops, monitors and background commands" {
+    let f = world(["bot"])
+    let a = f.agent("bot")?
+    a.harness = "claude"
+    a.run = "one"
+    a.idle_ms = 10
+    a.background_event("subagent-end", "unknown", "")?
+    a.background_event("subagent-start", "a", "")?
+    a.background_event("subagent-start", "a", "")?
+    a.background_event("holds", "", "[null,{\"type\":\"shell\"}]")?
+    assert a.holding.len() == 2
+    a.background_event("subagent-end", "a", "")?
+    a.background_event("subagent-end", "a", "")?
+    a.background_event("holds", "", "[{\"kind\":\"Monitor\"},{\"task_type\":\"local_bash\"},{\"type\":\"command\"}]")?
+    assert a.holding.is_empty()
+    a.background_event("background", "", "[{\"type\":\"local_bash\"}]")?
+    f.put_agent(a)
+    f.now = 100
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending.is_empty()
+    f.now = 14_400_000
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending[0].op == "close"
+    a.background_event("background", "", "[{\"type\":\"watcher\",\"ambient\":true}]")?
+    a.background_event("scheduled", "", "500")?
+    f.put_agent(a)
+    f.now = 498
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending.is_empty()
+    f.now = 501
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending[0].op == "close"
+}
+
+test "a human turn cannot answer a waiting Request and an empty final is no answer" {
+    let f = world(["bot"])
+    let a = f.agent("bot")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let mid = ask(mut f, HUMAN, "bot", false)?
+    f.claim("bot")?
+    f.settle("bot", true, "")?
+    assert f.message(mid)?.state is .Waiting
+    f.pulse("bot", Pulse { op: "user", number: 1 })?
+    f.pulse("bot", Pulse { op: "typed", number: 2, text: "for the person" })?
+    assert f.message(mid)?.state is .Waiting
+    f.pulse("bot", Pulse { op: "autonomous", number: 3, text: "subagent" })?
+    f.pulse("bot", Pulse { op: "final", number: 4, text: "result" })?
+    assert f.message(mid)?.reply == "result"
+}

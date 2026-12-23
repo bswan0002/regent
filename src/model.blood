@@ -72,6 +72,9 @@ pub struct Agent {
     pub approvals: Vec<Approval> = []
     pub grants: Vec<str> = []
     pub holding: Vec<str> = []
+    pub background: bool = false
+    pub scheduled: u64 = 0
+    pub turn_origin: str = ""
     pub idle_ms: u64 = 120000
     pub host: u64 = 0
     pub started: u64 = 0
