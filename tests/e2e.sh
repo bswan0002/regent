@@ -37,7 +37,7 @@ test_command_agent() {
   out=$($R send bad x --wait); is "exit status" $? 1
   has "output" "$out" partly; has "stderr" "$out" why; has "code" "$out" 3
   $R new ghost -- /no/such/program > /dev/null
-  has "missing program" "$($R send ghost x --wait)" "No such file"
+  has "missing program" "$($R send ghost x --wait)" "/no/such/program"
 }
 
 test_session_resumes() {
