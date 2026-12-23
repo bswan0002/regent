@@ -201,7 +201,7 @@ pub fn has_open_children(id: str, open: [Message]) -> bool {
 pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
     let a = f.agent(id)?
     if ok {
-        f.lift(a.account, true)
+        f.recovered(a)
         a.failed_resumes = 0
     }
     // A final can cross a steer in the host stream. A steer still in the
@@ -256,6 +256,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     a.using_tool = false
     a.tools = []
     a.trouble = if ok { "" } else { clip(text, 480) }
+    if ok { a.diagnostic = "" }
     a.last = f.now
     f.put_agent(a)
     f.refresh_after(a)
@@ -416,7 +417,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "typed" | "typed-failed" => {
-                if p.op == "typed" { f.lift(a.account, true) }
+                if p.op == "typed" { f.recovered(a); a.diagnostic = ""; a.trouble = "" }
+                else { f.turn_failure(a, p.data, p.text) }
                 a.busy = false
                 a.begun = false
                 a.activity = ""
@@ -460,10 +462,16 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                         m.status = p.data.clone()
                         f.put_message(m)
                     }
+                    if p.op == "failed" && a.harness != "exec" { f.turn_failure(a, p.data, p.text) }
                     f.settle(id, p.op == "final", p.text)?
                 }
             }
             "gone" => {
+                if !p.text.is_empty() && !a.exit && !a.interrupt {
+                    a.diagnostic = if p.text.contains("session") || p.text.contains("resume") { "session" } else { "adapter" }
+                    a.trouble = clip(p.text, 480)
+                    f.put_agent(a)
+                }
                 if !a.turn.is_empty() {
                     if a.interrupt || a.exit { f.requeue(id, false)? }
                     else if !p.text.is_empty() { f.settle(id, false, p.text)? }
@@ -565,6 +573,7 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
     a.stop_reason = reason.clone()
     if !archive { a.briefing = f.stop_summary(a, by, reason) }
     if archive {
+        f.resolve_notice("turn/$id")
         a.archived = true
         a.archived_at = f.now
         a.layout_job = ""

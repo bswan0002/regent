@@ -30,3 +30,14 @@ assert "probe" in run("send", "first", "--wait", "probe")
 assert "Continue where you left off." in run("wait", third, "--timeout", "6")
 assert "billing_error" in run("send", "billing", "--wait", "account fixture billing", fail=True)
 assert read("show", "billing")["paused"] is None
+
+blocked, = [item for item in read("_inbox")["items"] if item["kind"] == "account-blocked"]
+assert "billing_error" in blocked["summary"]
+run("seen", blocked["id"])
+run("daemon", "restart")
+assert next(i for i in read("_inbox")["items"] if i["id"] == blocked["id"])["seen"]
+run("send", "independent", "--wait", "other")
+assert any(i["kind"] == "account-blocked" for i in read("_inbox")["items"])
+run("send", "first", "--wait", "probe")
+assert not any(i["kind"] == "account-blocked" for i in read("_inbox")["items"])
+assert next(i for i in read("_inbox", "--all")["items"] if i["id"] == blocked["id"])["resolved"]

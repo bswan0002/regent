@@ -135,13 +135,17 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         if !a.blocked.is_empty() {
             items.push(Alert { key: "directory/$id", kind: "directory", thread: id.clone(), summary: a.blocked.clone(), how: "restore ${a.dir}, or archive $id" })
         }
-        if !a.trouble.is_empty() && !a.stopped {
-            let kind = if a.trouble.contains("session") || a.trouble.contains("resume") { "session" } else { "failure" }
+        if !a.trouble.is_empty() && !a.stopped && !a.diagnostic.is_empty() {
+            let kind = a.diagnostic.clone()
             items.push(Alert { key: "failure/$id", kind, thread: id.clone(), summary: a.trouble.clone(), how: "check show $id, then send another message" })
         }
+        if a.attached && !a.shared() && !a.turn.is_empty() && !a.begun && !a.busy && elapsed(f.now, a.last, 5000) {
+            items.push(Alert { key: "adapter/$id", kind: "adapter", thread: id.clone(), request: a.turn[0].clone(),
+                summary: "${a.name}'s TUI has not acknowledged ${a.turn[0]}", how: "check the adapter with doctor or detach $id" })
+        }
         let delay = if a.using_tool { cfg.tool_ms } else { cfg.silent_ms }
-        if !a.turn.is_empty() && !a.attached && !a.stopped && a.approvals.is_empty() && elapsed(f.now, a.last, delay) {
-            let activity = if a.using_tool { "tool" } else { "turn" }
+        if !a.turn.is_empty() && (!a.attached || (a.shared() && a.begun)) && !a.stopped && a.approvals.is_empty() && elapsed(f.now, a.last, delay) {
+            let activity = if a.using_tool { "tool ${clip(a.activity, 60)}" } else { "turn" }
             items.push(Alert { key: "silent/$id", kind: "turn-silent", thread: id.clone(), request: f.serving(id) catch { Fault { .. } => "" }, summary: "${a.name}'s $activity went quiet", how: "peek $id, attach $id or stop $id" })
         }
     }
@@ -193,4 +197,47 @@ pub fn reconcile(home: str, mut f: Fleet) needs { std.sys.Env, std.sys.Fs } {
     let cfg = read_settings(home) catch { Fault { .. } => Settings { source: Table { origin: "defaults" } } }
     f.inspect(cfg)
     post_events(home, mut f, cfg)
+}
+
+
+/// Only actionable failures raise attention. Transient and unclassified provider
+/// errors still reach the requester and remain visible in turn history.
+priv fn failure_kind(harness: str, signal: str, detail: str) -> str {
+    if harness == "pi" {
+        let lower = std.text.lower(detail)
+        for token in ["insufficient_quota", "out of budget", "quota exceeded", "billing"] {
+            if lower.contains(token) { return "billing" }
+        }
+        return ""
+    }
+    match signal {
+        "billing_error" | "apiKeySpendLimitExceeded" | "projectSpendLimitExceeded" | "organizationSpendLimitExceeded" |
+        "workspace_owner_credits_depleted" | "workspace_member_credits_depleted" |
+        "provider.budget-limit" | "provider.model-budget-limit" | "provider.quota" => "billing"
+        "authentication_failed" | "oauth_org_not_allowed" | "account_on_hold" | "verification_required" |
+        "cloud_credential_error" | "unauthorized" | "provider.auth" | "provider.go-access" => "credentials"
+        "model_not_found" | "invalid_request" | "max_output_tokens" | "contextWindowExceeded" | "modelNotFound" |
+        "badRequest" | "provider.invalid-request" | "provider.invalid-output" | "provider.content-filter" | "provider.no-route" => "thread"
+        _ => if harness == "opencode" && (signal.contains("context") || signal.contains("model") || signal.contains("invalid") || signal.contains("request")) { "thread" } else { "" }
+    }
+}
+
+pub fn Fleet.turn_failure(mut f: Fleet, a: Agent, signal: str, detail: str) {
+    let kind = failure_kind(a.harness, signal, detail)
+    let summary = clip(if signal.is_empty() { detail.clone() } else { "$signal $detail" }, 400)
+    if kind == "thread" {
+        f.notice(Alert { key: "turn/${a.id}", kind: "turn-failed", thread: a.id.clone(), summary, sticky: true,
+            how: "check this Thread's model and settings, then send a message" })
+    } else if !kind.is_empty() && !a.account.is_empty() {
+        let key = "account/$kind/${a.account}"
+        if f.opened.contains(key) { return }
+        f.notice(Alert { key, kind: "account-blocked", thread: a.id.clone(), summary: "$kind on ${a.account}. $summary", sticky: true,
+            how: if kind == "billing" { "check this account's billing" } else { "sign in to this account again" } })
+    }
+}
+
+pub fn Fleet.recovered(mut f: Fleet, a: Agent) {
+    f.resolve_notice("turn/${a.id}")
+    for kind in ["credentials", "billing"] { f.resolve_notice("account/$kind/${a.account}") }
+    f.lift(a.account, true)
 }

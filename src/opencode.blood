@@ -12,6 +12,7 @@ priv struct OpenCode {
     answer: str = ""
     approvals: Map<str, str> = Map.new()
     owners: Map<str, str> = Map.new()
+    tools: Map<str, str> = Map.new()
     family: Vec<str> = []
 }
 
@@ -128,8 +129,17 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
                 let _ = x.local.call("DELETE", "/api/session/$session/form/${data.str_or("id", "")?}?message=Headless%20session", "")?
             }
         }
+        "session.tool.input.started" => {
+            x.tools.insert(data.str_or("id", "")?, data.str_or("name", "tool")?)
+        }
         "session.tool.called" => {
-            let _ = link.send("tool", data.str_or("id", "")?, data.str_or("name", "tool")?, clip(raw_json(data)?, 2048))?
+            let id = data.str_or("id", "")?
+            let _ = link.send("tool", id, x.tools.lookup(id) ?? "tool", clip(raw_json(data)?, 2048))?
+        }
+        "session.tool.success" | "session.tool.failed" => {
+            let id = data.str_or("id", "")?
+            let _ = link.send("tool-end", id, x.tools.lookup(id) ?? "tool", event)?
+            let _ = x.tools.remove(id)
         }
         _ => ()
     }
@@ -160,9 +170,13 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
             let reset = ""
             if event.ends_with(".failed") {
                 x.answer = clip(raw_json(data)?, 2000)
-                if data.opt_field("error")? is .Some(e) && opencode_limit(e, now_ms())? is .Some(at) {
-                    op = "limit"
-                    reset = "$at"
+                if data.opt_field("error")? is .Some(e) && e.kind()? is .Object {
+                    reset = e.str_or("type", "")?
+                    x.answer = e.str_or("message", reset)?
+                    if opencode_limit(e, now_ms())? is .Some(at) {
+                        op = "limit"
+                        reset = "$at"
+                    }
                 }
             }
             let _ = link.send(op, "", x.answer, reset)?

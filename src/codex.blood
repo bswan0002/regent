@@ -174,8 +174,9 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
                     let client = item.str_or("clientId", "")?
                     if client.starts_with("regent-") { let _ = link.send("read", client, "", "")? }
                 }
-            } else if method == "item/started" {
-                let _ = link.send("tool", item.str_or("id", "")?, kind, clip(raw_json(item)?, 2048))?
+            } else if kind != "agentMessage" && kind != "reasoning" && kind != "plan" {
+                let event = if method == "item/started" { "tool" } else { "tool-end" }
+                let _ = link.send(event, item.str_or("id", "")?, kind, clip(raw_json(item)?, 2048))?
             }
         }
         "turn/completed" => {
@@ -184,18 +185,25 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             let status = turn.str_or("status", "")?
             let ok = status == "completed"
             let op = if !x.own { if ok { "typed" } else { "typed-failed" } } else if ok { "final" } else if status == "interrupted" { "interrupted" } else { "failed" }
+            let signal = ""
             if status == "failed" && turn.opt_field("error")? is .Some(e) {
                 x.answer = e.str_or("message", "Codex turn failed")?
-                if e.opt_field("codexErrorInfo")? is .Some(info) && x.limits.exhausted(info)? {
-                    op = "limit"
-                    if x.limits.reset() <= now_ms() {
-                        x.request(fd, "account/rateLimits/read", "{}")?
-                        x.refresh_until = now_ms() + 2000
+                if e.opt_field("codexErrorInfo")? is .Some(info) {
+                    if info.kind()? is .Str { signal = info.as_str()? }
+                    if info.kind()? is .Object && info.next_field()? is .Some(field) { signal = std.sys.decode_utf8_lossy(field.key_raw.to_vec()) }
+                    if x.limits.exhausted(info)? {
+                        op = "limit"
+                        if x.limits.reset() <= now_ms() {
+                            x.request(fd, "account/rateLimits/read", "{}")?
+                            x.refresh_until = now_ms() + 2000
+                        }
+                    } else if signal == "usageLimitExceeded" || signal == "rateLimitExceeded" {
+                        signal = x.limits.reached.clone()
                     }
                 }
             }
             if x.refresh_until == 0 {
-                let _ = link.send(op, x.turn, x.answer, "${x.limits.reset()}")?
+                let _ = link.send(op, x.turn, x.answer, if op == "limit" { "${x.limits.reset()}" } else { signal })?
                 x.turn = ""
             }
             x.own = false
@@ -288,7 +296,9 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
             x.request(fd, "initialize", "{\"clientInfo\":{\"name\":\"regent\",\"title\":\"Regent\",\"version\":\"$VERSION\"},\"capabilities\":{\"experimentalApi\":true}}")?
         }
         if x.refresh_until > 0 && now_ms() >= x.refresh_until {
-            let _ = link.send("limit", x.turn, x.answer, "${x.limits.reset()}")?
+            let reason = x.limits.reached.clone()
+            let credits = reason == "workspace_owner_credits_depleted" || reason == "workspace_member_credits_depleted"
+            let _ = link.send(if credits { "failed" } else { "limit" }, x.turn, x.answer, if credits { reason } else { "${x.limits.reset()}" })?
             x.refresh_until = 0
             x.turn = ""
         }

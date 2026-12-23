@@ -106,7 +106,7 @@ async function observe(query) {
         const failed = msg.is_error || msg.subtype !== "success" || status === 429 || status === 529
         const limit = error === "rate_limit" || status === 429 && (!error || error === "unknown")
         const op = interrupted ? "interrupted" : !failed ? "final" : limit ? "limit" : "failed"
-        emit(op, detail || error || "", "", op === "limit" && Number.isSafeInteger(reset) ? String(reset) : "")
+        emit(op, detail || error || "", "", op === "limit" ? String(Number.isSafeInteger(reset) ? reset : 0) : error || "")
         error = reset = undefined
         active = interrupted = false
       }

@@ -74,6 +74,7 @@ pub struct Agent {
     pub using_tool: bool = false
     pub tools: Vec<str> = []
     pub trouble: str = ""
+    pub diagnostic: str = ""
     pub origin_block: str = ""
     pub detached_by: str = ""
     pub detached_cause: Principal = Principal {}

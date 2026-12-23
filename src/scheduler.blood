@@ -122,6 +122,8 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
                 f.put_agent(a)
             }
             .Err(std.sys.IoError { kind, path }) => {
+                a.diagnostic = "adapter"
+                f.put_agent(a)
                 f.settle(id, false, "could not start host: $kind $path")?
                 f.retire(id)?
             }

@@ -546,3 +546,93 @@ test "a final crossing a pending steer cannot consume that note" {
     f.advance("a")?
     assert f.agent("a")?.budget == 0 && f.agent("a")?.pending[0].op == "prompt"
 }
+
+test "actionable failures resolve on the right account and thread" {
+    let f = accounts()?
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let cfg = Settings { source: Table { origin: "scratch" } }
+    let b = f.agent("b")?
+    let c = f.agent("c")?
+    for signal in ["overloaded", "server_error", "unknown"] {
+        f.turn_failure(a, signal, "temporary")
+        assert f.attention(false).is_empty()
+    }
+    for _ in 0..2 { f.turn_failure(a, "authentication_failed", "sign in") }
+    f.turn_failure(b, "", "insufficient_quota")
+    f.turn_failure(a, "model_not_found", "check model")
+    f.inspect(cfg)
+    assert f.attention(false).len() == 3
+    f.recovered(c)
+    assert f.attention(false).len() == 3
+    f.recovered(b)
+    assert f.attention(false).len() == 1 && f.attention(false)[0].kind == "turn-failed"
+    f.settle("a", true, "ok")?
+    assert f.attention(false).is_empty()
+    f.turn_failure(a, "invalid_request", "invalid model")
+    f.halt("a", HUMAN, "done", true)?
+    assert f.attention(false).is_empty() && f.attention(true).len() == 4
+}
+
+test "quiet tool reports name, pauses for approval, resets on new activity" {
+    let f = world(["a"])
+    let cfg = Settings { source: Table { origin: "scratch" }, silent_ms: 50, tool_ms: 100 }
+    let a = f.agent("a")?
+    a.harness = "codex"
+    a.attached = true
+    a.begun = true
+    f.put_agent(a)
+    f.now = 500
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.pulse("a", Pulse { op: "tool", id: "1", text: "Write", number: 1 })?
+    f.now += 70
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 50
+    f.inspect(cfg)
+    assert f.attention(false)[0].summary.contains("Write")
+    f.pulse("a", Pulse { op: "approval", id: "1", text: "Write", number: 2 })?
+    f.now += 200
+    f.inspect(cfg)
+    assert f.attention(false).len() == 1 && f.attention(false)[0].kind == "approval"
+    let key = f.agent("a")?.approvals[0].id.clone()
+    f.decide(key, "allow", "", HUMAN)?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.pulse("a", Pulse { op: "tool-end", id: "1", number: 3 })?
+    f.now += 60
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "turn-silent"
+    f.pulse("a", Pulse { op: "text", number: 4, text: "progress" })?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    let local = f.agent("a")?
+    local.harness = "pi"
+    f.put_agent(local)
+    f.now += 500
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+}
+
+test "a stuck adapter and a missing native session each have one remedy" {
+    let f = world(["a"])
+    let cfg = Settings { source: Table { origin: "scratch" } }
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.attached = true
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.now = 5001
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "adapter"
+    f.pulse("a", Pulse { number: 1, op: "begun" })?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.pulse("a", Pulse { number: 2, op: "gone", text: "pi session is missing" })?
+    f.inspect(cfg)
+    assert f.opened.contains("failure/a")
+    assert f.attention(false).any { alert => alert.kind == "session" }
+}

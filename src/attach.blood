@@ -272,7 +272,8 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         "Interrupt" => a.busy = false
         "Stop" | "StopFailure" => {
             let ok = c.words[1] == "Stop"
-            if ok { f.lift(a.account, true) }
+            if ok { f.recovered(a); a.diagnostic = ""; a.trouble = "" }
+            else { f.turn_failure(a, error, said) }
             if !ok && (error == "rate_limit" || (a.harness == "pi" && pi_limit(error))) && (a.begun || a.turn.is_empty()) {
                 f.put_agent(a)
                 f.limited(actor, error, 0)?
