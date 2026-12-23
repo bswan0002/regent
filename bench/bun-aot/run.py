@@ -34,6 +34,11 @@ def usage(pid):
     ms = (info.user + info.system) * base.numer / base.denom / 1e6
     return ms, info.footprint / 1e6
 
+def wakeups(pid):
+    info = Rusage()
+    lib.proc_pid_rusage(pid, 0, ctypes.byref(info))
+    return info.int_wkups + info.pkg_wkups
+
 
 class Variant:
     def __init__(self, spec):
@@ -219,4 +224,5 @@ def main():
             shutil.rmtree(v.dir, ignore_errors=True)
     out.write_text(json.dumps(result))
 
-main()
+if __name__ == "__main__":
+    main()

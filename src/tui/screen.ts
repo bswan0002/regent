@@ -44,19 +44,14 @@ export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
           // Only a terminal that answers for this protocol tells Shift+Enter from Enter.
           kittyKeyboard: { mode: "auto" },
         });
-        // Ink's resize listener can paint the old tree at the new width before
-        // useWindowSize commits. A wrapped rule displaces even unchanged rows.
-        // Invalidate that frame so the next paint writes every row.
-        stdout.on("resize", instance.clear);
         // Ink hears of an uncaught error through signal-exit, which patches `process.emit`. Bun
         // does not call the patch then, and would leave the terminal in the alternate screen.
         if (BUN_VERSION !== undefined) process.once("exit", instance.unmount);
-        return { stdout, instance };
+        return instance;
       }),
-      ({ instance }) => Effect.promise(() => instance.waitUntilExit()),
-      ({ instance, stdout }) =>
+      (instance) => Effect.promise(() => instance.waitUntilExit()),
+      (instance) =>
         Effect.sync(() => {
-          stdout.off("resize", instance.clear);
           process.off("exit", instance.unmount);
           instance.unmount();
         }),
