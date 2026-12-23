@@ -1,0 +1,123 @@
+"""Check TOML writes, private editor subprocesses and terminal ownership."""
+import json
+import os
+import stat
+import sys
+from scratch import config, home, read, run, until
+from terminal import Tui
+
+
+def file(name, program):
+    path = config / name
+    path.write_text(f"#!{sys.executable}\n"+program)
+    path.chmod(0o700)
+    return path
+
+
+script = r'''
+import json, os, sys, termios, time
+from pathlib import Path
+here = Path.cwd()
+args = sys.argv[1:]
+if Path(sys.argv[0]).name == "code":
+    assert "--wait" in args
+    assert not os.isatty(0)
+    (here/"gui-started").touch()
+    deadline = time.monotonic()+5
+    while not (here/"finish").exists() and time.monotonic()<deadline: time.sleep(.05)
+    (here/"gui-done").touch()
+else:
+    assert os.isatty(0)
+    state = termios.tcgetattr(0)[3]
+    assert state & termios.ECHO and state & termios.ICANON
+    if (here/"break").exists():
+        Path(args[-1]).write_text("unknown = 3\n")
+with (here/"editor-args").open("a") as f:
+    print(json.dumps(args),file=f)
+'''
+file("my editor",script)
+file("code",script)
+file("wrong","raise SystemExit(34)")
+out = config/"editor-args"
+target = home/"custom.toml"
+settings = config/"config.toml"
+initial = b'''# settings
+[tui] # view
+open   =  'chat'  # keep
+editor = ["./my editor","literal *", "$HOME"]
+[tui.colors]
+accent = "#719ac3"
+'''.replace(b"\n", b"\r\n")
+target.write_bytes(initial)
+target.chmod(0o640)
+settings.symlink_to("../custom.toml")
+root = home/"work space"
+root.mkdir()
+run("project","add",str(root),"--name","desk")
+proj = config/"projects/desk.toml"
+proj.write_text(proj.read_text() + '\n[roles.reviewer]\nmodel="test"\n')
+(config/"roles").mkdir(exist_ok=True)
+(config/"roles/reviewer.toml").write_text('harness="claude"\n')
+agent = read("new","worker","-r","reviewer",cwd=root)["id"]
+with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor") as t:
+    t.expect("worker")
+    assert b"113;154;195" in t.raw, t.raw[:420]
+    t.send("\x10>settings\r", "Enter opens")
+    t.send("\r","Saved")
+    assert settings.is_symlink() and stat.S_IMODE(target.stat().st_mode)==0o640
+    assert target.read_bytes()==initial.replace(b"'chat'",b'"attach"'),target.read_bytes()
+    t.send("j\x1b[D","select")
+    t.click(4,4)
+    t.expect("Shortcut hints  Off")
+    assert b"hints = false\r\n" in target.read_bytes()
+    t.send("\x10","Search")
+    t.send("\x1b","Fleet")
+    assert "ctrl+p" not in t.lines[-1]
+    t.send("\x10>shortcut hints\r","Shortcut hints  Off")
+    lock = config/"config.toml.lock"
+    lock.write_text("theirs")
+    t.send("\r","Another save")
+    assert lock.read_text()=="theirs"
+    lock.unlink()
+    t.send("\r","Shortcut hints  On")
+    target.write_bytes(target.read_bytes().replace(b"hints = true",b"hints = false"))
+    t.send("\r","changed elsewhere")
+    assert b"hints = false" in target.read_bytes()
+    t.send("\x1b","Search")
+    t.send("\x1b","Fleet")
+    for label,path in [("edit global config",settings),("edit project config",proj),
+                       ("edit role definition",proj),("edit global role",config/"roles/reviewer.toml"),
+                       ("edit workspace",root/".regent.toml"),("open config directory",config)]:
+        count = 0 if not out.exists() else len(out.read_text().splitlines())
+        t.send("\x10>"+label+"\r")
+        until(lambda:out.exists() and len(out.read_text().splitlines())>count)
+        assert json.loads(out.read_text().splitlines()[-1]) == ["literal *", "$HOME", str(path)]
+        t.expect("Closed")
+    assert not (root/".regent.toml").exists()
+    (config/"break").touch()
+    t.send("\x10>edit global config\r","unknown")
+    assert target.read_text()=="unknown = 3\n"
+    (config/"break").unlink()
+target.write_text('[tui]\neditor = "./code --reuse-window"\n')
+with Tui(cwd=root) as t:
+    t.expect("worker")
+    t.send("\x10>edit global config\r","Opened")
+    until(lambda:(config/"gui-started").exists())
+    t.send("?","Fleet keys")
+    assert not (config/"gui-done").exists()
+    (config/"finish").touch()
+    until(lambda:(config/"gui-done").exists())
+    t.send("?","Fleet")
+    assert json.loads(out.read_text().splitlines()[-1]) == ["--wait","--reuse-window",str(settings)]
+target.write_text("[tui]\nhints=true\n")
+with Tui(cwd=root,VISUAL="'./my editor' --mine",EDITOR="./wrong") as t:
+    t.expect("worker")
+    t.send("\x10>edit global config\r","Closed")
+    assert json.loads(out.read_text().splitlines()[-1]) == ["--mine",str(settings)]
+    target.chmod(0o440)
+    t.send("\x10>settings\r","Enter opens")
+    t.send("\r","cannot write")
+    assert target.read_text()=="[tui]\nhints=true\n"
+    target.chmod(0o640)
+    t.send("\x10","Search")
+    t.send("\x1b","Fleet")

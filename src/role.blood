@@ -71,7 +71,7 @@ pub fn role_dirs(home: str, dir: str) -> Vec<str> needs { std.sys.Fs } fails { s
     }
 }
 
-priv fn markdown_role(home: str, dir: str, name: str) -> Role needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+pub fn markdown_role(home: str, dir: str, name: str) -> Role needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
     if valid_name(name) {
         for d in role_dirs(home, dir)? {
             let path = "$d/$name.md"

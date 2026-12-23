@@ -3,6 +3,7 @@ namespace regent
 // Keep results, order, command targets and query together. A new arrival can
 // add the last row, but can't move the option under a user's cursor.
 pub struct Choice {
+    pub file: u64 = 0
     pub action: str
     pub title: str
     pub target: str = ""
@@ -12,6 +13,7 @@ pub struct Choice {
 }
 
 pub struct Palette {
+    pub files: Vec<EditFile> = []
     pub entries: Vec<Choice> = []
     pub matches: Vec<Choice> = []
     pub query: TextBox = TextBox {}
@@ -54,7 +56,13 @@ pub fn Palette.search(mut p: Palette) {
     else {
         let matcher = fuzzy.Matcher.new(.Insensitive)
         let ranked = matcher.rank_lines(query, lines, 200, .Fuzzy)
-        for found in ranked { p.matches.push(visible[found.index].clone()) }
+        let exact = query.lower()
+        for prefix in [true, false] {
+            for found in ranked {
+                let c = visible[found.index]
+                if c.title.lower().starts_with(exact) == prefix { p.matches.push(c.clone()) }
+            }
+        }
     }
     p.at = 0
     p.top = 0
@@ -107,6 +115,13 @@ pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
     p.add("archive-view", if app.inbox { "Toggle read Messages  a" } else { "Toggle archived Threads  a" }, "show hide", "")
     p.add("refresh", "Refresh pull requests  R", "github", "")
     if app.offline { p.add("retry", "Reconnect to the daemon  r", "retry lost", "") }
+    if app.call.actor == HUMAN {
+        p.add("settings", "Settings", "preferences", "")
+        p.add("open-pref", "Setting   Enter opens", "return key chat attach", "")
+        p.add("click-pref", "Setting   Click", "mouse", "")
+        p.add("hint-pref", "Setting   Shortcut hints", "footer keys", "")
+        app.config_files(mut p)
+    }
     p.add("keys", "Keyboard shortcuts  ?", "help bindings", "")
     p.add("quit", "Quit  q", "exit close", "")
     for t in app.frame.rows {
@@ -168,6 +183,10 @@ priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
     app.menu = Panel {}
     match c.action {
         "open" => { app.open_tree(id); app.visit(id); app.menu_for(id) }
+        "settings" | "open-pref" => app.open_settings(0)
+        "click-pref" => app.open_settings(1)
+        "hint-pref" => app.open_settings(2)
+        "edit" => app.edit = app.palette.files[c.file].clone()
         "view" => app.change_view()
         "menu" => app.menu_for(id)
         "attach" => { app.visit(id); let _ = app.command(["attach", id])? }

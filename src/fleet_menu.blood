@@ -29,6 +29,7 @@ pub fn help_panel() -> Panel {
 
 pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
     if !app.compose.purpose.is_empty() { app.draw_inbox_edit(mut u); return }
+    if app.menu.kind == "settings" { app.draw_settings(mut u); return }
     if app.menu.kind == "palette" { app.draw_palette(mut u); return }
     let menu = app.menu
     if menu.kind.is_empty() { return }

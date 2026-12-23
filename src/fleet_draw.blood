@@ -121,8 +121,8 @@ pub fn App.draw(app: App, mut u: terminal.Screen) {
         paint(mut u, h-2, app.move_hint(), 3, true)
         hint = if app.moving.mode == "drag" { "Tab switch reorder / reparent   release to drop" } else { "arrows place   Enter move   Esc cancel" }
     }
-    else if !app.notice.is_empty() { paint(mut u, h-2, " ${app.notice}", 3, false) }
+    else if !app.notice.is_empty() { paint(mut u, h-2, ui.tokens.fit(" ${app.notice}", app.width, .Middle), 3, false) }
     else if app.scroll.stale { paint(mut u, h-2, " Selection changed. Choose a row.", 3, false) }
-    paint(mut u, h-1, " ctrl+p commands  $hint", 6, false)
+    if app.prefs.hints || !app.moving.mode.is_empty() { paint(mut u, h-1, " ctrl+p commands  $hint", 6, false) }
     app.draw_overlay(mut u)
 }

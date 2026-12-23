@@ -1,0 +1,105 @@
+namespace regent
+
+/// Only the global settings and the user's editor environment choose the
+/// executable. A workspace, role or project contributes one filename.
+pub struct EditFile {
+    pub path: str = ""
+    pub project: str = ""
+    pub scope: str = ""
+    pub thread: str = ""
+}
+
+pub fn Palette.edit(mut p: Palette, label: str, target: EditFile) {
+    let index = p.files.len()
+    p.files.push(target.clone())
+    p.entries.push(Choice { title: label.clone(), action: "edit", aliases: "config settings open ${target.path}", file: index })
+}
+
+pub fn App.config_files(app: App, mut p: Palette) needs { std.sys.Host } {
+    if app.call.actor != HUMAN { return }
+    let dir = config_dir(app.home)
+    p.edit("Edit global config", EditFile { path: "$dir/config.toml", scope: "global" })
+    p.edit("Open config directory", EditFile { path: dir.clone(), scope: "directory" })
+    let id = if app.current() is .Some(row) { row.thread.clone() } else { "" }
+    let selected = app.frame.thread(id)
+    let project = if selected is .Some(t) { t.project.clone() } else { p.scope.clone() }
+    let name = project_path(app.home, project) catch { Fault { .. } => "" }
+    if !name.is_empty() {
+        p.edit("Edit project config   $project", EditFile { path: name.clone(), scope: "project", project: project.clone(), thread: id.clone() })
+    }
+    let .Some(t) = selected else { return }
+    p.edit("Edit workspace .regent.toml    ${t.name}", EditFile { path: "${t.dir}/.regent.toml", scope: "workspace", thread: id.clone() })
+    if !valid_name(t.role) { return }
+    let global = "$dir/roles/${t.role}.toml"
+    let local = !name.is_empty() && (try { read_table(name)?.sub("roles")?.has(t.role) }) is .Ok(true)
+    let label = "Edit role definition   ${t.role}"
+    if local {
+        p.edit(label, EditFile { path: name.clone(), project: project.clone(), scope: "project", thread: id.clone() })
+        if std.sys.Fs.exists(global) ?? false {
+            p.edit("Edit global role definition   ${t.role}", EditFile { path: global, scope: "role", thread: id.clone() })
+        }
+    } else {
+        let path = global.clone()
+        if !(std.sys.Fs.exists(global) ?? false) {
+            let resolved: Option<Role> = try markdown_role(app.home, t.dir, t.role)
+            if resolved is .Some(role) && !role.sources.is_empty() && role.sources[0].starts_with("markdown=") {
+                path = role.sources[0][9..].clone()
+            }
+        }
+        p.edit(label, EditFile { path, scope: "role", thread: id.clone() })
+    }
+}
+
+priv fn App.run_editor(mut app: App, item: EditFile) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if app.call.actor != HUMAN { fail Fault { text: "only the human can open a config editor" } }
+    let dir = config_dir(app.home)
+    let argv = app.prefs.editor.clone()
+    if argv.is_empty() {
+        let env = std.sys.Env.var_non_empty("VISUAL") ?? (std.sys.Env.var_non_empty("EDITOR") ?? "vi")
+        argv = split_editor(env)?
+    }
+    if !item.thread.is_empty() && app.frame.thread(item.thread) is .None { fail Fault { text: "Thread disappeared" } }
+    if item.scope == "role" { std.sys.Fs.make_dir_all("$dir/roles")? }
+    std.sys.Fs.make_dir_all(dir)?
+    let program = expand_path(argv[0])?
+    if !program.starts_with("/") && program.contains("/") { program = std.path.join(dir, program) }
+    let parts = program.split("/")
+    let base = parts[parts.len()-1].clone()
+    let gui = ["code", "code-insiders", "codium", "cursor", "windsurf", "zed", "subl", "mate"].any { name => name == base }
+    let cmd = std.sys.command(program)
+    if gui && item.scope != "directory" && !argv.contains("--wait") && !argv.contains("-w") { std.sys.arg(mut cmd, "--wait") }
+    for a in argv[1..] { std.sys.arg(mut cmd, a) }
+    std.sys.arg(mut cmd, item.path)
+    std.sys.in_dir(mut cmd, dir)
+    if gui {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, detached: true, own_group: true, reset_sigpipe: true })?
+        let pid = child.pid().to_i32()
+        leave(move child)?
+        app.editors.push(pid)
+        app.files.push((pid, item.clone()))
+        app.notice = "Opened ${item.path}"
+    } else {
+        let child = std.sys.spawn_io(cmd, here())?
+        if !(std.sys.IoChild.wait(move child)? is .Code(0)) { fail Fault { text: "$base exited with an error" } }
+        app.notice = "Closed ${item.path}"
+        app.validate_edit(item)
+    }
+}
+
+pub fn App.edit_now(mut app: App) needs { std.sys.Host } {
+    let item = app.edit.clone()
+    app.edit = EditFile {}
+    app.run_editor(item) catch {
+        Fault { text } => app.notice = text
+        std.sys.IoError { kind, path } => app.notice = "editor: $kind $path"
+    }
+}
+
+pub fn App.validate_edit(mut app: App, item: EditFile) needs { std.sys.Host } {
+    app.load_prefs()
+    if item.scope == "project" {
+        let _ = project_for(app.home, item.project, app.call.cwd) catch { Fault { text } => { app.notice = text; return }, std.sys.IoError { kind, path } => { app.notice = "$kind: $path"; return } }
+    } else if item.scope == "role" || item.scope == "workspace" {
+        if item.path.ends_with(".toml") { let _ = read_table(item.path) catch { Fault { text } => { app.notice = text; return } } }
+    }
+}

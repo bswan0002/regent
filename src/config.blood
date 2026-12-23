@@ -121,12 +121,7 @@ pub fn read_settings(home: str) -> Settings needs { std.sys.Env, std.sys.Fs } fa
     t.check("wake_budget headless_idle_timeout_seconds max_child_depth max_live_children question_attention_after_seconds request_attention_after_seconds turn_silent_after_seconds turn_silent_tool_after_seconds resume_after_usage_limit usage_limit_fallback_seconds tui layouts hooks")?
     let tui = t.sub("tui")?
     tui.check("open click hints chat_enter chat_leave editor colors")?
-    let _ = tui.choice("open", "chat attach", "chat")?
-    let _ = tui.choice("click", "chat attach select", "chat")?
-    let _ = tui.flag("hints", true)?
-    let _ = tui.argv("chat_enter")?
-    let _ = tui.argv("chat_leave")?
-    let _ = tui.string("editor", "")?
+    let _ = preferences(t)?
     tui.sub("colors")?.check("accent human agent speaker heading code link list info muted selection hover")?
     let layouts = t.sub("layouts")?
     for name in layouts.keys() { let _ = layouts.argv(name)? }

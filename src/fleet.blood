@@ -28,7 +28,12 @@ pub struct App {
     pub pending: Vec<Call> = []
     pub moving: Moving = Moving {}
     pub follow: str = ""
+    pub clipboard: str = ""
     pub compose: Composer = Composer {}
+    pub edit: EditFile = EditFile {}
+    pub editors: Vec<i32> = []
+    pub files: Vec<(i32, EditFile)> = []
+    pub prefs: Preferences = Preferences {}
     pub palette: Palette = Palette {}
     pub recent: Vec<str> = []
     pub menu: Panel = Panel {}
@@ -219,7 +224,7 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
     app.row_key(row, code)?
 }
 
-pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys } fails { std.sys.IoError, std.os.Errno, Fault } {
     let opts = parse_args(words[1..], ["--json", "--ascii", "--project=", "--all", "--archived"])?
     if !opts.rest.is_empty() || !opts.after.is_empty() || (opts.has("--all") && opts.has("--project")) { fail Fault { text: "use tui [--project NAME | --all] [--ascii] [--archived]" } }
     let call = request(words)?
@@ -231,7 +236,9 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
     let first = rpc(home, call)?
     if first.code != 0 { return report(first, false)? }
     let app = App { home: home.clone(), call, explicit: opts.get("--project") ?? "", all: opts.has("--all"), archived: opts.has("--archived"), ascii: opts.has("--ascii") }
-    {
+    app.load_prefs()
+    while !app.quit {
+        if !app.edit.path.is_empty() { app.edit_now() }
         let h = terminal.Host.open_options(terminal.HostOptions { probes: false })
         defer terminal.Host.close(move h)
         if !h.is_tty() { fail Fault { text: "tui needs a terminal" } }
@@ -239,22 +246,34 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
         let screen = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, size.ws_col, size.ws_row)
         let rev: u64 = 0
         let buf: [u8; 4096] = [0; 4096]
-        while !app.quit {
+        while !app.quit && app.edit.path.is_empty() {
+            if !app.editors.is_empty() {
+                reap(mut app.editors)?
+                let done = [item.1.clone() for item in app.files if !app.editors.contains(item.0)]
+                app.files = [item.clone() for item in app.files if app.editors.contains(item.0)]
+                for item in done { app.validate_edit(item) }
+            }
             app.width = screen.cols.to_u64()
             app.lines = screen.rows.to_u64()
             app.height = std.num.max(1u64, offset(app.lines, if app.lines >= 8 { 6 } else { 3 }))
+            if !app.clipboard.is_empty() {
+                let _ = h.write(terminal.clip_seq(app.clipboard))
+                app.clipboard = ""
+            }
             app.refresh()?
             app.draw(mut screen)
+            app.prefs.theme(mut screen.grid)
             rev += 1
             let bytes = screen.present(rev)
-            if !h.show(mut screen, bytes) { break }
+            if !h.show(mut screen, bytes) { app.quit = true; break }
             app.presented()?
             let n = h.read(screen.wait_deadline(h.now() + 250_000_000), mut buf)
-            if n < 0 { break }
+            if n < 0 { app.quit = true; break }
             screen.keys_from_host(h)
             loop {
                 let event = screen.read_event(buf[0..n.to_u64()])
                 if event is .None { break }
+                if app.menu.kind == "settings" { app.handle_settings(event); continue }
                 if event is .Key { code, mods, kind, .. } && kind != terminal.KEY_RELEASE {
                     // The library maps CR and LF to Enter. A literal LF is
                     // Ctrl+J on legacy terminals and must never submit text.
@@ -266,7 +285,7 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
                 if event is .Mouse { kind, button, col, row, mods, .. } {
                     app.mouse(kind, button, col.to_u64(), row.to_u64(), mods)?
                 }
-                if app.quit { break }
+                if app.quit || !app.edit.path.is_empty() { break }
             }
         }
     }

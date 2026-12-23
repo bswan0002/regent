@@ -188,7 +188,9 @@ pub fn App.drag_target(mut app: App, y: u64) {
     if row.project != t.project { app.moving.error = "Choose a row in the same project"; return }
     if app.moving.reparent {
         if app.frame.below(row.thread, t.id) { app.moving.error = "Cannot move under itself or a descendant"; return }
-        if app.frame.thread(row.thread) is .Some(parent) && parent.state == "archived" { app.moving.error = "Cannot move under an archived Thread"; return }
+        if app.frame.thread(row.thread) is .Some(parent) {
+            if parent.state == "archived" { app.moving.error = "Cannot move under an archived Thread"; return }
+        }
         app.moving.place = TreeSlot { parent: row.thread.clone() }
         return
     }

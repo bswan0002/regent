@@ -37,6 +37,7 @@ pub fn App.inbox_edit(mut app: App, code: u32, mods: u8, repeat: bool) needs { s
         app.compose = Composer {}
         return
     }
+    if code == 'g' && mods & terminal.MOD_CTRL != 0 { app.clipboard = app.compose.box.current.selected(); return }
     if code != terminal.KEY_ENTER {
         if app.compose.receipt.is_empty() { app.compose.box.edit(code, mods, false) }
         return
