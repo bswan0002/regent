@@ -1,0 +1,274 @@
+namespace regent
+
+// An attached agent is its harness's own TUI, run by `regent attach` holding the agent's lock. An
+// adapter in the TUI hands it messages when it is idle and reports each turn, through `next` and
+// `hook`. Claude Code's adapter is its hooks and a channel; pi's is an extension. The other
+// harnesses have none, so their messages wait until the TUI closes.
+
+pub fn cmd_attach(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let args = parse_args(words, ["--now"])?
+    if args.rest.len() != 1 { fail Fault { text: "expected one agent" } }
+    let name = args.rest[0].clone()
+    let a = load_agent(home, name)?
+    if a.harness == "exec" || a.harness == "none" { fail Fault { text: "$name has no TUI" } }
+    if a.harness == "codex" && !a.born { fail Fault { text: "codex makes its session in its first turn: send $name something first" } }
+    let lock = seize(home, name, args.has("--now"))?
+    defer std.sys.Fs.close_quiet(move lock)
+    recover(home, name)?
+    {
+        let tx = begin(home)?
+        defer Tx.end(move tx)
+        a = load_agent(home, name)?
+        a.attached = true
+        a.yield_until = 0
+        save_agent(home, a)?
+    }
+    // It waits for the lock, so it cleans up and runs the inbox however this ends, even by a kill.
+    start(home, ["_run", name.clone(), "--after"])?
+
+    let cli = std.sys.Process.self_path()?
+    let l = tui_launch(a, guide(a, cli))
+    if a.harness == "claude" { claude_adapter(cli, name, mut l.args) }
+    if a.harness == "pi" {
+        let path = "$home/pi-adapter.ts"
+        std.sys.Fs.write_atomic(path, PI_ADAPTER)?
+        l.args.push("--extension")
+        l.args.push(path)
+    }
+    let cmd = std.sys.command(l.program)
+    for arg in l.args { std.sys.arg(mut cmd, arg) }
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(home, name)
+    env.push("REGENT_CLI=$cli")
+    cmd.env = .Some(move env)
+    let child = std.sys.spawn_io(cmd, here())?
+    note_pid(home, name, std.sys.IoChild.pid(child).to_u64()) catch {
+        _ => {
+            std.sys.IoChild.abort(move child)
+            fail Fault { text: "cannot record the TUI's process" }
+        }
+    }
+    match std.sys.IoChild.wait(move child)? {
+        .Code(c) => c
+        _ => 1
+    }
+}
+
+/// Takes `name`'s lock for an attach. With `now`, its runner is asked to stop and gives it up.
+priv fn seize(home: str, name: str, now: bool) -> std.os.Fd needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    for _ in 0..100 {
+        {
+            let tx = begin(home)?
+            defer Tx.end(move tx)
+            match move take_lock(home, name, false)? {
+                .Some(fd) => return move fd
+                .None => ()
+            }
+            let a = load_agent(home, name)?
+            if a.attached { fail Fault { text: "$name is attached somewhere else" } }
+            if !now { fail Fault { text: "$name is in a turn: `regent log $name -f` watches it, and --now interrupts it" } }
+            a.interrupt = true
+            a.yield_until = now_ms() + 20_000
+            save_agent(home, a)?
+        }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    fail Fault { text: "$name did not stop" }
+}
+
+/// Takes the next turn's messages for a TUI's adapter, as `{"id", "prompt"}`.
+@derive(std.Json)
+pub struct Delivery { pub id: str, pub prompt: str }
+
+pub fn next_delivery(home: str, name: str, begun: bool) -> Option<Delivery> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let turn = claim(home, name)?
+    if turn.is_empty() { return .None }
+    let a = load_agent(home, name)?
+    a.begun = begun
+    save_agent(home, a)?
+    .Some(Delivery { id: turn[0].id.clone(), prompt: opening(home, a, turn)? })
+}
+
+pub fn cmd_next(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    // --adapter: wait for a message while the TUI is open, and let `_hook` say when its turn begins.
+    let args = parse_args(words, ["--adapter"])?
+    if args.rest.len() != 1 { fail Fault { text: "expected one agent" } }
+    let adapter = args.has("--adapter")
+    loop {
+        if next_delivery(home, args.rest[0], !adapter)? is .Some(d) { return say(std.json.encode(d))? }
+        if !adapter || !load_agent(home, args.rest[0])?.attached { return }
+        std.sys.Clock.sleep(std.time.millis(300))
+    }
+}
+
+pub fn cmd_settle(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(words, ["--failed"])?
+    if args.rest.len() != 1 { fail Fault { text: "expected one agent" } }
+    let text = read_stdin()?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    if load_agent(home, args.rest[0])?.turn.is_empty() { fail Fault { text: "${args.rest[0]} is not in a turn" } }
+    wake(home, settle(home, args.rest[0], !args.has("--failed"), text)?)?
+}
+
+/// A TUI reports a turn. The events and the fields of stdin's JSON are those of Claude Code's hooks.
+pub fn cmd_hook(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if words.len() != 2 { fail Fault { text: "expected an agent and an event" } }
+    let name = words[0].clone()
+    let event = words[1].clone()
+    let text = read_stdin()?
+    let (session, prompt, said, error) = try {
+        let c = std.json.Cursor.new(text)
+        (c.str_or("session_id", "")?, c.str_or("prompt", "")?, c.str_or("last_assistant_message", "")?, c.str_or("error", "")?)
+    } catch { std.json.Bad { .. } => fail Fault { text: "stdin is not a hook's JSON" } }
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let a = load_agent(home, name)?
+    if !a.attached { return }
+    if !session.is_empty() {
+        // The TUI can start another session: /clear does.
+        a.session = session
+        a.born = true
+    }
+    match event {
+        "UserPromptSubmit" => {
+            a.busy = true
+            // A prompt typed just before ours is not about our message. Ours is, and so is whatever
+            // the user types after interrupting it.
+            if !a.turn.is_empty() && prompt.contains(heading(find_message(home, a.turn[0])?)) { a.begun = true }
+        }
+        "Interrupt" => a.busy = false
+        "Stop" | "StopFailure" => {
+            if !a.turn.is_empty() && a.begun {
+                let ok = event == "Stop"
+                save_agent(home, a)?
+                return wake(home, settle(home, name, ok, if ok || !said.is_empty() { said } else { error })?)?
+            }
+            a.busy = false
+        }
+        _ => ()
+    }
+    save_agent(home, a)?
+}
+
+/// Claude Code options that load the adapter for one session and touch no settings of the user's.
+priv fn claude_adapter(cli: str, name: str, mut args: Vec<str>) {
+    let hooks: Vec<str> = []
+    for event in ["UserPromptSubmit", "Stop", "StopFailure", "Interrupt"] {
+        let run = std.json.encode("'${cli.replace("'", "'\\''")}' _hook $name $event")
+        hooks.push("\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":$run,\"timeout\":10}]}]")
+    }
+    args.push("--settings")
+    args.push("{\"hooks\":{${std.text.join(hooks, ",")}}}")
+    args.push("--mcp-config={\"mcpServers\":{\"regent\":{\"command\":${std.json.encode(cli)},\"args\":[\"_channel\",\"$name\"]}}}")
+    args.push("--dangerously-load-development-channels")
+    args.push("server:regent")
+}
+
+/// Claude Code's channel: an MCP server on stdin and stdout with no tools, which pushes messages
+/// into the TUI while it is idle.
+pub fn cmd_channel(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if words.len() != 1 { fail Fault { text: "expected an agent" } }
+    let name = words[0].clone()
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    let input = std.bytes.Bytes.new()
+    let ready = false
+    loop {
+        events.clear()
+        if std.sys.Poll.wait(mut poller, mut events, .Some(300_000_000))? > 0 {
+            if std.sys.Stdio.read_in(mut input)? == 0 { return }
+            let text = input.to_str() catch { std.Malformed { .. } => continue }
+            let end = 0u64
+            for line in text.lines() {
+                // The last line is unfinished until its newline comes.
+                if end + line.len() >= text.len() { break }
+                end += line.len() + 1
+                if line.contains("\"notifications/initialized\"") { ready = true }
+                let answer = answer_mcp(line) catch { std.json.Bad { .. } => "" }
+                if !answer.is_empty() { say(answer)? }
+            }
+            let rest = input.view_of()[end..].to_vec()
+            input.clear()
+            input.push_bytes(rest)
+        }
+        if ready && next_delivery(home, name, false)? is .Some(d) {
+            say("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/claude/channel\",\"params\":{\"content\":${std.json.encode(d.prompt)},\"meta\":{\"id\":\"${d.id}\"}}}")?
+        }
+    }
+}
+
+priv fn answer_mcp(line: str) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(line)
+    let .Some(id) = c.opt_field("id")? else { return "" }
+    let method = c.str_or("method", "")?
+    let result = match method {
+        "initialize" => {
+            let version = c.field("params")?.str_or("protocolVersion", "2025-06-18")?
+            "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"experimental\":{\"claude/channel\":{}}},\"serverInfo\":{\"name\":\"regent\",\"version\":\"0.1.0\"}}"
+        }
+        "ping" => "{}"
+        "tools/list" => "{\"tools\":[]}"
+        _ => ""
+    }
+    let head = "{\"jsonrpc\":\"2.0\",\"id\":${std.sys.decode_utf8_lossy(id.raw()?.to_vec())}"
+    if result.is_empty() { return "$head,\"error\":{\"code\":-32601,\"message\":\"no such method\"}}" }
+    "$head,\"result\":$result}"
+}
+
+/// pi loads this file into the attached TUI, so it has to be TypeScript. It does nothing but call
+/// `regent next` and `regent _hook`.
+priv const PI_ADAPTER: str = r#"import { spawn } from "node:child_process";
+const { REGENT_CLI: cli, REGENT_AGENT: name } = process.env;
+
+export default function (pi) {
+  let waiting, said = "";
+  // Runs regent and resolves to its output.
+  const regent = (args, input = "") => {
+    const child = spawn(cli, args, { stdio: ["pipe", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+    const done = new Promise((resolve) => {
+      child.on("error", () => resolve(""));
+      child.on("close", () => resolve(out));
+    });
+    return { child, done };
+  };
+  const report = (event, ctx, more) =>
+    regent(["_hook", name, event], JSON.stringify({ session_id: ctx.sessionManager.getSessionId(), ...more })).done;
+
+  pi.on("session_start", async (_event, ctx) => {
+    const mine = (waiting = {});
+    while (waiting === mine) {
+      const next = regent(["next", name, "--adapter"]);
+      mine.child = next.child;
+      const out = await next.done;
+      if (waiting !== mine) return;
+      // Nothing: the TUI is closing, or regent could not run. Either way, do not spin.
+      if (out.trim() === "") await new Promise((resolve) => setTimeout(resolve, 2000));
+      else pi.sendUserMessage(JSON.parse(out).prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+    }
+  });
+  pi.on("session_shutdown", () => {
+    waiting?.child?.kill();
+    waiting = undefined;
+  });
+  pi.on("before_agent_start", async (event, ctx) => {
+    said = "";
+    await report("UserPromptSubmit", ctx, { prompt: event.prompt });
+  });
+  pi.on("message_end", (event) => {
+    if (event.message.role !== "assistant") return;
+    const text = event.message.content.filter((part) => part.type === "text").map((part) => part.text);
+    if (text.length > 0) said = text.join("\n\n");
+  });
+  pi.on("agent_settled", async (event, ctx) => {
+    await report(event.aborted ? "Interrupt" : "Stop", ctx, { last_assistant_message: said });
+  });
+}
+"#

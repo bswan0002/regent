@@ -1,0 +1,148 @@
+namespace regent
+
+/// Files under one directory. Every change is made by a command that holds `lock`, and each file is
+/// replaced whole, so a reader without the lock sees an old version or a new one, never half.
+///
+///     agents/NAME.json   an agent            open/ID.json   a message that has not ended
+///     agents/NAME.lock   held while it runs  done/ID.json   one that has
+///     removed/           archived agents     logs/NAME.log  what its turns did
+///
+/// A crash can only fall between two files, so each change writes in an order that `open_messages`
+/// and `finish` read back correctly: the reply first, then `done/`, and `open/` goes last.
+pub linear struct Tx { priv fd: std.os.Fd }
+
+pub fn begin(home: str) -> Tx needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("$home/lock", .ReadWriteCreate)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    Tx { fd: move fd }
+}
+
+pub fn Tx.end(move tx: Tx) needs { std.sys.Fs } {
+    let Tx { fd } = move tx
+    std.sys.Fs.close_quiet(move fd)
+}
+
+pub fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1_000_000).to_u64() }
+
+/// Creates the store on first use, readable by its owner only: messages can hold anything.
+pub fn open_home() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, Fault } {
+    let home = match std.sys.Env.var_non_empty("REGENT_HOME") {
+        .Some(dir) => dir
+        .None => {
+            let .Some(user) = std.sys.Env.var_non_empty("HOME") else { fail Fault { text: "neither REGENT_HOME nor HOME is set" } }
+            std.path.join(user, ".regent")
+        }
+    }
+    if !home.starts_with("/") { fail Fault { text: "REGENT_HOME must be an absolute path: $home" } }
+    if !std.sys.Fs.exists("$home/open")? {
+        if !std.sys.Fs.exists(home)? {
+            std.sys.Fs.make_dir_all(std.path.parent(home) ?? "/")?
+            std.sys.Fs.create_dir_mode(home, 0o700) catch { std.sys.IoError { kind: .Exists, .. } => (), _ => ? }
+        }
+        for sub in ["agents", "done", "logs", "removed", "roles", "open"] { std.sys.Fs.make_dir_all("$home/$sub")? }
+    }
+    home
+}
+
+priv fn save<T: std.Json>(path: str, value: T) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable(path, std.json.encode(value), .Ordered)?
+}
+
+priv fn load<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail Fault { text: "$path is not UTF-8" }, _ => ? }
+    std.json.decode<T>(text) catch { std.json.Bad { .. } => fail Fault { text: "$path is not valid: fix or remove it" } }
+}
+
+pub fn agent_exists(home: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    valid_name(name) && std.sys.Fs.exists("$home/agents/$name.json")?
+}
+
+pub fn load_agent(home: str, name: str) -> Agent needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    if !agent_exists(home, name)? { fail Fault { text: "no agent named $name" } }
+    load<Agent>("$home/agents/$name.json")?
+}
+
+pub fn save_agent(home: str, a: Agent) needs { std.sys.Fs } fails { std.sys.IoError } {
+    save("$home/agents/${a.name}.json", a)?
+}
+
+/// The files `DIR/*.json`, without the suffix.
+priv fn stems(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if !e.hidden && e.name.ends_with(".json") {
+            let stem: view str = e.name[0..e.name.len() - 5]
+            out.push(stem.to_owned())
+        }
+    }
+    out.sort()
+    out
+}
+
+pub fn load_agents(home: str) -> Vec<Agent> needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let out: Vec<Agent> = []
+    for name in stems("$home/agents")? { out.push(load_agent(home, name)?) }
+    out
+}
+
+/// Every message that has not ended, in send order. Needs the lock: it finishes a move to `done/`
+/// that a crash cut off.
+pub fn open_messages(home: str) -> Vec<Message> needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let out: Vec<Message> = []
+    for id in stems("$home/open")? {
+        if std.sys.Fs.exists("$home/done/$id.json")? {
+            std.sys.Fs.remove("$home/open/$id.json")?
+        } else {
+            out.push(load<Message>("$home/open/$id.json")?)
+        }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.n, b.n) }
+    out
+}
+
+pub fn save_message(home: str, m: Message) needs { std.sys.Fs } fails { std.sys.IoError } {
+    save("$home/open/${m.id}.json", m)?
+}
+
+/// A message by id, whether or not it has ended.
+pub fn find_message(home: str, id: str) -> Message needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    if valid_name(id) {
+        // Done first: during a move a message is in both.
+        for dir in ["done", "open"] {
+            let path = "$home/$dir/$id.json"
+            if std.sys.Fs.exists(path)? { return load<Message>(path)? }
+        }
+        // It can move between the two looks.
+        let path = "$home/done/$id.json"
+        if std.sys.Fs.exists(path)? { return load<Message>(path)? }
+    }
+    fail Fault { text: "no message $id" }
+}
+
+/// The next send number. Written before the message that uses it, so a crash skips a number and
+/// never gives one out twice.
+pub fn next_n(home: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let path = "$home/seq"
+    let last = if std.sys.Fs.exists(path)? {
+        let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => "", _ => ? }
+        std.num.parse_u64(text.trim()) catch { _ => fail Fault { text: "$path is not a number" } }
+    } else { 0u64 }
+    std.sys.Fs.write_durable(path, "${last + 1}", .Ordered)?
+    last + 1
+}
+
+/// Appends one line for anything that wants to react: `tail -f ~/.regent/events.jsonl`.
+@derive(std.Json)
+priv struct Event { at: u64, event: str, message: str, to: str, from: str }
+
+pub fn record(home: str, what: str, m: Message) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let e = Event { at: now_ms(), event: what.clone(), message: m.id.clone(), to: m.to.clone(), from: m.from.clone() }
+    append("$home/events.jsonl", "${std.json.encode(e)}\n")?
+}
+
+pub fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}

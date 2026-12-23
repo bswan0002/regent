@@ -1,0 +1,57 @@
+namespace regent
+
+// Every word regent puts in front of an agent.
+
+/// Tells an agent who it is and how to reach the others. `cli` is regent's absolute path, because a
+/// harness's shell may not have it on PATH.
+pub fn guide(a: Agent, cli: str) -> str {
+    let who = if a.creator.is_empty() || a.creator == HUMAN { "the human" } else { "the agent ${a.creator}" }
+    let out = """
+You are the agent "${a.name}", created by $who with Regent, which passes messages between agents.
+
+A message headed [regent ID from NAME] comes from NAME: "human" is the person you work for, any other name is another agent. Your turn's final message is your answer to it, so make it complete on its own; the sender sees nothing else.
+
+To hand work out, send requests and end your turn. Each reply starts a new turn for you. Your own answer goes back only when a turn ends with none of your requests still open, so never poll or sleep.
+
+  $cli new NAME [-r ROLE] [-H claude|pi|codex|opencode] [-d DIR]   make an agent
+  $cli send NAME "TEXT"      ask it something; prints the message's id
+      --join                 wake me once, when every --join request has ended
+      --note                 no answer wanted
+  $cli run -- COMMAND        run a command in the background and wake me with its output
+  $cli wait ID...            or block here until these are answered, for quick ones only
+  $cli ls, show ID, log NAME, cancel ID, help
+
+Pass long text on stdin: $cli send NAME - < file
+"""
+    out = out.trim()
+    if !a.instructions.is_empty() {
+        out.push("\n\n")
+        out.push(a.instructions)
+    }
+    out
+}
+
+/// The line above a message's text. An attached TUI's prompt is known by it.
+pub fn heading(m: Message) -> str {
+    match m.kind {
+        .Request => "[regent ${m.id} from ${m.from}]"
+        .Note => "[regent ${m.id} from ${m.from}, no answer wanted]"
+        .Reply => if m.outcome is .Done { "[regent reply to ${m.re} from ${m.from}]" } else { "[regent reply to ${m.re} from ${m.from}: ${m.outcome.label()}]" }
+    }
+}
+
+/// What a turn over `turn` starts with. `asked_by` is the sender of the request being served, when
+/// `turn` is replies to requests sent for it, and `open` is how many of those are still out.
+pub fn frame(turn: [Message], served: Option<Message>, open: u64) -> str {
+    let out = ""
+    if turn[0].resumed { out.push("[regent] Your last turn was cut off before it finished. Pick it up from where it stopped. It was about this:\n\n") }
+    for m in turn { out.push("${heading(m)}\n${m.body}\n\n") }
+    if turn[0].kind is .Reply && served is .Some(r) && r.state.is_open() {
+        if open > 0 {
+            out.push("[regent] You are serving ${r.id} from ${r.from}. $open more to come, and each wakes you.")
+        } else {
+            out.push("[regent] You are serving ${r.id} from ${r.from}. Nothing else is outstanding: unless you send more requests, this turn's final message is your answer to it.")
+        }
+    }
+    out.trim()
+}

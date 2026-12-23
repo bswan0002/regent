@@ -1,0 +1,469 @@
+namespace regent
+
+pub const HELP: str = """
+regent: named agents that message each other. Each one is a coding harness, or any command,
+with an inbox. It runs when something is in the inbox, and nothing runs in between.
+
+Agents
+  new NAME [-r ROLE] [-H HARNESS] [-m MODEL] [-e EFFORT] [-d DIR] [-w COMMAND]
+           [-i TEXT] [-a ARG]... [-- COMMAND...]
+                       make an agent. HARNESS is claude (the default), pi, codex or opencode.
+                       With -- COMMAND, each message is that command's stdin and its output
+                       is the answer. -w runs a shell command that makes a workspace and
+                       prints its path. -i gives instructions, -a an argument for the harness.
+  set NAME ...         change any of those
+  ls [--json]          every agent and what it is doing
+  log NAME [-f]        what its turns did
+  attach NAME [--now]  open its session in the harness's own TUI, here
+  rm NAME [--force]    put it away; its messages and log are kept
+  roles                the roles that -r takes: DIR/.regent/roles/*.md, ~/.regent/roles/*.md
+
+Messages
+  send NAME [TEXT|-]   ask for something; prints the message's id. The answer is a message too.
+      --wait           block, and print the answer
+      --join           with others like it, answer in one turn once all have ended
+      --now            interrupt what it is doing
+      --note           no answer wanted
+  run [-d DIR] [--join] -- COMMAND...
+                       run a command in the background; its output is the answer
+  wait ID... [--any] [--timeout SECONDS]
+                       block until these have ended, and print the answers
+  reply ID [TEXT|-]    answer a message yourself, before or instead of your turn's final text
+  cancel ID|NAME       end a message, and all that was sent for it
+  retry ID             send a failed or cancelled message again
+  show ID|NAME         everything known about it, as JSON
+  inbox                what was sent to you: read answers are cleared, requests stay
+
+Keeping it going
+  up                   start whatever should be running, after a crash or a reboot
+
+Writing an adapter for a TUI
+  next NAME            take the next message as JSON, or print nothing
+  settle NAME [--failed]
+                       end its turn; stdin is the final text
+
+State is in $$REGENT_HOME (~/.regent): JSON files, and events.jsonl to follow with tail -f.
+"""
+
+/// Who is at the command line: the agent whose harness ran it, or the human.
+pub fn caller() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("REGENT_AGENT") ?? HUMAN }
+
+pub fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
+
+/// What follows the name or id. Text that starts with a dash goes after `--`.
+priv fn words_of(a: Args) -> Vec<str> {
+    let out = a.rest.slice(1, a.rest.len())
+    for w in a.after { out.push(w.clone()) }
+    out
+}
+
+/// The text of a command that takes some: its words, or stdin for `-`.
+priv fn body(words: [str]) -> str needs { std.sys.Stdio } fails { std.sys.IoError, Fault } {
+    let text = if words.len() == 1 && words[0] == "-" { read_stdin()? } else { std.text.join(words.to_vec(), " ") }
+    if text.trim().is_empty() { fail Fault { text: "no text: give some, or - to read stdin" } }
+    text
+}
+
+pub fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError, Fault } {
+    let b = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut b)? > 0 {}
+    b.to_str() catch { std.Malformed { .. } => fail Fault { text: "stdin is not UTF-8" } }
+}
+
+priv fn one(a: Args, what: str) -> str fails { Fault } {
+    if a.rest.len() != 1 { fail Fault { text: "expected one $what" } }
+    a.rest[0].clone()
+}
+
+priv fn cwd() -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.resolve(".")? }
+
+pub const AGENT_FLAGS: [str; 8] = [
+    "-r|--role=", "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-w|--workspace=", "-i|--instructions=", "-a|--arg="
+]
+
+pub fn cmd_new(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let args = parse_args(words, AGENT_FLAGS)?
+    let name = one(args, "name")?
+    if !valid_name(name) || name == HUMAN { fail Fault { text: "$name cannot be a name: use letters, digits, `.`, `_` and `-`" } }
+    if agent_exists(home, name)? { fail Fault { text: "$name exists: `regent rm $name` puts it away" } }
+    let a = Agent { name: name.clone(), harness: "claude", dir: cwd()?, creator: caller(), created: now_ms() }
+    let role = Role { name: "" }
+    if args.get("--role") is .Some(r) {
+        role = load_role(home, dir_of(args, a.dir)?, r)?
+        if !role.harness.is_empty() { a.harness = role.harness.clone() }
+        a.model = role.model.clone()
+        a.effort = role.effort.clone()
+        a.args = role.args.clone()
+        a.instructions = role.instructions.clone()
+    }
+    apply(mut a, args)?
+    let make = args.get("--workspace") ?? role.workspace
+    if !make.is_empty() { a.dir = workspace(make, a.dir, name)? }
+    a.session = new_session(a.harness)?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    if agent_exists(home, name)? { fail Fault { text: "$name exists: `regent rm $name` puts it away" } }
+    save_agent(home, a)?
+    say(name)?
+}
+
+priv fn dir_of(args: Args, otherwise: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let .Some(dir) = args.get("--dir") else { return otherwise.clone() }
+    let full = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail Fault { text: "no directory $dir" } }
+    if !(std.sys.Fs.stat(full)?.kind is .Dir) { fail Fault { text: "$dir is not a directory" } }
+    full
+}
+
+/// Puts the options of `new` and `set` into an agent.
+priv fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    a.dir = dir_of(args, a.dir)?
+    if args.get("--harness") is .Some(h) { a.harness = h }
+    if args.get("--model") is .Some(m) { a.model = m }
+    if args.get("--effort") is .Some(e) { a.effort = e }
+    if args.get("--instructions") is .Some(i) { a.instructions = i }
+    let extra = args.all("--arg")
+    if !extra.is_empty() { a.args = extra }
+    if !args.after.is_empty() {
+        a.harness = "exec"
+        a.command = args.after.clone()
+    }
+    if !(HARNESSES.any { h => h == a.harness }) { fail Fault { text: "no harness ${a.harness}: use ${std.text.join(HARNESSES.to_vec(), ", ")}" } }
+    if a.harness == "exec" && a.command.is_empty() { fail Fault { text: "exec needs a command after --" } }
+}
+
+/// Runs a shell command that makes a directory for `name`, and takes its last line as the path.
+priv fn workspace(make: str, dir: str, name: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let cmd = captured(["/bin/sh", "-c", make.clone()])
+    std.sys.in_dir(mut cmd, dir)
+    let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "REGENT_NAME"]
+    env.push("REGENT_NAME=$name")
+    cmd.env = .Some(move env)
+    let out = std.sys.Process.run_status(cmd)?
+    if !(out.status is .Code(0)) { fail Fault { text: "the workspace command failed [${out.status}]\n${out.stderr.trim()}" } }
+    let path = ""
+    for line in out.stdout.lines() { if !line.trim().is_empty() { path = line.trim() } }
+    let full = std.sys.Fs.resolve(std.path.join(dir, path)) catch { std.sys.IoError { .. } => fail Fault { text: "the workspace command printed no directory: $path" } }
+    if !(std.sys.Fs.stat(full)?.kind is .Dir) { fail Fault { text: "the workspace command printed no directory: $path" } }
+    full
+}
+
+pub fn cmd_set(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let args = parse_args(words, AGENT_FLAGS)?
+    if args.has("--role") || args.has("--workspace") { fail Fault { text: "a role and a workspace are for `new`" } }
+    let name = one(args, "name")?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let a = load_agent(home, name)?
+    let was = a.harness.clone()
+    apply(mut a, args)?
+    if a.harness != was {
+        // Another harness cannot read the old one's session.
+        a.session = new_session(a.harness)?
+        a.born = false
+    }
+    save_agent(home, a)?
+}
+
+pub fn cmd_send(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let args = parse_args(words, ["-w|--wait", "--join", "--now", "--note"])?
+    if args.rest.is_empty() { fail Fault { text: "expected an agent's name" } }
+    let text = body(words_of(args))?
+    let draft = Draft {
+        to: args.rest[0].clone()
+        from: caller()
+        body: text
+        kind: if args.has("--note") { .Note } else { .Request }
+        join: args.has("--join")
+        now: args.has("--now")
+    }
+    let id = send(home, draft)?
+    if args.has("--wait") { return await(home, [id], false, .None)? }
+    say(id)?
+    0
+}
+
+priv fn send(home: str, d: Draft) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let id = ""
+    {
+        let tx = begin(home)?
+        defer Tx.end(move tx)
+        id = post(home, d)?
+    }
+    if d.to != HUMAN { wake(home, [d.to.clone()])? }
+    id
+}
+
+pub fn cmd_run(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(words, ["-d|--dir=", "--join"])?
+    if args.after.is_empty() || !args.rest.is_empty() { fail Fault { text: "expected -- and a command" } }
+    let a = Agent {
+        name: ""
+        harness: "exec"
+        dir: dir_of(args, cwd()?)?
+        command: args.after.clone()
+        creator: caller()
+        once: true
+        created: now_ms()
+    }
+    {
+        let tx = begin(home)?
+        defer Tx.end(move tx)
+        a.name = "run-${next_n(home)?}"
+        save_agent(home, a)?
+    }
+    say(send(home, Draft { to: a.name.clone(), from: caller(), body: "", join: args.has("--join") })?)?
+}
+
+pub fn cmd_wait(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(words, ["--any", "--timeout="])?
+    if args.rest.is_empty() { fail Fault { text: "expected a message's id" } }
+    let limit: Option<u64> = .None
+    if args.get("--timeout") is .Some(s) {
+        limit = .Some(std.num.parse_u64(s) catch { _ => fail Fault { text: "--timeout takes seconds" } })
+    }
+    await(home, args.rest, args.has("--any"), limit)?
+}
+
+/// Blocks until `ids` have ended, or any one of them has, and prints each answer as it comes.
+/// Answers the exit status: 1 when one was not answered, 124 when the time ran out.
+priv fn await(home: str, ids: [str], any: bool, limit: Option<u64>) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let me = caller()
+    let left = ids.to_vec()
+    let status: u8 = 0
+    let begun = std.sys.Clock.now()
+    let nudged = begun
+    while !left.is_empty() {
+        let still: Vec<str> = []
+        for id in left {
+            let m = find_message(home, id)?
+            if m.state.is_open() {
+                still.push(id.clone())
+                continue
+            }
+            {
+                let tx = begin(home)?
+                defer Tx.end(move tx)
+                collect(home, id, me)?
+            }
+            if ids.len() > 1 { say("=== $id ${m.to} ${m.state.label()}")? }
+            say(m.reply)?
+            if !(m.state is .Done) { status = 1 }
+        }
+        if any && still.len() < ids.len() { return status }
+        left = move still
+        if left.is_empty() { break }
+        let now = std.sys.Clock.now()
+        if limit is .Some(s) && now - begun >= s * 1_000_000_000 { return 124 }
+        if now - nudged >= 5_000_000_000 {
+            // Whoever waits is the one who would notice that a runner died.
+            nudged = now
+            revive(home)?
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    status
+}
+
+pub fn cmd_reply(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(words, [])?
+    if args.rest.is_empty() { fail Fault { text: "expected a message's id" } }
+    let text = body(words_of(args))?
+    let me = caller()
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let m = find_message(home, args.rest[0])?
+    if !m.state.is_open() { fail Fault { text: "${m.id} is ${m.state.label()} already" } }
+    if m.to != me && me != HUMAN { fail Fault { text: "${m.id} was sent to ${m.to}, not to you" } }
+    let who = finish(home, move m, .Done, text, true)?
+    if !who.is_empty() { wake(home, [who])? }
+}
+
+pub fn cmd_cancel(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let what = one(parse_args(words, [])?, "message or agent")?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let ids: Vec<str> = []
+    if agent_exists(home, what)? {
+        ids = [m.id.clone() for m in open_messages(home)? if m.to == what]
+    } else {
+        if !(find_message(home, what)?.state.is_open()) { fail Fault { text: "$what has ended already" } }
+        ids.push(what.clone())
+    }
+    for id in ids { wake(home, cancel(home, id, caller())?)? }
+}
+
+pub fn cmd_retry(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let id = one(parse_args(words, [])?, "message")?
+    let m = find_message(home, id)?
+    if !(m.state is .Failed | .Cancelled) { fail Fault { text: "$id is ${m.state.label()}: only a failed or cancelled message is sent again" } }
+    say(send(home, Draft { to: m.to.clone(), from: m.from.clone(), body: m.body.clone(), kind: m.kind, join: m.join, parent: .Some(m.parent.clone()) })?)?
+}
+
+/// What an agent is doing, as `ls` shows it.
+@derive(std.Json)
+pub struct Status {
+    pub name: str
+    pub harness: str
+    /// `running`, `attached`, `waiting`, `queued`, `stalled` or `idle`.
+    pub state: str
+    /// The request being served or waited on, and how many messages have not ended.
+    pub serving: str
+    pub open: u64
+    pub creator: str
+    pub model: str
+    pub dir: str
+}
+
+pub fn survey(home: str) -> Vec<Status> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let open = open_messages(home)?
+    let out: Vec<Status> = []
+    for a in load_agents(home)? {
+        let live = is_live(home, a.name)?
+        let mine = [m.clone() for m in open if m.to == a.name]
+        let waiting: Option<str> = .None
+        for m in mine { if m.state is .Waiting { waiting = .Some(m.id.clone()) } }
+        let state = if live && a.attached { "attached" }
+            else if live { "running" }
+            else if !a.turn.is_empty() { "stalled" }
+            else if !next_turn(a.name, open).is_empty() { "queued" }
+            else if waiting is .Some(_) { "waiting" }
+            else { "idle" }
+        let on = serving(home, a.name)?
+        out.push(Status {
+            name: a.name.clone()
+            harness: if a.harness == "exec" { a.command[0].clone() } else { a.harness.clone() }
+            state: state.clone()
+            serving: if on.is_empty() { waiting ?? "" } else { on }
+            open: mine.len()
+            creator: a.creator.clone()
+            model: a.model.clone()
+            dir: a.dir.clone()
+        })
+    }
+    out
+}
+
+pub fn cmd_ls(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(words, ["--json"])?
+    let all = survey(home)?
+    if args.has("--json") { return say(std.json.encode(all))? }
+    if all.is_empty() { return say("no agents: `regent new NAME` makes one")? }
+    let rows: Vec<Vec<str>> = [["AGENT", "HARNESS", "STATE", "SERVING", "OPEN", "DIR"]]
+    for s in all {
+        // Whoever made an agent that is gone, or a loop of them, leaves it at the top.
+        if !(all.any { o => o.name == s.creator && o.name != s.name }) { tree(all, s, 0, mut rows) }
+    }
+    say(table(rows))?
+    let mail = 0u64
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    for m in open_messages(home)? { if m.to == HUMAN { mail += 1 } }
+    if mail > 0 { say("\n$mail for you: `regent inbox`")? }
+}
+
+priv fn tree(all: [Status], s: Status, depth: u64, mut rows: Vec<Vec<str>>) {
+    let name = ""
+    for _ in 0..depth { name.push("  ") }
+    name.push(s.name)
+    rows.push([name, s.harness.clone(), s.state.clone(), s.serving.clone(), "${s.open}", s.dir.clone()])
+    if depth > 16 { return }
+    for o in all { if o.creator == s.name && o.name != s.name { tree(all, o, depth + 1, mut rows) } }
+}
+
+priv fn table(rows: [Vec<str>]) -> str {
+    let widths: Vec<u64> = [0 for _ in rows[0]]
+    for r in rows { for i in 0..r.len() { widths[i] = std.num.max(widths[i], r[i].len()) } }
+    let lines: Vec<str> = []
+    for r in rows {
+        let line = ""
+        for i in 0..r.len() {
+            line.push(r[i])
+            for _ in r[i].len()..widths[i] + 2 { line.push(" ") }
+        }
+        lines.push(line.trim_end())
+    }
+    std.text.join(lines, "\n")
+}
+
+pub fn cmd_show(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let what = one(parse_args(words, [])?, "message or agent")?
+    let json = if agent_exists(home, what)? { std.json.encode(load_agent(home, what)?) } else { std.json.encode(find_message(home, what)?) }
+    say(std.json.format_pretty(json) catch { std.json.Bad { .. } => json.clone() })?
+}
+
+pub fn cmd_log(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(words, ["-f|--follow"])?
+    let name = one(args, "agent")?
+    let path = "$home/logs/$name.log"
+    if !valid_name(name) || !std.sys.Fs.exists(path)? { fail Fault { text: "$name has not run" } }
+    let argv: Vec<str> = if args.has("--follow") { ["/usr/bin/tail", "-n", "100", "-f", path] } else { ["/bin/cat", path] }
+    let cmd = std.sys.RawCommand.new([bytes_of(a) for a in argv])
+    let _ = std.sys.run_raw_inherit(cmd, here())?
+}
+
+pub fn bytes_of(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b
+}
+
+/// A child that has the terminal: same streams, same foreground process group.
+pub fn here() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+}
+
+pub fn cmd_inbox(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let _ = one_or_none(parse_args(words, [])?)?
+    let me = caller()
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    for m in open_messages(home)? {
+        if m.to != me || !(m.state is .Queued) { continue }
+        let about = if m.kind is .Reply { "${if m.outcome is .Done { "answer to" } else { "no answer (${m.outcome.label()}) to" }} ${m.re} from ${m.from}" } else if m.kind is .Note { "${m.id}, a note from ${m.from}" } else { "${m.id} from ${m.from}, answer with `regent reply ${m.id} TEXT`" }
+        say("=== $about\n${m.body}\n")?
+        if !(m.kind is .Request) { let _ = finish(home, move m.clone(), .Done, "", false)? }
+    }
+}
+
+priv fn one_or_none(a: Args) -> () fails { Fault } { if !a.rest.is_empty() { fail Fault { text: "unexpected ${a.rest[0]}" } } }
+
+pub fn cmd_rm(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(words, ["-f|--force"])?
+    let name = one(args, "agent")?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let _ = load_agent(home, name)?
+    let mine = [m.id.clone() for m in open_messages(home)? if m.to == name]
+    if !mine.is_empty() && !args.has("--force") { fail Fault { text: "$name has ${mine.len()} open messages: --force cancels them" } }
+    for id in mine { wake(home, cancel(home, id, caller())?)? }
+    if is_live(home, name)? {
+        // It stops by itself, as its messages are gone. Taking its file away first would break it.
+        let a = load_agent(home, name)?
+        if a.attached { fail Fault { text: "$name is attached: close its TUI first" } }
+        a.once = true
+        save_agent(home, a)?
+    } else { archive(home, name)? }
+}
+
+pub fn cmd_roles(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let _ = one_or_none(parse_args(words, [])?)?
+    for r in load_roles(home, cwd()?)? { say("${r.name}: ${r.description}")? }
+}
+
+/// Starts a runner for every agent that has work and no process.
+pub fn revive(home: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let idle: Vec<str> = []
+    {
+        let tx = begin(home)?
+        defer Tx.end(move tx)
+        let open = open_messages(home)?
+        for a in load_agents(home)? {
+            if a.harness == "none" { continue }
+            if (a.turn.is_empty() && !a.attached && next_turn(a.name, open).is_empty()) || is_live(home, a.name)? { continue }
+            idle.push(a.name.clone())
+        }
+    }
+    wake(home, idle)?
+}

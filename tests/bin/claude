@@ -1,0 +1,55 @@
+#!/bin/sh
+# Stands in for Claude Code. It speaks the parts regent uses, and has no model: each line of the
+# prompt that starts with "sh: " is run, and what it prints is the answer.
+headless= name= session= flag=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -p) headless=1 ;;
+    --session-id|--resume) flag=$1 session=$2; shift ;;
+    --append-system-prompt) guide=$2; shift ;;
+    --model|--effort|--settings|--output-format) shift ;;
+  esac
+  shift
+done
+seen=$REGENT_HOME/fake-$session
+# Like the real one: a new id must be new, and a resumed one must exist.
+if [ "$flag" = --resume ] && [ ! -e "$seen" ]; then echo "No conversation found" >&2; exit 1; fi
+if [ "$flag" = --session-id ] && [ -e "$seen" ]; then echo "Session ID already in use" >&2; exit 1; fi
+
+json() { printf %s "$1" | awk 'BEGIN { ORS = ""; print "\"" } { gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); if (NR > 1) print "\\n"; print } END { print "\"" }'; }
+think() {
+  prompt=$1
+  code=$(printf '%s\n' "$prompt" | sed -n 's/^sh: //p')
+  if [ -n "$code" ]; then sh -c "$code" 2>&1; else printf '%s\n' "heard: $(printf '%s\n' "$prompt" | tr '\n' ' ')"; fi
+}
+
+if [ -n "$headless" ]; then
+  echo $$ >> "$REGENT_HOME/turns-$REGENT_AGENT"
+  prompt=$(cat)
+  printf '%s\n----\n' "$prompt" >> "$REGENT_HOME/prompts-$REGENT_AGENT"
+  : > "$seen"
+  echo '{"type":"assistant","message":{"content":[{"type":"text","text":"on it"}]}}'
+  case $prompt in *"sh: die"*) echo '{"type":"result","subtype":"error","is_error":true,"result":"model refused"}'; exit 1 ;; esac
+  answer=$(think "$prompt")
+  printf '{"type":"result","is_error":false,"result":%s}\n' "$(json "$answer")"
+  exit 0
+fi
+
+# The TUI: load the channel, answer one message, and exit.
+: > "$seen"
+fifo=$REGENT_HOME/fifo; mkfifo "$fifo"
+{ echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
+  echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+  while [ ! -e "$REGENT_HOME/tui-done" ]; do sleep 0.1; done; } | "$REGENT_CLI" _channel "$REGENT_AGENT" > "$fifo" &
+{
+  read -r hello; echo "$hello" > "$REGENT_HOME/tui-hello"
+  read -r push; echo "$push" > "$REGENT_HOME/tui-push"
+} < "$fifo"
+content=$(printf %s "$push" | sed 's/.*"content":\(".*"\),"meta".*/\1/')
+printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | "$REGENT_CLI" _hook "$REGENT_AGENT" UserPromptSubmit
+printf '{"session_id":"%s","last_assistant_message":"to the person"}' "$session" | "$REGENT_CLI" _hook "$REGENT_AGENT" Stop
+printf '{"session_id":"%s","prompt":%s}' "$session" "$content" | "$REGENT_CLI" _hook "$REGENT_AGENT" UserPromptSubmit
+printf '{"session_id":"%s","last_assistant_message":"from the TUI"}' "$session" | "$REGENT_CLI" _hook "$REGENT_AGENT" Stop
+: > "$REGENT_HOME/tui-done"
+wait
+rm "$fifo"

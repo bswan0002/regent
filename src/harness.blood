@@ -1,0 +1,209 @@
+namespace regent
+
+// What regent knows about each harness: how to start a turn, how to open its TUI, and how to read
+// the JSON lines it prints. Every one takes its prompt on stdin and can resume a session by id.
+
+pub const HARNESSES: [str; 6] = ["claude", "pi", "codex", "opencode", "exec", "none"]
+
+pub struct Launch { pub program: str, pub args: Vec<str> }
+
+/// What a turn's output has said so far.
+pub struct Turn {
+    pub text: str = ""
+    pub error: str = ""
+    /// The session id, when the harness chose it.
+    pub session: str = ""
+    /// The agent has said something, so the session exists.
+    pub began: bool = false
+    /// The harness said that the turn ended.
+    pub ended: bool = false
+}
+
+/// A session id to give a new session, or "" for a harness that chooses its own.
+pub fn new_session(harness: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    if harness == "codex" || harness == "exec" { return "" }
+    let b = std.sys.Random.bytes(16)?
+    b[6] = (b[6] & 0x0f) | 0x40
+    b[8] = (b[8] & 0x3f) | 0x80
+    let hex = "0123456789abcdef"
+    let out = if harness == "opencode" { "ses_" } else { "" }
+    for i in 0..b.len() {
+        if harness != "opencode" && (i == 4 || i == 6 || i == 8 || i == 10) { out.push("-") }
+        let hi = (b[i] >> 4).to_u64()
+        let lo = (b[i] & 15).to_u64()
+        out.push(hex[hi..hi + 1])
+        out.push(hex[lo..lo + 1])
+    }
+    out
+}
+
+/// The command line that runs one turn with no terminal. `guide` tells the agent who it is.
+pub fn turn_launch(a: Agent, guide: str) -> Launch {
+    let args: Vec<str> = []
+    let program = a.harness.clone()
+    if a.harness == "claude" {
+        args = ["-p", "--output-format", "stream-json", "--verbose", if a.born { "--resume" } else { "--session-id" }, a.session.clone()]
+    } else if a.harness == "pi" {
+        args = ["-p", "--mode", "json", "--session-id", a.session.clone()]
+    } else if a.harness == "codex" {
+        args = ["exec"]
+        if a.born { args.push("resume") }
+        args.push("--json")
+        args.push("--skip-git-repo-check")
+    } else if a.harness == "opencode" {
+        args = ["run", "--format", "json", "--session", a.session.clone()]
+    } else {
+        program = a.command[0].clone()
+        args = a.command.slice(1, a.command.len())
+    }
+    settings(a, guide, mut args)
+    if a.harness == "codex" {
+        if a.born { args.push(a.session.clone()) }
+        args.push("-")
+    }
+    Launch { program, args }
+}
+
+/// The command line of the harness's own TUI on the same session.
+pub fn tui_launch(a: Agent, guide: str) -> Launch {
+    let args: Vec<str> = []
+    if a.harness == "claude" {
+        args = [if a.born { "--resume" } else { "--session-id" }, a.session.clone()]
+    } else if a.harness == "pi" {
+        args = ["--session-id", a.session.clone()]
+    } else if a.harness == "codex" {
+        args = ["resume", a.session.clone()]
+    } else {
+        args = ["--session", a.session.clone()]
+    }
+    settings(a, guide, mut args)
+    Launch { program: a.harness.clone(), args }
+}
+
+/// The model, the effort, the guide and the agent's own arguments, in the harness's words.
+priv fn settings(a: Agent, guide: str, mut args: Vec<str>) {
+    if a.harness == "codex" {
+        if !a.model.is_empty() { flag(mut args, "-m", a.model) }
+        if !a.effort.is_empty() { flag(mut args, "-c", "model_reasoning_effort=${std.json.encode(a.effort)}") }
+        flag(mut args, "-c", "developer_instructions=${std.json.encode(guide)}")
+    } else if a.harness == "opencode" {
+        if !a.model.is_empty() { flag(mut args, "--model", if a.effort.is_empty() { a.model.clone() } else { "${a.model}#${a.effort}" }) }
+    } else if a.harness == "claude" || a.harness == "pi" {
+        if !a.model.is_empty() { flag(mut args, "--model", a.model) }
+        if !a.effort.is_empty() { flag(mut args, if a.harness == "pi" { "--thinking" } else { "--effort" }, a.effort) }
+        flag(mut args, "--append-system-prompt", guide)
+    }
+    for extra in a.args { args.push(extra.clone()) }
+}
+
+priv fn flag(mut args: Vec<str>, name: str, value: str) {
+    args.push(name.clone())
+    args.push(value.clone())
+}
+
+/// Whether the guide goes in the first prompt, because the harness has no system prompt option.
+pub fn guide_in_prompt(harness: str) -> bool { harness == "opencode" }
+
+/// Reads one line of the harness's output into `t`. Answers what it says for a person to read, or "".
+pub fn read_line(harness: str, line: str, mut t: Turn) -> str {
+    if harness == "exec" {
+        t.text.push(line)
+        t.text.push("\n")
+        return line.clone()
+    }
+    // A line that is not the JSON it should be is still worth showing: harnesses print warnings.
+    read_event(harness, line, mut t) catch { std.json.Bad { .. } => line.clone() }
+}
+
+priv fn read_event(harness: str, line: str, mut t: Turn) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(line)
+    let kind = c.str_or("type", "")?
+    if harness == "claude" {
+        if kind == "assistant" {
+            t.began = true
+            return content(c.field("message")?, mut t, false)?
+        }
+        if kind == "result" {
+            t.ended = true
+            t.text = c.str_or("result", "")?
+            if c.bool_or("is_error", false)? {
+                t.error = if t.text.is_empty() { c.str_or("subtype", "error")? } else { t.text.clone() }
+            }
+        }
+    } else if harness == "pi" {
+        if kind == "message_end" {
+            let m = c.field("message")?
+            if m.str_or("role", "")? != "assistant" { return "" }
+            t.began = true
+            // pi retries by itself, so only the last message says whether the turn failed.
+            t.error = ""
+            let stop = m.str_or("stopReason", "")?
+            if stop == "error" || stop == "aborted" { t.error = m.str_or("errorMessage", stop)? }
+            return content(m, mut t, true)?
+        }
+        if kind == "agent_settled" { t.ended = true }
+    } else if harness == "codex" {
+        if kind == "thread.started" {
+            t.session = c.str_or("thread_id", "")?
+            t.began = true
+        }
+        if kind == "turn.completed" { t.ended = true }
+        if kind == "turn.failed" { t.error = c.field("error")?.str_or("message", "the turn failed")? }
+        if kind == "item.completed" || kind == "item.started" {
+            let item = c.field("item")?
+            let what = item.str_or("type", "")?
+            if what == "agent_message" && kind == "item.completed" {
+                t.text = item.str_or("text", "")?
+                return t.text.clone()
+            }
+            if what == "command_execution" && kind == "item.started" { return "> ${item.str_or("command", "")?}" }
+        }
+    } else if harness == "opencode" {
+        if kind == "step_start" {
+            t.text = ""
+            t.began = true
+        }
+        if kind == "step_finish" { t.ended = c.field("part")?.str_or("reason", "")? != "tool-calls" }
+        if kind == "text" {
+            let said = c.field("part")?.str_or("text", "")?
+            if !t.text.is_empty() { t.text.push("\n\n") }
+            t.text.push(said)
+            return said
+        }
+        if kind == "tool_use" { return "> ${c.field("part")?.str_or("tool", "")?}" }
+        if kind == "error" {
+            let e = c.field("error")?
+            t.error = e.str_or("name", "error")?
+            if e.opt_field("data")? is .Some(d) { t.error = d.str_or("message", t.error)? }
+        }
+    }
+    ""
+}
+
+/// The text and tool calls of an assistant message, for the log. With `keep`, its text is also the
+/// turn's text so far.
+priv fn content(m: std.json.Cursor, mut t: Turn, keep: bool) -> str fails { std.json.Bad } {
+    let shown: Vec<str> = []
+    let said: Vec<str> = []
+    let items = m.field("content")?
+    while items.next_elem()? is .Some(e) {
+        let kind = e.str_or("type", "")?
+        if kind == "text" {
+            let text = e.str_or("text", "")?
+            said.push(text.clone())
+            shown.push(move text)
+        } else if kind == "tool_use" || kind == "toolCall" {
+            let input = if e.opt_field("input")? is .Some(i) { i.raw()? } else if e.opt_field("arguments")? is .Some(i) { i.raw()? } else { b"" }
+            shown.push("> ${e.str_or("name", "")?} ${clip(std.sys.decode_utf8_lossy(input.to_vec()), 200)}")
+        }
+    }
+    if keep { t.text = std.text.join(said, "\n\n") }
+    std.text.join(shown, "\n")
+}
+
+/// The first `max` bytes of `s`, cut between characters.
+pub fn clip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let head: view str = s[0..s.floor_char_boundary(max)]
+    "$head…"
+}

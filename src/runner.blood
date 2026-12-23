@@ -1,0 +1,371 @@
+namespace regent
+
+// An agent runs while a process holds agents/NAME.lock. The kernel drops the lock when that process
+// dies, however it dies, so nothing has to notice a crash for the agent to be free again.
+
+/// How often a runner looks for an interrupt while the harness works.
+const POLL_NS: u64 = 250_000_000
+
+/// Takes `name`'s run lock. `.None` when another process has it and `wait` is false.
+pub fn take_lock(home: str, name: str, wait: bool) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("$home/agents/$name.lock", .ReadWriteCreate)?
+    let got = try {
+        std.sys.Fs.lock(fd, if wait { .Exclusive } else { .ExclusiveNonBlocking })?
+        true
+    } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => false
+        e => {
+            std.sys.Fs.close_quiet(move fd)
+            fail e
+        }
+    }
+    if got { return .Some(move fd) }
+    std.sys.Fs.close_quiet(move fd)
+    .None
+}
+
+/// Whether a process is running or attached to `name`. Needs the store's lock, as runners take
+/// theirs under it: a look must not make a runner think that another is there.
+pub fn is_live(home: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    match move take_lock(home, name, false)? {
+        .Some(fd) => {
+            std.sys.Fs.close_quiet(move fd)
+            false
+        }
+        .None => true
+    }
+}
+
+/// Starts a runner for each agent, in its own session so that it outlives this command. A runner
+/// that finds another at work, or an empty inbox, exits at once.
+pub fn wake(home: str, names: [str]) needs { std.sys.Host } fails { std.sys.IoError } {
+    for name in names { start(home, ["_run", name.clone()])? }
+}
+
+pub fn start(home: str, args: [str]) needs { std.sys.Host } fails { std.sys.IoError } {
+    let cmd = std.sys.command(std.sys.Process.self_path()?)
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, home)
+    let log = std.sys.Stream.File { path: "$home/logs/regent.log", append: true }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: log, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true })?
+    leave(move child)?
+}
+
+/// Lets a child go on without us.
+priv fn leave(move child: std.sys.IoChild) needs { std.sys.Process } fails { std.sys.IoError } {
+    match std.sys.IoChild.detach(move child) {
+        .Ok(_) => ()
+        .Err(std.sys.IoDetachError { child: left, error }) => {
+            std.sys.IoChild.abort(move left)
+            fail error
+        }
+    }
+}
+
+/// Runs `name`'s inbox until it is empty. With `after`, waits for an attached TUI to close first.
+pub fn run(home: str, name: str, after: bool) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    if after {
+        // Waiting for the store's lock at the same time would block everyone, so only this waits
+        // outside it.
+        let .Some(fd) = take_lock(home, name, true)? else { return }
+        std.sys.Fs.close_quiet(move fd)
+    }
+    let tx = begin(home)?
+    let lock = try {
+        if can_run(home, name)? { take_lock(home, name, false)? } else { Option<std.os.Fd>.None }
+    } catch {
+        e => {
+            Tx.end(move tx)
+            fail e
+        }
+    }
+    Tx.end(move tx)
+    let .Some(fd) = move lock else { return }
+    defer std.sys.Fs.close_quiet(move fd)
+    recover(home, name)?
+    while step(home, name, fd)? {}
+}
+
+priv fn can_run(home: str, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
+    if !agent_exists(home, name)? { return false }
+    let a = load_agent(home, name)?
+    a.harness != "none" && a.yield_until <= now_ms()
+}
+
+/// Clears up after a process that died holding the lock.
+pub fn recover(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let a = load_agent(home, name)?
+    if a.turn.is_empty() && !a.attached { return }
+    if a.pid != 0 && !a.pid_started.is_empty() && started(a.pid) == a.pid_started {
+        // The harness outlived its runner, and two processes must never write to one session.
+        // A TUI shares its shell's process group, so only the TUI itself goes.
+        end_process(a.pid, if a.attached { "${a.pid}" } else { "-${a.pid}" })?
+    }
+    fresh_session(home, name)?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    // Closing a TUI mid-turn is not a crash.
+    let who = requeue(home, name, !a.attached)?
+    wake(home, who)?
+}
+
+/// A command whose output is captured. `std.sys.argv_command` would drop its stdout.
+pub fn captured(argv: [str]) -> std.sys.Command {
+    let cmd = std.sys.command(argv[0])
+    for a in argv[1..] { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// When the process `pid` started, or "" when there is none.
+priv fn started(pid: u64) -> str needs { std.sys.Process } {
+    let cmd = captured(["/bin/ps", "-o", "lstart=", "-p", "$pid"])
+    try { std.sys.Process.run_status(cmd)?.stdout.trim() } catch { std.sys.IoError { .. } => "" }
+}
+
+/// Ends `target`, a process or a group that `pid` leads: it asks, and after 3 seconds insists.
+priv fn end_process(pid: u64, target: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    let was = started(pid)
+    let _ = std.sys.Process.run_status(captured(["/bin/kill", "-TERM", "--", target.clone()]))?
+    for _ in 0..30 {
+        if started(pid) != was { return }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    let _ = std.sys.Process.run_status(captured(["/bin/kill", "-KILL", "--", target.clone()]))?
+}
+
+/// Runs one turn. False when the inbox is empty and the lock is released.
+priv fn step(home: str, name: str, lock: std.os.Fd) -> bool needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let a = load_agent(home, name)?
+    let turn: Vec<Message> = []
+    let prompt = ""
+    {
+        let tx = begin(home)?
+        defer Tx.end(move tx)
+        if load_agent(home, name)?.yield_until <= now_ms() { turn = claim(home, name)? }
+        if turn.is_empty() {
+            if a.once && !has_mail(home, name)? { archive(home, name)? }
+            // Under the store's lock: whoever sends the next message finds this one free.
+            std.sys.Fs.lock(lock, .Unlock)?
+            return false
+        }
+        a = load_agent(home, name)?
+        prompt = opening(home, a, turn)?
+    }
+    let out = play(home, mut a, prompt)?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let who = if out.interrupted { requeue(home, name, false)? } else { settle(home, name, out.ok, out.text)? }
+    wake(home, who)?
+    true
+}
+
+/// A turn's prompt. An `exec` agent gets the bare text on stdin, and the messages' ids in REGENT_MESSAGE.
+pub fn opening(home: str, a: Agent, turn: [Message]) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Fault } {
+    if a.harness == "exec" { return std.text.join([m.body.clone() for m in turn], "\n") }
+    let id = serving(home, a.name)?
+    let served: Option<Message> = if id.is_empty() { .None } else { .Some(find_message(home, id)?) }
+    let open: u64 = 0
+    for m in open_messages(home)? {
+        if m.parent == id && !(m.kind is .Note) && !(m.state is .Running && m.to == a.name) { open += 1 }
+    }
+    let text = frame(turn, served, open)
+    if guide_in_prompt(a.harness) && !a.born { "${guide(a, std.sys.Process.self_path()?)}\n\n$text" } else { text }
+}
+
+pub fn has_mail(home: str, name: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    for m in open_messages(home)? {
+        if m.to == name { return true }
+    }
+    false
+}
+
+/// Puts an agent away. Its messages and its log stay. Needs the store's lock, as does whoever would
+/// take the agent's lock next, so the lock's file can go too.
+pub fn archive(home: str, name: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.rename("$home/agents/$name.json", "$home/removed/$name-${now_ms()}.json")?
+    std.sys.Fs.remove("$home/agents/$name.lock") catch { std.sys.IoError { .. } => () }
+}
+
+pub struct Outcome { pub ok: bool, pub interrupted: bool, pub text: str }
+
+/// Runs the harness for one turn and reads it to the end.
+priv fn play(home: str, mut a: Agent, prompt: str) -> Outcome needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let cli = std.sys.Process.self_path()?
+    let l = turn_launch(a, guide(a, cli))
+    let cmd = std.sys.command(l.program)
+    for arg in l.args { std.sys.arg(mut cmd, arg) }
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(home, a.name)
+    env.push("REGENT_MESSAGE=${std.text.join(a.turn, " ")}")
+    cmd.env = .Some(move env)
+    let log = "$home/logs/${a.name}.log"
+    let errors = "$home/logs/${a.name}.err"
+    append(log, "\n=== ${std.text.join(a.turn, " ")}\n")?
+    let spawned = try std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .File { path: errors.clone() }, own_group: true, reset_sigpipe: true })
+    let child = match move spawned {
+        .Ok(c) => c
+        .Err(e) => { return Outcome { ok: false, interrupted: false, text: "cannot start ${l.program} in ${a.dir}: ${e.kind}" } }
+    }
+    let t = Turn {}
+    let end = watch(home, mut a, mut child, prompt, mut t, log) catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.IoChild.abort(move child)
+            fail std.sys.IoError { kind, path }
+        }
+        Fault { text } => {
+            std.sys.IoChild.abort(move child)
+            fail Fault { text }
+        }
+    }
+    match end {
+        .Exited(_) => leave(move child)?
+        .Interrupted | .Stuck => std.sys.IoChild.abort(move child)
+    }
+    fresh_session(home, a.name)?
+    let status = match end {
+        .Interrupted => {
+            append(log, "=== interrupted\n")?
+            return Outcome { ok: false, interrupted: true, text: "" }
+        }
+        .Stuck => { return Outcome { ok: false, interrupted: false, text: "${a.harness} closed its output and did not exit" } }
+        .Exited(status) => status
+    }
+
+    let clean = status is .Code(0)
+    if a.harness == "exec" {
+        let text = t.text.trim()
+        if !clean { text = "$text\n${tail(errors)?}\n[$status]".trim() }
+        return Outcome { ok: clean, interrupted: false, text }
+    }
+    if clean && t.error.is_empty() && (t.ended || !t.text.is_empty()) { return Outcome { ok: true, interrupted: false, text: t.text.clone() } }
+    let why = if !t.error.is_empty() { t.error.clone() } else { "${a.harness} ended without an answer [$status]\n${tail(errors)?}".trim() }
+    append(log, "=== failed: $why\n")?
+    Outcome { ok: false, interrupted: false, text: why }
+}
+
+@derive(Copy)
+priv enum End { Exited(std.sys.Exit), Interrupted, Stuck }
+
+/// Gives the harness its prompt and reads it until it exits or the turn is interrupted.
+priv fn watch(home: str, mut a: Agent, mut child: std.sys.IoChild, prompt: str, mut t: Turn, log: str) -> End needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let pid = std.sys.IoChild.pid(child).to_u64()
+    note_pid(home, a.name, pid)?
+    // A harness that dies at once breaks the pipe. Its exit status and stderr say why.
+    std.sys.IoChild.write_all(mut child, prompt) catch { std.sys.IoError { .. } => () }
+    std.sys.IoChild.close_stdin(mut child)
+    let chunk = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let exit: Option<std.sys.Exit> = .None
+    let checked = std.sys.Clock.now()
+    loop {
+        chunk.clear()
+        let quiet = false
+        let n = std.sys.IoChild.read_stdout_within(mut child, mut chunk, POLL_NS) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => {
+                quiet = true
+                0u64
+            }
+            _ => ?
+        }
+        if n > 0 { take_lines(a.harness, chunk, mut line, mut t, log)? }
+        // At once, not at the end: a crash from here on must resume this session, not start another.
+        if t.began && !a.born { a = keep_session(home, a.name, t)? }
+        if n == 0 && !quiet { break }
+        // Something it left in the background can hold its stdout open after it exits.
+        if quiet && exit is .Some(_) { break }
+        if exit is .None { exit = std.sys.IoChild.try_wait(mut child) catch { std.sys.IoError { .. } => .None } }
+        if std.sys.Clock.now() - checked >= POLL_NS {
+            checked = std.sys.Clock.now()
+            if load_agent(home, a.name)?.interrupt {
+                // It asks, and the caller's abort insists 5 seconds later.
+                std.sys.Process.kill(pid, 15) catch { std.os.Errno { .. } => () }
+                let _ = std.sys.IoChild.wait_within(mut child, 5_000_000_000) catch { std.sys.IoError { .. } => .None }
+                return .Interrupted
+            }
+        }
+    }
+    if line.len() > 0 { take_lines(a.harness, b"\n", mut line, mut t, log)? }
+    if exit is .None { exit = std.sys.IoChild.wait_within(mut child, 10_000_000_000) catch { std.sys.IoError { .. } => .None } }
+    match exit {
+        .Some(status) => End.Exited(status)
+        .None => End.Stuck
+    }
+}
+
+/// Adds `chunk` to the unfinished `line`, and reads each line that completes.
+priv fn take_lines(harness: str, chunk: [u8], mut line: std.bytes.Bytes, mut t: Turn, log: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from: u64 = 0
+    for i in 0..chunk.len() {
+        if chunk[i] != '\n' { continue }
+        line.push_bytes(chunk[from..i])
+        from = i + 1
+        let said = read_line(harness, std.sys.decode_utf8_lossy(line.view_of().to_vec()), mut t)
+        if !said.is_empty() { append(log, "$said\n")? }
+        line.clear()
+    }
+    line.push_bytes(chunk[from..])
+}
+
+pub fn note_pid(home: str, name: str, pid: u64) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let since = started(pid)
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let a = load_agent(home, name)?
+    a.pid = pid
+    a.pid_started = since
+    save_agent(home, a)?
+}
+
+/// Records that the harness has made the session, so that the next turn resumes it.
+priv fn keep_session(home: str, name: str, t: Turn) -> Agent needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let a = load_agent(home, name)?
+    if !t.session.is_empty() { a.session = t.session.clone() }
+    a.born = !a.session.is_empty()
+    save_agent(home, a)?
+    a
+}
+
+/// Gives an agent whose first turn never began a new session id: the harness may have used up the
+/// last one without leaving anything to resume.
+pub fn fresh_session(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let a = load_agent(home, name)?
+    // The others make a session under a given id or resume it, whichever applies.
+    if a.born || a.harness != "claude" { return }
+    a.session = new_session(a.harness)?
+    save_agent(home, a)?
+}
+
+/// The last lines of a file, for an error message.
+priv fn tail(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { return "" }
+    let text = std.sys.decode_utf8_lossy(std.sys.Fs.read(path)?)
+    if text.len() <= 2000 { return text.trim() }
+    let cut = text.floor_char_boundary(text.len() - 2000)
+    let end: view str = text[cut..]
+    "…${end.trim()}"
+}
+
+/// What Claude Code and pi set for the processes they start. A harness that saw them would think
+/// itself part of that session. Settings, such as CLAUDE_CODE_USE_BEDROCK, are not among them.
+priv const NESTED: [str; 14] = [
+    "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION", "PI_CODING_AGENT"
+    "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION"
+    "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN"
+    "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS"
+]
+
+/// This process's environment for a harness, with what `regent` needs to know which agent calls it.
+pub fn child_env(home: str, name: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for v in std.sys.Env.vars() {
+        if v.0.starts_with("REGENT_") || (NESTED.any { n => n == v.0 }) { continue }
+        out.push("${v.0}=${v.1}")
+    }
+    out.push("REGENT_HOME=$home")
+    out.push("REGENT_AGENT=$name")
+    out
+}

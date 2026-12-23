@@ -1,0 +1,60 @@
+namespace regent
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let words = std.os.args()
+    try {
+        dispatch(words)?
+    } catch {
+        Fault { text } => {
+            std.sys.Stdio.eprintln("regent: $text")
+            2
+        }
+        std.sys.IoError { kind: .BrokenPipe, .. } => 0
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("regent: ${kind}: $path")
+            1
+        }
+        std.os.Errno { code } => {
+            std.sys.Stdio.eprintln("regent: system error $code")
+            1
+        }
+    }
+}
+
+priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    if words.is_empty() || words[0] == "help" || (words.any { w => w == "--help" || w == "-h" }) {
+        say(HELP.trim())?
+        return 0
+    }
+    if words[0] == "--version" {
+        say("regent 0.1.0")?
+        return 0
+    }
+    let home = open_home()?
+    let rest: Vec<str> = words.to_vec().slice(1, words.len())
+    match words[0] {
+        "new" => cmd_new(home, rest)?
+        "set" => cmd_set(home, rest)?
+        "ls" => cmd_ls(home, rest)?
+        "log" => cmd_log(home, rest)?
+        "attach" => return cmd_attach(home, rest)?
+        "rm" => cmd_rm(home, rest)?
+        "roles" => cmd_roles(home, rest)?
+        "send" => return cmd_send(home, rest)?
+        "run" => cmd_run(home, rest)?
+        "wait" => return cmd_wait(home, rest)?
+        "reply" => cmd_reply(home, rest)?
+        "cancel" => cmd_cancel(home, rest)?
+        "retry" => cmd_retry(home, rest)?
+        "show" => cmd_show(home, rest)?
+        "inbox" => cmd_inbox(home, rest)?
+        "up" => revive(home)?
+        "next" => cmd_next(home, rest)?
+        "settle" => cmd_settle(home, rest)?
+        "_run" => run(home, rest[0], rest.len() > 1)?
+        "_hook" => cmd_hook(home, rest)?
+        "_channel" => cmd_channel(home, rest)?
+        _ => fail Fault { text: "no command ${words[0]}: see `regent help`" }
+    }
+    0
+}

@@ -1,0 +1,62 @@
+namespace regent
+
+/// A command's words, sorted into flags and the rest.
+pub struct Args {
+    priv flags: Vec<(str, str)> = []
+    pub rest: Vec<str> = []
+    /// What followed `--`.
+    pub after: Vec<str> = []
+}
+
+/// `spec` is each flag's names separated by `|`, the last one being the name to look it up by, with
+/// `=` at the end when it takes a value: `-m|--model=`.
+pub fn parse_args(words: [str], spec: [str]) -> Args fails { Fault } {
+    let out = Args {}
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i].clone()
+        i += 1
+        if word == "--" {
+            for w in words[i..] { out.after.push(w.clone()) }
+            return out
+        }
+        if word == "-" || !word.starts_with("-") {
+            out.rest.push(word.clone())
+            continue
+        }
+        let at = if word.starts_with("--") { word.find("=") ?? word.len() } else { word.len() }
+        let value: Option<str> = if at < word.len() { .Some(word[at + 1..].clone()) } else { .None }
+        let .Some((name, takes)) = lookup(word[0..at], spec) else { fail Fault { text: "unknown option $word" } }
+        if takes && value is .None {
+            if i == words.len() { fail Fault { text: "$word needs a value" } }
+            value = .Some(words[i].clone())
+            i += 1
+        }
+        if !takes && value is .Some(_) { fail Fault { text: "$word takes no value" } }
+        out.flags.push((move name, value ?? ""))
+    }
+    out
+}
+
+priv fn lookup(word: str, spec: [str]) -> Option<(str, bool)> {
+    for entry in spec {
+        let takes = entry.ends_with("=")
+        let names = entry.replace("=", "").split("|")
+        if names.contains(word) { return .Some((names[names.len() - 1].clone(), takes)) }
+    }
+    .None
+}
+
+pub fn Args.has(a: Args, name: str) -> bool {
+    for f in a.flags { if f.0 == name { return true } }
+    false
+}
+
+/// The last value given for `name`.
+pub fn Args.get(a: Args, name: str) -> Option<str> {
+    let out: Option<str> = .None
+    for f in a.flags { if f.0 == name { out = .Some(f.1.clone()) } }
+    out
+}
+
+pub fn Args.all(a: Args, name: str) -> Vec<str> { [f.1.clone() for f in a.flags if f.0 == name] }

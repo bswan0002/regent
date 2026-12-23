@@ -1,0 +1,87 @@
+namespace regent
+
+/// A starting point for an agent: a Markdown file of `key: value` lines between `---` lines, with
+/// the agent's instructions below them.
+pub struct Role {
+    pub name: str
+    pub description: str = ""
+    pub harness: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    pub args: Vec<str> = []
+    pub workspace: str = ""
+    pub instructions: str = ""
+}
+
+pub fn parse_role(name: str, text: str) -> Role fails { Fault } {
+    let role = Role { name: name.clone() }
+    let lines = text.lines()
+    if lines.is_empty() || lines[0].trim() != "---" {
+        role.instructions = text.trim()
+        return role
+    }
+    let i: u64 = 1
+    while i < lines.len() && lines[i].trim() != "---" {
+        let line = lines[i].trim()
+        i += 1
+        if line.is_empty() || line.starts_with("#") { continue }
+        let at = line.find(":") catch { NotFound { .. } => fail Fault { text: "role $name: expected `key: value`, not `$line`" } }
+        let key = line[0..at].trim()
+        let value = line[at + 1..].trim()
+        match key {
+            "description" => role.description = value
+            "harness" => role.harness = value
+            "model" => role.model = value
+            "effort" => role.effort = value
+            "args" => role.args = [w.clone() for w in value.split(" ") if !w.is_empty()]
+            "workspace" => role.workspace = value
+            _ => fail Fault { text: "role $name: no setting named $key" }
+        }
+    }
+    if i == lines.len() { fail Fault { text: "role $name: its settings have no closing `---`" } }
+    role.instructions = std.text.join(lines.slice(i + 1, lines.len()), "\n").trim()
+    role
+}
+
+/// Where roles come from: the user's own, then the project's, in `.regent/roles` of `dir` or the
+/// nearest directory above it. A project cannot replace a role of the user's.
+pub fn role_dirs(home: str, dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = ["$home/roles"]
+    let at = dir.clone()
+    loop {
+        let here = std.path.join(at, ".regent/roles")
+        if std.sys.Fs.exists(here)? {
+            out.push(move here)
+            return out
+        }
+        let up = std.path.parent(at) ?? ""
+        if up.is_empty() || up == at { return out }
+        at = move up
+    }
+}
+
+pub fn load_role(home: str, dir: str, name: str) -> Role needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    if valid_name(name) {
+        for d in role_dirs(home, dir)? {
+            let path = "$d/$name.md"
+            if std.sys.Fs.exists(path)? {
+                let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail Fault { text: "$path is not UTF-8" }, _ => ? }
+                return parse_role(name, text)?
+            }
+        }
+    }
+    fail Fault { text: "no role named $name" }
+}
+
+pub fn load_roles(home: str, dir: str) -> Vec<Role> needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let out: Vec<Role> = []
+    for d in role_dirs(home, dir)? {
+        for e in std.sys.Fs.list(d)? {
+            if e.hidden || !e.name.ends_with(".md") { continue }
+            let stem: view str = e.name[0..e.name.len() - 3]
+            if !(out.any { r => r.name == stem }) { out.push(load_role(home, dir, stem.to_owned())?) }
+        }
+    }
+    out.sort_by { a, b => std.Ord.cmp(a.name, b.name) }
+    out
+}

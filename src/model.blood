@@ -1,0 +1,120 @@
+namespace regent
+
+/// The mailbox of whoever types at a shell. It is an agent with no harness: nothing runs for it.
+pub const HUMAN: str = "human"
+
+/// How many times a turn is restarted after its runner died, before its message fails.
+pub const MAX_ATTEMPTS: u64 = 3
+
+/// A named inbox, and what runs when something is in it.
+@derive(std.Json)
+pub struct Agent {
+    pub name: str
+    /// `claude`, `pi`, `codex`, `opencode`, or `exec`, which runs `command`.
+    pub harness: str
+    pub dir: str
+    pub command: Vec<str> = []
+    pub model: str = ""
+    pub effort: str = ""
+    /// Extra arguments for the harness's own command line.
+    pub args: Vec<str> = []
+    pub instructions: str = ""
+    pub creator: str = ""
+    /// The harness's session id, and whether the harness has made that session yet.
+    pub session: str = ""
+    pub born: bool = false
+    /// Archive the agent when its inbox is empty: a one-off command from `regent run`.
+    pub once: bool = false
+    /// The messages the current turn answers. Empty between turns, and in a turn the user typed.
+    pub turn: Vec<str> = []
+    /// An attached TUI is mid-turn.
+    pub busy: bool = false
+    pub attached: bool = false
+    /// The attached TUI's turn is about `turn`: a message handed to it can wait behind one the user typed.
+    pub begun: bool = false
+    /// Asks the runner to stop the harness and put the turn's messages back in the inbox.
+    pub interrupt: bool = false
+    /// Until this time (ms) no runner starts, so that an attach can take over.
+    pub yield_until: u64 = 0
+    /// The harness process, and when `ps` says it started, so that a reused pid is never killed.
+    pub pid: u64 = 0
+    pub pid_started: str = ""
+    pub created: u64 = 0
+}
+
+@derive(std.Json, Eq, Copy)
+pub enum Kind {
+    /// Wants an answer: the recipient's final text becomes a Reply.
+    Request
+    /// Wants none.
+    Note
+    /// Answers a Request.
+    Reply
+}
+
+@derive(std.Json, Eq, Copy)
+pub enum State {
+    Queued
+    /// Its recipient's current turn is about it.
+    Running
+    /// Its turn ended, but requests sent while serving it are still open.
+    Waiting
+    Done
+    Failed
+    Cancelled
+}
+
+pub fn State.is_open(s: State) -> bool { s is .Queued | .Running | .Waiting }
+
+pub fn State.label(s: State) -> str {
+    match s {
+        .Queued => "queued"
+        .Running => "running"
+        .Waiting => "waiting"
+        .Done => "done"
+        .Failed => "failed"
+        .Cancelled => "cancelled"
+    }
+}
+
+@derive(std.Json)
+pub struct Message {
+    pub id: str
+    /// Send order.
+    pub n: u64
+    pub kind: Kind
+    pub to: str
+    pub from: str
+    pub body: str
+    pub state: State = State.Queued
+    /// The request the sender was serving when it sent this. A reply inherits its request's.
+    pub parent: str = ""
+    /// For a reply, the request it answers.
+    pub re: str = ""
+    /// For a reply, how that request ended.
+    pub outcome: State = State.Done
+    /// Hold the reply until every joined request of the same sender and parent has ended.
+    pub join: bool = false
+    /// Stop the recipient's current turn and deliver this first.
+    pub now: bool = false
+    /// The answer, or why there is none. While waiting, the latest turn's text.
+    pub reply: str = ""
+    /// Its turn was cut off, so the next one continues it.
+    pub resumed: bool = false
+    pub attempts: u64 = 0
+    pub created: u64 = 0
+    pub ended: u64 = 0
+}
+
+/// Something the person or agent at the command line can fix.
+pub struct Fault { pub text: str }
+
+/// Letters, digits, `.`, `_` and `-`, as an agent's name is also a file name.
+pub fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 || name.starts_with(".") || name.starts_with("-") { return false }
+    for c in std.bytes.of_str(name) {
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+        if !ok { return false }
+    }
+    true
+}
