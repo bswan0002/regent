@@ -64,7 +64,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     let m = Message {
         id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(),
         parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
-        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait" || d.category == "notice",
+        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait" || d.category == "notice" || d.category == "brief",
         category: if d.question { "question" } else { d.category.clone() }
     }
     m.delivery = if d.due > f.now { "delayed" } else if d.category == "notice" { "quiet" } else { "queued" }
@@ -75,6 +75,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
             m.held = true
             m.delivery = "held"
         } else if !f.can_deliver(a, m) { m.delivery = "paused" }
+        else if a.target is .Some(_) { m.delivery = "queued" }
         else if d.now && !a.turn.is_empty() && !a.attached {
             a.interrupt = true
             f.put_agent(a)
@@ -134,6 +135,9 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     }
     if a.attached || f.paused(a.account) {
         for m in mut open { if m.to == id && !f.can_deliver(a, m) { m.held = true } }
+    }
+    if a.target is .Some(_) {
+        for m in mut open { if m.to == id && m.id != a.brief_id { m.held = true } }
     }
     let turn = next_turn(id, open, f.now)
     if turn.is_empty() { return turn }
@@ -200,6 +204,7 @@ pub fn has_open_children(id: str, open: [Message]) -> bool {
 
 pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
     let a = f.agent(id)?
+    if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
     if ok {
         f.recovered(a)
         a.failed_resumes = 0
@@ -220,6 +225,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     a.pending = [p.clone() for p in a.pending if p.op != "steer" && p.op != "allow" && p.op != "session" && p.op != "deny"]
     f.record_turn(a, if ok { "done" } else { "failed" }, text)
     if !a.turn.is_empty() {
+        a.backup = .None
         a.briefing = ""
         let served = context(f.message(a.turn[0])?)
         if !served.is_empty() {
@@ -257,6 +263,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     a.tools = []
     a.trouble = if ok { "" } else { clip(text, 480) }
     if ok { a.diagnostic = "" }
+    if a.target is .Some(_) { f.finish_brief(mut a, ok, text) }
     a.last = f.now
     f.put_agent(a)
     f.refresh_after(a)
@@ -264,6 +271,13 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
 
 pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     let a = f.agent(id)?
+    if crashed && a.target is .Some(_) && !a.turn.is_empty() {
+        return f.settle(id, false, "the host exited before writing a brief")?
+    }
+    if crashed && a.backup is .Some(_) && !a.turn.is_empty() {
+        let first = f.message(a.turn[0])?
+        if ((!a.begun && first.read_at == 0) || first.attempts + 1 >= MAX_ATTEMPTS) && f.rollback(id, "the new host failed")? { return }
+    }
     if !a.turn.is_empty() { f.record_turn(a, if crashed { "crashed" } else { "interrupted" }, "") }
     for m in f.open_messages() {
         if m.to != id || !(m.state is .Running) { continue }
@@ -532,6 +546,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
             if !a.interrupt_sent { f.issue(id, "interrupt", "", "", "")? }
             return
         }
+        if a.target is .Some(_) { return }
         for m in f.open_messages() {
             if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) || !f.can_deliver(a, m) { continue }
             if m.now {
@@ -571,6 +586,12 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
     let a = f.agent(id)?
     a.stopped = true
     a.stop_reason = reason.clone()
+    if !a.brief_id.is_empty() {
+        f.finish(f.message(a.brief_id)?, .Cancelled, reason, false)
+        a.brief_id = ""
+        a.target = .None
+    }
+    if archive { f.resolve_notice("swap/$id") }
     if !archive { a.briefing = f.stop_summary(a, by, reason) }
     if archive {
         f.resolve_notice("turn/$id")

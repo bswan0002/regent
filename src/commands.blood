@@ -100,7 +100,7 @@ pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoEr
         fail Fault { text: "unknown permission mode ${a.permission}" }
     }
     let extra = args.all("--arg")
-    if !extra.is_empty() { a.args = extra }
+    if !extra.is_empty() { a.args = extra; a.role_args = false }
     if !args.after.is_empty() {
         a.harness = "exec"
         a.command = args.after.clone()
@@ -415,15 +415,20 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let args = parse_args(w, THREAD_OPTIONS)?
             let a = f.find_thread(project, one(args, "name")?)?
             if a.archived { fail Fault { text: "unarchive this thread first" } }
+            if a.target is .Some(_) { fail Fault { text: "the outgoing harness is writing a brief" } }
+            if args.has("--brief") && (!args.has("--harness") || args.get("--harness") == .Some(a.harness.clone())) { fail Fault { text: "--brief needs a different --harness" } }
             f.place(mut a, args, actor)?
             let old = a.clone()
             if args.get("--harness") is .Some(h) && h != a.harness {
                 a.model = ""
                 a.effort = ""
                 a.args = []
+                a.command = []
+                a.role_args = false
                 a.grants = []
             }
             apply(mut a, args)?
+            validate_launch(a.harness, a.args)?
             if a.harness != old.harness || a.model != old.model || a.args != old.args {
                 let extra = refresh_role(home, mut a)?
                 a.account = account_key(a, extra)
@@ -431,17 +436,16 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let settings = a.model != old.model || a.effort != old.effort || a.permission != old.permission
             let live = !a.run.is_empty() && !a.exit
             if a.harness != old.harness || !args.after.is_empty() {
-                if !a.turn.is_empty() || a.attached { fail Fault { text: "wait until the thread is idle and headless" } }
                 a.session = session_ref(home, a)?
                 a.born = false
-                if !a.run.is_empty() { a.exit = true }
+                f.swap(mut a, old, args.has("--brief"))?
             } else if live {
                 if (a.harness == "pi" || a.harness == "codex") && (a.model != old.model || (a.harness == "codex" && a.permission != old.permission)) { a.restart = true }
                 if old.dir != a.dir || old.args != a.args || old.instructions != a.instructions || (old.effort != a.effort && a.effort.is_empty()) { a.restart = true }
                 if a.restart && a.turn.is_empty() { a.exit = true }
             }
             f.put_agent(a)
-            if settings && live && !a.exit && a.harness != "exec" {
+            if settings && live && !a.exit && a.target is .None && a.harness != "exec" {
                 let values = LiveSettings { model: a.model.clone(), effort: a.effort.clone(), permission: a.permission.clone() }
                 f.issue(a.id, "settings", "", a.effort, std.json.encode(values))?
             }

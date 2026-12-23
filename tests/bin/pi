@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Small RPC fixture. Files deliberately use pi's native JSONL layout."""
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+root = Path(os.environ["REGENT_HOME"])
+assert root.parent.name.startswith("regent-e2e.")
+if (root / "pi-down").exists():
+    sys.exit("fixture failed to start")
+session = Path(sys.argv[sys.argv.index("--session") + 1])
+assert root in session.parents
+
+
+def emit(**payload):
+    print(json.dumps(payload), flush=True)
+
+
+def record(**payload):
+    with session.open("a", encoding="utf8") as stream:
+        print(json.dumps(payload), file=stream)
+
+
+if not session.exists():
+    record(type="session", id=str(uuid.uuid4()), version=3, cwd=os.getcwd())
+for line in sys.stdin:
+    call = json.loads(line)
+    op = call["type"]
+    emit(type="response", command=op, success=True, id=call.get("id"), data=dict(sessionFile=str(session)))
+    if op == "prompt":
+        prompt = call["message"]
+        user = dict(role="user", content=[dict(type="text", text=prompt)])
+        record(type="message", id=call["id"], message=user)
+        emit(type="message_start", message=user)
+        text = "pi heard " + prompt
+        message = dict(role="assistant", content=[dict(type="text", text=text)], stopReason="stop")
+        record(type="message", id="r" + call["id"], message=message)
+        emit(type="message_end", message=message)
+        emit(type="agent_settled")

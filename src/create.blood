@@ -182,6 +182,7 @@ priv fn display_creation(r: CreateResult) -> Response {
 priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
     let cmd = c.words[0].clone()
     let wait = cmd == "run"
+    if args.has("--brief") { fail Fault { text: "--brief is for set --harness" } }
     let speaker = if f.cause.by == UNKNOWN { UNKNOWN } else { actor.clone() }
     if wait && (args.after.is_empty() || !args.rest.is_empty()) { fail Fault { text: "expected -- COMMAND" } }
     if args.has("--no-parent") && args.has("--parent") { fail Fault { text: "choose --parent or --no-parent" } }

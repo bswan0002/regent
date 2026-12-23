@@ -28,6 +28,11 @@ release = threading.Event()
 
 def script(messages):
     data = json.dumps(messages)
+    if "--swap" in sys.argv and "Write a brief for its next session" in json.dumps(messages[-1:]):
+        trace.append("HANDOFF")
+        return "Handoff proof " + str(trace.count("HANDOFF"))
+    if "--swap" in sys.argv and "<regent-brief>" in data:
+        trace.append("RECEIVED" + str(trace.count("HANDOFF")) if "Handoff proof " + str(trace.count("HANDOFF")) in data else "MISSING")
     if "Created your child quiet-child." in data and "PARITY_URGENT" in data:
         trace.append("PARENT_NOTICE")
     prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|SHELL|CATALOG|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
@@ -280,12 +285,12 @@ def scratch(harness):
             server.harness = harness
             url = "http://127.0.0.1:" + str(server.server_port)
             env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY="scratch-only")
-            if harness == "opencode":
+            if harness == "opencode" or "--swap" in sys.argv:
                 env["LOOP_API_KEY"] = "scratch-only"
                 provider = dict(env=["LOOP_API_KEY"], package="@opencode/ai/providers/openai-compatible",
                                 settings=dict(baseURL=url + "/v1"), models=dict(fixture=dict(modelID="fixture")))
                 env["OPENCODE_CONFIG_CONTENT"] = json.dumps(dict(model="loop/fixture", providers=dict(loop=provider)))
-            if harness == "codex":
+            if harness == "codex" or "--swap" in sys.argv:
                 env["LOOP_API_KEY"] = "scratch-only"
                 (root / "codex/config.toml").write_text(f"""
 model_provider = "loop"
@@ -302,7 +307,7 @@ stream_max_retries = 0
 [projects."{project}"]
 trust_level = "trusted"
 """)
-            if harness == "pi":
+            if harness == "pi" or "--swap" in sys.argv:
                 config = dict(providers={"loop": dict(api="anthropic-messages", baseUrl=url,
                     apiKey="scratch-only", models=[dict(id="claude-sonnet-4-6", name="Scripted", reasoning=False,
                     contextWindow=120000, maxTokens=2048)])})
@@ -355,6 +360,19 @@ def check_warm(harness):
         before = show()
         assert before["pid"] and before["host"] and before["born"]
         print(harness, "started", flush=True)
+        if "--swap" in sys.argv:
+            assert harness == "claude"
+            for n, target in enumerate(("pi", "codex", "opencode", "claude"), 1):
+                options = {"pi": ["-m", "loop/claude-sonnet-4-6"], "opencode": ["-m", "loop/fixture"]}
+                r("set", "pilot", "--brief", "-H", target, *options.get(target, []))
+                expect(ask("OMEGA"), "OMEGA")
+                after = show()
+                assert after["id"] == before["id"] and after["dir"] == before["dir"]
+                assert after["harness"] == target and after["session"] != before["session"]
+                assert "RECEIVED" + str(n) in trace and after["backup"] is None, trace
+                print(before["harness"], "briefed", target, flush=True)
+                before = after
+            return
         if "--catalog" in sys.argv:
             from catalog import exercise
             exercise(r, ask, show, until, harness)

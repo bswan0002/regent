@@ -655,3 +655,72 @@ test "a native shell must show its session and launch together" {
         assert (try f.actor(call)).is_err()
     }
 }
+
+test "a brief never answers pending work and opens one turn after the switch" {
+    let f = accounts()?
+    let parent = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let delegated = ask(mut f, "a", "b", false)?
+    f.settle("a", true, "waiting")?
+    let old = f.agent("a")?
+    let a = old.clone()
+    a.harness = "codex"
+    a.session = "new"
+    f.swap(mut a, old, true)?
+    f.put_agent(a)
+    let brief = f.claim("a")?
+    assert brief.len() == 1 && brief[0].category == "brief"
+    let note = f.post(Draft { from: HUMAN, to: "a", kind: .Note, now: true, body: "one more thing" })?
+    f.claim("b")?
+    f.settle("b", true, "done")?
+    assert !f.agent("a")?.interrupt
+    f.settle("a", true, "remember the plan")?
+    assert f.message(parent)?.state is .Waiting && !f.messages.contains("$parent.r")
+    let switched = f.agent("a")?
+    assert switched.harness == "codex" && switched.session == "new" && switched.backup is .Some(_)
+    let fresh = f.claim("a")?
+    assert ids(fresh) == note && f.prompt(switched, fresh)?.contains("remember the plan")
+    f.settle("a", true, "noted")?
+    assert f.agent("a")?.backup is .None
+    let ready = f.claim("a")?
+    assert ids(ready) == "$delegated.r" && !f.prompt(f.agent("a")?, ready)?.contains("remember the plan")
+    f.settle("a", true, "the answer")?
+    assert f.message("$parent.r")?.body == "the answer"
+}
+
+test "repeated switches roll back to the last working driver, with mail intact" {
+    let f = accounts()?
+    for driver in ["claude", "opencode"] {
+        let old = f.agent("a")?
+        let a = old.clone()
+        a.harness = driver.clone()
+        f.swap(mut a, old, false)?
+        f.put_agent(a)
+    }
+    let req = ask(mut f, "c", "a", false)?
+    f.claim("a")?
+    let spent = f.agent("a")?.budget
+    f.requeue("a", true)?
+    assert f.agent("a")?.harness == "pi"
+    assert f.attention(false)[0].kind == "swap-failed"
+    assert ids(f.claim("a")?) == req && f.agent("a")?.budget == spent
+    f.settle("a", true, "ok")?
+    assert f.attention(false).is_empty() && f.message("$req.r")?.body == "ok"
+}
+
+test "a stop or a failed brief leaves the old driver in place" {
+    for op in ["stop", "archive", "crash", "failed"] {
+        let f = accounts()?
+        let old = f.agent("a")?
+        let a = old.clone()
+        a.harness = "codex"
+        f.swap(mut a, old, true)?
+        f.put_agent(a)
+        f.claim("a")?
+        if op == "crash" { f.requeue("a", true)? }
+        else if op == "failed" { f.settle("a", false, "no")? }
+        else { f.halt("a", HUMAN, "plans changed", op == "archive")? }
+        let after = f.agent("a")?
+        assert after.harness == "pi" && after.target is .None && f.open_messages().is_empty()
+    }
+}

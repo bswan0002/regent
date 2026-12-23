@@ -29,6 +29,13 @@ export function query({ prompt, options }) {
         emit({ type: "result", subtype: "success", api_error_status: 429, result: error, is_error: true })
         continue
       }
+      if (text.includes("Write a brief for its next session")) {
+        writeFileSync(home + "/briefing", "")
+        while (existsSync(home + "/wait-brief")) await new Promise(resolve => setTimeout(resolve, 50))
+        if (existsSync(home + "/fail-brief")) finish("brief failed", true)
+        else finish("Carry the handoff text.")
+        continue
+      }
       if (text.includes("host crash")) {
         await new Promise(resolve => setTimeout(resolve, 250))
         process.exit(8)

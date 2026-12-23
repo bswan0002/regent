@@ -143,3 +143,12 @@ pub fn Fleet.stop_summary(f: Fleet, a: Agent, by: str, why: str) -> str {
     }
     text
 }
+
+pub fn ask_brief(a: Agent, next: str) -> str {
+    "This Thread (${a.name}) is moving to $next. Write a brief for its next session. Cover the goal, progress, decisions, remaining work and any open Requests. Include useful paths. Omit credentials. Do not start any work. Your final message is the brief."
+}
+
+pub fn brief_context(text: str) -> str {
+    let body = quote(clip(text, 32768)).replace("</regent-brief>", "&lt;/regent-brief&gt;")
+    "[regent] Your previous session left this handoff. Check the current state of any Requests before acting.\n<regent-brief>\n$body\n</regent-brief>"
+}

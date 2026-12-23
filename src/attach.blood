@@ -143,6 +143,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             f.put_agent(a)
             return result("detaching")
         }
+        if a.target is .Some(_) { fail Fault { text: "still writing the brief" } }
         let via = args.get("--via") ?? ""
         if via != a.layout_job { fail Fault { text: "layout expired or already attaching" } }
         let source = if via.is_empty() { f.cause.clone() } else { a.attached_cause.clone() }

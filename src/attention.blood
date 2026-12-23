@@ -238,6 +238,7 @@ pub fn Fleet.turn_failure(mut f: Fleet, a: Agent, signal: str, detail: str) {
 
 pub fn Fleet.recovered(mut f: Fleet, a: Agent) {
     f.resolve_notice("turn/${a.id}")
+    f.resolve_notice("swap/${a.id}")
     for kind in ["credentials", "billing"] { f.resolve_notice("account/$kind/${a.account}") }
     f.lift(a.account, true)
 }

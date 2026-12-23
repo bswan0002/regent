@@ -211,6 +211,11 @@ pub fn refresh_role(home: str, mut a: Agent) -> Vec<str> needs { std.sys.Fs, std
     let p = project_for(home, a.project, a.dir)?
     let r = resolve_role(home, p, a.role)?
     if !a.custom_instructions { a.instructions = r.instructions.clone() }
+    if !r.harness.is_empty() && r.harness != a.harness { return [] }
+    if a.role_args {
+        validate_launch(a.harness, r.args)?
+        a.args = r.args.clone()
+    }
     r.launch_env.clone()
 }
 
