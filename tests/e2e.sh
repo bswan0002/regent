@@ -419,6 +419,7 @@ test_custom_adapter() {
   is "answer" "$($R wait "$id")" "by hand"
 }
 
+test_upgrade() { python3 "$here/upgrade.py" || fail "managed build and rollback"; }
 test_init() { python3 "$here/doctor.py" --init || fail "init and doctor"; }
 test_doctor_stuck() {
   [ "${TEST_SLOW:-}" = 1 ] || return 0

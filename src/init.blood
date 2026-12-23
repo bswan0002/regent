@@ -30,7 +30,7 @@ priv fn setup_plugin(home: str, interactive: bool) -> str needs { std.sys.Host }
     let claude = executable("claude", path)
     if claude.is_empty() { return "absent" }
     if interactive && !confirm("Install the Regent plugin in Claude Code?")? { return "skipped" }
-    let root = assets()?
+    let root = marketplace_root()?
     let env = clean_env()
     for args in [[claude.clone(), "plugin", "marketplace", "add", root.clone()].to_vec(),
                  [claude.clone(), "plugin", "install", "regent@regent"].to_vec()] {

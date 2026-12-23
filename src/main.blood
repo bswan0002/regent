@@ -28,6 +28,20 @@ pub fn main() -> u8 needs { std.sys.Host } {
 priv fn asks_help(w: str) -> bool { w == "help" || w == "--help" || w == "-h" }
 
 priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    if !words.is_empty() && words[0] != "uninstall" {
+        let dir = std.path.parent(std.sys.Process.self_path()?) ?? ""
+        if std.sys.Fs.exists("$dir/.install-complete")? {
+            let lease = std.sys.Fs.open("$dir/.install-complete", .ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move lease)
+            std.sys.Fs.lock(lease, .Shared)?
+            if !std.sys.Fs.exists("$dir/.install-complete")? { fail Fault { text: "build retired, retry through current" } }
+            return run_cli(words)?
+        }
+    }
+    run_cli(words)?
+}
+
+priv fn run_cli(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
     let pipe = std.sys.ignore_sigpipe_scoped()?
     defer std.sys.SigpipeGuard.restore(move pipe)
     if words.is_empty() || asks_help(words[0]) || (words.len() == 2 && asks_help(words[1])) {
@@ -41,6 +55,12 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, term
     let store = if words[0] == "attach" { parse_args(words[1..], ATTACH_OPTIONS)?.get("--store") ?? "" } else { "" }
     if words[0] == "doctor" { return doctor(home_path()?, words)? }
     let home = open_home(store)?
+    if store.is_empty() && !words[0].starts_with("_") && words[0] != "daemon" && words[0] != "upgrade" && words[0] != "uninstall" {
+        let running = small_file("$home/live-build", 128)
+        if !running.is_empty() && newer_build(current_build(), running) && request(words)?.actor == HUMAN {
+            let _ = daemon_command(home, ["daemon", "restart"], true)?
+        }
+    }
 
     match words[0] {
         "_daemon" => daemon(home)?
@@ -59,6 +79,7 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, term
             if words.to_vec().contains("--here") && !words.to_vec().contains("--dry-run") { return attach_here(home, request(words)?)? }
             return client(home, words)?
         }
+        "upgrade" | "uninstall" => return upgrade(home, words)?
         "init" => return initialize(home, words)?
         "tui" => return fleet_tui(home, words)?
         "daemon" => return daemon_command(home, words)?

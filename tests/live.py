@@ -19,7 +19,7 @@ import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-REGENT = ROOT / "build/regent"
+REGENT = Path(os.environ.get("REGENT_TEST_BINARY", ROOT / "build/regent")).resolve()
 seq = itertools.count()
 trace = []
 slow = threading.Event()

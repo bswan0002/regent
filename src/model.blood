@@ -26,6 +26,16 @@ pub struct Approval {
     pub at: u64
 }
 
+/// Identity of the current launches. An older build can keep hosting a
+/// turn or terminal after a daemon has upgraded.
+@derive(std.Json)
+pub struct Runtime {
+    pub host_build: str = ""
+    pub viewer_build: str = ""
+    pub hook_prompt: str = ""
+    pub clearing: bool = false
+}
+
 /// A named inbox, and what runs when something is in it.
 @derive(std.Json)
 pub struct Agent {
@@ -79,6 +89,7 @@ pub struct Agent {
     pub turn_origin: str = ""
     pub idle_ms: u64 = 120000
     pub host: u64 = 0
+    pub runtime: Runtime = Runtime {}
     pub started: u64 = 0
     pub activity: str = ""
     pub using_tool: bool = false
@@ -91,8 +102,6 @@ pub struct Agent {
     pub attached_cause: Principal = Principal {}
     pub attached_by: str = ""
     pub idle_wake: str = "channel"
-    pub hook_prompt: str = ""
-    pub clearing: bool = false
     pub waiter: u64 = 0
     pub lease: str = ""
     pub endpoint: str = ""

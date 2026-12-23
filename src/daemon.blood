@@ -57,6 +57,8 @@ priv fn serve(home: str) needs { std.sys.Host, std.sys.ProcSys, std.os.Libc } fa
         if key.starts_with("hook/") || key.starts_with("chain/") { f.resolve_notice(key) }
     }
     let service = Service { pid: std.sys.Process.pid(), build: current_build(), started: f.now }
+    std.sys.Fs.write_atomic("$home/live-build", service.build)?
+    defer std.sys.Fs.remove("$home/live-build") catch { std.sys.IoError { .. } => () }
     let fd = bind_api(home)?
     defer std.sys.Fs.close_quiet(move fd)
     let path = socket_path(home)?

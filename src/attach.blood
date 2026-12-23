@@ -10,6 +10,7 @@ priv struct Ticket { agent: Agent, env: Vec<str>, keys: Vec<str>, rex: str, endp
 pub fn attach_here(home: str, c: Call) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
     let call = c.clone()
     call.words[0] = "_seize"
+    call.input = std.sys.Process.self_path()?
     let response = rpc(home, call)?
     let deadline = now_ms() + 60_000
     while response.again {
@@ -162,6 +163,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             a.idle_wake = claude_wake(config_value(env, "CLAUDE_CONFIG_DIR", claude_config()))
         }
         if a.idle_wake != "hook" && a.idle_wake != "channel" { fail Fault { text: "use --idle-wake channel or hook" } }
+        a.runtime.viewer_build = c.input.clone()
         a.lease = new_session("claude")?
         if via.is_empty() {
             a.attached_by = actor.clone()
@@ -263,24 +265,24 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         // A nested Claude inherits the launch environment. Only /clear moves
         // the lease to another session, after the old session ends for it.
         if session != a.session {
-            if !a.clearing || event != "SessionStart" || source != "clear" || !claude_id(session) { return result("") }
+            if !a.runtime.clearing || event != "SessionStart" || source != "clear" || !claude_id(session) { return result("") }
             a.session = session.clone()
             a.tip = FileTip {}
         }
-        if event == "SessionStart" { a.clearing = false; a.hook_prompt = "" }
+        if event == "SessionStart" { a.runtime.clearing = false; a.runtime.hook_prompt = "" }
         if event == "UserPromptSubmit" {
-            if !prompt_id.is_empty() && prompt_id == a.hook_prompt { return result("") }
+            if !prompt_id.is_empty() && prompt_id == a.runtime.hook_prompt { return result("") }
             if a.busy {
                 f.end_attached_turn(a.id)?
                 a = f.agent(actor)?
             }
-            a.hook_prompt = prompt_id.clone()
+            a.runtime.hook_prompt = prompt_id.clone()
         }
         if event == "Stop" || event == "StopFailure" || event == "Interrupt" {
-            if !prompt_id.is_empty() && !a.hook_prompt.is_empty() && prompt_id != a.hook_prompt { return result("") }
+            if !prompt_id.is_empty() && !a.runtime.hook_prompt.is_empty() && prompt_id != a.runtime.hook_prompt { return result("") }
         }
         if event == "SessionEnd" || event == "Interrupt" {
-            a.clearing = event == "SessionEnd" && reason == "clear"
+            a.runtime.clearing = event == "SessionEnd" && reason == "clear"
             f.put_agent(a)
             f.end_attached_turn(actor)?
             return result("")
@@ -412,8 +414,8 @@ pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } 
     a.viewer = 0
     a.viewer_at = 0
     a.attached = false
-    a.clearing = false
-    a.hook_prompt = ""
+    a.runtime.clearing = false
+    a.runtime.hook_prompt = ""
     a.lease = ""
     a.waiter = 0
     a.yield_until = 0

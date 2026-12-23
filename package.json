@@ -1,4 +1,5 @@
 {
+  "name": "regent-blood-claude-host",
   "private": true,
   "type": "module",
   "dependencies": {

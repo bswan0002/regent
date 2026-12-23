@@ -266,6 +266,12 @@ pub fn health(home: str, fix: bool) -> Report needs { std.sys.Host } fails { std
     let report = Report {}
     let data = inspect_daemon(home, mut report, fix)?
     let root = data.root.clone()
+    let managed = managed_root() catch { Fault { .. } | std.sys.IoError { .. } => "" }
+    if !managed.is_empty() && (std.sys.Fs.exists("$managed/current") ?? false) {
+        let live = std.sys.Fs.resolve("$managed/current") ?? ""
+        if live == root { report.add("install", "ok", "Using the managed build at $root") }
+        else { report.add("install", "warn", "Using adapters at $root, managed link points to $live", "Check PATH and run $managed/current/regent daemon restart to use the managed build.") }
+    } else { report.add("install", "ok", "Using a standalone build at $root") }
     let required: Vec<str> = []
     let claude: Vec<str> = []
     let wt = false

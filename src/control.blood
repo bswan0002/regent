@@ -3,7 +3,7 @@ namespace regent
 pub const STORAGE: u64 = 1
 
 @derive(std.Json)
-priv struct Preflight { storage: u64, build: str, downgrade: bool }
+priv struct Preflight { storage: u64, build: str, downgrade: bool, automatic: bool = false }
 
 @derive(std.Json)
 pub struct Service {
@@ -16,6 +16,7 @@ pub struct Service {
     pub threads: u64 = 0
     pub hosts: Vec<str> = []
     pub attached: Vec<str> = []
+    pub binaries: Vec<str> = []
     pub unsettled: Vec<str> = []
     pub stuck: Vec<str> = []
     pub stopping: bool = false
@@ -27,8 +28,14 @@ priv fn service_at(f: Fleet, service: Service) -> Service {
     s.stopping = f.draining
     for id in f.agents.keys_view() {
         let .Some(a) = f.agents.get_view(id) else { continue }
-        if !a.run.is_empty() { s.hosts.push(id.clone()) }
-        if a.attached { s.attached.push(id.clone()) }
+        if !a.run.is_empty() {
+            s.hosts.push(id.clone())
+            if !s.binaries.contains(a.runtime.host_build) { s.binaries.push(a.runtime.host_build.clone()) }
+        }
+        if a.attached || !a.lease.is_empty() {
+            if !s.binaries.contains(a.runtime.viewer_build) { s.binaries.push(a.runtime.viewer_build.clone()) }
+            if a.attached { s.attached.push(id.clone()) }
+        }
         for mid in a.turn {
             let .Some(m) = f.messages.get_view(mid) else { continue }
             if m.read_at == 0 {
@@ -71,6 +78,12 @@ pub fn manage(mut db: bsqlite.Database, mut f: Fleet, base: Service, c: Call, mu
     if c.words[1] == "restart" {
         let check = std.json.decode<Preflight>(c.input) catch { std.json.Bad { .. } => return problem("missing restart preflight") }
         if check.storage != storage_version(mut db)? || check.storage != STORAGE { return problem("incompatible database, leaving the daemon running") }
+        if check.automatic {
+            if !newer_build(check.build, s.build) { return problem("already current") }
+            if !s.hosts.is_empty() || !s.attached.is_empty() || !s.binaries.is_empty() || !f.active.is_empty() {
+                return problem("daemon is busy on ${s.build}. Run regent daemon restart when ready.")
+            }
+        }
         if !check.downgrade && newer_build(s.build, check.build) {
             return problem("running ${s.build} is newer than ${check.build}. Use daemon restart --downgrade to roll back.")
         }
@@ -114,7 +127,7 @@ priv fn wait_for_exit(home: str, emergency: bool) -> bool needs { std.sys.Host }
     fail Fault { text: "daemon did not release its lock. Check $home/logs/regent.log" }
 }
 
-pub fn daemon_command(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+pub fn daemon_command(home: str, words: [str], automatic: bool = false) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let args = parse_args(words, ["--json", "--downgrade"])?
     if args.rest.len() != 2 || !(["status", "stop", "restart"].any { s => s == args.rest[1] }) {
         fail Fault { text: "usage: regent daemon status|stop|restart" }
@@ -134,7 +147,7 @@ pub fn daemon_command(home: str, words: [str]) -> u8 needs { std.sys.Host } fail
     defer std.sys.Fs.close_quiet(move gate)
     std.sys.Fs.lock(gate, .Exclusive)?
     call.words = ["daemon", action.clone()]
-    call.input = std.json.encode(Preflight { storage: STORAGE, build: current_build(), downgrade: args.has("--downgrade") })
+    call.input = std.json.encode(Preflight { storage: STORAGE, build: current_build(), downgrade: args.has("--downgrade"), automatic })
     let old = Service {}
     let reason = ""
     let deadline = now_ms() + 15_000
@@ -145,7 +158,10 @@ pub fn daemon_command(home: str, words: [str]) -> u8 needs { std.sys.Host } fail
             std.sys.IoError { kind, .. } if action == "stop" => { reason = "daemon unreachable ($kind)"; break }
             _ => ?
         }
-        if response.code != 0 { return report(response, json)? }
+        if response.code != 0 {
+            if automatic && response.error == "already current" { return 0 }
+            return report(response, json)?
+        }
         if response.output != "closing" {
             old = std.json.decode<Service>(response.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid daemon exit report" } }
             break
@@ -170,6 +186,6 @@ pub fn daemon_command(home: str, words: [str]) -> u8 needs { std.sys.Host } fail
     let stuck = if s.stuck.is_empty() { "" } else { "\nstuck ${std.text.join(s.stuck, ", ")}" }
     let output = if json { "{\"previous\":${std.json.encode(old)},\"current\":${fresh.output},\"stuck\":${std.json.encode(s.stuck)}}" }
         else { "${status_text(s)}$continued$pending$stuck" }
-    say(output)?
+    if !automatic { say(output)? }
     if s.stuck.is_empty() { 0 } else { 1 }
 }

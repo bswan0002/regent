@@ -113,6 +113,17 @@ def versions():
     assert result["current"]["build"] == "1.9.0" and result["previous"]["build"] == "2.0.0"
     stamp.write_text("2.1.0")
     assert json.loads(daemon("restart").stdout)["current"]["build"] == "2.1.0"
+    stamp.write_text("2.2.0")
+    subprocess.check_call([exe, "list", "--json"], cwd=home, stdout=subprocess.DEVNULL)
+    assert json.loads(daemon("status").stdout)["build"] == "2.2.0"
+    run("new", "running", "--", "sh", "-c", "cat >/dev/null; sleep 6")
+    run("send", "running", "hold")
+    until(lambda: read("show", "running")["host"])
+    stamp.write_text("2.3.0")
+    busy = subprocess.run([exe, "list", "--json"], cwd=home, text=True, capture_output=True, timeout=3)
+    assert "busy" in busy.stderr and len(json.loads(busy.stdout)) == 1
+    assert json.loads(daemon("status").stdout)["build"] == "2.2.0"
+    run("stop", "running")
     assert json.loads(daemon("stop").stdout)["stopped"]
     with sqlite3.connect(home / "regent.db") as db:
         db.execute("PRAGMA user_version=101")
