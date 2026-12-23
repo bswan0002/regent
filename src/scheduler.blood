@@ -9,7 +9,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
         let .Some(old) = f.agents.get_view(id) else { continue }
         if old.harness == "none" || (old.run.is_empty() && old.archived) { continue }
         let heard = f.heartbeat.lookup(id) ?? old.started
-        if old.attached && f.now > heard + 5_000 {
+        if old.attached && !old.shared() && f.now > heard + 5_000 {
             if !harness_runs(f.agent(id)?)? { f.detach(id)? }
             continue
         }

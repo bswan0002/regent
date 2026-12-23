@@ -45,6 +45,7 @@ priv fn open_tui(home: str, a: Agent, ticket: Call) -> u8 needs { std.sys.Host }
     launch.run = a.lease.clone()
     let env = child_env(home, launch)
     env.push("REGENT_CLI=$cli")
+    if a.harness == "opencode" { env.push("OPENCODE_PASSWORD=${a.credential}") }
     cmd.env = .Some(move env)
     let call = ticket.clone()
     call.words = ["_watch_tui"]
@@ -78,7 +79,7 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
             if actor != HUMAN && !args.has("--force") && (a.attached_by == HUMAN || a.user_at >= a.started) {
                 fail Fault { text: "left the human's TUI open" }
             }
-            a.exit = true
+            a.closing_tui = true
             f.put_agent(a)
             return result("detaching")
         }
@@ -95,7 +96,9 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
     let a = f.agent(actor)?
     if c.run.is_empty() || c.run != a.lease { fail Fault { text: "stale attach" } }
     if cmd == "_opening" {
-        if !a.run.is_empty() { return result("") }
+        if a.shared() {
+            if a.endpoint.is_empty() || a.exit { return result("") }
+        } else if !a.run.is_empty() { return result("") }
         if a.yield_until < f.now { fail Fault { text: "expired attach" } }
         return result(std.json.encode(a))
     }
@@ -104,8 +107,8 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
         return result("")
     }
     if cmd == "_watch_tui" {
-        f.heartbeat.insert(a.id.clone(), f.now)
-        return result(if a.exit { "detach" } else { "" })
+        if !a.shared() { f.heartbeat.insert(a.id.clone(), f.now) }
+        return result(if a.closing_tui || a.exit { "detach" } else { "" })
     }
     if !a.attached { fail Fault { text: "not attached" } }
     if cmd == "_waiter" {
@@ -129,7 +132,7 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
         (j.str_or("session_id", "")?, j.str_or("prompt", "")?, j.str_or("last_assistant_message", "")?, j.str_or("error", "")?)
     } catch { std.json.Bad { .. } => fail Fault { text: "invalid hook input" } }
     if !session.is_empty() {
-        a.session = session
+        if a.harness != "pi" { a.session = session }
         a.born = true
     }
     match c.words[1] {
@@ -160,30 +163,42 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
 }
 
 pub fn Fleet.detach(mut f: Fleet, id: str) fails { Fault } {
-    f.requeue(id, false)?
+    let shared = f.agent(id)?.shared()
+    if !shared { f.requeue(id, false)? }
     let a = f.agent(id)?
-    a.pid = 0
-    a.exit = false
+    if !shared {
+        a.pid = 0
+        a.exit = false
+    }
+    a.closing_tui = false
+    a.viewer = 0
+    a.viewer_at = 0
     a.attached = false
     a.lease = ""
     a.waiter = 0
     a.yield_until = 0
     a.block = ""
     f.put_agent(a)
+    if shared && !a.run.is_empty() && !a.exit { f.issue(id, "detached", "", "", "")? }
 }
 
 pub fn begin_tui(mut f: Fleet, c: Call) -> Response fails { Fault } {
     let a = f.agent(c.actor)?
-    if c.run.is_empty() || c.run != a.lease || !a.run.is_empty() || a.attached || a.yield_until < f.now || c.words.len() != 2 {
+    if c.run.is_empty() || c.run != a.lease || (!a.shared() && !a.run.is_empty()) || a.attached || a.yield_until < f.now || c.words.len() != 2 {
         fail Fault { text: "expired attach lease" }
     }
-    a.pid = std.num.parse_u64(c.words[1]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid pid" } }
-    a.pid_at = f.now
-    a.started = f.now
+    a.viewer = std.num.parse_u64(c.words[1]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid pid" } }
+    a.viewer_at = f.now
+    if !a.shared() {
+        a.pid = a.viewer
+        a.pid_at = f.now
+        a.started = f.now
+    }
     a.attached = true
     a.yield_until = 0
     a.block = c.origin.clone()
     f.put_agent(a)
+    if a.shared() { f.issue(a.id, "attached", "", "", "")? }
     if a.attached_by == HUMAN {
         for m in f.open_messages() {
             if m.from == a.id && m.to == HUMAN && !(m.kind is .Request) { f.collect(m.id, HUMAN)? }

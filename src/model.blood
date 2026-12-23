@@ -59,6 +59,11 @@ pub struct Agent {
     pub idle_wake: str = "channel"
     pub waiter: u64 = 0
     pub lease: str = ""
+    pub endpoint: str = ""
+    pub credential: str = ""
+    pub viewer: u64 = 0
+    pub viewer_at: u64 = 0
+    pub closing_tui: bool = false
     pub user_at: u64 = 0
     pub block: str = ""
     pub exit: bool = false
@@ -194,3 +199,5 @@ pub fn is_message_id(name: str) -> bool {
     let n = name.replace(".r", "")
     n.len() > 1 && n.starts_with("m") && (try { std.num.parse_u64(n[1..])?; true } catch { std.Malformed { .. } => false, std.Overflow { .. } => true })
 }
+
+pub fn Agent.shared(a: Agent) -> bool { a.harness == "codex" || a.harness == "opencode" }

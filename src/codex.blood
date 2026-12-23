@@ -1,0 +1,253 @@
+namespace regent
+
+// One local app-server per Thread, never Codex's shared control socket. The TUI
+// becomes another client of this same server. Turn events, including typed work,
+// continue to flow through the host while either client is attached.
+priv struct Codex {
+    web: Web
+    info: HostConfig
+    endpoint: str
+    thread: str = ""
+    turn: str = ""
+    starting: bool = false
+    own: bool = false
+    attached: bool = false
+    answer: str = ""
+    effort: str = ""
+    model: str = ""
+    approvals: Map<str, str> = Map.new()
+    permissions: Map<str, str> = Map.new()
+    pending: Map<str, str> = Map.new()
+    serial: u64 = 0
+}
+
+pub fn raw_json(c: std.json.Cursor) -> str fails { std.json.Bad } { std.sys.decode_utf8_lossy(c.raw()?.to_vec()) }
+pub fn j(s: str) -> str { std.json.encode(s) }
+pub fn member(key: str, value: str) -> str { if value.is_empty() { "" } else { ",${j(key)}:${j(value)}" } }
+
+priv fn Codex.request(mut x: Codex, fd: std.os.Fd, method: str, params: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    x.serial += 1
+    x.pending.insert("${x.serial}", method.clone())
+    x.web.write(fd, "{\"id\":${x.serial},\"method\":${j(method)},\"params\":$params}")?
+}
+
+pub fn codex_policy(mode: str) -> str {
+    let sandbox = if mode == "plan" { "read-only" } else if mode == "bypassPermissions" { "danger-full-access" } else { "workspace-write" }
+    let policy = match mode {
+        "manual" | "default" => "\"untrusted\""
+        "dontAsk" => "\"never\""
+        "bypassPermissions" => "{\"granular\":{\"sandbox_approval\":false,\"rules\":false,\"skill_approval\":false,\"request_permissions\":false,\"mcp_elicitations\":true}}"
+        _ => "\"on-request\""
+    }
+    let reviewer = if mode == "auto" { "auto_review" } else { "user" }
+    "\"approvalPolicy\":$policy,\"approvalsReviewer\":\"$reviewer\",\"sandbox\":\"$sandbox\""
+}
+
+priv fn Codex.open_thread(mut x: Codex, fd: std.os.Fd, link: Link) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let a = x.info.agent.clone()
+    let cli = std.sys.Process.self_path()?
+    let config = "\"shell_environment_policy.set.REGENT_THREAD_ID\":${j(a.id)},\"shell_environment_policy.set.REGENT_HOME\":${j(link.home)},\"shell_environment_policy.set.REGENT_RUN\":${j(a.run)},\"shell_environment_policy.set.REGENT_CLI\":${j(cli)}${member("model_reasoning_effort", a.effort)}"
+    let params = "\"cwd\":${j(a.dir)},${codex_policy(a.permission)},\"developerInstructions\":${j(x.info.instructions)},\"config\":{$config}${member("model", a.model)}"
+    if !a.session.is_empty() {
+        x.request(fd, "thread/resume", "{$params,\"threadId\":${j(a.session)},\"excludeTurns\":true}")?
+    } else { x.request(fd, "thread/start", "{$params}")? }
+}
+
+priv fn Codex.decide(mut x: Codex, fd: std.os.Fd, a: Action) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if !x.approvals.contains(a.id) { return }
+    let scope = if a.op == "session" { "session" } else { "turn" }
+    let answer = if x.permissions.lookup(a.id) is .Some(info) {
+        let allowed = if a.op == "deny" { "{}" } else { info.clone() }
+        "{\"permissions\":$allowed,\"scope\":\"$scope\"}"
+    } else {
+        let choice = if a.op == "deny" { "decline" } else if a.op == "session" { "acceptForSession" } else { "accept" }
+        "{\"decision\":\"$choice\"}"
+    }
+    x.web.write(fd, "{\"id\":${a.id},\"result\":$answer}")?
+    let _ = x.approvals.remove(a.id)
+    let _ = x.permissions.remove(a.id)
+}
+
+priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> bool needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if a.seq == 0 { return true }
+    let thread = "\"threadId\":${j(x.thread)}"
+    match a.op {
+        "connect" => ()
+        "close" => return false
+        "attached" | "detached" => {
+            x.attached = a.op == "attached"
+            if !x.attached {
+                for id in x.approvals.keys_view() {
+                    link.send("approval", id, "Codex", x.approvals.lookup(id) ?? "")?
+                }
+            }
+        }
+        "settings" => {
+            let s = std.json.decode<LiveSettings>(a.data) catch { std.json.Bad { .. } => fail Fault { text: "bad Codex settings" } }
+            x.effort = s.effort.clone()
+        }
+        "allow" | "deny" | "session" => x.decide(fd, a)?
+        "interrupt" => {
+            if x.starting { return true }
+            if !x.turn.is_empty() {
+                x.request(fd, "turn/interrupt", "{$thread,\"turnId\":${j(x.turn)}}")?
+                x.request(fd, "thread/backgroundTerminals/clean", "{$thread}")?
+            } else { let _ = link.send("interrupted", "", "", "")? }
+        }
+        "prompt" | "steer" => {
+            if x.starting { return true }
+            let items = "\"input\":[{\"type\":\"text\",\"text\":${j(a.text)},\"text_elements\":[]}],\"clientUserMessageId\":${j("regent-${a.id}-${a.seq}")}"
+            if a.op == "steer" && !x.turn.is_empty() {
+                x.request(fd, "turn/steer", "{$thread,\"expectedTurnId\":${j(x.turn)},$items}")?
+            } else if !x.turn.is_empty() {
+                x.request(fd, "thread/queue/add", "{$thread,$items}")?
+                x.starting = true
+            } else {
+                x.starting = true
+                x.request(fd, "turn/start", "{$thread,$items,\"turnTrigger\":\"regent\"${member("model", x.model)}${member("effort", x.effort)}}")?
+            }
+        }
+        _ => fail Fault { text: "unknown Codex command ${a.op}" }
+    }
+    link.ack = a.seq
+    true
+}
+
+priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) needs { std.sys.Host } fails { std.json.Bad, std.sys.IoError, Fault } {
+    let c = std.json.Cursor.new(line)
+    let method = c.str_or("method", "")?
+    let id = if c.opt_field("id")? is .Some(v) { raw_json(v)? } else { "" }
+    if method.is_empty() {
+        let op = x.pending.lookup(id) ?? ""
+        let _ = x.pending.remove(id)
+        if c.opt_field("error")? is .Some(error) {
+            let reason = error.str_or("message", "unknown error")?
+            if op == "thread/backgroundTerminals/clean" { return }
+            fail Fault { text: "Codex $op: $reason" }
+        }
+        if op == "initialize" {
+            x.web.write(fd, "{\"method\":\"initialized\"}")?
+            x.open_thread(fd, link)?
+        } else if op == "thread/start" || op == "thread/resume" {
+            x.thread = c.field("result")?.field("thread")?.str_or("id", "")?
+            if x.thread.is_empty() { fail Fault { text: "Codex gave no thread id" } }
+            let _ = link.send("session", "", x.thread, x.endpoint)?
+        }
+        return
+    }
+    let .Some(p) = c.opt_field("params")? else { return }
+    let thread = p.str_or("threadId", "")?
+    if !thread.is_empty() && thread != x.thread { return }
+    match method {
+        "turn/started" => {
+            x.turn = p.field("turn")?.str_or("id", "")?
+            x.own = x.starting
+            x.starting = false
+            x.answer = ""
+            let _ = link.send(if x.own { "begun" } else { "user" }, x.turn, "", "")?
+        }
+        "item/started" | "item/completed" => {
+            let item = p.field("item")?
+            let kind = item.str_or("type", "")?
+            if kind == "agentMessage" && method == "item/completed" {
+                let text = item.str_or("text", "")?
+                if !text.is_empty() {
+                    x.answer = text.clone()
+                    say(text)?
+                    let _ = link.send("text", "", text, "")?
+                }
+            } else if kind == "userMessage" {
+                if method == "item/started" {
+                    let client = item.str_or("clientId", "")?
+                    if client.starts_with("regent-") { let _ = link.send("read", client, "", "")? }
+                }
+            } else if method == "item/started" {
+                let _ = link.send("tool", item.str_or("id", "")?, kind, clip(raw_json(item)?, 2048))?
+            }
+        }
+        "turn/completed" => {
+            let turn = p.field("turn")?
+            if turn.str_or("id", "")? != x.turn { return }
+            let status = turn.str_or("status", "")?
+            let op = if !x.own { "typed" } else if status == "completed" { "final" } else if status == "interrupted" { "interrupted" } else { "failed" }
+            if op == "failed" {
+                x.answer = if turn.opt_field("error")? is .Some(e) { e.str_or("message", "Codex turn failed")? } else { "Codex turn failed" }
+            }
+            let _ = link.send(op, x.turn, x.answer, "")?
+            x.turn = ""
+            x.own = false
+            x.approvals = Map.new()
+            x.permissions = Map.new()
+        }
+        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" | "item/permissions/requestApproval" => {
+            let detail = raw_json(p)?
+            if method == "item/permissions/requestApproval" { x.permissions.insert(id.clone(), raw_json(p.field("permissions")?)?) }
+            x.approvals.insert(id.clone(), detail.clone())
+            if !x.attached { let _ = link.send("approval", id, method, detail)? }
+        }
+        "serverRequest/resolved" => {
+            let key = raw_json(p.field("requestId")?)?
+            let _ = x.approvals.remove(key)
+            let _ = x.permissions.remove(key)
+            let _ = link.send("withdraw", key, "", "")?
+        }
+        _ => {
+            if !id.is_empty() && !x.attached {
+                x.web.write(fd, "{\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"This request needs an attached client\"}}")?
+            }
+        }
+    }
+}
+
+pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let a = info.agent.clone()
+    let cli = std.sys.Process.self_path()?
+    let folder = std.path.parent(socket_path(link.home)?) ?? link.home
+    let path = "$folder/${a.run[0..8]}.sock"
+    let endpoint = "unix://$path"
+    let args: Vec<str> = ["app-server", "--listen", endpoint.clone()]
+    for arg in a.args { args.push(arg.clone()) }
+    let cmd = recorded(cli, Launch { program: "codex", args })
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(link.home, a)
+    env.push("REGENT_CLI=$cli")
+    cmd.env = .Some(move env)
+    let errors = "${link.home}/logs/${a.id}.err"
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: errors.clone() }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true
+    })?
+    defer std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+    defer std.sys.IoChild.abort(move child)
+    let deadline = now_ms() + 25000
+    let fd = loop {
+        if now_ms() > deadline || child.try_wait()? is .Some(_) { fail Fault { text: "Codex app-server unavailable: ${tail(errors)?}" } }
+        let socket = std.sys.Unix.connect(path) catch {
+            std.sys.IoError { .. } => { std.sys.Clock.sleep(std.time.millis(40)); continue }
+        }
+        break move socket
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    let x = Codex { web: Web.start()?, info: info.clone(), endpoint, model: a.model.clone(), effort: a.effort.clone() }
+    x.web.flush(fd)?
+    let initialized = false
+    let poll_at = 0u64
+    loop {
+        if x.thread.is_empty() && now_ms() > deadline { fail Fault { text: "no Codex thread within 25 seconds: ${tail(errors)?}" } }
+        for line in x.web.read(fd)? {
+            x.event(fd, mut link, line) catch {
+                std.json.Bad { .. } => fail Fault { text: "malformed Codex event: ${clip(line, 256)}" }
+                _ => ?
+            }
+        }
+        if x.web.open && !initialized {
+            initialized = true
+            x.request(fd, "initialize", "{\"clientInfo\":{\"name\":\"regent\",\"title\":\"Regent\",\"version\":\"$VERSION\"},\"capabilities\":{\"experimentalApi\":true}}")?
+        }
+        if !x.thread.is_empty() && now_ms() >= poll_at {
+            let a = link.poll()?
+            if !x.action(fd, mut link, a)? { return }
+            poll_at = now_ms() + (if x.turn.is_empty() && !x.starting { 120 } else { 40 })
+        }
+    }
+}

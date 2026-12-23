@@ -55,6 +55,9 @@ pub fn host(home: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Er
 }
 
 priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if info.agent.harness == "opencode" { return drive_opencode(mut link, info)? }
+    if info.agent.harness == "codex" { return drive_codex(mut link, info)? }
+    if info.agent.harness == "pi" { return drive_pi(mut link, info)? }
     let a = info.agent.clone()
     let cli = std.sys.Process.self_path()?
     let action = link.poll()?

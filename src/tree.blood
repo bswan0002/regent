@@ -135,7 +135,7 @@ pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) ->
         if !close.is_empty() {
             for key in close {
                 let t = f.agent(key)?
-                t.exit = true
+                t.closing_tui = true
                 f.put_agent(t)
             }
             return Response { again: true }

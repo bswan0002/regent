@@ -8,16 +8,19 @@ import re
 import select
 import struct
 import subprocess
+import sys
 import termios
 import time
 
 
 class NativeUI:
-    def __init__(self, regent, project, env, r):
+    def __init__(self, regent, project, env, r, harness):
         self.r = r
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 130, 0, 0))
-        self.child = subprocess.Popen([str(regent), "attach", "pilot", "--here", "--idle-wake", "hook" if env.get("CLAUDE_CONFIG_DIR") else "channel"],
+        flags = ["--idle-wake", "hook"] if harness == "claude" else []
+        controller = "import fcntl,os,sys,termios;fcntl.ioctl(0,termios.TIOCSCTTY,0);os.execv(sys.argv[1],sys.argv[1:])"
+        self.child = subprocess.Popen([sys.executable, "-c", controller, str(regent), "attach", "pilot", "--here", *flags],
                                       stdin=slave, stdout=slave, stderr=slave, env=env, cwd=project,
                                       start_new_session=True)
         os.close(slave)
@@ -42,7 +45,7 @@ class NativeUI:
                 return
             if self.child.poll() is not None:
                 break
-        raise AssertionError("terminal did not reach expected state: " + repr(self.text[-1100:]))
+        raise AssertionError("terminal did not reach expected state: " + repr(re.sub(" +", " ", self.text)[-1200:]))
 
     def write(self, data):
         os.write(self.master, data)
@@ -71,7 +74,8 @@ def exercise(regent, harness, project, env, r):
                      customApiKeyResponses={"approved": ["scratch-only"]},
                      projects={str(project): dict(hasTrustDialogAccepted=True)})
         config.write_text(json.dumps(prefs))
-    ui = NativeUI(regent, project, env, r)
+    start = pilot()
+    ui = NativeUI(regent, project, env, r, harness)
     try:
         ui.wait(lambda: pilot()["attached"])
         if harness == "claude":
@@ -84,15 +88,35 @@ def exercise(regent, harness, project, env, r):
             time.sleep(.2)
             ui.write(b"\r")
             ui.wait(lambda: pilot()["user_at"] and pilot()["waiter"] and not pilot()["busy"])
+        else:
+            ui.wait(lambda: "OMEGA" in ui.text or ("pi" in ui.text and harness == "pi"), seconds=12)
+            finish = time.monotonic() + 1.2
+            while time.monotonic() < finish:
+                ui.pump()
+            for byte in b"PARITY_URGENT":
+                os.write(ui.master, bytes([byte]))
+                time.sleep(.06)
+            finish = time.monotonic() + .9
+            while time.monotonic() < finish:
+                ui.pump()
+            ui.write(b"\r")
+            finish = time.monotonic() + 1.2
+            while time.monotonic() < finish:
+                ui.pump()
+            if not pilot()["user_at"]:
+                os.write(ui.master, b"\r")
+            ui.wait(lambda: pilot()["user_at"] > start["user_at"] and not pilot()["busy"], seconds=10)
         r("daemon", "restart")
         mid = r("send", "pilot", "PARITY_ALPHA", "--ask")
         ui.wait(lambda: json.loads(r("show", mid))["state"] in ("Done", "Failed"))
         assert r("wait", mid, "--timeout", "3") == "ack ALPHA"
     except Exception:
-        print({k: v for k, v in pilot().items() if k in ("begun", "busy", "waiter", "user_at", "turn", "idle_wake")})
+        print({k: v for k, v in pilot().items() if k in ("begun", "busy", "waiter", "user_at", "turn", "idle_wake", "attached")})
         raise
     finally:
         ui.close()
     assert before == pilot()["session"] and not pilot()["attached"]
+    if harness in ("codex", "opencode"):
+        assert start["host"] == pilot()["host"] and start["pid"] == pilot()["pid"]
     assert r("send", "pilot", "PARITY_OMEGA", "--wait") == "ack OMEGA"
     print(harness, "attached delivery and headless resume", flush=True)

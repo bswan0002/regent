@@ -73,3 +73,23 @@ test "ps's elapsed times" {
     assert parse_etime("01:02:03")? == 3723
     assert parse_etime("2-01:00:00")? == 176400
 }
+
+test "Codex and OpenCode native TUIs only join their own server" {
+    let a = Agent { name: "one", harness: "codex", dir: "/ws", session: "t", endpoint: "unix:///tmp/test", args: ["--headless-flag"] }
+    let args = tui_launch(a, "guide").args
+    assert args.contains("--remote") && args.contains(a.endpoint) && !args.contains("--headless-flag")
+    a.harness = "opencode"
+    a.endpoint = "http://127.0.0.1:7777"
+    let client = tui_launch(a, "guide")
+    assert client.args.contains("--server") && client.args.contains(a.endpoint) && client.args.contains(a.session)
+    assert !client.args.contains("--headless-flag")
+}
+
+test "permissions stay native to each server" {
+    assert codex_policy("plan").contains("read-only")
+    assert !codex_policy("manual").contains("auto_review")
+    assert codex_policy("auto").contains("workspace-write")
+    assert open_rules("plan").contains("\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"deny\"")
+    assert (try open_model("missing-provider", "")).is_err()
+    assert open_model("local/small", "low")? == "{\"providerID\":\"local\",\"id\":\"small\",\"variant\":\"low\"}"
+}

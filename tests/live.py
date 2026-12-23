@@ -28,12 +28,12 @@ release = threading.Event()
 
 def script(messages):
     data = json.dumps(messages)
-    prompts = re.findall(r"PARITY_(?:ALPHA|GATE|STEER|SLOW|URGENT|OMEGA)", data)
+    prompts = re.findall(r"PARITY_(?:ALPHA|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
     key = prompts[-1] if prompts else "auxiliary"
     trace.append(key)
     if key == "PARITY_GATE" and "parity-proof.txt" not in data:
         return None
-    if key == "PARITY_SLOW" and not slow.is_set():
+    if key in ("PARITY_SLOW", "PARITY_BLOCK") and not slow.is_set():
         slow.set()
         release.wait(30)
     return "ack " + key.removeprefix("PARITY_")
@@ -59,16 +59,59 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def do_POST(self):
-        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or "{}")
+        raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.headers.get("Content-Encoding") == "zstd":
+            import compression.zstd
+            raw = compression.zstd.decompress(raw)
+        request = json.loads(raw or "{}")
         try:
             if "count_tokens" in self.path:
                 self.respond(dict(input_tokens=100))
+            elif "/chat/completions" in self.path:
+                self.completions(request)
+            elif "/responses" in self.path:
+                self.codex_response(request)
             elif "/messages" in self.path:
                 self.anthropic(request)
             else:
                 self.send_error(404)
         except (BrokenPipeError, ConnectionResetError):
             pass  # Interrupt closes the stream.
+
+    def completions(self, req):
+        text = script(req["messages"])
+        index = str(next(seq))
+        meta = dict(id="chatcmpl-" + index, model="fixture", created=int(time.time()))
+        usage = dict(prompt_tokens=120, completion_tokens=10, total_tokens=130)
+        if not req.get("stream"):
+            self.respond(dict(**meta, object="chat.completion", usage=usage,
+                choices=[dict(index=0, finish_reason="stop", message=dict(role="assistant", content=text))]))
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for delta, reason in [(dict(role="assistant", content=text), None), ({}, "stop")]:
+            event = dict(**meta, object="chat.completion.chunk", usage=usage,
+                         choices=[dict(index=0, delta=delta, finish_reason=reason)])
+            self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+    def codex_response(self, req):
+        answer = script(req.get("input", []))
+        index = str(next(seq))
+        rid, mid = "resp_" + index, "msg_" + index
+        response = dict(id=rid, object="response", model=req.get("model", "gpt-5.4"), status="in_progress", output=[])
+        message = dict(id=mid, type="message", role="assistant", content=[], phase="final_answer", status="in_progress")
+        final = {**message, "status": "completed", "content": [dict(type="output_text", text=answer, annotations=[])]}
+        usage = dict(input_tokens=123, output_tokens=12, total_tokens=135)
+        completed = {**response, "status": "completed", "output": [final], "usage": usage}
+        self.sse([
+            dict(type="response.created", response=response),
+            dict(type="response.output_item.added", output_index=0, item=message),
+            dict(type="response.output_text.delta", output_index=0, item_id=mid, content_index=0, delta=answer),
+            dict(type="response.output_item.done", output_index=0, item=final),
+            dict(type="response.completed", response=completed),
+        ])
 
     def anthropic(self, req):
         answer = script(req["messages"])
@@ -131,6 +174,31 @@ def scratch(harness):
             server.project = project
             url = "http://127.0.0.1:" + str(server.server_port)
             env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY="scratch-only")
+            if harness == "opencode":
+                env["LOOP_API_KEY"] = "scratch-only"
+                provider = dict(env=["LOOP_API_KEY"], package="@opencode/ai/providers/openai-compatible",
+                                settings=dict(baseURL=url + "/v1"), models=dict(fixture=dict(modelID="fixture")))
+                env["OPENCODE_CONFIG_CONTENT"] = json.dumps(dict(model="loop/fixture", providers=dict(loop=provider)))
+            if harness == "codex":
+                env["LOOP_API_KEY"] = "scratch-only"
+                (root / "codex/config.toml").write_text(f"""
+model_provider = "loop"
+model = "gpt-5.4"
+check_for_update_on_startup = false
+[model_providers.loop]
+name = "Loop"
+base_url = "{url}/v1"
+env_key = "LOOP_API_KEY"
+wire_api = "responses"
+supports_websockets = false
+[projects."{project}"]
+trust_level = "trusted"
+""")
+            if harness == "pi":
+                config = dict(providers={"loop": dict(api="anthropic-messages", baseUrl=url,
+                    apiKey="scratch-only", models=[dict(id="claude-sonnet-4-6", name="Scripted", reasoning=False,
+                    contextWindow=120000, maxTokens=2048)])})
+                (root / "pi/models.json").write_text(json.dumps(config))
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
 
@@ -146,7 +214,7 @@ def scratch(harness):
                 yield cli, project, env
             except Exception:
                 print("provider events", trace, file=sys.stderr)
-                for log in (root / "state/logs").glob("*.log"):
+                for log in (root / "state/logs").glob("*"):
                     print(log.name, log.read_text(errors="replace")[-1200:], file=sys.stderr)
                 raise
             finally:
@@ -158,7 +226,10 @@ def scratch(harness):
 
 def check_warm(harness):
     with scratch(harness) as (r, project, env):
-        r("new", "pilot", "-H", harness, "--permission-mode", "default")
+        extra = ["--model", "loop/claude-sonnet-4-6"] if harness == "pi" else []
+        if harness == "opencode":
+            extra = ["--model", "loop/fixture"]
+        r("new", "pilot", "-H", harness, "--permission-mode", "manual", *extra)
         def show():
             return json.loads(r("show", "pilot"))
         def ask(text, *args):
@@ -187,6 +258,19 @@ def check_warm(harness):
             expect(request, "STEER")
             assert (project / "parity-proof.txt").read_text() == "permitted"
             print(harness, "steered at tool boundary after daemon restart and approved", flush=True)
+        if harness in ("pi", "codex", "opencode"):
+            req = ask("BLOCK")
+            assert slow.wait(12)
+            r("daemon", "restart")
+            r("set", "pilot", "--effort", "off" if harness == "pi" else "low")
+            r("send", "pilot", "PARITY_STEER", "--mode", "steer")
+            until(lambda: not show()["pending"])
+            time.sleep(.25)
+            release.set()
+            expect(req, "STEER")
+            slow.clear()
+            release.clear()
+            print(harness, "steered after daemon restart", flush=True)
         request = ask("SLOW")
         assert slow.wait(20)
         urgent = ask("URGENT", "--now")

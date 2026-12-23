@@ -1,0 +1,99 @@
+namespace regent
+
+// OpenCode v2 serves JSON and an event stream on the loopback address. The port
+// comes from this host's child, and the password is unique to that child.
+pub struct Local {
+    pub port: u16
+    pub auth: str
+}
+
+pub fn Local.connect(l: Local, method: str, path: str, body: str, stream: bool) -> std.os.Fd needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if !path.starts_with("/api/") || path.contains("\n") || path.contains("\r") || path.contains(" ") { fail Fault { text: "invalid API path" } }
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(l.port), .None)?
+    let accept = if stream { "text/event-stream" } else { "application/json" }
+    let header = "$method $path HTTP/1.1\r\nHost: 127.0.0.1:${l.port}\r\nAuthorization: Basic ${l.auth}\r\nConnection: close\r\nAccept: $accept\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n"
+    try {
+        std.sys.Net.set_nonblocking(fd, true)?
+        let bytes = bytes_of(header)
+        bytes.push_str(body)
+        send_bytes(fd, bytes, 10_000)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    move fd
+}
+
+pub fn Local.call(l: Local, method: str, path: str, body: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let fd = l.connect(method, path, body, false)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let buffer = std.bytes.Bytes.new()
+    let deadline = now_ms() + 15_000
+    loop {
+        let n = std.sys.Net.recv(fd, mut buffer) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                let now = now_ms()
+                if now >= deadline || !wait_fd(fd, false, deadline - now)? { fail Fault { text: "timed out reading $path" } }
+                continue
+            }
+            _ => ?
+        }
+        if n == 0 { break }
+        if buffer.len() > FRAME_LIMIT { fail Fault { text: "oversize response from $path" } }
+    }
+    let reply = http.parse_reply_bounded(buffer.view_of(), false, FRAME_LIMIT) catch { http.BadReply { at } => fail Fault { text: "bad reply to $path at $at" }, http.BodyTooLarge { .. } => fail Fault { text: "oversize response from $path" } }
+    let text = std.sys.decode_utf8_lossy(reply.body)
+    if reply.status < 200 || reply.status >= 300 {
+        fail Fault { text: "OpenCode $method $path: ${reply.status} ${clip(text, 500)}" }
+    }
+    text
+}
+
+pub struct Feed {
+    pub open: bool = false
+    chunked: bool = false
+    decoder: http.ChunkedDecoder = http.ChunkedDecoder.new()
+    parser: http.SseParser = http.SseParser {}
+    input: std.bytes.Bytes = std.bytes.Bytes.new()
+    body: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+pub fn Feed.read(mut feed: Feed, fd: std.os.Fd) -> Vec<str> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let out: Vec<str> = []
+    if !wait_fd(fd, false, 40)? { return out }
+    let n = std.sys.Net.recv(fd, mut feed.input) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return out
+        _ => ?
+    }
+    if n == 0 { fail Fault { text: "OpenCode stopped sending events" } }
+    let start = 0u64
+    if !feed.open {
+        let head = http.parse_reply_head(feed.input.view_of(), false) catch {
+            http.BadReply { at } => {
+                if feed.input.len() > 32_768 { fail Fault { text: "invalid event stream head at $at" } }
+                return out
+            }
+        }
+        if head.status != 200 { fail Fault { text: "OpenCode event stream: HTTP ${head.status}" } }
+        start = head.body_start
+        feed.chunked = head.framing is .Chunked
+        feed.open = true
+    }
+    feed.body.clear()
+    if feed.chunked {
+        let _ = feed.decoder.feed(feed.input.view_of()[start..], mut feed.body) catch {
+            http.BadReply { at } => fail Fault { text: "malformed event chunk at $at" }
+        }
+    } else { feed.body.push_bytes(feed.input.view_of()[start..]) }
+    feed.input.clear()
+    let offset = 0u64
+    while offset < feed.body.len() {
+        let event = feed.parser.step(feed.body.view_of(), mut offset) catch {
+            http.BadReply { at } => fail Fault { text: "invalid event stream at $at" }
+        }
+        if event is .Some(message) { out.push(message.data.clone()) }
+    }
+    out
+}

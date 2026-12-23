@@ -1,0 +1,245 @@
+namespace regent
+
+priv struct OpenCode {
+    local: Local
+    path: str
+    session: str
+    running: bool = false
+    sent: bool = false
+    typed: bool = false
+    attached: bool = false
+    message: str = ""
+    answer: str = ""
+    approvals: Map<str, str> = Map.new()
+    owners: Map<str, str> = Map.new()
+    family: Vec<str> = []
+}
+
+@derive(std.Json)
+priv struct Rule { action: str, resource: str = "*", effect: str }
+
+pub fn open_rules(mode: str) -> str {
+    let rules: Vec<Rule> = []
+    if mode == "bypassPermissions" {
+        rules.push(Rule { action: "*", effect: "allow" })
+    } else {
+        let execute = mode == "auto" || mode == "dontAsk"
+        rules.push(Rule { action: "shell", effect: if execute { "allow" } else { "ask" } })
+        rules.push(Rule { action: "edit", effect: if mode == "plan" { "deny" } else if execute || mode == "acceptEdits" { "allow" } else { "ask" } })
+        rules.push(Rule { action: "external_directory", effect: if mode == "dontAsk" { "deny" } else { "ask" } })
+    }
+    rules.push(Rule { action: "regent_*", effect: "allow" })
+    std.json.encode(rules)
+}
+
+pub fn open_model(model: str, effort: str) -> str fails { Fault } {
+    if model.is_empty() { return "" }
+    let at = model.find("/") ?? 0
+    if at == 0 || at + 1 == model.len() { fail Fault { text: "OpenCode needs provider/model" } }
+    "{\"providerID\":${j(model[0..at])},\"id\":${j(model[at + 1..])}${member("variant", effort)}}"
+}
+
+priv fn OpenCode.configure(x: OpenCode, model: str, effort: str, permission: str) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let name = open_model(model, effort)?
+    if !name.is_empty() { x.local.call("POST", "${x.path}/model", "{\"model\":$name}")? }
+    let _ = x.local.call("PATCH", x.path, "{\"permissions\":${open_rules(permission)}}")?
+}
+
+priv fn OpenCode.open(x: OpenCode, info: HostConfig, home: str) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let a = info.agent.clone()
+    if a.born {
+        x.local.call("GET", x.path, "")?
+        x.configure(a.model, a.effort, a.permission)?
+    } else {
+        let name = open_model(a.model, a.effort)?
+        let model = if name.is_empty() { "" } else { ",\"model\":$name" }
+        let _ = x.local.call("POST", "/api/session", "{\"id\":${j(a.session)},\"location\":{\"directory\":${j(a.dir)}},\"title\":${j("regent ${a.name}")},\"permissions\":${open_rules(a.permission)}$model}")?
+    }
+    x.local.call("PUT", "/api/experimental/session/${a.session}/instructions/entries/regent", "{\"value\":${j(info.instructions)}}")?
+    let cli = std.sys.Process.self_path()?
+    let _ = x.local.call("PUT", "${x.path}/environment",
+        "{\"variables\":{\"REGENT_THREAD_ID\":${j(a.id)},\"REGENT_HOME\":${j(home)},\"REGENT_RUN\":${j(a.run)},\"REGENT_CLI\":${j(cli)},\"OPENCODE_CONFIG_CONTENT\":\"{}\"}}")?
+}
+
+priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if a.seq == 0 { return true }
+    match a.op {
+        "close" => return false
+        "connect" => ()
+        "attached" | "detached" => {
+            x.attached = a.op == "attached"
+            if !x.attached {
+                for id in x.approvals.keys_view() {
+                    link.send("approval", id, "OpenCode", x.approvals.lookup(id) ?? "")?
+                }
+            }
+        }
+        "settings" => {
+            let s = std.json.decode<LiveSettings>(a.data) catch { std.json.Bad { .. } => fail Fault { text: "bad OpenCode settings" } }
+            x.configure(s.model, s.effort, s.permission)?
+        }
+        "prompt" | "steer" => {
+            let delivery = if x.running && a.op == "prompt" { "queue" } else { "steer" }
+            if !x.running || delivery == "queue" { x.sent = true }
+            let _ = x.local.call("POST", "${x.path}/prompt", "{\"text\":${j(a.text)},\"delivery\":\"$delivery\",\"metadata\":{\"regent\":${j(a.id)}}}")?
+        }
+        "interrupt" => {
+            if !x.running && x.sent { return true }
+            if x.running { let _ = x.local.call("POST", "${x.path}/interrupt?resume=false", "")? }
+            else { let _ = link.send("interrupted", "", "", "")? }
+        }
+        "allow" | "deny" | "session" => {
+            if x.owners.lookup(a.id) is .Some(id) {
+                let decision = if a.op == "deny" { "reject" } else if a.op == "session" { "always" } else { "once" }
+                let _ = x.local.call("POST", "/api/session/$id/permission/${a.id}/reply", "{\"decision\":\"$decision\"${member("message", a.text)}}")?
+                let _ = x.owners.remove(a.id)
+                let _ = x.approvals.remove(a.id)
+            }
+        }
+        _ => fail Fault { text: "unknown OpenCode action ${a.op}" }
+    }
+    link.ack = a.seq
+    true
+}
+
+priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.sys.Host } fails { std.sys.IoError, std.json.Bad, Fault } {
+    let c = std.json.Cursor.new(line)
+    let event = c.str_or("type", "")?
+    let data = c.field("data")?
+    let session = data.str_or("sessionID", "")?
+    if event == "session.created" && x.family.contains(data.str_or("parentID", "")?) { x.family.push(session.clone()) }
+    if !x.family.contains(session) { return }
+    match event {
+        "permission.asked" => {
+            let id = data.str_or("id", "")?
+            let detail = raw_json(data)?
+            x.owners.insert(id.clone(), session.clone())
+            x.approvals.insert(id.clone(), detail.clone())
+            if !x.attached { let _ = link.send("approval", id, data.str_or("permission", "OpenCode")?, detail)? }
+        }
+        "permission.replied" => {
+            let id = data.str_or("requestID", "")?
+            let _ = x.owners.remove(id)
+            let _ = x.approvals.remove(id)
+            let _ = link.send("withdraw", id, "", "")?
+        }
+        "form.created" => {
+            if !x.attached {
+                let _ = x.local.call("DELETE", "/api/session/$session/form/${data.str_or("id", "")?}?message=Headless%20session", "")?
+            }
+        }
+        "session.tool.called" => {
+            let _ = link.send("tool", data.str_or("id", "")?, data.str_or("name", "tool")?, clip(raw_json(data)?, 2048))?
+        }
+        _ => ()
+    }
+    if session != x.session { return }
+    match event {
+        "session.execution.started" => {
+            x.running = true
+            x.typed = !x.sent
+            x.sent = false
+            x.message = ""
+            x.answer = ""
+            let _ = link.send(if x.typed { "user" } else { "begun" }, "", "", "")?
+        }
+        "session.text.ended" => {
+            let message = data.str_or("assistantMessageID", "")?
+            if message != x.message {
+                x.answer = ""
+                x.message = message
+            }
+            let text = data.str_or("text", "")?
+            x.answer.push(text)
+            say(text)?
+            let _ = link.send("text", "", text, "")?
+        }
+        "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
+            let op = if x.typed { "typed" } else if event.ends_with(".succeeded") { "final" } else if event.ends_with(".failed") { "failed" } else { "interrupted" }
+            if op == "failed" { x.answer = clip(raw_json(data)?, 2000) }
+            let _ = link.send(op, "", x.answer, "")?
+            x.running = false
+            x.approvals = Map.new()
+            x.owners = Map.new()
+        }
+        _ => ()
+    }
+}
+
+priv fn open_port(mut child: std.sys.IoChild) -> u16 needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    let deadline = now_ms() + 30_000
+    while now_ms() < deadline && b.len() < 64_000 {
+        let n = child.read_stdout_within(mut b, 1_000_000_000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            _ => ?
+        }
+        if n == 0 { break }
+        let text = std.sys.decode_utf8_lossy(b.view_of().to_vec())
+        let prefix = "listening on http://127.0.0.1:"
+        if (try text.find(prefix)) is .Ok(at) {
+            let suffix: view str = text[at + prefix.len()..]
+            if (try suffix.find("\n")) is .Ok(end) {
+                let port = std.num.parse_u64(suffix[0..end].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => break }
+                if port > 0 && port <= 65535 { return port.to_u16() }
+                break
+            }
+        }
+    }
+    fail Fault { text: "OpenCode did not start: ${clip(std.sys.decode_utf8_lossy(b.view_of().to_vec()), 600)}" }
+}
+
+pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let a = info.agent.clone()
+    let args: Vec<str> = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
+    for arg in a.args { args.push(arg.clone()) }
+    let cli = std.sys.Process.self_path()?
+    let cmd = recorded(cli, Launch { program: "opencode", args })
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(link.home, a)
+    let password = new_session("claude") catch { std.os.Errno { code } => fail Fault { text: "no random password: $code" } }
+    env.push("OPENCODE_PASSWORD=$password")
+    env.push("REGENT_CLI=$cli")
+    cmd.env = .Some(move env)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true
+    })?
+    defer std.sys.IoChild.abort(move child)
+    let port = open_port(mut child)?
+    let local = Local { port, auth: std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard) }
+    let fd = local.connect("GET", "/api/event", "", true)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let feed = Feed {}
+    let x = OpenCode { local, session: a.session.clone(), path: "/api/session/${a.session}", family: [a.session.clone()] }
+    let opened = false
+    let last = now_ms()
+    let poll_at = 0u64
+    let logs = std.bytes.Bytes.new()
+    loop {
+        logs.clear()
+        let n = child.read_stdout_within(mut logs, 1_000_000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => 1u64
+            _ => ?
+        }
+        if n == 0 { fail Fault { text: "OpenCode server exited" } }
+        if logs.len() > 0 { say(std.sys.decode_utf8_lossy(logs.view_of().to_vec()))? }
+        if now_ms() > last + 90_000 { fail Fault { text: "OpenCode event stream went silent" } }
+        for line in feed.read(fd)? {
+            last = now_ms()
+            x.event(mut link, line) catch {
+                std.json.Bad { .. } => fail Fault { text: "invalid OpenCode event: ${clip(line, 300)}" }
+                _ => ?
+            }
+        }
+        if !opened && feed.open {
+            x.open(info, link.home)?
+            link.send("session", password, a.session, "http://127.0.0.1:$port")?
+            opened = true
+        }
+        if opened && now_ms() >= poll_at {
+            let action = link.poll()?
+            if !x.action(mut link, action)? { return }
+            poll_at = now_ms() + (if x.running { 40 } else { 130 })
+        }
+    }
+}

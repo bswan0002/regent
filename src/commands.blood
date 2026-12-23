@@ -95,11 +95,19 @@ priv fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoE
         a.budget = a.limit
     }
     if args.get("--instructions") is .Some(i) { a.instructions = i }
+    if args.get("--permission-mode") is .Some(permission) { a.permission = permission }
+    if !(["manual", "default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"].any { p => p == a.permission }) {
+        fail Fault { text: "unknown permission mode ${a.permission}" }
+    }
     let extra = args.all("--arg")
     if !extra.is_empty() { a.args = extra }
     if !args.after.is_empty() {
         a.harness = "exec"
         a.command = args.after.clone()
+    }
+    if a.harness == "pi" || a.harness == "claude" {
+        let basic = ["", "low", "medium", "high", "xhigh", "max"].any { e => e == a.effort }
+        if !basic && !(a.harness == "pi" && (a.effort == "minimal" || a.effort == "off")) { fail Fault { text: "invalid ${a.harness} effort ${a.effort}" } }
     }
     if !(HARNESSES.any { h => h == a.harness }) { fail Fault { text: "no harness ${a.harness}: use ${std.text.join(HARNESSES.to_vec(), ", ")}" } }
     if a.harness == "exec" && a.command.is_empty() { fail Fault { text: "exec needs a command after --" } }
@@ -194,7 +202,12 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let ref = one(args, "id")?
             if f.messages.contains(ref) { return result(std.json.encode_pretty(f.message(ref)?)) }
             let a = f.find_thread(project, ref)?
-            if cmd == "show" { return result(std.json.encode_pretty(a)) }
+            if cmd == "show" {
+                a.credential = ""
+                a.run = ""
+                if actor != HUMAN { a.lease = "" }
+                return result(std.json.encode_pretty(a))
+            }
             return result(tail("$home/logs/${a.id}.log")?)
         }
         "_wait" | "requests" => {
@@ -296,15 +309,32 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let a = f.find_thread(project, one(args, "name")?)?
             if a.archived { fail Fault { text: "unarchive this thread first" } }
             f.place(mut a, args, actor)?
-            let old = a.harness.clone()
+            let old = a.clone()
+            if args.get("--harness") is .Some(h) && h != a.harness {
+                a.model = ""
+                a.effort = ""
+                a.args = []
+                a.grants = []
+            }
             apply(mut a, args)?
-            if a.harness != old || !args.after.is_empty() {
+            let settings = a.model != old.model || a.effort != old.effort || a.permission != old.permission
+            let live = !a.run.is_empty() && !a.exit
+            if a.harness != old.harness || !args.after.is_empty() {
                 if !a.turn.is_empty() || a.attached { fail Fault { text: "wait until the thread is idle and headless" } }
-                a.session = new_session(a.harness)?
+                a.session = session_ref(home, a)?
                 a.born = false
                 if !a.run.is_empty() { a.exit = true }
+            } else if live {
+                if (a.harness == "pi" || a.harness == "codex") && (a.model != old.model || (a.harness == "codex" && a.permission != old.permission)) { a.restart = true }
+                if old.dir != a.dir || old.args != a.args || old.instructions != a.instructions || (old.effort != a.effort && a.effort.is_empty()) { a.restart = true }
+                if a.restart && a.turn.is_empty() { a.exit = true }
             }
             f.put_agent(a)
+            if settings && live && !a.exit && a.harness != "exec" {
+                let values = LiveSettings { model: a.model.clone(), effort: a.effort.clone(), permission: a.permission.clone() }
+                f.issue(a.id, "settings", "", a.effort, std.json.encode(values))?
+            }
+            return result(if args.has("--json") { std.json.encode(a) } else { "" })
         }
         "rename" | "archive" | "unarchive" | "rm" | "stop" | "budget" => return tree_command(mut f, project, actor, cmd, w)?
         "up" => ()
@@ -332,6 +362,9 @@ pub fn summary_of(text: str) -> str {
     }
     s[0..end].clone()
 }
+
+@derive(std.Json)
+pub struct LiveSettings { pub model: str, pub effort: str, pub permission: str }
 
 pub const THREAD_OPTIONS: [str; 25] = [
     "-r|--role=", "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-w|--workspace=", "-i|--instructions=", "-a|--arg=",
@@ -371,7 +404,7 @@ priv fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str
     apply(mut a, args)?
     let make = args.get("--workspace") ?? role.workspace
     if !make.is_empty() { a.dir = workspace(make, a.dir, name)? }
-    a.session = new_session(a.harness)?
+    a.session = session_ref(home, a)?
     f.put_agent(a)
     if cmd == "run" || (cmd == "create" && !args.rest.is_empty()) {
         let task = if cmd == "run" { "" } else { body(args.rest, c.input)? }

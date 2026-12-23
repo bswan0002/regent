@@ -1,0 +1,174 @@
+namespace regent
+
+// pi's RPC is a JSON line stream. Keep the input queue and the partial output line
+// separate so a large prompt cannot starve tool results or interruption.
+priv struct Pi {
+    turn: Turn = Turn {}
+    ready: bool = false
+    running: bool = false
+    interrupted: bool = false
+    probe: bool = false
+    queue: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+}
+
+priv fn Pi.write(mut pi: Pi, line: str) {
+    pi.queue.push_str(line)
+    pi.queue.push_byte('\n')
+}
+
+priv fn Pi.action(mut pi: Pi, action: Action) -> bool fails { Fault } {
+    match action.op {
+        "close" => return false
+        "prompt" | "steer" => {
+            let how = if action.op == "steer" { "steer" } else { "followUp" }
+            if !pi.running {
+                pi.turn = Turn {}
+                pi.running = true
+                pi.interrupted = false
+            }
+            pi.write("{\"id\":\"${action.id}\",\"type\":\"prompt\",\"message\":${std.json.encode(action.text)},\"streamingBehavior\":\"$how\"}")
+        }
+        "interrupt" => {
+            pi.interrupted = true
+            pi.write("{\"id\":\"clear\",\"type\":\"clear_queue\"}")
+            pi.write("{\"id\":\"abort\",\"type\":\"abort\"}")
+        }
+        "settings" => {
+            if !action.text.is_empty() {
+                pi.write("{\"id\":\"effort\",\"type\":\"set_thinking_level\",\"level\":${std.json.encode(action.text)}}")
+            }
+        }
+        "" => ()
+        _ => fail Fault { text: "pi: unknown action ${action.op}" }
+    }
+    true
+}
+
+priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } fails { std.json.Bad, Fault, std.sys.IoError } {
+    let c = std.json.Cursor.new(line)
+    let event = c.str_or("type", "")?
+    if event == "response" {
+        let cmd = c.str_or("command", "")?
+        if !c.bool_or("success", false)? {
+            if cmd == "clear_queue" { return }
+            let error = c.str_or("error", "pi rejected $cmd")?
+            if cmd == "set_thinking_level" { link.send("activity", "", error, "")?; return }
+            fail Fault { text: error }
+        }
+        if cmd == "abort" && pi.interrupted { pi.probe = true }
+        if cmd != "get_state" { return }
+        let data = c.field("data")?
+        let file = data.str_or("sessionFile", "")?
+        if !pi.ready {
+            link.send("session", "", file, "")?
+            pi.ready = true
+            return
+        }
+        if !pi.running || data.bool_or("isStreaming", false)? || data.bool_or("isCompacting", false)? { return }
+        let failed = !pi.turn.error.is_empty()
+        let op = if pi.interrupted { "interrupted" } else if failed { "failed" } else { "final" }
+        link.send(op, "", if failed { pi.turn.error.clone() } else { pi.turn.text.clone() }, "")?
+        pi.running = false
+        pi.interrupted = false
+        pi.probe = false
+        return
+    }
+    match event {
+        "agent_settled" | "compaction_end" => {
+            pi.interrupted = pi.interrupted || c.bool_or("aborted", false)?
+            pi.probe = pi.running
+        }
+        "message_end" => {
+            let message = c.field("message")?
+            if message.str_or("role", "")? != "assistant" { return }
+            let shown = read_line("pi", line, mut pi.turn)
+            if message.str_or("stopReason", "")? == "aborted" { pi.interrupted = true }
+            if !shown.is_empty() {
+                say(shown)?
+                let _ = link.send("text", "", shown, "")?
+            }
+        }
+        "tool_execution_start" => {
+            let detail = if c.opt_field("args")? is .Some(v) { std.sys.decode_utf8_lossy(v.raw()?.to_vec()) } else { "" }
+            let _ = link.send("tool", c.str_or("toolCallId", "")?, c.str_or("toolName", "tool")?, detail)?
+        }
+        "extension_ui_request" => {
+            let id = c.str_or("id", "")?
+            let method = c.str_or("method", "")?
+            if !id.is_empty() && (["select", "confirm", "input", "editor"].any { k => k == method }) {
+                pi.write("{\"type\":\"extension_ui_response\",\"id\":${std.json.encode(id)},\"cancelled\":true}")
+                let _ = link.send("activity", "", "Headless extension dialog cancelled: $method", "")?
+            }
+        }
+        _ => ()
+    }
+}
+
+pub fn drive_pi(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let a = info.agent.clone()
+    if a.born && (!std.sys.Fs.exists(a.session)? || std.sys.Fs.stat(a.session)?.len == 0) {
+        fail Fault { text: "pi session is missing: ${a.session}" }
+    }
+    let args: Vec<str> = ["--mode", "rpc", "--session", a.session.clone()]
+    settings(a, info.instructions, mut args)
+    let cli = std.sys.Process.self_path()?
+    let cmd = recorded(cli, Launch { program: "pi", args })
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(link.home, a)
+    env.push("REGENT_CLI=$cli")
+    cmd.env = .Some(move env)
+    let errors = "${link.home}/logs/${a.id}.err"
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .File { path: errors.clone() }, own_group: true, reset_sigpipe: true
+    })?
+    defer std.sys.IoChild.abort(move child)
+    let pi = Pi {}
+    pi.write("{\"type\":\"get_state\",\"id\":\"ready\"}")
+    let buf = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let deadline = now_ms() + 30_000
+    let poll_at = 0u64
+    loop {
+        if !pi.ready && now_ms() > deadline { fail Fault { text: "pi did not answer get_state: ${tail(errors)?}" } }
+        if pi.probe {
+            pi.write("{\"type\":\"get_state\",\"id\":\"settle\"}")
+            pi.probe = false
+        }
+        if pi.sent < pi.queue.len() {
+            pi.sent += child.write_some(pi.queue.view_of()[pi.sent..]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => 0
+                _ => ?
+            }
+            if pi.sent == pi.queue.len() {
+                pi.queue.clear()
+                pi.sent = 0
+            }
+        }
+        buf.clear()
+        let n = child.read_stdout_within(mut buf, if pi.queue.is_empty() { 40_000_000 } else { 1_000_000 }) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => 1u64
+            _ => ?
+        }
+        if n == 0 { fail Fault { text: "pi RPC ended: ${tail(errors)?}" } }
+        for b in buf.view_of() {
+            if b != '\n' {
+                if line.len() >= FRAME_LIMIT { fail Fault { text: "pi exceeded the event size limit" } }
+                line.push_byte(b)
+                continue
+            }
+            let text = std.sys.decode_utf8_lossy(line.view_of().to_vec())
+            line.clear()
+            pi.handle(mut link, text) catch {
+                std.json.Bad { .. } => say(clip(text, 256))?
+                _ => ?
+            }
+        }
+        if pi.ready && now_ms() >= poll_at {
+            let action = link.poll()?
+            if !pi.action(action)? { return }
+            if action.seq > 0 { link.ack = action.seq }
+            poll_at = now_ms() + (if pi.running { 40 } else { 160 })
+        }
+    }
+}

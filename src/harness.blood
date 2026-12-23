@@ -70,18 +70,21 @@ pub fn tui_launch(a: Agent, guide: str) -> Launch {
     if a.harness == "claude" {
         args = [if a.born { "--resume" } else { "--session-id" }, a.session.clone()]
     } else if a.harness == "pi" {
-        args = ["--session-id", a.session.clone()]
-    } else if a.harness == "codex" {
-        args = ["resume", a.session.clone()]
-    } else {
         args = ["--session", a.session.clone()]
+    } else if a.harness == "codex" {
+        args = ["resume", a.session.clone(), "--remote", a.endpoint.clone(), "-C", a.dir.clone(), "-c", "check_for_update_on_startup=false"]
+        if !a.model.is_empty() { flag(mut args, "-m", a.model) }
+        if !a.effort.is_empty() { flag(mut args, "-c", "model_reasoning_effort=${std.json.encode(a.effort)}") }
+        return Launch { program: a.harness.clone(), args }
+    } else {
+        return Launch { program: "opencode", args: ["--server", a.endpoint.clone(), "--session", a.session.clone(), a.dir.clone()] }
     }
     settings(a, guide, mut args)
     Launch { program: a.harness.clone(), args }
 }
 
 /// The model, the effort, the guide and the agent's own arguments, in the harness's words.
-priv fn settings(a: Agent, guide: str, mut args: Vec<str>) {
+pub fn settings(a: Agent, guide: str, mut args: Vec<str>) {
     if a.harness == "codex" {
         if !a.model.is_empty() { flag(mut args, "-m", a.model) }
         if !a.effort.is_empty() { flag(mut args, "-c", "model_reasoning_effort=${std.json.encode(a.effort)}") }
@@ -206,4 +209,9 @@ pub fn clip(s: str, max: u64) -> str {
     if s.len() <= max { return s.clone() }
     let head: view str = s[0..s.floor_char_boundary(max)]
     "$head…"
+}
+
+pub fn session_ref(home: str, a: Agent) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let id = new_session(a.harness)?
+    if a.harness == "pi" { "$home/hosts/${a.id}-$id.jsonl" } else if a.harness == "opencode" { id[0..30].clone() } else { id }
 }

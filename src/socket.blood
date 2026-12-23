@@ -93,6 +93,10 @@ pub fn get_frame(fd: std.os.Fd, timeout: u64) -> str needs { std.sys.Host } fail
 pub fn send_frame(fd: std.os.Fd, data: str, timeout: u64) needs { std.sys.Host } fails { std.sys.IoError } {
     let b = bytes_of(data)
     b.push_byte('\n')
+    send_bytes(fd, b, timeout)?
+}
+
+pub fn send_bytes(fd: std.os.Fd, b: std.bytes.Bytes, timeout: u64) needs { std.sys.Host } fails { std.sys.IoError } {
     if b.len() > FRAME_LIMIT { fail std.sys.io(.Invalid, "frame too large") }
     let sent = 0u64
     let deadline = now_ms() + timeout

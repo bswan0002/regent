@@ -113,7 +113,7 @@ async function start({ agent: a, instructions }) {
     cwd: a.dir, pathToClaudeCodeExecutable: path,
     ...(a.born ? { resume: a.session } : { sessionId: a.session }),
     ...(a.model && { model: a.model }), ...(a.effort && { effort: a.effort }),
-    ...launchArgs(a.args), permissionMode: a.permission,
+    ...launchArgs(a.args), permissionMode: a.permission === "manual" ? "default" : a.permission,
     allowDangerouslySkipPermissions: a.permission === "bypassPermissions",
     systemPrompt: { type: "preset", preset: "claude_code", append: instructions },
     settingSources: ["user", "project", "local"], canUseTool,
@@ -155,7 +155,7 @@ try {
         case "settings": {
           const settings = JSON.parse(action.data)
           if (settings.model) await q.setModel(settings.model)
-          if (settings.permission) await q.setPermissionMode(settings.permission)
+          if (settings.permission) await q.setPermissionMode(settings.permission === "manual" ? "default" : settings.permission)
           if (settings.effort) await q.applyFlagSettings({ effortLevel: settings.effort })
           break
         }

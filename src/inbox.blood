@@ -213,7 +213,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     a.interrupt = false
     a.interrupt_sent = false
     a.approvals = []
-    if a.harness != "claude" && !a.run.is_empty() { a.exit = true }
+    if (a.harness == "exec" || a.restart) && !a.run.is_empty() { a.exit = true }
     a.activity = ""
     a.last = f.now
     f.put_agent(a)
@@ -313,12 +313,15 @@ pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     let a = f.agent(id)?
     a.run = ""
     a.host = 0
+    a.endpoint = ""
+    a.credential = ""
     a.pid = 0
     a.started = 0
     a.received = 0
     a.issued = 0
     a.pending = []
     a.exit = false
+    a.restart = false
     a.close_sent = false
     a.interrupt_sent = false
     a.approvals = []
@@ -341,6 +344,27 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "session" => {
                 if !p.text.is_empty() { a.session = p.text.clone() }
                 a.born = true
+                a.endpoint = p.data.clone()
+                a.credential = p.id.clone()
+                f.put_agent(a)
+            }
+            "begun" => {
+                a.begun = true
+                f.put_agent(a)
+            }
+            "read" => ()
+            "user" => {
+                f.spoken_to(id)?
+                a = f.agent(id)?
+                a.user_at = f.now
+                a.busy = true
+                a.begun = false
+                f.put_agent(a)
+            }
+            "typed" => {
+                a.busy = false
+                a.begun = false
+                a.activity = ""
                 f.put_agent(a)
             }
             "activity" | "tool" | "text" => {
@@ -401,11 +425,12 @@ pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails
 pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
     let a = f.agent(id)?
     if a.harness == "none" { return }
-    if !a.run.is_empty() && (a.exit || a.stopped || a.archived || a.yield_until > f.now) {
+    if !a.run.is_empty() && (a.exit || a.stopped || a.archived || (a.yield_until > f.now && !a.shared())) {
         if !a.close_sent { f.issue(id, "close", "", "", "")? }
         return
     }
-    if a.attached || a.stopped || a.archived || a.yield_until > f.now { return }
+    if a.stopped || a.archived || (!a.shared() && (a.attached || a.yield_until > f.now)) { return }
+    if a.shared() && f.now < a.yield_until && a.run.is_empty() && a.pending.is_empty() { f.issue(id, "connect", "", "", "")?; return }
     if !a.turn.is_empty() {
         if a.interrupt {
             if !a.interrupt_sent { f.issue(id, "interrupt", "", "", "")? }
@@ -439,7 +464,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
     let turn = f.claim(id)?
     if !turn.is_empty() {
         f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, "")?
-    } else if !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || f.now - a.last >= a.idle_ms) {
+    } else if !a.attached && a.yield_until <= f.now && !a.busy && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || f.now - a.last >= a.idle_ms) {
         a.exit = true
         f.put_agent(a)
         f.issue(id, "close", "", "", "")?
