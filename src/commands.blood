@@ -188,8 +188,8 @@ priv fn send(home: str, d: Draft) -> str needs { std.sys.Host } fails { std.sys.
         let tx = begin(home)?
         defer Tx.end(move tx)
         id = post(home, d)?
+        if d.to != HUMAN { wake(home, [d.to.clone()])? }
     }
-    if d.to != HUMAN { wake(home, [d.to.clone()])? }
     id
 }
 
@@ -454,16 +454,13 @@ pub fn cmd_roles(home: str, words: [str]) needs { std.sys.Host } fails { std.sys
 
 /// Starts a runner for every agent that has work and no process.
 pub fn revive(home: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let tx = begin(home)?
+    defer Tx.end(move tx)
     let idle: Vec<str> = []
-    {
-        let tx = begin(home)?
-        defer Tx.end(move tx)
-        let open = open_messages(home)?
-        for a in load_agents(home)? {
-            if a.harness == "none" { continue }
-            if (a.turn.is_empty() && !a.attached && next_turn(a.name, open).is_empty()) || is_live(home, a.name)? { continue }
-            idle.push(a.name.clone())
-        }
+    let open = open_messages(home)?
+    for a in load_agents(home)? {
+        let work = !a.turn.is_empty() || a.attached || !a.wake.is_empty() || !next_turn(a.name, open).is_empty()
+        if work && a.harness != "none" && !is_live(home, a.name)? { idle.push(a.name.clone()) }
     }
     wake(home, idle)?
 }

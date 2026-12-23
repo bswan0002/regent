@@ -3,8 +3,8 @@ namespace regent
 // An agent runs while a process holds agents/NAME.lock. The kernel drops the lock when that process
 // dies, however it dies, so nothing has to notice a crash for the agent to be free again.
 
-/// How often a runner looks for an interrupt while the harness works.
-const POLL_NS: u64 = 250_000_000
+/// How often a runner looks for an interrupt, or for agents to start, while the harness works.
+const POLL_NS: u64 = 100_000_000
 
 /// Takes `name`'s run lock. `.None` when another process has it and `wait` is false.
 pub fn take_lock(home: str, name: str, wait: bool) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -36,12 +36,35 @@ pub fn is_live(home: str, name: str) -> bool needs { std.sys.Fs } fails { std.sy
     }
 }
 
-/// Starts a runner for each agent, in its own session so that it outlives this command. A runner
-/// that finds another at work, or an empty inbox, exits at once.
-pub fn wake(home: str, names: [str]) needs { std.sys.Host } fails { std.sys.IoError } {
+/// Gets a runner going for each agent that has mail. Needs the store's lock.
+///
+/// When an agent is asking, its own runner does it: what a harness's shell starts would live in that
+/// harness's sandbox, where another harness may not reach its model.
+pub fn wake(home: str, names: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let me = caller()
+    if names.is_empty() { return }
+    if me == HUMAN || !agent_exists(home, me)? || !is_live(home, me)? { return start_all(home, names)? }
+    let a = load_agent(home, me)?
+    for name in names { if !a.wake.contains(name) { a.wake.push(name.clone()) } }
+    save_agent(home, a)?
+}
+
+/// Starts what `name`'s turn asked for. Needs the store's lock.
+pub fn rouse(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if !agent_exists(home, name)? { return }
+    let a = load_agent(home, name)?
+    if a.wake.is_empty() { return }
+    let names = std.mem.take(mut a.wake)
+    save_agent(home, a)?
+    start_all(home, names)?
+}
+
+/// A runner that finds another at work, or an empty inbox, exits at once.
+priv fn start_all(home: str, names: [str]) needs { std.sys.Host } fails { std.sys.IoError } {
     for name in names { start(home, ["_run", name.clone()])? }
 }
 
+/// Runs regent in a session of its own, so that it outlives this command.
 pub fn start(home: str, args: [str]) needs { std.sys.Host } fails { std.sys.IoError } {
     let cmd = std.sys.command(std.sys.Process.self_path()?)
     for a in args { std.sys.arg(mut cmd, a) }
@@ -95,7 +118,7 @@ priv fn can_run(home: str, name: str) -> bool needs { std.sys.Fs, std.sys.Clock 
 /// Clears up after a process that died holding the lock.
 pub fn recover(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let a = load_agent(home, name)?
-    if a.turn.is_empty() && !a.attached { return }
+    if a.turn.is_empty() && !a.attached && a.wake.is_empty() { return }
     if a.pid != 0 && !a.pid_started.is_empty() && started(a.pid) == a.pid_started {
         // The harness outlived its runner, and two processes must never write to one session.
         // A TUI shares its shell's process group, so only the TUI itself goes.
@@ -105,8 +128,8 @@ pub fn recover(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoEr
     let tx = begin(home)?
     defer Tx.end(move tx)
     // Closing a TUI mid-turn is not a crash.
-    let who = requeue(home, name, !a.attached)?
-    wake(home, who)?
+    start_all(home, requeue(home, name, !a.attached)?)?
+    rouse(home, name)?
 }
 
 /// A command whose output is captured. `std.sys.argv_command` would drop its stdout.
@@ -142,6 +165,7 @@ priv fn step(home: str, name: str, lock: std.os.Fd) -> bool needs { std.sys.Host
         let tx = begin(home)?
         defer Tx.end(move tx)
         if load_agent(home, name)?.yield_until <= now_ms() { turn = claim(home, name)? }
+        rouse(home, name)?
         if turn.is_empty() {
             if a.once && !has_mail(home, name)? { archive(home, name)? }
             // Under the store's lock: whoever sends the next message finds this one free.
@@ -154,8 +178,7 @@ priv fn step(home: str, name: str, lock: std.os.Fd) -> bool needs { std.sys.Host
     let out = play(home, mut a, prompt)?
     let tx = begin(home)?
     defer Tx.end(move tx)
-    let who = if out.interrupted { requeue(home, name, false)? } else { settle(home, name, out.ok, out.text)? }
-    wake(home, who)?
+    start_all(home, if out.interrupted { requeue(home, name, false)? } else { settle(home, name, out.ok, out.text)? })?
     true
 }
 
@@ -276,7 +299,9 @@ priv fn watch(home: str, mut a: Agent, mut child: std.sys.IoChild, prompt: str, 
         if exit is .None { exit = std.sys.IoChild.try_wait(mut child) catch { std.sys.IoError { .. } => .None } }
         if std.sys.Clock.now() - checked >= POLL_NS {
             checked = std.sys.Clock.now()
-            if load_agent(home, a.name)?.interrupt {
+            let now = load_agent(home, a.name)?
+            if !now.wake.is_empty() { rouse_now(home, a.name)? }
+            if now.interrupt {
                 // It asks, and the caller's abort insists 5 seconds later.
                 std.sys.Process.kill(pid, 15) catch { std.os.Errno { .. } => () }
                 let _ = std.sys.IoChild.wait_within(mut child, 5_000_000_000) catch { std.sys.IoError { .. } => .None }
@@ -290,6 +315,12 @@ priv fn watch(home: str, mut a: Agent, mut child: std.sys.IoChild, prompt: str, 
         .Some(status) => End.Exited(status)
         .None => End.Stuck
     }
+}
+
+pub fn rouse_now(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    rouse(home, name)?
 }
 
 /// Adds `chunk` to the unfinished `line`, and reads each line that completes.

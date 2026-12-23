@@ -48,10 +48,21 @@ pub fn cmd_attach(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { 
             fail Fault { text: "cannot record the TUI's process" }
         }
     }
+    while open_still(mut child) {
+        // Whatever goes wrong here, the TUI is the user's: it stays open.
+        try { if !load_agent(home, name)?.wake.is_empty() { rouse_now(home, name)? } } catch {
+            std.sys.IoError { .. } | Fault { .. } => ()
+        }
+    }
     match std.sys.IoChild.wait(move child)? {
         .Code(c) => c
         _ => 1
     }
+}
+
+/// Waits a moment, and tells whether the TUI is still there.
+priv fn open_still(mut child: std.sys.IoChild) -> bool {
+    try { std.sys.IoChild.wait_within(mut child, 250_000_000)? is .None } catch { std.sys.IoError { .. } => false }
 }
 
 /// Takes `name`'s lock for an attach. With `now`, its runner is asked to stop and gives it up.

@@ -10,6 +10,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
             2
         }
         std.sys.IoError { kind: .BrokenPipe, .. } => 0
+        std.sys.IoError { kind: .Denied, path } => {
+            std.sys.Stdio.eprintln("regent: permission denied: $path\nIf this runs in a sandbox, see \"Sandboxes\" in regent's README.md.")
+            1
+        }
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("regent: ${kind}: $path")
             1

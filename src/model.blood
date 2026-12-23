@@ -34,6 +34,8 @@ pub struct Agent {
     pub begun: bool = false
     /// Asks the runner to stop the harness and put the turn's messages back in the inbox.
     pub interrupt: bool = false
+    /// Agents that this one's turn gave work to, for its runner to start.
+    pub wake: Vec<str> = []
     /// Until this time (ms) no runner starts, so that an attach can take over.
     pub yield_until: u64 = 0
     /// The harness process, and when `ps` says it started, so that a reused pid is never killed.

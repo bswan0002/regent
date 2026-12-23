@@ -73,6 +73,16 @@ test_failure_reaches_the_sender() {
   hasnt "the one-off is gone" "$($R ls)" run-
 }
 
+test_recipients_run_outside_the_senders_shell() {
+  # What a harness's shell sets, or forbids, must not reach the agents that it wakes.
+  $R new boss > /dev/null; $R new kid -- sh -c 'cat > /dev/null; echo "marked=$MARK"' > /dev/null
+  has "send" "$($R send boss "sh: MARK=shell $R send kid go" --wait)" "marked="
+  hasnt "send" "$(cat "$REGENT_HOME/prompts-boss")" "marked=shell"
+  $R send boss "sh: MARK=shell $R run -- sh -c 'echo job=\$MARK'" --wait > /dev/null
+  prompts=$(cat "$REGENT_HOME/prompts-boss")
+  has "run" "$prompts" "job="; hasnt "run" "$prompts" "job=shell"
+}
+
 test_cancel_takes_the_tree() {
   $R new boss > /dev/null; $R new slow -- sh -c 'echo $$ > '"$REGENT_HOME/slow-pid"'; sleep 60' > /dev/null
   id=$($R send boss "sh: $R send slow go")
