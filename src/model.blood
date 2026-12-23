@@ -115,6 +115,9 @@ pub struct Agent {
     pub tip: FileTip = FileTip {}
     pub superseded: Vec<str> = []
     pub lost: bool = false
+    pub reclaim: Vec<str> = []
+    pub reclaiming: bool = false
+    pub reclaim_failures: u64 = 0
     pub conflict: bool = false
     pub consumed: bool = false
     /// Archive the agent when its inbox is empty: a one-off command from `regent run`.

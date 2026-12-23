@@ -68,6 +68,10 @@ priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool need
     match a.op {
         "close" => return false
         "connect" => ()
+        "reclaim" => {
+            let refs = std.json.decode<Vec<str>>(a.data) catch { std.json.Bad { .. } => fail Fault { text: "bad receipt list" } }
+            x.reclaim(mut link, refs)?
+        }
         "attached" | "detached" => {
             x.attached = a.op == "attached"
             if !x.attached {
@@ -153,7 +157,7 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
         "session.inbox.delivered" | "session.inbox.cancelled" => {
             let row = data.str_or("inboxID", "")?
             if x.inputs.lookup(row) is .Some(key) {
-                link.send(if event.ends_with(".delivered") { "read" } else { "unread" }, key, row, "")?
+                link.send(if event.ends_with(".delivered") { "read" } else { "dropped" }, key, row, "")?
                 let _ = x.inputs.remove(row)
             }
         }
@@ -190,6 +194,14 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
                         reset = "$at"
                     }
                 }
+            }
+            if ok && !x.inputs.is_empty() && !x.typed {
+                let held = [x.inputs.lookup(row) ?? "" for row in x.inputs.keys_view()]
+                let report = x.read_queue(held)?
+                for key in held {
+                    link.send(if report.read.contains(key) { "read" } else { "dropped" }, key, "", "")?
+                }
+                x.inputs = Map.new()
             }
             let _ = link.send(op, "", x.answer, reset)?
             x.running = false
@@ -271,6 +283,7 @@ pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } f
         }
         if !opened && feed.open {
             x.open(info, link.home)?
+            if a.born { x.reclaim(mut link, a.reclaim)? }
             link.send("session", password, a.session, "http://127.0.0.1:$port")?
             opened = true
         }
@@ -280,4 +293,61 @@ pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } f
             poll_at = now_ms() + (if x.running { 40 } else { 130 })
         }
     }
+}
+
+priv fn query_arg(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in std.bytes.of_str(text) {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(std.enc.hex_digit_upper((b >> 4).to_u64()))
+            out.push_byte(std.enc.hex_digit_upper((b & 15).to_u64()))
+        }
+    }
+    std.sys.decode_utf8_lossy(out.view_of().to_vec())
+}
+
+priv fn OpenCode.reclaim(x: OpenCode, mut link: Link, refs: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let report = x.read_queue(refs) catch {
+        std.json.Bad { .. } => fail Fault { text: "could not read OpenCode's inbox or messages" }
+        _ => ?
+    }
+    if !refs.is_empty() { let _ = link.send("reclaimed", "", "", std.json.encode(report))? }
+}
+
+/// OpenCode acknowledges cancel even if the execution already took an item.
+/// Its delivered messages, read after cancelling, are authoritative.
+priv fn OpenCode.read_queue(x: OpenCode, refs: [str]) -> Receipts needs { std.sys.Host } fails { std.sys.IoError, Fault, std.json.Bad } {
+    let content = x.local.call("GET", "${x.path}/inbox", "")?
+    let inbox = std.json.Cursor.new(content).field("data")?
+    while inbox.next_elem()? is .Some(item) {
+        let key = open_ref(item)?
+        if key.is_empty() { continue }
+        let row = item.str_or("id", "")?
+        if row.is_empty() { fail Fault { text: "invalid OpenCode input id" } }
+        x.local.call("DELETE", "${x.path}/inbox/${query_arg(row)}", "")?
+    }
+    let report = Receipts {}
+    if refs.is_empty() { return report }
+    let query = "type=user&limit=200"
+    for _ in 0..256 {
+        let raw = x.local.call("GET", "${x.path}/message?$query", "")?
+        let page = std.json.Cursor.new(raw)
+        let messages = page.field("data")?
+        let count = 0u64
+        while messages.next_elem()? is .Some(row) {
+            count += 1
+            let key = open_ref(row)?
+            if (refs.any { r => r == key }) && !report.read.contains(key) { report.read.push(key) }
+        }
+        if count == 0 || report.read.len() == refs.len() { return report }
+        let .Some(cursor) = page.opt_field("cursor")? else { return report }
+        if !(cursor.kind()? is .Object) { return report }
+        let .Some(next) = cursor.opt_field("next")? else { return report }
+        if !(next.kind()? is .Str) || next.as_str()?.is_empty() { return report }
+        query = "cursor=${query_arg(next.as_str()?)}"
+    }
+    fail Fault { text: "OpenCode message pagination did not terminate" }
 }

@@ -290,6 +290,9 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
             continue
         }
         let again = m.clone()
+        if a.shared() && a.born && !a.lost && !m.prompt_hash.is_empty() && !a.reclaim.contains(m.receipt) {
+            a.reclaim.push(m.receipt.clone())
+        }
         if again.verdict.is_empty() && a.native() { again.verdict = "unknown" }
         if !again.verdict.is_empty() {
             again.delivery = again.verdict.clone()
@@ -395,9 +398,19 @@ pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     a.received = 0
     a.issued = 0
     a.pending = []
-    a.exit = false
     a.restart = false
     a.close_sent = false
+    if a.reclaiming && !a.reclaim.is_empty() && !a.lost && !a.exit {
+        a.reclaim_failures += 1
+        if a.reclaim_failures >= MAX_ATTEMPTS {
+            a.stopped = true
+            a.diagnostic = "session"
+            a.stop_reason = "could not recover queued native input"
+            a.trouble = a.stop_reason.clone()
+        }
+    }
+    a.reclaiming = false
+    a.exit = false
     a.interrupt_sent = false
     a.approvals = []
     if a.once { a.archived = true }
@@ -426,6 +439,11 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "begun" => {
                 a.begun = true
                 f.put_agent(a)
+            }
+            "dropped" => f.dropped(a, p.id)?
+            "reclaimed" => {
+                let report = std.json.decode<Receipts>(p.data) catch { std.json.Bad { .. } => fail Fault { text: "invalid native evidence" } }
+                f.reclaimed(a, report)?
             }
             "read" | "unread" | "unknown" => f.evidence(a, p.id, p.op, p.text)?
             "user" => {
@@ -551,6 +569,14 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
         return
     }
     if a.stopped || a.archived || (!a.shared() && (a.attached || a.yield_until > f.now || !a.layout_job.is_empty())) { return }
+    if !a.reclaim.is_empty() && !a.lost {
+        if !a.reclaiming {
+            a.reclaiming = true
+            f.put_agent(a)
+            f.issue(id, if a.run.is_empty() { "connect" } else { "reclaim" }, "", "", std.json.encode(a.reclaim))?
+        }
+        return
+    }
     if a.shared() && f.now < a.yield_until && a.run.is_empty() && a.pending.is_empty() { f.issue(id, "connect", "", "", "")?; return }
     if !a.turn.is_empty() {
         if a.interrupt {
@@ -640,6 +666,7 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
         f.resolve_notice("lost/$id")
         a.stop_reason = ""
         a.failed_resumes = 0
+        a.reclaim_failures = 0
     }
     a.budget = a.limit
     if !a.stopped {
@@ -712,4 +739,69 @@ pub fn Fleet.evidence(mut f: Fleet, a: Agent, receipt: str, verdict: str, row: s
         if verdict == "read" { m.read_at = if f.now == 0 { 1 } else { f.now } }
         f.put_message(m)
     }
+}
+
+/// A server can take a queued prompt between list and delete. Check its
+/// history last. A successful delete alone is insufficient proof of a read.
+@derive(std.Json)
+pub struct Receipts {
+    pub read: Vec<str> = []
+    pub removed: Vec<str> = []
+    pub raced: Vec<str> = []
+    pub complete: bool = true
+}
+
+pub fn Receipts.verdict(r: Receipts, receipt: str) -> str {
+    if r.read.contains(receipt) { return "read" }
+    if r.removed.contains(receipt) || (r.complete && !r.raced.contains(receipt)) { return "unread" }
+    "unknown"
+}
+
+pub fn Fleet.reclaimed(mut f: Fleet, agent: Agent, report: Receipts) fails { Fault } {
+    if !agent.shared() || agent.reclaim.is_empty() { return }
+    let a = agent.clone()
+    for mid in f.pending.clone() {
+        let .Some(item) = f.messages.get_view(mid) else { continue }
+        if item.to != a.id || !a.reclaim.contains(item.receipt) || !(item.state is .Queued) { continue }
+        let m = item.to_owned()
+        if m.verdict != "read" { m.verdict = report.verdict(m.receipt) }
+        if m.verdict == "read" {
+            a.consumed = true
+            m.continuation = m.usage.is_empty()
+            if m.read_at == 0 { m.read_at = f.now }
+        }
+        m.resumed = m.verdict != "unread" || m.continuation
+        if m.usage.is_empty() { m.delivery = m.verdict.clone() }
+        f.put_message(m)
+        f.record(Entry { thread: a.id.clone(), event: "reclaimed", message: mid.clone(), source: m.receipt.clone(), status: m.verdict.clone(), detail: report.verdict(m.receipt) })
+    }
+    a.reclaim = []
+    a.reclaiming = false
+    a.reclaim_failures = 0
+    f.put_agent(a)
+}
+
+pub fn Fleet.dropped(mut f: Fleet, agent: Agent, receipt: str) fails { Fault } {
+    if receipt.is_empty() { return }
+    if agent.interrupt || agent.exit { return f.evidence(agent, receipt, "unread", "")? }
+    let a = agent.clone()
+    for mid in agent.turn {
+        let m = f.message(mid)?
+        if m.receipt != receipt || m.verdict == "read" || !(m.state is .Running) { continue }
+        a.turn = [id.clone() for id in a.turn if id != mid]
+        m.attempts += 1
+        m.delivery = "queued"
+        m.verdict = "unread"
+        m.steer = false
+        m.now = false
+        f.record(Entry { thread: a.id.clone(), event: "dropped", message: mid.clone(), source: receipt.clone(), status: "unread" })
+        if m.attempts >= MAX_ATTEMPTS {
+            f.finish(m, .Failed, "The harness repeatedly dropped this input before reading it.", true)
+        } else {
+            m.state = .Queued
+            f.put_message(m)
+        }
+    }
+    if a.turn.is_empty() && !agent.turn.is_empty() { a.begun = false }
+    f.put_agent(a)
 }

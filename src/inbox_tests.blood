@@ -783,3 +783,56 @@ test "Claude transcript key respects escaped cwd and UTF-16 units" {
     assert project_key("/a.b-c/d") == "-a-b-c-d"
     assert project_key("/🌊") == "---"
 }
+
+test "server receipts wait for the native queue, respect races and prefer a witnessed read" {
+    let report = Receipts { read: ["executed"], removed: ["deleted", "executed"], raced: ["raced"] }
+    assert report.verdict("executed") == "read"
+    assert report.verdict("deleted") == "unread"
+    assert report.verdict("raced") == "unknown"
+    assert report.verdict("other") == "unread"
+    report.complete = false
+    assert report.verdict("other") == "unknown"
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "codex"
+    a.born = true
+    a.run = "native-host"
+    f.put_agent(a)
+    let key = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let old = f.message(key)?
+    old.prompt_hash = "sent"
+    f.put_message(old)
+    f.requeue("a", true)?
+    f.advance("a")?
+    assert f.agent("a")?.turn.is_empty() && f.agent("a")?.pending[0].op == "reclaim"
+    let queued = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    assert f.agent("a")?.pending.len() == 1
+    report.read.push(old.receipt.clone())
+    f.pulse("a", Pulse { number: 1, ack: 2, op: "reclaimed", data: std.json.encode(report) })?
+    f.advance("a")?
+    assert f.agent("a")?.turn[0] == key && f.message(queued)?.state is .Queued
+    assert f.agent("a")?.pending[0].text.contains("Continue where you left off") && !f.agent("a")?.pending[0].text.contains("do it")
+}
+
+test "an acknowledged steer the harness dropped waits for its own next turn" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let first = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let next = f.post(Draft { from: HUMAN, to: "a", kind: .Note, steer: true, body: "later" })?
+    f.advance("a")?
+    let receipt = f.message(next)?.receipt
+    f.pulse("a", Pulse { ack: 2, number: 1, op: "dropped", id: receipt.clone() })?
+    f.pulse("a", Pulse { ack: 2, number: 2, op: "final", text: "done" })?
+    assert f.message(first)?.state is .Done && f.message(next)?.state is .Queued
+    f.advance("a")?
+    let fresh = f.message(next)?.receipt
+    assert fresh != receipt && f.agent("a")?.pending[0].text.contains("later")
+    f.pulse("a", Pulse { ack: 3, number: 3, op: "read", id: fresh.clone() })?
+    f.pulse("a", Pulse { ack: 3, number: 4, op: "dropped", id: fresh })?
+    assert f.message(next)?.state is .Running && f.message(next)?.verdict == "read"
+}

@@ -22,6 +22,11 @@ priv struct Codex {
     serial: u64 = 0
     limits: CodexLimits = CodexLimits {}
     refresh_until: u64 = 0
+    checking: Vec<str> = []
+    queued: Vec<(str,str)> = []
+    receipts: Receipts = Receipts {}
+    deleting: u64 = 0
+    pages: u64 = 0
 }
 
 pub fn raw_json(c: std.json.Cursor) -> str fails { std.json.Bad } { std.sys.decode_utf8_lossy(c.raw()?.to_vec()) }
@@ -80,6 +85,10 @@ priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> 
     let thread = "\"threadId\":${j(x.thread)}"
     match a.op {
         "connect" => ()
+        "reclaim" => {
+            let refs = std.json.decode<Vec<str>>(a.data) catch { std.json.Bad { .. } => fail Fault { text: "bad receipt list" } }
+            x.check_queue(fd, refs)?
+        }
         "close" => return false
         "attached" | "detached" => {
             x.attached = a.op == "attached"
@@ -137,7 +146,12 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             if x.refresh_until > 0 { x.refresh_until = 1 }
         } else if op == "initialize" {
             x.web.write(fd, "{\"method\":\"initialized\"}")?
-            x.open_thread(fd, link)?
+            if x.info.agent.born {
+                let refs = x.info.agent.reclaim.clone()
+                x.check_queue(fd, refs)?
+            } else { x.open_thread(fd, link)? }
+        } else if op == "thread/queue/list" || op == "thread/queue/delete" || op == "thread/read" {
+            x.checked(fd, mut link, op, c.field("result")?)?
         } else if op == "thread/start" || op == "thread/resume" {
             x.thread = c.field("result")?.field("thread")?.str_or("id", "")?
             if x.thread.is_empty() { fail Fault { text: "Codex gave no thread id" } }
@@ -308,4 +322,80 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
             poll_at = now_ms() + (if x.turn.is_empty() && !x.starting { 120 } else { 40 })
         }
     }
+}
+
+/// A resumed Codex runs leftover queued submissions immediately. Reclaim
+/// Regent's own queue entries before resume, on the very same app-server.
+priv fn Codex.check_queue(mut x: Codex, fd: std.os.Fd, refs: [str]) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    x.checking = refs.to_vec()
+    x.queued = []
+    x.deleting = 0
+    x.pages = 0
+    x.receipts = Receipts {}
+    let id = if x.thread.is_empty() { x.info.agent.session.clone() } else { x.thread.clone() }
+    x.request(fd, "thread/queue/list", "{\"threadId\":${j(id)}}")?
+}
+
+priv fn Codex.checked(mut x: Codex, fd: std.os.Fd, mut link: Link, op: str, result: std.json.Cursor) needs { std.sys.Host } fails { Fault, std.sys.IoError, std.json.Bad } {
+    let id = if x.thread.is_empty() { x.info.agent.session.clone() } else { x.thread.clone() }
+    if op == "thread/queue/list" {
+        x.pages += 1
+        if x.pages > 256 { fail Fault { text: "Codex queue pagination did not terminate" } }
+        let items = result.field("data")?
+        while items.next_elem()? is .Some(e) {
+            let key = native_ref(e, "clientUserMessageId")?
+            let row = e.str_or("id", "")?
+            if !row.is_empty() && !key.is_empty() { x.queued.push((row, key)) }
+        }
+        if result.opt_field("nextCursor")? is .Some(cursor) && cursor.kind()? is .Str && !cursor.as_str()?.is_empty() {
+            x.request(fd, "thread/queue/list", "{\"threadId\":${j(id)},\"cursor\":${raw_json(cursor)?}}")?
+            return
+        }
+    } else if op == "thread/queue/delete" {
+        let key = x.queued[x.deleting-1].1.clone()
+        if result.bool_or("deleted", false)? { x.receipts.removed.push(key) }
+        else { x.receipts.raced.push(key) }
+    } else {
+        codex_read(result, x.checking, mut x.receipts)?
+        link.send("reclaimed", "", "", std.json.encode(x.receipts))?
+        x.checking = []
+    }
+    if x.deleting < x.queued.len() {
+        let row = x.queued[x.deleting].0.clone()
+        x.deleting += 1
+        x.request(fd, "thread/queue/delete", "{\"threadId\":${j(id)},\"queuedSubmissionId\":${j(row)}}")?
+    } else if !x.checking.is_empty() {
+        x.request(fd, "thread/read", "{\"threadId\":${j(id)},\"includeTurns\":true}")?
+    } else if x.thread.is_empty() { x.open_thread(fd, link)? }
+}
+
+priv fn native_ref(item: std.json.Cursor, field: str) -> str fails { std.json.Bad } {
+    if item.opt_field(field)? is .Some(v) && v.kind()? is .Str {
+        let key = v.as_str()?
+        if key.starts_with("regent:") && valid_name(key[7..]) { return key[7..].clone() }
+    }
+    ""
+}
+
+priv fn codex_read(result: std.json.Cursor, refs: [str], mut report: Receipts) fails { std.json.Bad } {
+    let turns = result.field("thread")?.field("turns")?
+    while turns.next_elem()? is .Some(turn) {
+        if turn.str_or("itemsView", "full")? != "full" { report.complete = false }
+        let .Some(items) = turn.opt_field("items")? else { report.complete = false; continue }
+        while items.next_elem()? is .Some(item) {
+            if item.str_or("type", "")? != "userMessage" { continue }
+            if item.opt_field("clientId")? is .None { report.complete = false; continue }
+            let key = native_ref(item, "clientId")?
+            if (refs.any { r => r == key }) && !report.read.contains(key) { report.read.push(key) }
+        }
+    }
+}
+
+test "Codex history excludes the user's queue and missing client ids prevent a definite miss" {
+    let items = "{\"thread\":{\"turns\":[{\"items\":[{\"type\":\"userMessage\",\"clientId\":\"regent:abc\"},{\"type\":\"userMessage\"},{\"type\":\"userMessage\",\"clientId\":\"tui\"}]}]}}"
+    let report = Receipts {}
+    codex_read(std.json.Cursor.new(items), ["abc", "missing"], mut report)?
+    assert report.verdict("abc") == "read" && report.verdict("missing") == "unknown"
+    assert native_ref(std.json.Cursor.new("{\"clientUserMessageId\":\"tui\"}"), "clientUserMessageId")?.is_empty()
+    assert native_ref(std.json.Cursor.new("{\"clientUserMessageId\":null}"), "clientUserMessageId")?.is_empty()
 }

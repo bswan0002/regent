@@ -9,6 +9,8 @@ priv struct Pi {
     running: bool = false
     interrupted: bool = false
     probe: bool = false
+    probe_at: u64 = 0
+    probes: u64 = 0
     queue: std.bytes.Bytes = std.bytes.Bytes.new()
     sent: u64 = 0
 }
@@ -67,10 +69,18 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
             pi.ready = true
             return
         }
-        if !pi.running || data.bool_or("isStreaming", false)? || data.bool_or("isCompacting", false)? { return }
+        if !pi.running { return }
+        if data.bool_or("isStreaming", false)? || data.bool_or("isCompacting", false)? || data.u64_or("pendingMessageCount", 0)? > 0 {
+            if pi.probes < 3 { pi.probe_at = now_ms() + 100; pi.probes += 1 }
+            return
+        }
+        for input in pi.waiting {
+            if input.op == "steer" { link.send("dropped", input.data, "", "")? }
+        }
         let failed = !pi.turn.error.is_empty()
         let op = if pi.interrupted { "interrupted" } else if failed && pi_limit(pi.turn.error) { "limit" } else if failed { "failed" } else { "final" }
         link.send(op, "", if failed { pi.turn.error.clone() } else { pi.turn.text.clone() }, "")?
+        pi.probe_at = 0
         pi.waiting = []
         pi.running = false
         pi.interrupted = false
@@ -80,6 +90,7 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
     match event {
         "agent_settled" | "compaction_end" => {
             pi.interrupted = pi.interrupted || c.bool_or("aborted", false)?
+            pi.probes = 0
             pi.probe = pi.running
         }
         "message_start" => {
@@ -147,7 +158,8 @@ pub fn drive_pi(mut link: Link, info: HostConfig) needs { std.sys.Host } fails {
     let poll_at = 0u64
     loop {
         if !pi.ready && now_ms() > deadline { fail Fault { text: "pi did not answer get_state: ${tail(errors)?}" } }
-        if pi.probe {
+        if pi.probe || (pi.probe_at != 0 && now_ms() >= pi.probe_at) {
+            pi.probe_at = 0
             pi.write("{\"type\":\"get_state\",\"id\":\"settle\"}")
             pi.probe = false
         }

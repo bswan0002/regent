@@ -239,7 +239,7 @@ pub fn Fleet.native_ready(mut f: Fleet, home: str, id: str) -> bool needs { std.
     if !a.lost && a.born && a.tip.ino != 0 && !a.transcript.is_empty() {
         let current = snapshot(a.transcript)
         if current == a.tip { return true }
-        if !current.missing && (current.ino == 0 || (current.changed > 0 && current.changed.to_u64()/1_000_000 + 60_000 > f.now)) {
+        if !current.missing && (current.ino == 0 || (current.changed > 0 && current.changed.to_u64()/1_000_000 + 300_000 > f.now)) {
             a.conflict = true
             f.put_agent(a)
             for m in f.open_messages() {
@@ -267,6 +267,9 @@ pub fn Fleet.native_ready(mut f: Fleet, home: str, id: str) -> bool needs { std.
         }
     } else if a.harness == "codex" { a.session = "" }
     a.tip = FileTip {}
+    a.reclaim = []
+    a.reclaiming = false
+    a.reclaim_failures = 0
     a.transcript = ""
     a.born = false
     a.consumed = false

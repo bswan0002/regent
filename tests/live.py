@@ -28,6 +28,10 @@ release = threading.Event()
 
 def script(messages):
     data = json.dumps(messages)
+    if "PARITY_HUMAN" in data:
+        trace.append("HUMAN")
+    if "PARITY_LEFTOVER" in data:
+        trace.append("LEAKED")
     if "--swap" in sys.argv and "Write a brief for its next session" in json.dumps(messages[-1:]):
         trace.append("HANDOFF")
         return "Handoff proof " + str(trace.count("HANDOFF"))
@@ -375,6 +379,10 @@ def check_warm(harness):
         print(harness, "started", flush=True)
         if "--resume" in sys.argv:
             until(lambda: not show()["host"], seconds=20)
+            if "--queued" in sys.argv:
+                assert harness == "codex"
+                from native_queue import queued
+                assert set(queued(project, env, before["session"], insert=True)) == {"regent:missed", "typed-by-human"}
             mid = ask("OMEGA")
             if show()["conflict"]:
                 tip = show()["tip"]
@@ -384,6 +392,12 @@ def check_warm(harness):
             after = show()
             assert before["session"] == after["session"] and before["host"] != after["host"], harness
             assert not after["superseded"]
+            if "--queued" in sys.argv:
+                until(lambda: not show()["host"], seconds=20)
+                leftover = queued(project, env, before["session"])
+                assert "regent:missed" not in leftover and "LEAKED" not in trace, trace
+                assert "typed-by-human" in leftover or "HUMAN" in trace, (trace, leftover)
+                print(harness, "reclaimed queued input before resume", flush=True)
             print(harness, "cold resume on the same native session", flush=True)
             return
         if "--swap" in sys.argv:
@@ -493,6 +507,11 @@ def check_warm(harness):
         expect(urgent, "URGENT")
         release.set()
         expect(request, "SLOW")
+        if harness in ("codex", "opencode"):
+            history = json.loads(r("history", "pilot", "--json", "--limit", "128"))
+            reclaimed = [e for e in history["rows"] if e["event"] == "reclaimed" and e["message"] == request]
+            assert len(reclaimed) == 1 and reclaimed[0]["detail"] == "read", (harness, reclaimed)
+            print(harness, "confirmed interrupted input in native server history", flush=True)
         expect(ask("OMEGA"), "OMEGA")
         after = show()
         for field in ("host", "session", "pid"):

@@ -82,6 +82,10 @@ async function observe(query) {
   try {
     for await (const msg of query) {
       if (closing) break
+      if (msg.type === "command_lifecycle" && msg.command_uuid) {
+        if (msg.state === "started") emit("read", "", msg.command_uuid)
+        if (["cancelled", "discarded", "refused"].includes(msg.state)) emit("dropped", "", msg.command_uuid)
+      }
       if (msg.type === "system" && msg.subtype === "init") emit("session", msg.session_id)
       if (msg.type === "rate_limit_event" && msg.rate_limit_info?.status === "rejected") {
         reset = msg.rate_limit_info.resetsAt * 1000

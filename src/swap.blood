@@ -57,7 +57,7 @@ pub fn Agent.switch_to(mut a: Agent, d: Driver) {
 }
 
 pub fn Fleet.swap(mut f: Fleet, mut a: Agent, old: Agent, brief: bool) fails { Fault } {
-    if !old.turn.is_empty() || old.busy || old.attached || old.once || !old.lease.is_empty() ||
+    if !old.turn.is_empty() || !old.reclaim.is_empty() || old.busy || old.attached || old.once || !old.lease.is_empty() ||
         !old.layout_job.is_empty() || !old.barrier.is_empty() || !old.holding.is_empty() || old.yield_until > f.now {
         fail Fault { text: "wait until the thread is idle and headless" }
     }
