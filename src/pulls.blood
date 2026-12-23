@@ -61,7 +61,7 @@ priv fn plain_host(host: str) -> bool {
     plain(host) && host.contains(".") && !host.contains("_") && !host.ends_with(".") && !host.starts_with(".")
 }
 
-priv fn link_url(url: str) -> Pull fails { Fault } {
+pub fn link_url(url: str) -> Pull fails { Fault } {
     let bad = Fault { text: "expected https://HOST/OWNER/REPO/pull/NUMBER" }
     if !url.starts_with("https://") { fail bad }
     let parts = url[8..].clone().split("/")
@@ -347,9 +347,10 @@ pub fn Fleet.finish_review(mut f: Fleet, mut job: Job) fails { Fault } {
 }
 
 pub fn review_command(mut f: Fleet, scope: str, words: [str]) -> Response fails { Fault } {
-    let args = parse_args(words, ["--json"])?
+    let args = parse_args(words, ["--json", "--project="])?
     let verb = args.rest.get_cloned(0) ?? ""
     let json = args.has("--json")
+    if args.has("--project") && (verb != "refresh" || args.rest.len() != 1) { fail Fault { text: "--project requires pr refresh without a Thread" } }
     if verb == "refresh" && args.rest.len() <= 2 {
         let ids: Vec<str> = []
         if args.rest.len() == 2 {
@@ -360,6 +361,7 @@ pub fn review_command(mut f: Fleet, scope: str, words: [str]) -> Response fails 
         } else {
             for id in f.agents.keys_view() {
                 let .Some(a) = f.agents.get_view(id) else { continue }
+                if args.get("--project") is .Some(p) && a.project != p { continue }
                 if !a.archived && (a.reviews.linked.number != 0 || a.checkout.state == "ready") { ids.push(id.clone()) }
             }
         }

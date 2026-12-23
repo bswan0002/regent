@@ -1,128 +1,242 @@
 namespace regent
 
-// A view of the same socket API as the CLI. Keep the last frame and selected identity
-// while the daemon is away. Never send a command to a different row after a refresh.
+/// A view of the daemon. Keep the last frame during a restart. The only
+/// writable targets are stable ids from the frame the user actually saw.
 pub struct App {
     pub home: str
     pub call: Call
-    pub rows: Vec<Status> = []
-    pub selected: str = ""
-    pub top: u64 = 0
+    pub frame: FleetFrame = FleetFrame {}
+    pub explicit: str = ""
+    pub all: bool = false
+    pub ascii: bool = false
+    pub archived: bool = false
+    pub read: bool = false
+    pub inbox: bool = false
+    pub rows: Vec<ViewRow> = []
+    pub scroll: Scroll = Scroll {}
+    pub previous: Scroll = Scroll {}
+    pub folded: Vec<str> = []
+    pub height: u64 = 1
+    pub width: u64 = 80
+    pub lines: u64 = 24
     pub notice: str = ""
+    pub detail_id: str = ""
+    pub detail: str = ""
     pub offline: bool = false
+    pub retry: bool = false
     pub quit: bool = false
+    pub pending: Vec<Call> = []
+    pub menu: Panel = Panel {}
 }
 
-pub fn App.index(app: App) -> u64 {
-    for i in 0..app.rows.len() { if app.rows[i].id == app.selected { return i } }
-    0
+pub fn App.scope(app: App) -> str {
+    if app.all { "" } else if !app.explicit.is_empty() { app.explicit.clone() } else { app.frame.scope.clone() }
 }
 
-priv fn App.refresh(mut app: App) needs { std.sys.Host } {
-    let r = exchange(app.home, app.call) catch {
+pub fn App.current(app: App) -> Option<ViewRow> { app.scroll.visible(app.rows, app.height) }
+
+pub fn App.rebuild(mut app: App) {
+    let scope = app.scope()
+    app.rows = if app.inbox { inbox_rows(app.frame, scope) } else { tree_rows(app.frame, scope, app.folded) }
+    app.scroll.tick(app.rows, app.height)
+}
+
+pub fn App.focus(mut app: App, key: str) {
+    for i in 0..app.rows.len() {
+        if app.rows[i].key == key { app.scroll.select(app.rows, i, app.height); return }
+    }
+}
+
+pub fn App.command(mut app: App, words: [str]) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    let call = app.call.clone()
+    call.id = new_session("claude")?
+    call.words = words.to_vec()
+    app.submit(call)?
+}
+
+pub fn App.submit(mut app: App, c: Call) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    let r = exchange(app.home, c, 1200) catch {
         std.sys.IoError { .. } => {
             app.offline = true
+            app.notice = "Connection lost. Check the result after reconnecting."
+            return false
+        }
+    }
+    if r.code != 0 { app.notice = r.error; return false }
+    if !r.work.is_empty() || r.again {
+        let next = c.clone()
+        if r.again { next.id = new_session("claude")? }
+        app.pending.push(next)
+        app.notice = "Working on ${c.words[0]}…"
+    } else if c.words[0] != "seen" && c.words[0] != "read" { app.notice = clip(r.output, 256) }
+    true
+}
+
+priv fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let call = app.call.clone()
+    call.words = ["_fleet"]
+    if app.archived { call.words.push("--archived") }
+    if app.read { call.words.push("--read") }
+    let r = if app.retry { rpc(app.home, call) catch {
+        Fault { text } => problem(text)
+        std.sys.IoError { .. } => problem("Lost connection")
+    } } else { exchange(app.home, call, 1200) catch {
+        std.sys.IoError { .. } => { app.offline = true; return }
+    } }
+    app.retry = false
+    if r.code != 0 { app.offline = true; app.notice = r.error; return }
+    app.frame = std.json.decode<FleetFrame>(r.output) catch {
+        std.json.Bad { .. } => { app.offline = true; app.notice = "Unreadable fleet"; return }
+    }
+    app.offline = false
+    app.rebuild()
+    if !app.pending.is_empty() {
+        let pending = app.pending.clone()
+        app.pending = []
+        for job in pending { let _ = app.submit(job)? }
+    }
+    if app.inbox && app.current() is .Some(row) && app.frame.item(row.key) is .Some(item) {
+        if app.detail_id != item.id {
+            app.detail_id = ""
+            app.detail = ""
+            if item.kind == "question" || item.kind == "message" {
+                call.words = ["show", item.action.clone(), "--json"]
+                let reply = exchange(app.home, call, 1200) catch { std.sys.IoError { .. } => return }
+                if reply.code == 0 && (try std.json.decode<Message>(reply.output)) is .Ok(msg) && msg.id == item.action {
+                    app.detail_id = item.id.clone()
+                    app.detail = msg.body.clone()
+                }
+            }
+        }
+    }
+}
+
+// Seen is an observation about a presented frame. It is independent of the
+// read receipt that a deliberate Inbox action or visible Chat message issues.
+priv fn App.presented(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline || !app.inbox || app.lines < 8 || !app.menu.kind.is_empty() || app.call.actor != HUMAN { return }
+    let .Some(row) = app.current() else { return }
+    let .Some(a) = app.frame.item(row.key) else { return }
+    if a.seen == 0 && a.resolved == 0 { let _ = app.command(["seen", a.id.clone()])? }
+}
+
+pub fn App.toggle_fold(mut app: App, row: ViewRow, collapse: bool) {
+    if row.children == 0 { return }
+    app.folded = [k.clone() for k in app.folded if k != row.key]
+    if collapse { app.folded.push(row.key.clone()) }
+    app.rebuild()
+    app.focus(row.key)
+}
+
+pub fn App.open_tree(mut app: App, id: str) {
+    let .Some(thread) = app.frame.thread(id) else { app.notice = "Thread is no longer visible"; return }
+    if !app.scope().is_empty() && app.scope() != thread.project { app.all = true }
+    if app.inbox { app.previous = app.scroll.clone(); app.inbox = false; app.scroll = Scroll {} }
+    let path: Vec<str> = ["project/${thread.project}"]
+    let node = thread.clone()
+    while !node.parent.is_empty() && path.len() <= app.frame.rows.len() {
+        path.push(node.parent.clone())
+        let .Some(p) = app.frame.thread(node.parent) else { break }
+        node = p
+    }
+    app.folded = [k.clone() for k in app.folded if !path.contains(k)]
+    app.rebuild()
+    app.focus(id)
+}
+
+pub fn App.change_view(mut app: App) {
+    let saved = app.previous.clone()
+    app.previous = app.scroll.clone()
+    app.scroll = saved
+    app.inbox = !app.inbox
+    app.rebuild()
+}
+
+pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    if ctrl && code == 'c' { app.quit = true; return }
+    if mods & (terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return }
+    if repeat && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != 'j' && code != 'k' { return }
+    if !app.menu.kind.is_empty() { app.menu_key(code, mods)?; return }
+    if ctrl { return }
+    if code == 'q' || code == terminal.KEY_ESCAPE { app.quit = true; return }
+    if code == '?' { app.menu = help_panel(); return }
+    if app.offline { if code == 'r' { app.retry = true }; return }
+    app.notice = ""
+    if code == 'p' {
+        app.all = !app.all
+        app.scroll = Scroll {}
+        app.rebuild()
+        return
+    }
+    if code == 'i' || code == terminal.KEY_TAB { app.change_view(); return }
+    if code == 'a' {
+        if app.inbox { app.read = !app.read } else { app.archived = !app.archived }
+        return
+    }
+    if code == 'R' { app.refresh_pulls()?; return }
+    if !app.inbox && (code == 'n' || code == 'N') {
+        let all = tree_rows(app.frame, app.scope(), [])
+        let cursor = app.scroll.clone()
+        let _ = cursor.step(all, code, app.height)
+        if cursor.visible(all, app.height) is .Some(next) && next.attention > 0 && !next.thread.is_empty() {
+            app.open_tree(next.thread)
+        } else { app.notice = "No Thread needs you" }
+        return
+    }
+    if app.scroll.step(app.rows, code, app.height) { return }
+    let .Some(row) = app.current() else { app.notice = "Select a visible row first"; return }
+    if !app.inbox {
+        if code == ' ' || (row.thread.is_empty() && code == terminal.KEY_ENTER) {
+            app.toggle_fold(row, !row.collapsed)
+            return
+        }
+        if code == 'h' || code == terminal.KEY_LEFT {
+            if !row.collapsed && row.children > 0 { app.toggle_fold(row, true) }
+            else if app.frame.thread(row.thread) is .Some(t) {
+                app.focus(if t.parent.is_empty() { "project/${t.project}" } else { t.parent.clone() })
+            }
+            return
+        }
+        if code == 'l' || code == terminal.KEY_RIGHT {
+            if row.collapsed { app.toggle_fold(row, false) }
+            else if row.children > 0 { let _ = app.scroll.step(app.rows, 'j', app.height) }
             return
         }
     }
-    if r.code != 0 { app.notice = r.error; return }
-    let rows = std.json.decode<Vec<Status>>(r.output) catch { std.json.Bad { .. } => { app.notice = "Unreadable fleet"; return } }
-    let at = app.index()
-    app.rows = rows
-    app.offline = false
-    if app.rows.is_empty() { app.selected = ""; return }
-    if !(app.rows.any { a => a.id == app.selected }) { app.selected = app.rows[std.num.min(at, app.rows.len() - 1)].id.clone() }
-}
-
-pub fn paint(mut screen: terminal.Screen, y: u64, text: str, color: u8, selected: bool) {
-    if y >= screen.rows.to_u64() { return }
-    let style = terminal.Style {
-        fg: if color == 255 { .Default } else { .Ansi { idx: color } }
-        bg: .Default
-        attr: if selected { terminal.ATTR_REVERSE } else { terminal.Attr { bits: 0 } }
-    }
-    let safe = terminal.sanitize(text.replace("\n", " "))
-    let _ = terminal.put_str_clipped(mut screen.grid, 0, y, screen.cols.to_u64(), safe, style)
-}
-
-pub fn App.draw(app: App, mut u: terminal.Screen) {
-    terminal.clear(mut u.grid)
-    let h = u.rows.to_u64()
-    let count = app.rows.len()
-    let busy = 0u64
-    let pending = 0u64
-    for row in app.rows {
-        if row.state == "running" { busy += 1 }
-        pending += row.approvals.len()
-    }
-    paint(mut u, 0, " regent    Fleet  $count     ●  $busy working    ■  $pending approvals", 6, false)
-    if h < 3 { return }
-    if count == 0 { paint(mut u, 2, " No threads here. Use regent create to start one.", 8, false) }
-    let height = if h > 6 { h - 5 } else { h - 2 }
-    for i in app.top..std.num.min(count, app.top + height) {
-        let row = app.rows[i]
-        let mark = if !row.approvals.is_empty() { "■" } else if row.state == "running" { "●" } else if row.state == "waiting" { "◐" } else { "○" }
-        let selected = row.id == app.selected
-        let label = if selected { "▌" } else { " " }
-        let indent = if row.parent.is_empty() { "" } else { "  └ " }
-        paint(mut u, i - app.top + 1, "$label $indent$mark  ${row.name}    ${row.state}    ${row.harness}    ${row.serving}    ${row.activity}", if app.offline { 8 } else { 255 }, selected)
-    }
-    if h > 6 && !app.rows.is_empty() {
-        let row = app.rows[app.index()]
-        paint(mut u, h - 4, " ${row.name}  ·  ${row.harness} ${row.model}   ${row.open} queued   ${row.budget} wakes left", 6, false)
-        if !row.approvals.is_empty() {
-            let p = row.approvals[0]
-            paint(mut u, h - 3, " ${p.id}   ${p.tool}   ${p.detail}", 3, false)
-        } else { paint(mut u, h - 3, " ${row.activity}", 8, false) }
-    }
-    if app.offline { paint(mut u, h - 2, " Lost connection · retrying", 3, false) }
-    else { paint(mut u, h - 2, app.notice, 3, false) }
-    paint(mut u, h - 1, " ↑↓ select    y approve    d deny    r refresh    q quit", 6, false)
-}
-
-priv fn App.key(mut app: App, code: u32, mods: u8, height: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    if code == 'q' || (code == 'c' && mods & ui.tokens.MOD_CTRL != 0) { app.quit = true; return }
-    if app.offline || app.rows.is_empty() { return }
-    let i = app.index()
-    if (code == 'j' || code == ui.tokens.KEY_DOWN) && i + 1 < app.rows.len() { i += 1 }
-    if (code == 'k' || code == ui.tokens.KEY_UP) && i > 0 { i -= 1 }
-    if code == 'g' { i = 0 }
-    if code == 'G' { i = app.rows.len() - 1 }
-    if i < app.top { app.top = i }
-    if i >= app.top + height { app.top = i + 1 - height }
-    app.selected = app.rows[i].id.clone()
-    if (code == 'y' || code == 'd') && !app.rows[i].approvals.is_empty() {
-        let call = app.call.clone()
-        call.id = new_session("claude")?
-        call.words = [if code == 'y' { "approve" } else { "deny" }, app.rows[i].approvals[0].id.clone()]
-        let reply = exchange(app.home, call) catch { std.sys.IoError { .. } => problem("connection lost") }
-        app.notice = if reply.code == 0 { reply.output.clone() } else { reply.error.clone() }
-    }
+    app.row_key(row, code)?
 }
 
 pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let opts = parse_args(words[1..], ["--json", "--ascii", "--project=", "--all", "--archived"])?
+    if !opts.rest.is_empty() || !opts.after.is_empty() || (opts.has("--all") && opts.has("--project")) { fail Fault { text: "use tui [--project NAME | --all] [--ascii] [--archived]" } }
     let call = request(words)?
+    call.words = [word.clone() for word in words if word != "--ascii"]
     call.words[0] = "list"
-    if call.words.contains("--json") { return report(rpc(home, call)?, true)? }
-    call.words.push("--json")
     call.id = ""
+    if opts.has("--json") { return report(rpc(home, call)?, true)? }
+    call.words = ["_fleet"]
     let first = rpc(home, call)?
     if first.code != 0 { return report(first, false)? }
-    let app = App { home: home.clone(), call }
+    let app = App { home: home.clone(), call, explicit: opts.get("--project") ?? "", all: opts.has("--all"), archived: opts.has("--archived"), ascii: opts.has("--ascii") }
     {
         let h = terminal.Host.open_options(terminal.HostOptions { probes: false })
         defer terminal.Host.close(move h)
         if !h.is_tty() { fail Fault { text: "tui needs a terminal" } }
         let size = h.size()
-        let screen = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor }, size.ws_col, size.ws_row)
+        let screen = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, size.ws_col, size.ws_row)
         let rev: u64 = 0
         let buf: [u8; 4096] = [0; 4096]
         while !app.quit {
-            app.refresh()
+            app.width = screen.cols.to_u64()
+            app.lines = screen.rows.to_u64()
+            app.height = std.num.max(1u64, offset(app.lines, if app.lines >= 8 { 6 } else { 3 }))
+            app.refresh()?
             app.draw(mut screen)
             rev += 1
             let bytes = screen.present(rev)
             if !h.show(mut screen, bytes) { break }
+            app.presented()?
             let n = h.read(screen.wait_deadline(h.now() + 250_000_000), mut buf)
             if n < 0 { break }
             screen.keys_from_host(h)
@@ -130,8 +244,12 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
                 let event = screen.read_event(buf[0..n.to_u64()])
                 if event is .None { break }
                 if event is .Key { code, mods, kind, .. } && kind != terminal.KEY_RELEASE {
-                    app.key(code, mods, if screen.rows > 6 { screen.rows.to_u64() - 5 } else { 1 })?
+                    app.key(code, mods, kind == terminal.KEY_REPEAT)?
                 }
+                if event is .Mouse { kind, button, col, row, mods, .. } {
+                    app.mouse(kind, button, col.to_u64(), row.to_u64(), mods)?
+                }
+                if app.quit { break }
             }
         }
     }

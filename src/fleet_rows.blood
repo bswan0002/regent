@@ -1,0 +1,222 @@
+namespace regent
+
+// The daemon takes one consistent snapshot. No inbox reads or receipt writes
+// happen while polling. Full bodies are fetched only for a selected Message.
+@derive(std.Json)
+pub struct FleetFrame {
+    pub now: u64 = 0
+    pub scope: str = ""
+    pub rows: Vec<Status> = []
+    pub alerts: Vec<Alert> = []
+    pub waits: Vec<CommandWait> = []
+}
+
+@derive(std.Json)
+pub struct CommandWait {
+    pub from: str
+    pub id: str
+    pub name: str
+    pub created: u64
+}
+
+pub fn fleet_frame(f: Fleet, project: str, args: [str]) -> Response fails { Fault } {
+    let opts = parse_args(args, ["--archived", "--read"])?
+    let frame = FleetFrame { now: f.now, scope: project.clone(), rows: survey(f, opts.has("--archived"))? }
+    for item in f.attention(opts.has("--read")) {
+        if item.resolved == 0 || item.kind == "message" { frame.alerts.push(item.clone()) }
+    }
+    for id in f.pending {
+        let .Some(m) = f.messages.get_view(id) else { continue }
+        if m.category != "wait" || !(m.kind is .Request) || !m.state.is_open() { continue }
+        frame.waits.push(CommandWait { from: m.from.clone(), id: id.clone(), name: clip(std.text.join(m.command, " "), 128), created: m.created })
+    }
+    frame.waits.sort_by_key { w => w.created }
+    result(std.json.encode(frame))
+}
+
+pub fn FleetFrame.thread(f: FleetFrame, id: str) -> Option<Status> {
+    for t in f.rows { if t.id == id { return .Some(t.clone()) } }
+    .None
+}
+
+pub fn FleetFrame.item(f: FleetFrame, id: str) -> Option<Alert> {
+    for a in f.alerts { if a.id == id { return .Some(a.clone()) } }
+    .None
+}
+
+pub fn FleetFrame.name(f: FleetFrame, id: str) -> str {
+    for t in f.rows { if t.id == id { return t.name.clone() } }
+    if id.is_empty() { "root" } else { id.clone() }
+}
+
+pub fn FleetFrame.waits_on(f: FleetFrame, id: str) -> Vec<CommandWait> {
+    [w.clone() for w in f.waits if w.from == id]
+}
+
+pub fn FleetFrame.children(f: FleetFrame, project: str, parent: str) -> Vec<str> {
+    [a.id.clone() for a in f.rows if a.project == project && a.parent == parent && a.state != "archived"]
+}
+
+pub fn ui_age(now: u64, then: u64) -> str {
+    if then == 0 || then > now { return "" }
+    let seconds = (now - then) / 1000
+    if seconds < 60 { "${seconds}s" } else if seconds < 3600 { "${seconds / 60}m" }
+    else if seconds < 86400 { "${seconds / 3600}h" } else { "${seconds / 86400}d" }
+}
+
+pub fn ui_mark(row: Status, ascii: bool) -> str {
+    if row.attention > 0 { return "!" }
+    match row.turn_state {
+        "working" => if ascii { "*" } else { "●" }
+        "waiting" => if ascii { "~" } else { "◐" }
+        "stopped" | "archived" => if ascii { "-" } else { "■" }
+        _ => if ascii { "." } else { "○" }
+    }
+}
+
+pub fn ui_badge(p: Pull, ascii: bool) -> str {
+    let mark = match p.state {
+        "merged" => if ascii { "M" } else { "" }
+        "closed" => if ascii { "C" } else { "" }
+        "draft" => if ascii { "D" } else { "" }
+        _ => if ascii { "O" } else { "" }
+    }
+    "$mark #${p.number}"
+}
+
+pub struct ViewRow {
+    pub key: str
+    pub thread: str = ""
+    pub project: str = ""
+    pub label: str = ""
+    pub group: str = ""
+    pub collapsed: bool = false
+    pub children: u64 = 0
+    pub attention: u64 = 0
+}
+
+pub struct Scroll {
+    pub key: str = ""
+    pub top: u64 = 0
+    pub stale: bool = false
+}
+
+pub fn offset(at: u64, by: u64) -> u64 { if at > by { at - by } else { 0u64 } }
+
+pub fn Scroll.index(s: Scroll, rows: [ViewRow]) -> Option<u64> {
+    for i in 0..rows.len() { if rows[i].key == s.key { return .Some(i) } }
+    .None
+}
+
+pub fn Scroll.select(mut s: Scroll, rows: [ViewRow], i: u64, height: u64) {
+    if i >= rows.len() { return }
+    s.key = rows[i].key.clone()
+    s.stale = false
+    if s.top > i { s.top = i }
+    if i >= s.top + height { s.top = offset(i + 1, height) }
+}
+
+pub fn Scroll.visible(s: Scroll, rows: [ViewRow], height: u64) -> Option<ViewRow> {
+    if s.stale { return .None }
+    let .Some(i) = s.index(rows) else { return .None }
+    if i < s.top || i >= s.top + height { return .None }
+    .Some(rows[i].clone())
+}
+
+pub fn Scroll.tick(mut s: Scroll, rows: [ViewRow], height: u64) {
+    s.top = std.num.min(s.top, offset(rows.len(), height))
+    if s.key.is_empty() && !rows.is_empty() {
+        let i = if rows[0].thread.is_empty() && rows.len() > 1 && !rows[1].thread.is_empty() { 1u64 } else { 0u64 }
+        s.select(rows, i, height)
+    } else if !s.key.is_empty() && s.index(rows) is .None {
+        // A row that was removed or filtered out must not silently change
+        // the target of the next keypress, even if its name is reused.
+        s.stale = true
+    }
+}
+
+pub fn Scroll.step(mut s: Scroll, rows: [ViewRow], code: u32, height: u64) -> bool {
+    if rows.is_empty() { return false }
+    let n = rows.len()
+    let i = s.index(rows) ?? std.num.min(n - 1, s.top)
+    if code == 'g' { i = 0 }
+    else if code == 'G' { i = n - 1 }
+    else if code == 'j' || code == terminal.KEY_DOWN { i = if s.stale { s.top } else { std.num.min(n - 1, i + 1) } }
+    else if code == 'k' || code == terminal.KEY_UP { i = if s.stale { s.top } else { offset(i, 1) } }
+    else if code == 'n' || code == 'N' {
+        for k in 1..=n {
+            let j = if code == 'n' { (i + k) % n } else { (n + i - k) % n }
+            if rows[j].attention > 0 && !rows[j].thread.is_empty() { i = j; break }
+        }
+    } else if code == terminal.KEY_HOME { s.top = 0; return true }
+    else if code == terminal.KEY_END { s.top = offset(n, height); return true }
+    else if code == terminal.KEY_PAGE_UP { s.top = offset(s.top, height); return true }
+    else if code == terminal.KEY_PAGE_DOWN { s.top = std.num.min(offset(n, height), s.top + height); return true }
+    else { return false }
+    s.select(rows, i, height)
+    true
+}
+
+pub fn tree_rows(f: FleetFrame, scope: str, folded: Vec<str>) -> Vec<ViewRow> {
+    let projects: Vec<str> = []
+    let by_project: Map<str, Vec<Status>> = Map.new()
+    let counts: Map<str, u64> = Map.new()
+    for a in f.rows {
+        if !scope.is_empty() && a.project != scope { continue }
+        if !by_project.contains(a.project) { projects.push(a.project.clone()) }
+        let group = by_project.lookup(a.project) ?? []
+        group.push(a.clone())
+        by_project.insert(a.project.clone(), move group)
+        counts.insert(a.parent.clone(), (counts.lookup(a.parent) ?? 0) + 1)
+    }
+    let rows: Vec<ViewRow> = []
+    for project in projects {
+        let key = "project/$project"
+        let group = by_project.lookup(project) ?? []
+        let title = if project.is_empty() { "Unscoped" } else { project.clone() }
+        let alerts = 0u64
+        for a in group { alerts += a.attention }
+        rows.push(ViewRow { key: key.clone(), label: title, children: group.len(), project: project.clone(), collapsed: folded.contains(key), attention: alerts })
+        if folded.contains(key) { continue }
+        let hidden: Map<str, bool> = Map.new()
+        for a in group {
+            let collapse = folded.contains(a.id)
+            if hidden.contains(a.parent) { hidden.insert(a.id.clone(), true); continue }
+            if collapse { hidden.insert(a.id.clone(), true) }
+            rows.push(ViewRow { key: a.id.clone(), thread: a.id.clone(), project: project.clone(), children: counts.lookup(a.id) ?? 0, collapsed: collapse, attention: a.attention })
+        }
+    }
+    rows
+}
+
+pub fn inbox_rows(f: FleetFrame, scope: str) -> Vec<ViewRow> {
+    let rows: Vec<ViewRow> = []
+    for a in f.alerts {
+        let t = f.thread(a.thread)
+        if !scope.is_empty() && !(t is .Some(thread) && thread.project == scope) { continue }
+        let group = if a.resolved > 0 { "Read" } else { match a.kind {
+            "message" => "Messages"
+            "question" => "Questions"
+            "approval" => "Approvals"
+            _ => "Problems"
+        } }
+        let label = if t is .Some(thread) { thread.name.clone() } else { a.thread.clone() }
+        rows.push(ViewRow { key: a.id.clone(), thread: a.thread.clone(), label, group, attention: if a.resolved == 0 { 1 } else { 0 } })
+    }
+    rows
+}
+
+test "tree scroll keeps hidden and vanished selections inert" {
+    let rows: Vec<ViewRow> = []
+    for i in 0..30 { rows.push(ViewRow { key: "$i", thread: "$i", attention: i % 3 }) }
+    let s = Scroll {}
+    s.tick(rows, 5)
+    assert s.key == "0" && s.step(rows, terminal.KEY_END, 5)
+    assert s.visible(rows, 5) is .None && s.key == "0"
+    assert s.step(rows, 'N', 5) && s.key == "29"
+    rows = rows.slice(0, 26)
+    s.tick(rows, 5)
+    assert s.stale && s.visible(rows, 5) is .None
+    assert s.step(rows, 'k', 5) && !s.stale && s.key == "21"
+    assert ui_age(60000, 1500) == "58s" && ui_age(65000, 1000) == "1m"
+}

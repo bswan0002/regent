@@ -1,0 +1,168 @@
+namespace regent
+
+pub struct Panel {
+    pub kind: str = ""
+    pub title: str = ""
+    pub target: str = ""
+    pub lines: Vec<str> = []
+    pub at: u64 = 0
+    pub top: u64 = 0
+}
+
+pub fn help_panel() -> Panel {
+    Panel { kind: "help", title: "Fleet keys", lines: [
+        "j k   up/down     Select a row       g G   First / last",
+        "PgUp PgDn   Home End   wheel   Scroll without moving the selection",
+        "h l   left/right   Fold / unfold or move to parent / child",
+        "Space   Toggle fold       p   All projects / this project",
+        "n N   Next / previous needing you       a   Show archived",
+        "R   Refresh pull requests       c   Cancel oldest command wait",
+        "Enter   Open       o   Attach or focus       m   Menu",
+        "X   Archive with confirmation       i Tab   Inbox / tree",
+        "Inbox    y   Allow once       Y   Allow this session",
+        "d   Deny       x   Mark read       b   Reset budget",
+        "a   Include read Messages       r   Retry when offline",
+        "Right-click   Menu       ? Esc   Close help       q   Quit"
+    ] }
+}
+
+pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
+    let menu = app.menu
+    if menu.kind.is_empty() { return }
+    if menu.kind == "archive" {
+        paint(mut u, offset(app.lines, 2), " ${menu.title}   y archive   n cancel", 3, true)
+        return
+    }
+    terminal.clear(mut u.grid)
+    paint(mut u, 0, " ${menu.title}", 6, true)
+    let height = offset(app.lines, 2)
+    for i in menu.top..std.num.min(menu.lines.len(), menu.top + height) {
+        let active = menu.at == i && menu.kind != "help"
+        let prefix = if active { " > " } else { "   " }
+        paint(mut u, i - menu.top + 1, "$prefix${menu.lines[i]}", 255, active)
+    }
+    paint(mut u, offset(app.lines, 1), "  Esc back    arrows select    Enter choose", 6, false)
+}
+
+pub fn App.menu_for(mut app: App, id: str) {
+    let .Some(t) = app.frame.thread(id) else { app.notice = "Thread no longer available"; return }
+    let lines: Vec<str> = if t.state == "archived" { ["Unarchive"] }
+        else { [if t.mode == "attached" { "Focus" } else { "Attach" }, "Open in >", "Refresh pull requests", "Archive…"] }
+    app.menu = Panel { kind: "actions", title: t.name.clone(), target: id.clone(), lines }
+}
+
+pub fn App.ask_archive(mut app: App, id: str) {
+    let .Some(t) = app.frame.thread(id) else { app.notice = "Thread not found"; return }
+    if t.state == "archived" { app.notice = "Already archived"; return }
+    app.menu = Panel { kind: "archive", title: "Archive ${t.name} and its descendants?", target: t.id.clone() }
+}
+
+pub fn App.refresh_pulls(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let scope = app.scope()
+    let words: Vec<str> = ["pr", "refresh"]
+    if !scope.is_empty() { words.push("--project"); words.push(scope) }
+    let _ = app.command(words)?
+}
+
+pub fn Panel.navigate(mut p: Panel, code: u32, h: u64) {
+    if p.lines.is_empty() { return }
+    let last = p.lines.len() - 1
+    let step = std.num.max(1u64, offset(h, 2))
+    if code == terminal.KEY_UP || code == 'k' { p.at = offset(p.at, 1) }
+    if code == terminal.KEY_DOWN || code == 'j' { p.at = std.num.min(last, p.at + 1) }
+    if code == terminal.KEY_PAGE_UP { p.at = offset(p.at, step) }
+    if code == terminal.KEY_PAGE_DOWN { p.at = std.num.min(last, p.at + step) }
+    if code == terminal.KEY_HOME || code == 'g' { p.at = 0 }
+    if code == terminal.KEY_END || code == 'G' { p.at = last }
+    if p.at < p.top { p.top = p.at }
+    if p.at >= p.top + step { p.top = p.at + 1 - step }
+}
+
+pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
+    if mods & terminal.MOD_CTRL != 0 { return }
+    let kind = app.menu.kind.clone()
+    let id = app.menu.target.clone()
+    if code == terminal.KEY_ESCAPE || code == 'q' || code == 'm' || (kind == "help" && code == '?') || (kind == "archive" && code == 'n') {
+        app.menu = Panel {}
+        return
+    }
+    if kind == "help" { app.menu.navigate(code, app.lines); return }
+    if app.offline { return }
+    if app.frame.thread(id) is .None { app.menu = Panel {}; app.notice = "That Thread is no longer available"; return }
+    if kind == "archive" {
+        if code == 'y' {
+            app.menu = Panel {}
+            let _ = app.command(["archive", id])?
+        }
+        return
+    }
+    if kind == "layouts" && (code == terminal.KEY_LEFT || code == 'h') { app.menu_for(id); return }
+    let .Some(label) = app.menu.lines.get_cloned(app.menu.at) else { return }
+    if code != terminal.KEY_ENTER && !(label == "Open in >" && (code == terminal.KEY_RIGHT || code == 'l')) {
+        app.menu.navigate(code, app.lines)
+        return
+    }
+    app.menu = Panel {}
+    if kind == "layouts" { let _ = app.command(["attach", id, "--layout", label])?; return }
+    match label {
+        "Attach" | "Focus" => { let _ = app.command(["attach", id])? }
+        "Open in >" => {
+            let lines: Vec<str> = ["tab", "float"]
+            let configured = try { read_settings(app.home)?.source.sub("layouts")?.keys() } catch { Fault { text } => { app.notice = text; return } }
+            for name in configured { if !lines.contains(name) { lines.push(name.clone()) } }
+            app.menu = Panel { kind: "layouts", title: "Open ${app.frame.name(id)} in", target: id.clone(), lines }
+        }
+        "Refresh pull requests" => { let _ = app.command(["pr", "refresh", id])? }
+        "Unarchive" => { let _ = app.command(["unarchive", id])? }
+        "Archive…" => app.ask_archive(id)
+        _ => ()
+    }
+}
+
+pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
+    let id = row.thread.clone()
+    if app.inbox && app.frame.item(row.key) is .Some(a) {
+        if a.kind == "approval" && (code == 'y' || code == 'Y' || code == 'd') {
+            let words: Vec<str> = [if code == 'd' { "deny" } else { "approve" }, a.action.clone()]
+            if code == 'Y' { words.push("--session") }
+            let _ = app.command(words)?
+            return
+        }
+        if code == 'x' && a.kind == "message" { let _ = app.command(["read", a.action.clone()])?; return }
+        if code == 'b' && a.kind == "budget" { let _ = app.command(["budget", id, "--reset"])?; return }
+    }
+    if id.is_empty() { return }
+    if code == 'o' { let _ = app.command(["attach", id])?; return }
+    if code == 'm' || code == terminal.KEY_ENTER { app.menu_for(id) }
+    if !app.inbox && code == 'X' { app.ask_archive(id) }
+    if !app.inbox && code == 'c' {
+        let waits = app.frame.waits_on(id)
+        if waits.is_empty() { app.notice = "No pending command wait" }
+        else { let _ = app.command(["cancel", waits[0].id.clone()])? }
+    }
+}
+
+pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
+    if !app.menu.kind.is_empty() {
+        if kind == terminal.MOUSE_SCROLL_DOWN || kind == terminal.MOUSE_SCROLL_UP {
+            app.menu.navigate(if kind == terminal.MOUSE_SCROLL_UP { terminal.KEY_UP } else { terminal.KEY_DOWN }, app.lines)
+        }
+        if kind == terminal.MOUSE_PRESS && button == 0 && app.menu.kind != "archive" && app.menu.kind != "help" {
+            if y == 0 || y + 1 >= app.lines || y-1+app.menu.top >= app.menu.lines.len() { app.menu = Panel {}; return }
+            app.menu.at = y-1+app.menu.top
+            app.menu_key(terminal.KEY_ENTER, 0)?
+        }
+        return
+    }
+    if kind == terminal.MOUSE_SCROLL_UP { app.scroll.top = offset(app.scroll.top, 3); return }
+    if kind == terminal.MOUSE_SCROLL_DOWN { app.scroll.top = std.num.min(offset(app.rows.len(), app.height), app.scroll.top + 3); return }
+    if kind != terminal.MOUSE_PRESS || y == 0 || y > app.height || button == 1 { return }
+    let i = app.scroll.top + y - 1
+    if i >= app.rows.len() { return }
+    let row = app.rows[i].clone()
+    app.scroll.select(app.rows, i, app.height)
+    if button == 2 { if !row.thread.is_empty() { app.menu_for(row.thread) }; return }
+    if row.thread.is_empty() || (!app.inbox && x <= 2 && row.children > 0) { app.toggle_fold(row, !row.collapsed); return }
+    app.row_key(row, terminal.KEY_ENTER)?
+}

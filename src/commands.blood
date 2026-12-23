@@ -150,6 +150,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
     if !cmd.starts_with("_") && cmd != "doctor" && cmd != "init" && cmd != "detach" { let _ = read_settings(home)? }
     let project = if actor.starts_with("hook:") { f.agent(f.cause.owner)?.project } else if actor != HUMAN { f.agent(actor)?.project } else { scope_at(home, f, c.cwd)? }
     match cmd {
+        "_fleet" => return fleet_frame(f, project, w)?
         "_upgrade_access" => {
             if actor == HUMAN || c.run.is_empty() || actor.starts_with("hook:") { return problem("upgrade needs an authenticated launch") }
             return result("")
