@@ -382,9 +382,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "set" => {
             let args = parse_args(w, [
                 "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-i|--instructions=", "-a|--arg=",
-                "--json", "--parent=", "--no-parent", "--permission-mode=", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget="
+                "--json", "--parent=", "--no-parent", "--from-parent=", "--permission-mode=", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget="
             ])?
             let a = f.find_thread(project, one(args, "name")?)?
+            if args.get("--from-parent") is .Some(expected) && a.parent != expected { fail Fault { text: "Thread has moved. Choose the move again." } }
             if a.archived { fail Fault { text: "unarchive this thread first" } }
             if a.target is .Some(_) { fail Fault { text: "the outgoing harness is writing a brief" } }
             if args.has("--brief") && (!args.has("--harness") || args.get("--harness") == .Some(a.harness.clone())) { fail Fault { text: "--brief needs a different --harness" } }

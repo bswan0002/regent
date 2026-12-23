@@ -29,6 +29,12 @@ pub fn linked(mut g: terminal.Grid, start: u64, end: u64, row: u64, url: str) {
 
 priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selected: bool) {
     let mark = if selected { if app.ascii { ">" } else { "▌" } } else { " " }
+    if !app.moving.mode.is_empty() {
+        if app.moving.id == r.key { mark = if app.ascii { "=" } else { "≡" } }
+        else if app.moving.over == r.key && !app.moving.error.is_empty() { mark = "X" }
+        else if app.moving.place.before == r.key { mark = if app.ascii { "^" } else { "↑" } }
+        else if app.moving.place.parent == r.key { mark = if app.ascii { ">" } else { "▸" } }
+    }
     if app.inbox {
         let .Some(a) = app.frame.item(r.key) else { return }
         let fresh = if a.seen == 0 && a.resolved == 0 { "*" } else { " " }
@@ -111,6 +117,10 @@ pub fn App.draw(app: App, mut u: terminal.Screen) {
     let hint = if app.inbox { " i tree  y/Y allow  d deny  r reply  x read  b reset  a history  ? help" }
         else { " i inbox  n attention  p project  Enter chat  o attach  m menu  ? help  q quit" }
     if app.offline { paint(mut u, h-2, " Lost connection. Retrying. Press r to retry now.", 3, false) }
+    else if !app.moving.mode.is_empty() && app.moving.mode != "press" {
+        paint(mut u, h-2, app.move_hint(), 3, true)
+        hint = if app.moving.mode == "drag" { "Tab switch reorder / reparent   release to drop" } else { "arrows place   Enter move   Esc cancel" }
+    }
     else if !app.notice.is_empty() { paint(mut u, h-2, " ${app.notice}", 3, false) }
     else if app.scroll.stale { paint(mut u, h-2, " Selection changed. Choose a row.", 3, false) }
     paint(mut u, h-1, " ctrl+p commands  $hint", 6, false)

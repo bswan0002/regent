@@ -194,6 +194,7 @@ test_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/rex_live.py" --layouts || fail "private Rex layouts"
 }
 
+test_relocate() { python3 "$here/relocate.py" || fail "tree drag and move"; }
 test_fleet() { python3 "$here/fleet.py" || fail "interactive fleet"; }
 test_tui() {
   $R new pilot -H none || { fail new; return; }

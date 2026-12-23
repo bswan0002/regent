@@ -26,6 +26,8 @@ pub struct App {
     pub retry: bool = false
     pub quit: bool = false
     pub pending: Vec<Call> = []
+    pub moving: Moving = Moving {}
+    pub follow: str = ""
     pub menu: Panel = Panel {}
 }
 
@@ -90,6 +92,8 @@ priv fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } 
     }
     app.offline = false
     app.rebuild()
+    if !app.follow.is_empty() { app.open_tree(app.follow.clone()); app.follow = "" }
+    app.drag_tick()
     if !app.pending.is_empty() {
         let pending = app.pending.clone()
         app.pending = []
@@ -157,6 +161,7 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
     if ctrl && code == 'c' { app.quit = true; return }
     if mods & (terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return }
     if repeat && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != 'j' && code != 'k' { return }
+    if !app.moving.mode.is_empty() { if !ctrl { app.move_key(code)? }; return }
     if !app.menu.kind.is_empty() { app.menu_key(code, mods)?; return }
     if ctrl { return }
     if code == 'q' || code == terminal.KEY_ESCAPE { app.quit = true; return }

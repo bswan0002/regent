@@ -14,6 +14,7 @@ pub fn help_panel() -> Panel {
         "j k   up/down     Select a row       g G   First / last",
         "PgUp PgDn   Home End   wheel   Scroll without moving the selection",
         "h l   left/right   Fold / unfold or move to parent / child",
+        "M   Move with arrows then Enter     Drag to reorder, Tab to reparent",
         "Space   Toggle fold       p   All projects / this project",
         "n N   Next / previous needing you       a   Show archived",
         "R   Refresh pull requests       c   Cancel oldest command wait",
@@ -47,7 +48,7 @@ pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
 pub fn App.menu_for(mut app: App, id: str) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread no longer available"; return }
     let lines: Vec<str> = if t.state == "archived" { ["Unarchive"] }
-        else { [if t.mode == "attached" { "Focus" } else { "Attach" }, "Open in >", "Refresh pull requests", "Archive…"] }
+        else { [if t.mode == "attached" { "Focus" } else { "Attach" }, "Open in >", "Refresh pull requests", "Move Thread…", "Archive…"] }
     app.menu = Panel { kind: "actions", title: t.name.clone(), target: id.clone(), lines }
 }
 
@@ -114,6 +115,7 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
         }
         "Refresh pull requests" => { let _ = app.command(["pr", "refresh", id])? }
         "Unarchive" => { let _ = app.command(["unarchive", id])? }
+        "Move Thread…" => { app.open_tree(id); app.begin_move(id, "keyboard", 0) }
         "Archive…" => app.ask_archive(id)
         _ => ()
     }
@@ -134,6 +136,7 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
     if id.is_empty() { return }
     if code == 'o' { let _ = app.command(["attach", id])?; return }
     if code == 'm' || code == terminal.KEY_ENTER { app.menu_for(id) }
+    if !app.inbox && code == 'M' { app.begin_move(id, "keyboard", 0) }
     if !app.inbox && code == 'X' { app.ask_archive(id) }
     if !app.inbox && code == 'c' {
         let waits = app.frame.waits_on(id)
@@ -144,6 +147,8 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
     if app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
+    if app.moving.mode == "drag" || app.moving.mode == "press" { app.drag_mouse(kind, y)?; return }
+    if !app.moving.mode.is_empty() { return }
     if !app.menu.kind.is_empty() {
         if kind == terminal.MOUSE_SCROLL_DOWN || kind == terminal.MOUSE_SCROLL_UP {
             app.menu.navigate(if kind == terminal.MOUSE_SCROLL_UP { terminal.KEY_UP } else { terminal.KEY_DOWN }, app.lines)
@@ -164,5 +169,7 @@ pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) n
     app.scroll.select(app.rows, i, app.height)
     if button == 2 { if !row.thread.is_empty() { app.menu_for(row.thread) }; return }
     if row.thread.is_empty() || (!app.inbox && x <= 2 && row.children > 0) { app.toggle_fold(row, !row.collapsed); return }
-    app.row_key(row, terminal.KEY_ENTER)?
+    if !app.inbox && app.frame.thread(row.thread) is .Some(t) && t.state != "archived" {
+        app.begin_move(row.thread, "press", y)
+    } else { app.row_key(row, terminal.KEY_ENTER)? }
 }
