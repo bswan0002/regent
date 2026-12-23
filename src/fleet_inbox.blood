@@ -84,6 +84,7 @@ pub fn App.draw_inbox_edit(app: App, mut u: terminal.Screen) {
 }
 
 pub fn App.paste(mut app: App, text: str) {
+    if app.menu.kind == "palette" { app.palette.query.insert(clean_input(text, false)); app.palette.search(); return }
     if !app.compose.purpose.is_empty() && app.compose.receipt.is_empty() {
         app.compose.box.insert(clean_input(text, false))
     }

@@ -1,0 +1,222 @@
+namespace regent
+
+// Keep results, order, command targets and query together. A new arrival can
+// add the last row, but can't move the option under a user's cursor.
+pub struct Choice {
+    pub action: str
+    pub title: str
+    pub target: str = ""
+    pub aliases: str = ""
+    pub group: str = "Commands"
+    pub project: str = ""
+}
+
+pub struct Palette {
+    pub entries: Vec<Choice> = []
+    pub matches: Vec<Choice> = []
+    pub query: TextBox = TextBox {}
+    pub scope: str = ""
+    pub all: bool = false
+    pub more: u64 = 0
+    pub at: u64 = 0
+    pub top: u64 = 0
+}
+
+pub fn Palette.add(mut p: Palette, action: str, title: str, aliases: str, target: str) {
+    p.entries.push(Choice { action: action.clone(), title: title.clone(), aliases: aliases.clone(), target: target.clone() })
+}
+
+pub fn Palette.thread(mut p: Palette, t: Status, group: str) {
+    let place = if t.project.is_empty() { "" } else { "    ${t.project}" }
+    let state = if !t.approvals.is_empty() { "approval" } else { t.turn_state.clone() }
+    p.entries.push(Choice {
+        action: "open", target: t.id.clone(), title: "${t.name}$place    $state", project: t.project.clone(),
+        group: group.clone(), aliases: "${t.role} ${t.harness} ${t.id} ${t.first_line}"
+    })
+}
+
+pub fn Palette.search(mut p: Palette) {
+    let typed = p.query.current.text.trim()
+    let commands = typed.starts_with(">")
+    let query = if commands { typed[1..].trim() } else { typed.clone() }
+    let visible: Vec<Choice> = []
+    let lines: Vec<str> = []
+    for entry in p.entries {
+        if entry.action == "open" {
+            if commands || (!p.all && !p.scope.is_empty() && entry.project != p.scope) { continue }
+            if query.is_empty() && entry.group == "Threads" { continue }
+        }
+        visible.push(entry.clone())
+        lines.push("${entry.title} ${entry.aliases}")
+    }
+    p.matches = []
+    if query.is_empty() { p.matches = visible }
+    else {
+        let matcher = fuzzy.Matcher.new(.Insensitive)
+        let ranked = matcher.rank_lines(query, lines, 200, .Fuzzy)
+        for found in ranked { p.matches.push(visible[found.index].clone()) }
+    }
+    p.at = 0
+    p.top = 0
+}
+
+pub fn App.visit(mut app: App, id: str) {
+    let recent: Vec<str> = [id.clone()]
+    for old in app.recent { if id != old && recent.len() < 20 { recent.push(old.clone()) } }
+    app.recent = recent
+}
+
+pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
+    let p = Palette { scope: if app.explicit.is_empty() { app.frame.scope.clone() } else { app.explicit.clone() } }
+    if keep { p.query = app.palette.query.clone(); p.all = app.palette.all }
+    let seen: Vec<str> = []
+    for a in app.frame.alerts {
+        if a.resolved != 0 || seen.contains(a.thread) { continue }
+        if app.frame.thread(a.thread) is .Some(t) && t.state != "archived" {
+            p.thread(t, "Waiting")
+            seen.push(a.thread.clone())
+        }
+    }
+    for id in app.recent {
+        if seen.contains(id) { continue }
+        if app.frame.thread(id) is .Some(t) && t.state != "archived" {
+            p.thread(t, "Recent")
+            seen.push(id.clone())
+        }
+    }
+    if app.inbox { p.add("view", "Open Fleet  i", "tree threads", "") }
+    else { p.add("view", "Open Inbox  i", "questions messages approvals", "") }
+    if app.current() is .Some(row) {
+        if app.frame.thread(row.thread) is .Some(t) && t.state != "archived" {
+            let name = t.name.clone()
+            p.add("menu", "Menu    $name  m", "layouts actions", t.id)
+            let open = if t.mode == "attached" { "Focus" } else { "Attach" }
+            p.add("attach", "$open    $name  o", "native terminal", t.id)
+            if !app.frame.waits_on(t.id).is_empty() { p.add("cancel", "Cancel oldest wait    $name  c", "command", app.frame.waits_on(t.id)[0].id) }
+            p.add("archive", "Archive…    $name  X", "close", t.id)
+            p.add("move", "Move Thread…    $name  M", "reorder parent", t.id)
+        }
+        if app.inbox && app.frame.item(row.key) is .Some(a) {
+            if a.kind == "message" && a.resolved == 0 { p.add("read", "Mark Message read  x", "", a.id) }
+            if a.kind == "budget" { p.add("budget", "Reset Wake budget  b", "", a.id) }
+            p.add("reply", if a.kind == "question" { "Answer question  r" } else { "Reply  r" }, "message", a.id)
+        }
+    }
+    p.add("next", "Select next Thread that needs you  n", "attention", "")
+    p.add("scope", if app.scope().is_empty() { "Show this project  p" } else { "Show all projects  p" }, "scope", "")
+    p.add("archive-view", if app.inbox { "Toggle read Messages  a" } else { "Toggle archived Threads  a" }, "show hide", "")
+    p.add("refresh", "Refresh pull requests  R", "github", "")
+    if app.offline { p.add("retry", "Reconnect to the daemon  r", "retry lost", "") }
+    p.add("keys", "Keyboard shortcuts  ?", "help bindings", "")
+    p.add("quit", "Quit  q", "exit close", "")
+    for t in app.frame.rows {
+        if !seen.contains(t.id) && t.state != "archived" { p.thread(t, "Threads") }
+    }
+    p.search()
+    app.palette = p
+    app.menu = Panel { kind: "palette" }
+    app.notice = ""
+}
+
+pub fn App.palette_tick(mut app: App) {
+    if app.menu.kind != "palette" { return }
+    let p = app.palette
+    let new: Vec<str> = []
+    let known = [e.target.clone() for e in p.entries if e.group == "Waiting"]
+    let typed = p.query.current.text.trim()
+    for a in app.frame.alerts {
+        if a.resolved > 0 || known.contains(a.thread) || new.contains(a.thread) { continue }
+        let .Some(t) = app.frame.thread(a.thread) else { continue }
+        if !p.all && !p.scope.is_empty() && p.scope != t.project { continue }
+        new.push(a.thread.clone())
+    }
+    app.palette.more = if typed.is_empty() { new.len() } else { 0u64 }
+}
+
+pub fn App.draw_palette(app: App, mut screen: terminal.Screen) {
+    terminal.clear(mut screen.grid)
+    let p = app.palette
+    let scope = if p.all || p.scope.is_empty() { "All projects" } else { p.scope.clone() }
+    paint(mut screen, 0, " Search  ${p.query.current.caret()}", 6, true)
+    paint(mut screen, 1, " $scope    Tab scope    > commands    Esc close", 8, false)
+    let n = p.matches.len() + if p.more == 0 { 0u64 } else { 1u64 }
+    if n == 0 { paint(mut screen, 2, " No matches", 8, false) }
+    for i in p.top..std.num.min(n, p.top + offset(app.lines, 3)) {
+        let active = p.at == i
+        let cursor = if active { ">" } else { " " }
+        let line = if i == p.matches.len() { "Show ${p.more} new results" }
+            else { "${p.matches[i].group}    ${p.matches[i].title}" }
+        paint(mut screen, 2+i-p.top, " $cursor $line", 255, active)
+    }
+    paint(mut screen, offset(app.lines, 1), " ${app.notice}", 3, false)
+}
+
+priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let i = app.palette.at
+    if i == app.palette.matches.len() && app.palette.more != 0 { app.palette_start(true); return }
+    let .Some(c) = app.palette.matches.get_cloned(i) else { return }
+    if !app.offline { app.refresh()? }
+    if app.offline && c.action != "retry" && c.action != "quit" && c.action != "keys" { app.notice = "Offline. Reconnect first."; return }
+    let id = c.target.clone()
+    if (["open", "attach", "menu", "archive", "move"].any { op => op == c.action }) {
+        if !(app.frame.thread(id) is .Some(t) && t.state != "archived") { app.notice = "Thread no longer available"; return }
+    }
+    if c.action == "read" || c.action == "reply" || c.action == "budget" {
+        if app.frame.item(id) is .None { app.notice = "Item no longer available"; return }
+        app.focus(id)
+    }
+    app.menu = Panel {}
+    match c.action {
+        "open" => { app.open_tree(id); app.visit(id); app.menu_for(id) }
+        "view" => app.change_view()
+        "menu" => app.menu_for(id)
+        "attach" => { app.visit(id); let _ = app.command(["attach", id])? }
+        "archive" => app.ask_archive(id)
+        "move" => { app.open_tree(id); app.begin_move(id, "keyboard", 0) }
+        "cancel" => { let _ = app.command(["cancel", id])? }
+        "next" => app.key('n', 0, false)?
+        "reply" => app.key('r', 0, false)?
+        "budget" => app.key('b', 0, false)?
+        "read" => app.key('x', 0, false)?
+        "scope" => app.key('p', 0, false)?
+        "archive-view" => app.key('a', 0, false)?
+        "refresh" => app.refresh_pulls()?
+        "retry" => app.retry = true
+        "keys" => app.menu = help_panel()
+        "quit" => app.quit = true
+        _ => ()
+    }
+}
+
+pub fn App.palette_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
+    if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) { app.menu = Panel {}; return }
+    if code == terminal.KEY_ENTER && mods == 0 { app.choose()?; return }
+    if code == terminal.KEY_TAB { app.palette.all = !app.palette.all; app.palette.search(); return }
+    let step = std.num.max(1u64, offset(app.lines, 3))
+    let n = app.palette.matches.len() + if app.palette.more == 0 { 0u64 } else { 1u64 }
+    let last = offset(n, 1)
+    let i = app.palette.at
+    if code == terminal.KEY_UP { i = offset(i, 1) }
+    else if code == terminal.KEY_DOWN { i = std.num.min(last, i+1) }
+    else if code == terminal.KEY_PAGE_UP { i = offset(i, step) }
+    else if code == terminal.KEY_PAGE_DOWN { i = std.num.min(last, i+step) }
+    else {
+        app.palette.query.edit(code, mods, false)
+        app.palette.search()
+        return
+    }
+    app.palette.at = i
+    if i < app.palette.top { app.palette.top = i }
+    if i >= app.palette.top+step { app.palette.top = i+1-step }
+}
+
+pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        app.palette_key(if kind == terminal.MOUSE_SCROLL_UP { terminal.KEY_UP } else { terminal.KEY_DOWN }, 0)?
+    }
+    if kind != terminal.MOUSE_PRESS || button != 0 { return }
+    let n = app.palette.matches.len() + if app.palette.more == 0 { 0u64 } else { 1u64 }
+    if y < 2 || y+1 >= app.lines || y-2+app.palette.top >= n { app.menu = Panel {}; return }
+    app.palette.at = y-2+app.palette.top
+    app.choose()?
+}

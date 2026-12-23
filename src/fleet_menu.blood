@@ -29,6 +29,7 @@ pub fn help_panel() -> Panel {
 
 pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
     if !app.compose.purpose.is_empty() { app.draw_inbox_edit(mut u); return }
+    if app.menu.kind == "palette" { app.draw_palette(mut u); return }
     let menu = app.menu
     if menu.kind.is_empty() { return }
     if menu.kind == "archive" {
@@ -148,7 +149,9 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.menu.kind == "palette" { app.palette_mouse(kind, button, y)?; return }
     if !app.compose.purpose.is_empty() || app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
+    if app.menu.kind.is_empty() && kind == terminal.MOUSE_PRESS && y + 1 == app.lines && x < 18 { app.palette_start(false); return }
     if app.moving.mode == "drag" || app.moving.mode == "press" { app.drag_mouse(kind, y)?; return }
     if !app.moving.mode.is_empty() { return }
     if !app.menu.kind.is_empty() {
