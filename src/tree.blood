@@ -1,0 +1,147 @@
+namespace regent
+
+/// Names may be reused. Edges and promised deliveries always refer to immutable ids.
+pub fn Fleet.subtree(f: Fleet, root: str) -> Vec<str> {
+    let ids: Vec<str> = [root.clone()]
+    let at = 0u64
+    while at < ids.len() {
+        for key in f.agents.keys_view() {
+            let .Some(a) = f.agents.get_view(key) else { continue }
+            if !a.archived && a.parent == ids[at] && !ids.contains(key) { ids.push(key.clone()) }
+        }
+        at += 1
+    }
+    ids
+}
+
+pub fn Fleet.siblings(f: Fleet, project: str, parent: str) -> Vec<str> {
+    let rows: Vec<(u64, str)> = []
+    for key in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(key) else { continue }
+        if !a.archived && a.project == project && a.parent == parent { rows.push((a.order, key.clone())) }
+    }
+    rows.sort_by_key { row => row.0 }
+    [row.1.clone() for row in rows]
+}
+
+pub fn Fleet.validate_parent(f: Fleet, a: Agent, parent: str, actor: str) fails { Fault } {
+    if parent.is_empty() { return }
+    let p = f.agent(parent)?
+    if p.archived || p.project != a.project { fail Fault { text: "the parent must be live in the same project" } }
+    if a.parent == parent && !a.archived && f.agents.contains(a.id) { return }
+    let moving = f.subtree(a.id)
+    if moving.contains(parent) { fail Fault { text: "a thread cannot move under itself or its descendants" } }
+    if actor == HUMAN { return }
+    if f.siblings(p.project, p.id).len() >= p.max_children { fail Fault { text: "${p.name} reached its child limit" } }
+    let height = 1u64
+    for key in moving {
+        let cursor = key.clone()
+        let h = 1u64
+        while cursor != a.id {
+            cursor = f.agent(cursor)?.parent
+            h += 1
+        }
+        if h > height { height = h }
+    }
+    let ancestor = parent.clone()
+    while !ancestor.is_empty() {
+        let node = f.agent(ancestor)?
+        if height > node.max_depth { fail Fault { text: "this would exceed ${node.name}'s depth limit" } }
+        ancestor = node.parent.clone()
+        height += 1
+    }
+}
+
+pub fn Fleet.place(mut f: Fleet, mut a: Agent, args: Args, actor: str) fails { Fault } {
+    if args.has("--parent") && args.has("--no-parent") { fail Fault { text: "choose --parent or --no-parent" } }
+    if args.has("--before") && args.has("--after") { fail Fault { text: "choose --before or --after" } }
+    let parent = if args.has("--no-parent") { "" }
+        else if args.get("--parent") is .Some(p) { f.find_thread(a.project, p)?.id } else { a.parent.clone() }
+    f.validate_parent(a, parent, actor)?
+    let neighbor = args.get("--before") ?? (args.get("--after") ?? "")
+    if neighbor.is_empty() && a.parent == parent && !a.archived { return }
+    let side = if neighbor.is_empty() { "" } else { f.find_thread(a.project, neighbor)?.id }
+    let siblings = [id.clone() for id in f.siblings(a.project, parent) if id != a.id]
+    if !side.is_empty() && !siblings.contains(side) { fail Fault { text: "place it beside a live sibling" } }
+    a.parent = parent
+    let index = 0u64
+    for id in siblings {
+        if side == id && args.has("--before") { a.order = index; index += 1 }
+        let other = f.agent(id)?
+        if other.order != index { other.order = index; f.put_agent(other) }
+        index += 1
+        if side == id && args.has("--after") { a.order = index; index += 1 }
+    }
+    if side.is_empty() { a.order = index }
+}
+
+pub fn validate_name(name: str) fails { Fault } {
+    let reserved = name == HUMAN || is_message_id(name) || name.starts_with("thread-") || name.starts_with("batch-")
+    if !valid_name(name) || reserved { fail Fault { text: "invalid thread name $name" } }
+}
+
+pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) -> Response fails { Fault } {
+    let args = parse_args(w, ["--json", "--reset", "--force", "--if-idle", "--parent=", "--no-parent", "--reason="])?
+    if args.rest.len() != (if cmd == "rename" { 2 } else { 1 }) { fail Fault { text: "expected a thread${if cmd == "rename" { " and new name" } else { "" }}" } }
+    let a = f.find_thread(scope, args.rest[0])?
+    let json = args.has("--json")
+    if cmd == "budget" {
+        let released = if args.has("--reset") { f.refill(a.id, false)? } else { 0u64 }
+        let left = f.agent(a.id)?.budget
+        let held = [m.id.clone() for m in f.open_messages() if m.to == a.id && m.held].len()
+        return result(if json { "{\"left\":$left,\"held\":$held,\"released\":$released,\"limit\":${a.limit}}" }
+            else { "${a.name}: $left/${a.limit} wakes, $held held, $released released" })
+    }
+    if cmd == "unarchive" {
+        if a.archived {
+            if (try f.find_thread(a.project, a.name)).is_ok() { fail Fault { text: "${a.name} is taken" } }
+            if !a.run.is_empty() { fail Fault { text: "wait for the host to finish closing" } }
+            f.place(mut a, args, actor)?
+            a.archived = false
+            a.archived_at = 0
+            a.stopped = false
+            a.stop_reason = ""
+            f.put_agent(a)
+        }
+    } else if cmd == "rename" {
+        let name = args.rest[1].clone()
+        validate_name(name)?
+        if a.archived { fail Fault { text: "unarchive it before renaming it" } }
+        if (try f.find_thread(a.project, name)).is_ok() { fail Fault { text: "$name is taken" } }
+        a.name = name
+        f.put_agent(a)
+    } else if !a.archived {
+        let tree = f.subtree(a.id)
+        let force = args.has("--force")
+        let archiving = cmd != "stop"
+        let idle = args.has("--if-idle") || (cmd == "rm" && !force)
+        let close: Vec<str> = []
+        for key in tree {
+            let t = f.agent(key)?
+            if idle {
+                if t.busy || !t.turn.is_empty() || !t.approvals.is_empty() { fail Fault { text: "${t.name} is busy" } }
+                for m in f.open_messages() {
+                    if m.to == key || (m.kind is .Request && m.from == key) { fail Fault { text: "${t.name} has outstanding ${m.id}" } }
+                }
+            }
+            if archiving && t.attached {
+                if !force && (actor != HUMAN || (idle && t.user_at != 0 && f.now < t.user_at + 1_800_000)) {
+                    fail Fault { text: "${t.name} is attached, use --force to close its TUI" }
+                }
+                close.push(key.clone())
+            }
+            if archiving && t.yield_until > f.now && !force { fail Fault { text: "${t.name} is attaching" } }
+        }
+        if !close.is_empty() {
+            for key in close {
+                let t = f.agent(key)?
+                t.exit = true
+                f.put_agent(t)
+            }
+            return Response { again: true }
+        }
+        tree.reverse()
+        for id in tree { f.halt(id, actor, args.get("--reason") ?? cmd, archiving)? }
+    }
+    result(if json { std.json.encode(f.agent(a.id)?) } else { "${a.name} (${a.id})" })
+}

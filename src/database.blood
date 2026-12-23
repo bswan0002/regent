@@ -1,0 +1,93 @@
+namespace regent
+
+// Only the daemon opens this database. Each command, its receipt and its outgoing work
+// commit together. On a failed commit the daemon exits. Its successor reads what made it.
+pub struct Fleet {
+    pub agents: Map<str, Agent> = Map.new()
+    pub messages: Map<str, Message> = Map.new()
+    pub pending: Vec<str> = []
+    pub draining: bool = false
+    pub heartbeat: Map<str,u64> = Map.new()
+    pub serial: u64 = 0
+    pub now: u64 = 0
+    pub dirty: Map<str, str> = Map.new()
+}
+
+pub fn Fleet.put_agent(mut f: Fleet, a: Agent) {
+    f.dirty.insert("a/${a.id}", std.json.encode(a))
+    f.agents.insert(a.id.clone(), a.clone())
+}
+
+pub fn Fleet.put_message(mut f: Fleet, m: Message) {
+    if m.state.is_open() {
+        if !f.pending.contains(m.id) { f.pending.push(m.id.clone()) }
+    } else if f.pending.contains(m.id) {
+        f.pending = [id.clone() for id in f.pending if id != m.id]
+    }
+    f.dirty.insert("m/${m.id}", std.json.encode(m))
+    f.messages.insert(m.id.clone(), m.clone())
+}
+
+pub fn Fleet.sequence(mut f: Fleet) -> u64 {
+    f.serial += 1
+    f.dirty.insert("seq", "${f.serial}")
+    f.serial
+}
+
+pub fn setup(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?
+    let _ = db.exec("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, v TEXT NOT NULL);")?
+}
+
+priv fn db_text(v: bsqlite.OwnedVal) -> str fails { bsqlite.Error } {
+    let .Text(bytes) = v else { fail .Corrupt }
+    std.text.from_utf8(bytes) catch { _ => fail .Corrupt }
+}
+
+priv fn db_value(s: str) -> bsqlite.OwnedVal { .Text(std.bytes.of_str(s)) }
+
+priv fn unpack<T: std.Json>(s: str) -> T fails { bsqlite.Error } {
+    std.json.decode<T>(s) catch { std.json.Bad { .. } => fail .Corrupt }
+}
+
+pub fn restore(mut db: bsqlite.Database) -> Fleet needs { std.sys.Fs } fails { bsqlite.Error } {
+    let f = Fleet {}
+    let rows = db.query("SELECT k,v FROM state ORDER BY rowid")?
+    for row in rows.rows {
+        let key = db_text(row.vals[0])?
+        let value = db_text(row.vals[1])?
+        if key == "seq" {
+            f.serial = std.num.parse_u64(value) catch { std.Malformed { .. } | std.Overflow { .. } => fail .Corrupt }
+        } else if key.starts_with("a/") {
+            let a = unpack<Agent>(value)?
+            f.agents.insert(a.id.clone(), move a)
+        } else if key.starts_with("m/") {
+            let m = unpack<Message>(value)?
+            if m.state.is_open() { f.pending.push(m.id.clone()) }
+            f.messages.insert(m.id.clone(), move m)
+        } else { fail .Unsupported }
+    }
+    f
+}
+
+pub fn recalled(mut db: bsqlite.Database, id: str) -> Option<Response> needs { std.sys.Fs } fails { bsqlite.Error } {
+    if id.is_empty() { return .None }
+    let rows = db.query_params("SELECT v FROM receipts WHERE id=?", [db_value(id)])?
+    if rows.rows.is_empty() { return .None }
+    .Some(unpack<Response>(db_text(rows.rows[0].vals[0])?)?)
+}
+
+pub fn commit(mut db: bsqlite.Database, mut f: Fleet, id: str, r: Response) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if f.dirty.is_empty() { return }
+    db.exec("BEGIN IMMEDIATE")?
+    for key in f.dirty.keys_view() {
+        let value = f.dirty.get(key) catch { _ => fail .Corrupt }
+        db.exec_params("INSERT INTO state(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [db_value(key), db_value(value)])?
+    }
+    if !id.is_empty() {
+        db.exec_params("INSERT INTO receipts(id,v) VALUES(?,?)", [db_value(id), db_value(std.json.encode(r))])?
+    }
+    db.exec("COMMIT")?
+    f.dirty = Map.new()
+}

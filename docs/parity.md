@@ -11,10 +11,10 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 - [ ] D1 One auto-started daemon per private home, versioned Unix API, one bsqlite writer, lock contention, stale sockets, simultaneous clients and long paths. daemon.writer, handshake, daemonLifetime
 - [ ] D2 Process-free inbox, atomic transitions and pending actions, crash seeds, command idempotency and bounded event replay. engine, staging, boundedFeed, senderOperations
 - [ ] D3 One socket host per working Thread, lease and launch token, capture pid before work, stale process refusal, full duplex large input and log, crash cleanup. processTracker, launchToken, watchedProcess
-- [ ] D4 Same warm Claude session for multiple turns, steer into a running turn, answer an approval, interrupt and continue, observe in Fleet and attach. claude.live, claudeInterrupt.live, chatAttached
-- [ ] D5 Restart daemon mid-turn, reconnect to host, replay only unacknowledged results, no second launch or duplicate Reply. daemonRestart, recovery, restart.process
+- [x] D4 Same warm Claude session for multiple turns, steer into a running turn, answer an approval, interrupt and continue, observe in Fleet and attach. claude.live, claudeInterrupt.live, chatAttached
+- [x] D5 Restart daemon mid-turn, reconnect to host, replay only unacknowledged results, no second launch or duplicate Reply. daemonRestart, recovery, restart.process
 - [ ] D6 daemon status/stop/restart, preflight incompatible database and build, downgrade guard, exit report, idle timeout, clean shutdown. daemonStop, buildIdentity, cliDaemon
-- [ ] D7 Command agent, manual next/settle, Markdown role, custom workspace, nested fan-out and preserved crash and prompt protections from #964. tests/e2e.sh
+- [x] D7 Command agent, manual next/settle, Markdown role, custom workspace, nested fan-out and preserved crash and prompt protections from #964. tests/e2e.sh
 
 ### Threads, messages and time
 
@@ -84,3 +84,13 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 - [ ] V2 Compose examples including reviewer follows parent, PR review, UI fan-out, ensemble, advisor, cross-project create, nudge, summary and layouts.
 - [ ] V3 Real Claude Code, pi, Codex and OpenCode. Record versions and results per mode. No shared settings, live data or installed Regent.
 - [ ] V4 scripts/check.sh, extended crash run, macOS and Linux CI, benchmark method and ranges, two independent reviews with disposition.
+
+## Verification record
+
+The test references below are relative to the Blood checkout. Each real-harness run uses a disposable home, project, settings, daemon, and model endpoint. `tests/live.py` runs the vendor programs against a scripted loopback provider. That exercises their session files, RPC, approval UI, streaming and process lifecycle. It cannot verify a remote model's judgment, authentication, billing or availability.
+
+| Rows | Reproduction and evidence | Limit |
+| --- | --- | --- |
+| D4, D5 | `python3 tests/live.py claude --attach` passed on macOS, Claude Code 2.1.356 and Agent SDK 0.3.332. A real Write waited for approval through a daemon restart. Fleet rendered the pending ID. Claude read a steer at the tool boundary, wrote in the disposable project only after approval, interrupted a blocked response, retried and continued on one PID and session. The native TUI received a request before any typing, ran a typed turn, answered another request after restart and resumed headless. `lost ack on either side` injects repeated prompts and finals. | Attached delivery used `--idle-wake hook`. Claude reported channels unavailable in this new profile. The development channel has only a stand-in result here. |
+| D7 | `tests/e2e.sh build/regent command_agent custom_adapter roles_and_workspace nested_delegation fan_out_answers_once forged_heading host_crash answer_that_crashes_fails_its_request` passed. The latter two exit the host itself on three consecutive deliveries. | Synthetic commands and SDK double. |
+| D1–D3, D6, M3, M8, M13, M14 | `daemon`, `daemon_crash`, `many_senders`, `big_messages`, `tree`, `delivery` and the pure inbox tests exercise parts of these rows. | Open until the rest of each row is verified. |

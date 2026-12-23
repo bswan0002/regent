@@ -1,0 +1,157 @@
+namespace regent
+
+// No database or scheduling in a host. It owns one child, forwards the daemon's commands,
+// and keeps an event until the daemon has committed it. The lease is checked on every call.
+pub struct Link {
+    pub home: str
+    pub call: Call
+    pub ack: u64 = 0
+    pub number: u64 = 0
+}
+
+pub fn Link.call_daemon(link: Link, name: str, input: str) -> str needs { std.sys.Host } fails { Fault } {
+    let call = link.call.clone()
+    call.words = [name.clone()]
+    call.input = input.clone()
+    loop {
+        let r = exchange(link.home, call) catch {
+            std.sys.IoError { kind: .Invalid, path } => fail Fault { text: "invalid host frame: $path" }
+            std.sys.IoError { .. } => {
+                // There may be no daemon for a while. Stay with the harness until it returns.
+                std.sys.Clock.sleep(std.time.millis(100))
+                continue
+            }
+        }
+        if r.code != 0 { fail Fault { text: r.error.clone() } }
+        return r.output.clone()
+    }
+}
+
+pub fn Link.send(mut link: Link, op: str, id: str, text: str, data: str) -> Action needs { std.sys.Host } fails { Fault } {
+    if !op.is_empty() { link.number += 1 }
+    let p = Pulse { ack: link.ack, number: link.number, op: op.clone(), id: id.clone(), text: text.clone(), data: data.clone() }
+    let raw = link.call_daemon("_pulse", std.json.encode(p))?
+    std.json.decode<Action>(raw) catch { std.json.Bad { .. } => fail Fault { text: "invalid daemon action" } }
+}
+
+pub fn Link.poll(mut link: Link) -> Action needs { std.sys.Host } fails { Fault } {
+    link.send("", "", "", "")?
+}
+
+pub fn host(home: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let call = request(["_hello"])?
+    call.id = ""
+    let link = Link { home: home.clone(), call }
+    let hello = link.call_daemon("_hello", "")?
+    let info = std.json.decode<HostConfig>(hello) catch { std.json.Bad { .. } => fail Fault { text: "invalid host configuration" } }
+    let why = try {
+        drive(mut link, info)?
+        ""
+    } catch {
+        std.sys.IoError { kind, path } => "$kind: $path"
+        Fault { text } => text
+    }
+    let _ = link.send("gone", "", why, "")?
+}
+
+priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let a = info.agent.clone()
+    let cli = std.sys.Process.self_path()?
+    let action = link.poll()?
+    if action.op != "prompt" { return }
+    let launch = turn_launch(a, info.instructions)
+    let cmd = recorded(cli, launch)
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(link.home, a)
+    env.push("REGENT_MESSAGE=${action.id}")
+    env.push("REGENT_CLI=$cli")
+    cmd.env = .Some(move env)
+    let errors = "${link.home}/logs/${a.id}.err"
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .File { path: errors.clone() }, own_group: true, reset_sigpipe: true
+    })?
+    link.ack = action.seq
+    let input = if guide_in_prompt(a.harness) && !a.born { "${info.instructions}\n\n${action.text}" } else { action.text.clone() }
+    let t = Turn {}
+    let exit = pump(mut link, mut child, a.harness, input, mut t) catch {
+        Fault { text } => {
+            std.sys.IoChild.abort(move child)
+            fail Fault { text }
+        }
+        std.sys.IoError { kind, path } => {
+            std.sys.IoChild.abort(move child)
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    if exit is .None {
+        std.sys.IoChild.abort(move child)
+        return
+    }
+    let status = std.sys.IoChild.wait(move child)?
+    let clean = status is .Code(0)
+    let ok = clean && t.error.is_empty() && (a.harness == "exec" || t.ended || !t.text.is_empty())
+    let answer = if ok { t.text.trim() }
+        else if !t.error.is_empty() { t.error.clone() }
+        else { "${a.harness} ended [$status]\n${t.text.trim()}\n${tail(errors)?}".trim() }
+    let _ = link.send(if ok { "final" } else { "failed" }, action.id, answer, "")?
+}
+
+/// Drain in both directions even if a command fills stdout before reading its input.
+priv fn pump(mut link: Link, mut child: std.sys.IoChild, harness: str, input: str, mut t: Turn) -> Option<std.sys.Exit> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let bytes = std.bytes.of_str(input)
+    let sent = 0u64
+    let line = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    let closed = false
+    let exit: Option<std.sys.Exit> = .None
+    let checked = std.sys.Clock.now()
+    let born = false
+    loop {
+        if sent < bytes.len() {
+            sent += child.write_some(bytes[sent..]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => 0
+                std.sys.IoError { kind: .BrokenPipe, .. } => bytes.len() - sent
+                _ => ?
+            }
+        }
+        if sent == bytes.len() { child.close_stdin() }
+        chunk.clear()
+        let quiet = false
+        if !closed {
+            let n = child.read_stdout_within(mut chunk, if sent < bytes.len() { 2_000_000 } else { 50_000_000 }) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => {
+                    quiet = true
+                    0u64
+                }
+                _ => ?
+            }
+            if n > 0 { take_lines(harness, chunk, mut line, mut t)? }
+            closed = n == 0 && !quiet
+            if t.began && !born {
+                link.send("session", "", t.session, "")?
+                born = true
+            }
+        }
+        if exit is .None { exit = if closed { child.wait_within(50_000_000)? } else { child.try_wait()? } }
+        if exit is .Some(_) && (closed || quiet) {
+            if line.len() > 0 { take_lines(harness, b"\n", mut line, mut t)? }
+            return exit
+        }
+        if exit is .Some(_) || std.sys.Clock.now() - checked < 50_000_000 { continue }
+        checked = std.sys.Clock.now()
+        let next = link.poll()?
+        if next.op == "close" || next.op == "interrupt" {
+            link.ack = next.seq
+            return .None
+        }
+    }
+}
+
+priv fn take_lines(harness: str, chunk: [u8], mut line: std.bytes.Bytes, mut t: Turn) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for b in chunk {
+        if b != '\n' { line.push_byte(b); continue }
+        let text = read_line(harness, std.sys.decode_utf8_lossy(line.view_of().to_vec()), mut t)
+        if !text.is_empty() { say(text)? }
+        line.clear()
+    }
+}

@@ -1,0 +1,90 @@
+namespace regent
+
+/// A client never holds a socket while waiting for user input or for another turn.
+pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let call = request(words)?
+    let name = words[0].clone()
+    if name == "wait" { return wait_for(home, call, false)? }
+    if name == "settle" || name == "_hook" || (name != "run" && call.words.contains("-")) {
+        call.input = read_stdin()?
+    }
+    let json = call.words.contains("--json")
+    let watch = name == "peek" || ((name == "list" || name == "ls") && call.words.contains("--watch"))
+    let deadline = now_ms() + 15_000
+    let previous: Option<str> = .None
+    loop {
+        let r = rpc(home, call)?
+        if r.code != 0 { return report(r, json)? }
+        if r.again {
+            if now_ms() > deadline { fail Fault { text: "still waiting for attached TUI to close" } }
+            std.sys.Clock.sleep(std.time.millis(100))
+            call.id = new_session("claude")?
+            continue
+        }
+        if name == "send" && call.words.contains("--wait") {
+            call.words = ["wait", r.output.clone()]
+            return wait_for(home, call, true)?
+        }
+        if !watch { return report(r, json)? }
+        if previous is .None || (previous ?? "") != r.output {
+            say(r.output)?
+            previous = .Some(r.output.clone())
+        }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+pub fn duration(text: str) -> u64 fails { Fault } {
+    let value = 0u64
+    let start = 0u64
+    for i in 0..=text.len() {
+        if i == text.len() && i == start { break }
+        let c = if i == text.len() { 's' } else { text.byte(i) }
+        if c >= '0' && c <= '9' { continue }
+        let unit: u64 = match c {
+            's' => 1000
+            'm' => 60_000
+            'h' => 3_600_000
+            'd' => 86_400_000
+            _ => fail Fault { text: "bad duration $text" }
+        }
+        let n = std.num.parse_u64(text[start..i]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "bad duration $text" } }
+        if n > 315_360_000 / (unit / 1000) || value > 315_360_000_000 { fail Fault { text: "duration too large: $text" } }
+        value += n * unit
+        start = i + 1
+    }
+    if value == 0 { fail Fault { text: "expected a positive duration" } }
+    value
+}
+
+priv fn wait_for(home: str, c: Call, implicit: bool) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(c.words[1..], ["--any", "--timeout=", "--json"])?
+    if args.rest.is_empty() { fail Fault { text: "wait needs a request id" } }
+    let deadline = if args.get("--timeout") is .Some(t) { now_ms() + duration(t)? } else { 0u64 }
+    let call = c.clone()
+    call.id = ""
+    let done: Vec<str> = []
+    loop {
+        let remaining: Vec<str> = []
+        for id in args.rest {
+            call.words = ["_wait", id.clone()]
+            let r = rpc(home, call)?
+            if r.code != 0 { return report(r, args.has("--json"))? }
+            let items = std.json.decode<Vec<Message>>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid wait response" } }
+            for m in items {
+                if m.state.is_open() { remaining.push(m.id.clone()); continue }
+                if done.contains(m.id) { continue }
+                done.push(m.id.clone())
+                if args.has("--json") { say(std.json.encode(m))? } else { say(m.reply)? }
+                if implicit && !(m.state is .Done) { return 1 }
+                if args.has("--any") { return 0 }
+            }
+        }
+        if remaining.is_empty() { return 0 }
+        if deadline != 0 && now_ms() >= deadline {
+            std.sys.Stdio.eprintln("still open: ${std.text.join(remaining, ", ")}")
+            return 2
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}

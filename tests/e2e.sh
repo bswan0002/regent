@@ -7,8 +7,10 @@ R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX")
 root=$(cd "$root" && pwd -P)
+export REGENT_CLAUDE_SDK="$here/claude.mjs"
 export R PATH="$here/bin:$PATH"
-unset REGENT_AGENT
+unset REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL
+export REGENT_DAEMON_IDLE_SECONDS=5
 failures=0
 
 fail() { echo "  FAILED: $*"; failures=$((failures + 1)); }
@@ -29,6 +31,88 @@ ls_state() { "$R" ls --json | tr '{' '\n' | grep "\"name\":\"$1\"" | sed 's/.*"s
 agent_is() { [ "$(ls_state "$1")" = "$2" ]; }
 turns() { wc -l < "$REGENT_HOME/turns-$1" | tr -d ' '; }
 
+test_tree() {
+  $R new p -H none
+  $R new q -H none
+  $R new one -H none --parent p
+  $R new two -H none --parent p
+  $R set two --before one || fail reorder
+  has order "$($R list --descendants-of p | sed -n '2p')" two
+  id=$(field one id)
+  $R rename one first || fail rename
+  is identity "$(field first id)" "$id"
+  $R set p --parent first 2>/dev/null && fail "cycle allowed"
+  $R set first --parent q || fail reparent
+  $R archive p
+  $R show two 2>/dev/null && fail "child wasn't archived"
+  has stayed "$($R list)" first
+  $R unarchive "$id"
+  mid=$($R send first work --ask)
+  $R archive q --if-idle
+  is guard $? 2
+  $R stop q --reason break || fail stop
+  is "request stopped" "$(field "$mid" state)" Cancelled
+  $R archive q --if-idle || fail archive
+  $R unarchive "$id" 2>/dev/null && fail "restored below a closed thread"
+  $R unarchive "$id" --no-parent || fail restore
+  is restored "$(field first parent)" ""
+  $R archive "$id"
+  $R new first -H none || fail reuse
+  $R unarchive "$id" --no-parent 2>/dev/null && fail "reused name"
+}
+
+test_delivery() {
+  $R new a -H none --wake-budget 1
+  $R new b -H none
+  mid=$(REGENT_AGENT=b $R send a note)
+  is one "$(field "$mid" kind)" Note
+  $R next a >/dev/null; echo ok | $R settle a
+  REGENT_AGENT=b $R send a held
+  is held "$($R next a)" ""
+  has spent "$($R budget a)" "1 held"
+  $R budget a --reset
+  has "released" "$($R next a)" held
+  echo ok | $R settle a
+  mid=$($R send a --after 1s --ask later)
+  is "not ready" "$($R next a)" ""
+  $R daemon restart
+  sleep 1.1
+  has due "$($R next a)" later
+  echo resolved | $R settle a
+  is done "$($R wait "$mid" --timeout 3)" resolved
+  $R send a --after 1000000000d no 2>/dev/null && fail "duration overflow"
+}
+
+test_tui() {
+  $R new pilot -H none || { fail new; return; }
+  python3 "$here/terminal.py" || fail "terminal client"
+}
+
+test_daemon() {
+  before=$("$R" daemon status --json) || { fail "start: $before"; return; }
+  has version "$before" '"protocol":1'
+  is "one daemon" "$("$R" daemon status --json)" "$before"
+  "$R" daemon restart || fail restart
+  after=$("$R" daemon status --json)
+  [ "$before" != "$after" ] || fail "the daemon did not change"
+  has count "$after" '"threads":0'
+  "$R" daemon stop || fail stop
+}
+
+test_daemon_crash() {
+  "$R" _daemon & daemon_pid=$!
+  until_ok 5 test -S "$REGENT_HOME/api.sock" || return
+  $R new manual -H none || { fail new; return; }
+  id=$($R send manual task --ask) || { fail send; return; }
+  kill -9 "$daemon_pid"; wait "$daemon_pid" 2> /dev/null
+  has recovered "$($R next manual)" task
+  is once "$($R next manual)" ""
+  echo answer | $R settle manual
+  is result "$($R wait "$id" --timeout 3)" answer
+  $R daemon restart
+  is durable "$($R wait "$id" --timeout 3)" answer
+}
+
 test_command_agent() {
   $R new up -- tr a-z A-Z > /dev/null
   is "answer" "$($R send up hello --wait)" HELLO
@@ -40,17 +124,32 @@ test_command_agent() {
   has "missing program" "$($R send ghost x --wait)" "/no/such/program"
 }
 
+test_warm_restart() {
+  $R new warm
+  id=$($R send warm "await steer" --ask)
+  until_ok 5 grep -q 'await steer' "$REGENT_HOME/prompts-warm"
+  $R daemon restart || fail restart
+  $R send warm "second part" --mode steer
+  has steering "$($R wait "$id" --timeout 6)" "second part"
+  id=$($R send warm "need approval" --ask)
+  until_ok 5 sh -c '"$R" inbox | grep -q "Bash"'
+  approval=$($R inbox | awk '/^approval-/{print $1; exit}')
+  $R approve "$approval" || fail approve
+  has approved "$($R wait "$id" --timeout 5)" allow
+  is "one warm host" "$(sort -u "$REGENT_HOME/turns-warm" | wc -l | tr -d ' ')" 1
+}
+
 test_session_resumes() {
   $R new bot > /dev/null
   has "first" "$($R send bot one --wait)" "from human] one"
   has "second" "$($R send bot two --wait)" "from human] two"
   is "turns" "$(turns bot)" 2
-  out=$($R send bot "sh: die" --wait); is "failed turn" $? 1; has "reason" "$out" "model refused"
+  out=$($R send bot --ask "sh: die" --wait); is "failed turn" $? 1; has "reason" "$out" "model refused"
 }
 
 test_fan_out_answers_once() {
   $R new boss > /dev/null; $R new a > /dev/null; $R new b -- sh -c 'sleep 1; echo bee' > /dev/null
-  id=$($R send boss "sh: $R send a hi --join; $R send b hi --join")
+  id=$($R send boss --ask "sh: $R send a hi --join; $R send b hi --join")
   until_ok 10 state_is "$id" Waiting
   has "answer" "$($R wait "$id")" "heard:"
   is "one turn to send, one for both answers" "$(turns boss)" 2
@@ -61,84 +160,67 @@ test_fan_out_answers_once() {
 
 test_nested_delegation() {
   $R new top > /dev/null; $R new mid > /dev/null; $R new leaf -- cat > /dev/null
-  id=$($R send top "sh: $R send mid 'sh: $R send leaf deep'")
+  id=$($R send top --ask "sh: $R send mid --ask 'sh: $R send leaf --ask deep'")
   has "it comes all the way up" "$($R wait "$id" --timeout 20)" "deep"
-  is "nothing left" "$(ls "$REGENT_HOME/open")" ""
+  is "nothing left" "$("$R" requests)" ""
 }
 
 test_failure_reaches_the_sender() {
   $R new boss > /dev/null
-  id=$($R send boss "sh: $R run -- sh -c 'echo broke; exit 4'")
-  has "answer" "$($R wait "$id" --timeout 20)" "failed] broke"
+  id=$($R send boss --ask "sh: $R run -- sh -c 'echo broke; exit 4'")
+  has "answer" "$($R wait "$id" --timeout 20)" "failed] exec ended [code(4)] broke"
   hasnt "the one-off is gone" "$($R ls)" run-
 }
 
 test_recipients_run_outside_the_senders_shell() {
   # What a harness's shell sets, or forbids, must not reach the agents that it wakes.
   $R new boss > /dev/null; $R new kid -- sh -c 'cat > /dev/null; echo "marked=$MARK"' > /dev/null
-  has "send" "$($R send boss "sh: MARK=shell $R send kid go" --wait)" "marked="
+  has "send" "$($R send boss --ask "sh: MARK=shell $R send kid --ask go" --wait)" "marked="
   hasnt "send" "$(cat "$REGENT_HOME/prompts-boss")" "marked=shell"
-  $R send boss "sh: MARK=shell $R run -- sh -c 'echo job=\$MARK'" --wait > /dev/null
+  $R send boss --ask "sh: MARK=shell $R run -- sh -c 'echo job=\$MARK'" --wait > /dev/null
   prompts=$(cat "$REGENT_HOME/prompts-boss")
   has "run" "$prompts" "job="; hasnt "run" "$prompts" "job=shell"
 }
 
 test_cancel_takes_the_tree() {
-  $R new boss > /dev/null; $R new slow -- sh -c 'echo $$ > '"$REGENT_HOME/slow-pid"'; sleep 60' > /dev/null
-  id=$($R send boss "sh: $R send slow go")
+  $R new boss > /dev/null; $R new slow -- sh -c 'echo $$ > '"$REGENT_HOME/slow-pid"'; exec sleep 60' > /dev/null
+  id=$($R send boss --ask "sh: $R send slow --ask go")
   until_ok 10 test -s "$REGENT_HOME/slow-pid"; pid=$(cat "$REGENT_HOME/slow-pid")
   until_ok 10 state_is "$id" Waiting
   $R cancel "$id"
   until_ok 10 agent_is slow idle
   kill -0 "$pid" 2> /dev/null && fail "the command still runs"
   is "request" "$(field "$id" state)" Cancelled
-  is "nothing left" "$(ls "$REGENT_HOME/open")" ""
+  is "nothing left" "$("$R" requests)" ""
   is "boss was not woken" "$(turns boss)" 1
 }
 
 test_now_interrupts() {
   $R new bot > /dev/null
-  slow=$($R send bot "sh: if [ -e $REGENT_HOME/once ]; then echo finished; else touch $REGENT_HOME/once; sleep 60; fi")
+  slow=$($R send bot --ask "sh: if [ -e $REGENT_HOME/once ]; then echo finished; else touch $REGENT_HOME/once; exec sleep 60; fi")
   until_ok 10 test -e "$REGENT_HOME/once"
   has "urgent" "$($R send bot urgent --now --wait)" "urgent"
   has "the first one is picked up again" "$($R wait "$slow" --timeout 20)" finished
   has "and told so" "$(cat "$REGENT_HOME/prompts-bot")" "cut off"
 }
 
-new_harness() { p=$(field "$1" pid); [ "$p" != 0 ] && [ "$p" != "$2" ]; }
-# crash NAME: runs NAME here until its harness is up, then kills the runner. The pid is our own child's.
-crash() {
-  $R _run "$1" & runner=$!
-  until_ok 10 new_harness "$1" "${harness:-0}"
-  harness=$(field "$1" pid)
-  kill -9 "$runner"; wait "$runner" 2> /dev/null
-}
-
-test_runner_crash() {
-  $R new bot -H none > /dev/null
-  id=$($R send bot "sh: mkdir $REGENT_HOME/one || echo two at once >> $REGENT_HOME/overlap; sleep 60")
-  $R set bot -H claude
-  # In another time zone each time, as `ps` prints local times.
-  for zone in UTC Asia/Tokyo America/New_York; do
-    TZ=$zone; export TZ
-    rmdir "$REGENT_HOME/one" 2> /dev/null
-    crash bot
-    is "after a crash" "$(ls_state bot)" stalled
-  done
-  $R up
-  until_ok 10 state_is "$id" Failed
-  has "reason" "$($R wait "$id")" "died 3 times"
-  kill -0 "$harness" 2> /dev/null && fail "the orphaned harness still runs"
-  unset TZ
+test_host_crash() {
+  TZ=Asia/Tokyo $R new bot >/dev/null || { fail new; return; }
+  id=$($R send bot --ask "host crash")
+  has "poison message ends" "$($R wait "$id" --timeout 25)" "died 3 times"
+  is attempts "$(turns bot)" 3
+  is failed "$(field "$id" state)" Failed
 }
 
 test_answer_that_crashes_fails_its_request() {
-  $R new bot -H none > /dev/null
-  id=$($R send bot question); $R next bot > /dev/null
-  q=$(REGENT_AGENT=bot $R send human sub); echo waiting | $R settle bot; $R reply "$q" yes
-  $R set bot -- sh -c 'cat; sleep 60'
-  crash bot; crash bot; crash bot; $R up
-  until_ok 10 state_is "$id" Failed
+  $R new bot -H none >/dev/null
+  id=$($R send bot --ask question); $R next bot >/dev/null
+  q=$(REGENT_AGENT=bot $R send human --ask sub)
+  echo waiting | $R settle bot
+  $R reply "$q" "host crash"
+  $R set bot -H claude
+  until_ok 25 state_is "$id" Failed
+  is attempts "$(turns bot)" 3
 }
 
 test_a_late_harness_does_nothing() {
@@ -157,12 +239,12 @@ test_many_senders() {
   for p in $pids; do wait "$p"; done
   for i in 1 13 25; do is "sender $i" "$(cat "$REGENT_HOME/out-$i")" "n$i"; done
   is "every answer, none twice" "$(cat "$REGENT_HOME"/out-* | sort -u | wc -l | tr -d ' ')" 25
-  is "nothing left" "$(ls "$REGENT_HOME/open")" ""
+  is "nothing left" "$("$R" requests)" ""
 }
 
 test_human_answers() {
   $R new bot > /dev/null
-  id=$($R send bot "sh: $R send human 'which one?'")
+  id=$($R send bot --ask "sh: $R send human --ask 'which one?'")
   until_ok 10 state_is "$id" Waiting
   has "inbox" "$($R inbox)" "which one?"
   q=$($R inbox | sed -n 's/^=== \(m[0-9]*\) from bot.*/\1/p')
@@ -192,7 +274,7 @@ ROLE
 
 test_custom_adapter() {
   $R new mine -H none > /dev/null
-  id=$($R send mine question)
+  id=$($R send mine question --ask)
   has "next" "$($R next mine)" "question"
   is "taken once" "$($R next mine)" ""
   echo "by hand" | $R settle mine
@@ -215,16 +297,15 @@ test_attach() {
 
 test_attach_takes_over_a_turn() {
   $R new bot > /dev/null
-  id=$($R send bot "sh: touch $REGENT_HOME/started; sleep 60")
+  id=$($R send bot --ask "sh: touch $REGENT_HOME/started; exec sleep 60")
   until_ok 10 test -e "$REGENT_HOME/started"
-  $R attach bot > /dev/null 2>&1 && fail "attached to a running turn without --now"
   $R attach bot --now > /dev/null 2>&1
   is "the TUI got the cut-off message" "$($R wait "$id" --timeout 20)" "from the TUI"
   has "and was told so" "$(cat "$REGENT_HOME/tui-push")" "cut off"
 }
 
 test_big_messages() {
-  $R new bot -- sh -c 'sleep 60; cat' > /dev/null
+  $R new bot -- sh -c 'exec sleep 60; cat' > /dev/null
   id=$(head -c 1000000 /dev/zero | tr '\0' x | $R send bot -)
   until_ok 5 agent_is bot running
   $R cancel "$id"; until_ok 3 agent_is bot idle
@@ -244,31 +325,34 @@ test_background_work_keeps_its_request() {
   $R new a -- sh -c '
     if [ "$REGENT_MESSAGE" = m1 ]; then (sleep 1; "$R" send human late) < /dev/null > /dev/null 2>&1 & else sleep 2; fi
     echo ok' > /dev/null
-  $R send a first > /dev/null
-  is "the next message is not held up by it" "$($R wait "$($R send a second)" --timeout 15)" ok
+  $R send a --ask first > /dev/null
+  is "the next message is not held up by it" "$($R wait "$($R send a --ask second)" --timeout 15)" ok
 }
 
 test_urgent_messages_do_not_swap_back() {
-  $R new a -- sh -c '[ "$REGENT_MESSAGE" != m1 ] || [ -e "$REGENT_HOME/x" ] || { touch "$REGENT_HOME/x"; sleep 60; }; cat' > /dev/null
-  $R send a first --now > /dev/null; until_ok 5 test -e "$REGENT_HOME/x"
-  $R wait "$($R send a second --now)" m1 --timeout 15 > /dev/null
-  is "order" "$(grep -E '^(first|second)$' "$REGENT_HOME/logs/a.log" | tr '\n' ' ')" "second first "
+  $R new a -- sh -c '[ "$REGENT_MESSAGE" != m1 ] || [ -e "$REGENT_HOME/x" ] || { touch "$REGENT_HOME/x"; exec sleep 60; }; cat' > /dev/null
+  $R send a --ask first --now > /dev/null; until_ok 5 test -e "$REGENT_HOME/x"
+  $R wait "$($R send a --ask second --now)" m1 --timeout 15 > /dev/null
+  is "order" "$(grep -E '^(first|second)$' "$REGENT_HOME/logs/$(field a id).log" | tr '\n' ' ')" "second first "
 }
+
+state_host_gone() { [ "$(field "$1" host)" = 0 ]; }
 
 test_attach_that_never_comes() {
   $R new bot > /dev/null
-  id=$($R send bot "sh: [ -e $REGENT_HOME/x ] || { touch $REGENT_HOME/x; sleep 60; }; echo done")
+  id=$($R send bot --ask "sh: [ -e $REGENT_HOME/x ] || { touch $REGENT_HOME/x; exec sleep 60; }; echo done")
   until_ok 5 test -e "$REGENT_HOME/x"
-  $R attach bot --now > /dev/null 2>&1 & at=$!
-  until_ok 5 sh -c "$R show bot | grep -q '\"yield_until\": [1-9]'"
-  kill -9 $at; wait $at 2> /dev/null
+  $R _seize bot > /dev/null || { fail seize; return; }
+  lease=$(field bot lease)
+  until_ok 5 state_host_gone bot || return
+  REGENT_THREAD_ID=$(field bot id) REGENT_RUN=$lease "$R" _leave || fail leave
   has "it goes on without" "$($R wait "$id" --timeout 15)" done
 }
 
 test_reading_an_answer_early() {
   $R new a -H none > /dev/null
-  id=$($R send a question); $R next a > /dev/null
-  q=$(REGENT_AGENT=a $R send human sub); echo waiting | $R settle a; $R reply "$q" yes
+  id=$($R send a --ask question); $R next a > /dev/null
+  q=$(REGENT_AGENT=a $R send human --ask sub); echo waiting | $R settle a; $R reply "$q" yes
   is "it is left for the turn it wakes" "$(REGENT_AGENT=a $R inbox)" ""
   $R cancel "$q.r" 2> /dev/null && fail "an answer was cancelled by itself"
   has "next" "$($R next a)" yes
@@ -278,12 +362,12 @@ test_names_are_not_reused_by_accident() {
   $R new run-1 -- cat > /dev/null
   $R run -- echo hi > /dev/null; sleep 1
   is "an agent that looks like a one-off is safe" "$(ls_state run-1)" idle
-  $R new b -- sh -c 'sleep 60' > /dev/null
-  $R new a -- cat > /dev/null; REGENT_AGENT=a $R send b private > /dev/null
+  $R new b -- sh -c 'exec sleep 60' > /dev/null
+  $R new a -- cat > /dev/null; REGENT_AGENT=a $R send b --ask private > /dev/null
   $R rm a 2> /dev/null && fail "removed with a question still out"
   $R rm a --force
   until_ok 5 agent_is b idle
-  $R set run-1 -- sh -c 'sleep 60'; $R send run-1 x > /dev/null; until_ok 5 agent_is run-1 running
+  $R set run-1 -- sh -c 'exec sleep 60'; $R send run-1 x > /dev/null; until_ok 5 agent_is run-1 running
   $R set run-1 -H none 2> /dev/null && fail "changed the harness of a running agent"
   echo forged | $R settle run-1 2> /dev/null && fail "answered for a running agent"
   $R rm run-1 --force
@@ -311,19 +395,31 @@ test_refusals() {
   is "a message about help is a message" "$($R send echoer --wait -- --help)" "--help"
   is "store is private" "$(ls -ld "$REGENT_HOME" | cut -c1-10)" drwx------
   chmod 755 "$REGENT_HOME"; $R ls > /dev/null 2>&1 && fail "used a store that others can read"
+  chmod 700 "$REGENT_HOME"
 }
 
+status=0
+count=0
+jobs=
+run_batch() {
+  for job in $jobs; do wait "$job" || status=1; done
+  jobs=
+  count=0
+}
 tests=${*:-$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0")}
 # Each has a store of its own, so they run side by side.
 for t in $tests; do
   (
     export REGENT_HOME="$root/$t"
+    export REGENT_CONFIG_DIR="$REGENT_HOME/config"
+    trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
     "test_$t" > "$root/$t.out" 2>&1
     if [ $failures -eq 0 ]; then echo "ok $t"; else echo "not ok $t (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
   ) &
-  jobs="${jobs:-} $!"
+  jobs="$jobs $!"
+  count=$((count + 1))
+  if [ "$count" -ge 5 ]; then run_batch; fi
 done
-status=0
-for j in $jobs; do wait "$j" || status=1; done
+run_batch
 [ $status -ne 0 ] || rm -rf "$root"
 exit $status

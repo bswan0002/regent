@@ -1,0 +1,190 @@
+// The Agent SDK must own the Claude process for its whole lifetime. This host only
+// translates the SDK stream and callbacks. The daemon chooses what to do with them.
+import { spawn } from "node:child_process"
+import { randomUUID, createHash } from "node:crypto"
+import { readFileSync, existsSync } from "node:fs"
+import { createConnection } from "node:net"
+import { join } from "node:path"
+import { setTimeout as sleep } from "node:timers/promises"
+
+const { REGENT_HOME: home, REGENT_CLI: cli, REGENT_THREAD_ID: actor, REGENT_RUN: run } = process.env
+if (!home || !cli || !actor || !run) throw new Error("missing launch identity")
+const endpoint = () => Buffer.byteLength(home) < 92 ? join(home, "api.sock") : readFileSync(join(home, "endpoint"), "utf8")
+
+async function call(verb, input = "") {
+  const frame = JSON.stringify({ protocol: 1, words: [verb], actor, run, pid: process.pid, input }) + "\n"
+  for (;;) {
+    const response = await new Promise(resolve => {
+      const socket = createConnection(endpoint())
+      let data = ""
+      socket.setEncoding("utf8")
+      socket.setTimeout(10_000, () => socket.destroy())
+      socket.on("connect", () => socket.write(frame))
+      socket.on("data", chunk => { data += chunk })
+      socket.on("error", () => socket.destroy())
+      socket.on("close", () => resolve(data.endsWith("\n") ? data : null))
+    })
+    if (response) {
+      const reply = JSON.parse(response)
+      if (reply.code) throw new Error(reply.error)
+      return JSON.parse(reply.output)
+    }
+    await sleep(100)
+  }
+}
+
+let ack = 0, number = 0, active = false, interrupted = false, closing = false
+const events = [], decisions = new Map()
+const emit = (op, text = "", id = "", data = "") => events.push({ number: ++number, op, text, id, data })
+function delivery(thread, message) {
+  const hash = createHash("sha256").update(thread + "/" + message).digest("hex")
+  return hash.slice(0, 8) + "-" + hash.slice(8, 12) + "-5" + hash.slice(13, 16) + "-a" + hash.slice(17, 20) + "-" + hash.slice(20, 32)
+}
+const pending = []
+let wake
+async function* input() {
+  while (!closing) {
+    if (!pending.length) await new Promise(resolve => { wake = resolve })
+    while (pending.length) yield pending.shift()
+  }
+}
+
+function canUseTool(tool, input, context) {
+  const id = context.toolUseID || randomUUID()
+  return new Promise(resolve => {
+    const withdraw = () => {
+      if (!decisions.delete(id)) return
+      emit("withdraw", "", id)
+      resolve({ behavior: "deny", message: "Withdrawn", interrupt: true })
+    }
+    decisions.set(id, action => {
+      context.signal?.removeEventListener("abort", withdraw)
+      decisions.delete(id)
+      resolve(action.op === "deny"
+        ? { behavior: "deny", message: action.text || "Denied", toolUseID: id }
+        : { behavior: "allow", updatedInput: input, toolUseID: id })
+    })
+    emit("approval", tool, id, JSON.stringify(input))
+    if (context.signal?.aborted) withdraw()
+    else context.signal?.addEventListener("abort", withdraw, { once: true })
+  })
+}
+
+async function observe(query) {
+  try {
+    for await (const msg of query) {
+      if (closing) break
+      if (msg.type === "system" && msg.subtype === "init") emit("session", msg.session_id)
+      if (msg.type === "assistant") {
+        for (const part of msg.message.content) {
+          if (part.type === "text") emit("text", part.text)
+          if (part.type === "tool_use") emit("tool", part.name, part.id, JSON.stringify(part.input))
+        }
+      }
+      if (msg.type === "result") {
+        const detail = msg.result || msg.errors?.join("\n") || ""
+        emit(interrupted ? "interrupted" : msg.is_error || msg.subtype !== "success" ? "failed" : "final", detail)
+        active = interrupted = false
+      }
+    }
+    if (!closing) emit("gone", "Claude stream ended")
+  } catch (error) {
+    if (!closing) emit("gone", String(error))
+  }
+}
+
+function launchArgs(flags) {
+  const extraArgs = {}, additionalDirectories = [], plugins = []
+  for (let i = 0; i < flags.length; i++) {
+    const [name, ...inline] = flags[i].replace(/^--/, "").split("=")
+    const value = inline.length ? inline.join("=") : flags[i + 1] && !flags[i + 1].startsWith("-") ? flags[++i] : null
+    if (name === "add-dir") additionalDirectories.push(value)
+    else if (name === "plugin-dir") plugins.push({ type: "local", path: value })
+    else extraArgs[name] = value
+  }
+  return { extraArgs, additionalDirectories, plugins }
+}
+
+async function start({ agent: a, instructions }) {
+  const { query } = await import(process.env.REGENT_CLAUDE_SDK || "@anthropic-ai/claude-agent-sdk")
+  const path = process.env.PATH.split(":").map(dir => join(dir, "claude")).find(file => existsSync(file))
+  if (!path) throw new Error("claude is missing from PATH")
+  const q = query({ prompt: input(), options: {
+    cwd: a.dir, pathToClaudeCodeExecutable: path,
+    ...(a.born ? { resume: a.session } : { sessionId: a.session }),
+    ...(a.model && { model: a.model }), ...(a.effort && { effort: a.effort }),
+    ...launchArgs(a.args), permissionMode: a.permission,
+    allowDangerouslySkipPermissions: a.permission === "bypassPermissions",
+    systemPrompt: { type: "preset", preset: "claude_code", append: instructions },
+    settingSources: ["user", "project", "local"], canUseTool,
+    onElicitation: async () => ({ action: "cancel" }),
+    onUserDialog: async () => ({ behavior: "cancelled" }),
+    spawnClaudeCodeProcess({ command, args, env, cwd, signal }) {
+      const child = spawn("/bin/sh", ["-c", '"$0" _begin $$ && exec "$@"', cli, command, ...args],
+        { cwd: cwd || a.dir, env: { ...env, REGENT_HOME: home, REGENT_THREAD_ID: actor, REGENT_RUN: run }, signal, stdio: "pipe" })
+      child.stderr.on("data", data => process.stderr.write(data))
+      return child
+    },
+  }})
+  void observe(q)
+  return q
+}
+
+const config = await call("_hello")
+let q
+try {
+  q = await start(config)
+  let idle = 0
+  for (;;) {
+    const event = events[0]
+    const action = await call("_pulse", JSON.stringify({ ack, ...event }))
+    if (event) events.shift()
+    if (event?.op === "gone" || action.op === "closed") break
+    if (action.seq > ack) {
+      idle = 0
+      switch (action.op) {
+        case "prompt": case "steer":
+          active = true
+          pending.push({ type: "user", session_id: config.agent.session, uuid: delivery(run + "/" + action.seq, action.id), priority: action.op === "steer" ? "next" : "later",
+            message: { role: "user", content: action.text }, parent_tool_use_id: null })
+          wake?.()
+          break
+        case "allow": case "session": case "deny":
+          decisions.get(action.id)?.(action)
+          break
+        case "settings": {
+          const settings = JSON.parse(action.data)
+          if (settings.model) await q.setModel(settings.model)
+          if (settings.permission) await q.setPermissionMode(settings.permission)
+          if (settings.effort) await q.applyFlagSettings({ effortLevel: settings.effort })
+          break
+        }
+        case "interrupt":
+          if (active) { interrupted = true; await q.interrupt() }
+          else emit("interrupted")
+          break
+        case "close":
+          closing = true
+          wake?.()
+          q.close()
+          emit("gone")
+          break
+        default: throw new Error("unknown SDK action " + action.op)
+      }
+      ack = action.seq
+    } else if (!events.length) {
+      await sleep(active || idle++ < 8 ? 40 : 200)
+    }
+  }
+} catch (error) {
+  console.error(String(error))
+  closing = true
+  wake?.()
+  q?.close()
+  emit("gone", String(error))
+  for (const event of events) await call("_pulse", JSON.stringify({ ack, ...event })).catch(() => {})
+} finally {
+  closing = true
+  wake?.()
+  q?.close()
+}

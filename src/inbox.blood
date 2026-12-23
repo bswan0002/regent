@@ -1,9 +1,7 @@
 namespace regent
 
-// The life of a message. Every function here needs the store's lock held (`begin`).
-//
-// Queued -> Running -> Done | Failed, by way of Waiting when the turn left requests of its own
-// open. A request always ends, and ending it queues exactly one Reply for its sender.
+// The inbox is a state machine. The caller supplies the clock, persists the changed rows
+// in one transaction, and only then acts on the actions in each agent's outbox.
 
 pub struct Draft {
     pub to: str
@@ -12,78 +10,95 @@ pub struct Draft {
     pub kind: Kind = Kind.Request
     pub join: bool = false
     pub now: bool = false
-    /// The request this is sent for. `.None` for the one its sender is serving.
+    pub steer: bool = false
+    pub question: bool = false
+    pub due: u64 = 0
+    pub summary: str = ""
+    pub batch: str = ""
+    pub recipients: Option<Vec<str>> = Option.None
+    /// The request this is sent for. None for the one the sender is serving.
     pub parent: Option<str> = Option.None
 }
 
-/// The request a turn over `m` works for: `m` itself, or the one whose sub-request `m` answers.
-priv fn context(m: Message) -> str { if m.kind is .Reply { m.parent.clone() } else { m.id.clone() } }
+pub fn Fleet.agent(f: Fleet, id: str) -> Agent fails { Fault } {
+    f.agents.get(id) catch { _ => fail Fault { text: "no thread $id" } }
+}
 
-/// The request that a process started by the turn over `message` works for. It can outlive the turn
-/// and the request, and must not then be taken for part of whatever its agent does next.
-pub fn origin(home: str, message: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
-    let id = context(find_message(home, message)?)
+pub fn Fleet.message(f: Fleet, id: str) -> Message fails { Fault } {
+    f.messages.get(id) catch { _ => fail Fault { text: "no message $id" } }
+}
+
+pub fn Fleet.open_messages(f: Fleet) -> Vec<Message> {
+    let out: Vec<Message> = []
+    for id in f.pending {
+        if f.messages.get_view(id) is .Some(m) { out.push(m.to_owned()) }
+    }
+    out
+}
+
+pub fn context(m: Message) -> str { if m.kind is .Reply { m.parent.clone() } else { m.id.clone() } }
+
+pub fn Fleet.origin(f: Fleet, message: str) -> str fails { Fault } {
+    let id = context(f.message(message)?)
     if id.is_empty() { return id }
-    let r = find_message(home, id)?
+    let r = f.message(id)?
     if r.state is .Cancelled { fail Fault { text: "$id, which this is for, was cancelled" } }
     if r.state.is_open() { id } else { "" }
 }
 
-/// The request `name` is serving in its current turn, or "".
-pub fn serving(home: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
-    if !agent_exists(home, name)? { return "" }
-    let a = load_agent(home, name)?
+pub fn Fleet.serving(f: Fleet, id: str) -> str fails { Fault } {
+    let .Some(a) = f.agents.get_view(id) else { return "" }
     if a.turn.is_empty() || (a.attached && !a.begun) { return "" }
-    context(find_message(home, a.turn[0])?)
+    context(f.message(a.turn[0])?)
 }
 
-pub fn post(home: str, d: Draft) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    if d.to != HUMAN && !agent_exists(home, d.to)? { fail Fault { text: "no agent named ${d.to}" } }
+pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
+    if d.to != HUMAN && f.agent(d.to)?.archived { fail Fault { text: "thread ${d.to} is archived" } }
     let parent = match d.parent {
         .Some(id) => id.clone()
-        .None => serving(home, d.from)?
+        .None => f.serving(d.from)?
     }
-    let n = next_n(home)?
+    let n = f.sequence()
+    let recipients = if d.kind is .Request { d.recipients.clone() ?? [d.from.clone()] } else { [] }
     let m = Message {
-        id: "m$n"
-        n
-        kind: d.kind
-        to: d.to.clone()
-        from: d.from.clone()
-        body: d.body.clone()
-        parent
-        join: d.join
-        now: d.now
-        created: now_ms()
+        id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(),
+        parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
+        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question
     }
-    save_message(home, m)?
-    record(home, "sent", m)?
-    if d.now && d.to != HUMAN {
-        let a = load_agent(home, d.to)?
-        if !a.turn.is_empty() && !a.attached {
+    m.delivery = if d.due > f.now { "delayed" } else { "queued" }
+    if d.to != HUMAN && d.due <= f.now {
+        if d.from == HUMAN { f.spoken_to(d.to)? }
+        let a = f.agent(d.to)?
+        if a.stopped || (costly(m) && (a.budget == 0 || (f.open_messages().any { o => o.to == d.to && o.held }))) {
+            m.held = true
+            m.delivery = "held"
+        } else if d.now && !a.turn.is_empty() && !a.attached {
             a.interrupt = true
-            save_agent(home, a)?
-        }
+            f.put_agent(a)
+            m.delivery = "interrupt"
+        } else if d.steer && !a.turn.is_empty() { m.delivery = "steer" }
     }
+    f.put_message(m)
     m.id.clone()
 }
 
-/// Whether `m` waits for joined siblings that are still open.
-priv fn is_held(m: Message, open: [Message]) -> bool {
+pub fn is_held(m: Message, open: [Message]) -> bool {
+    if m.held { return true }
     if !m.join || !(m.kind is .Reply) { return false }
     for o in open {
-        if o.join && o.kind is .Request && o.from == m.to && o.parent == m.parent { return true }
+        if !o.join || !(o.kind is .Request) { continue }
+        if !m.batch.is_empty() {
+            if o.batch == m.batch { return true }
+        } else if o.from == m.to && o.parent == m.parent && o.batch.is_empty() { return true }
     }
     false
 }
 
-/// The messages `name`'s next turn is about: the first urgent one, else the oldest. Replies to
-/// requests of the same turn come together, so several finished children cost one turn.
-pub fn next_turn(name: str, open: [Message]) -> Vec<Message> {
+pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
     let first: Option<u64> = .None
     for i in 0..open.len() {
         let m = open[i]
-        if m.to == name && m.state is .Queued && !is_held(m, open) {
+        if m.to == id && m.state is .Queued && m.due <= now && !is_held(m, open) {
             if first is .None || (m.now && !(open[first ?? 0].now)) { first = .Some(i) }
         }
     }
@@ -92,7 +107,7 @@ pub fn next_turn(name: str, open: [Message]) -> Vec<Message> {
     let turn: Vec<Message> = [lead.clone()]
     if lead.kind is .Reply {
         for m in open {
-            if m.id != lead.id && m.to == name && m.kind is .Reply && m.state is .Queued && m.parent == lead.parent && !is_held(m, open) {
+            if m.id != lead.id && m.to == id && m.kind is .Reply && m.state is .Queued && m.parent == lead.parent && !is_held(m, open) {
                 turn.push(m.clone())
             }
         }
@@ -100,199 +115,407 @@ pub fn next_turn(name: str, open: [Message]) -> Vec<Message> {
     turn
 }
 
-/// Takes the next turn's messages for `name` and marks them running. Empty when none is ready, or
-/// when it is already in a turn.
-pub fn claim(home: str, name: str) -> Vec<Message> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    let a = load_agent(home, name)?
-    if !a.turn.is_empty() || a.busy { return [] }
-    let turn = next_turn(name, open_messages(home)?)
+pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
+    let a = f.agent(id)?
+    if !a.turn.is_empty() || a.busy || a.stopped || a.archived { return [] }
+    let open = f.open_messages()
+    if a.budget == 0 {
+        for m in mut open {
+            if m.to == id && costly(m) && !m.held && m.due <= f.now && m.state is .Queued {
+                m.held = true
+                m.delivery = "held"
+                f.put_message(m)
+            }
+        }
+    }
+    let turn = next_turn(id, open, f.now)
     if turn.is_empty() { return turn }
-    // The agent first: a crash before a message is marked leaves it queued, and `recover` clears this.
+    if turn[0].kind is .Note && a.harness != "exec" {
+        for m in open {
+            if m.to == id && m.kind is .Note && m.state is .Queued && !m.held && m.due <= f.now && m.id != turn[0].id && m.now == turn[0].now { turn.push(m.clone()) }
+        }
+    }
+    if (turn.any { m => costly(m) }) { a.budget -= 1 }
     a.turn = [m.id.clone() for m in turn]
     a.interrupt = false
-    save_agent(home, a)?
+    a.interrupt_sent = false
+    a.last = f.now
+    f.put_agent(a)
     for m in mut turn {
         m.state = .Running
-        save_message(home, m)?
-        record(home, "running", m)?
+        m.charged = m.charged || costly(m)
+        m.delivery = "sent"
+        f.put_message(m)
     }
     turn
 }
 
-/// Ends `m`: writes its Reply, then moves it to `done/`. `notify` is false when its sender needs
-/// no Reply. Answers the agent to wake, or "".
-pub fn finish(home: str, move m: Message, state: State, text: str, notify: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    let done = move m
+pub fn Fleet.finish(mut f: Fleet, m: Message, state: State, text: str, notify: bool) {
+    let .Some(current) = f.messages.get_view(m.id) else { return }
+    if !current.state.is_open() { return }
+    let done = m.clone()
     done.state = state
     done.reply = text.clone()
-    done.ended = now_ms()
-    let wake = ""
-    if notify && done.kind is .Request && (done.from == HUMAN || agent_exists(home, done.from)?) {
-        let id = "${done.id}.r"
-        // From here on the request has ended: `open_messages` completes the rest after a crash. The
-        // id follows from the request's, so it is never answered twice.
-        if !std.sys.Fs.exists("$home/open/$id.json")? && !std.sys.Fs.exists("$home/done/$id.json")? {
-            save_message(home, Message {
-                id
-                n: next_n(home)?
-                kind: .Reply
-                to: done.from.clone()
-                from: done.to.clone()
-                body: text.clone()
-                parent: done.parent.clone()
-                re: done.id.clone()
-                outcome: state
-                join: done.join
-                created: done.ended
-            })?
+    done.ended = f.now
+    f.put_message(done)
+    if !notify || !(m.kind is .Request) { return }
+    for i in 0..m.recipients.len() {
+        let to = m.recipients[i].clone()
+        if to != HUMAN {
+            let .Some(target) = f.agents.get_view(to) else { continue }
+            if target.archived { continue }
         }
-        if done.from != HUMAN { wake = done.from.clone() }
+        let id = if i == 0 { "${m.id}.r" } else { "${m.id}.r$i" }
+        let n = f.sequence()
+        f.put_message(Message {
+            id, n, kind: .Reply, to: to.clone(), from: m.to.clone(), body: text.clone(),
+            parent: if to == m.from { m.parent.clone() } else { "" },
+            re: m.id.clone(), outcome: state, join: m.join, batch: m.batch.clone(), created: f.now
+        })
     }
-    save("$home/done/${done.id}.json", done)?
-    std.sys.Fs.remove("$home/open/${done.id}.json")?
-    record(home, state.label(), done)?
-    wake
 }
 
-/// Whether anything sent while serving `id` will still come back: an open request, or a Reply that
-/// has not had its turn.
 pub fn has_open_children(id: str, open: [Message]) -> bool {
     for m in open {
-        if m.parent == id && !(m.kind is .Note) { return true }
+        if m.parent != id { continue }
+        if m.kind is .Reply || (m.kind is .Request && m.recipients.contains(m.from)) { return true }
     }
     false
 }
 
-/// Ends `name`'s turn with the harness's final text. The request it served is answered by that
-/// text once nothing sent for it is still open. Answers the agents to wake.
-pub fn settle(home: str, name: str, ok: bool, text: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    let a = load_agent(home, name)?
-    let wake: Vec<str> = []
+pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
+    let a = f.agent(id)?
     if !a.turn.is_empty() {
-        // The request first and the replies that were read last. A crash between the two repeats a
-        // turn. The other way round, nothing would be left to bring the request to its end.
-        let served = context(find_message(home, a.turn[0])?)
-        // A reply to something sent for no request, as a TUI's user can, serves none.
-        let request: Option<Message> = if served.is_empty() { .None } else { .Some(find_message(home, served)?) }
-        if request is .Some(r) && r.kind is .Request && r.state.is_open() {
-            let rest = [m.clone() for m in open_messages(home)? if !a.turn.contains(m.id)]
-            if ok && has_open_children(r.id, rest) {
-                let r = r.clone()
-                r.state = .Waiting
-                r.reply = text.clone()
-                save_message(home, r)?
-                record(home, "waiting", r)?
-            } else {
-                let who = finish(home, r.clone(), if ok { .Done } else { .Failed }, text, true)?
-                if !who.is_empty() { wake.push(move who) }
+        let served = context(f.message(a.turn[0])?)
+        if !served.is_empty() {
+            let r = f.message(served)?
+            if r.kind is .Request && r.state.is_open() {
+                let rest = [m.clone() for m in f.open_messages() if !a.turn.contains(m.id)]
+                if ok && has_open_children(r.id, rest) {
+                    r.state = .Waiting
+                    r.reply = text.clone()
+                    f.put_message(r)
+                } else {
+                    f.finish(r, if ok { .Done } else { .Failed }, text, true)
+                }
             }
         }
-        for id in a.turn {
-            let m = find_message(home, id)?
+        for mid in a.turn {
+            let m = f.message(mid)?
             if !m.state.is_open() || m.kind is .Request { continue }
-            // A Reply ends as read. A Note keeps what was made of it, for `regent show`.
             let kept = if m.kind is .Reply { "" } else { text.clone() }
-            let _ = finish(home, move m, if ok { .Done } else { .Failed }, kept, false)?
+            f.finish(m, if ok { .Done } else { .Failed }, kept, false)
         }
     }
     a.turn = []
     a.busy = false
     a.begun = false
     a.interrupt = false
-    if !a.attached {
-        a.pid = 0
-        a.run = ""
-    }
-    save_agent(home, a)?
-    wake
+    a.interrupt_sent = false
+    a.approvals = []
+    if a.harness != "claude" && !a.run.is_empty() { a.exit = true }
+    a.activity = ""
+    a.last = f.now
+    f.put_agent(a)
 }
 
-/// Puts a cut-off turn's messages back in the inbox. After a crash that counts as an attempt, so a
-/// message that kills its runner every time fails instead of looping. When that message was the last
-/// answer that a request waited for, the request fails with it.
-pub fn requeue(home: str, name: str, crashed: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    let a = load_agent(home, name)?
-    let wake: Vec<str> = []
-    for m in open_messages(home)? {
-        if m.to == name && m.state is .Running {
-            let again = m.clone()
-            again.resumed = true
-            // It had its urgent turn. Whatever cut it off goes first now.
-            again.now = false
-            if crashed { again.attempts += 1 }
-            if again.attempts >= MAX_ATTEMPTS {
-                let why = "its runner died $MAX_ATTEMPTS times"
-                let who = give_up(home, again, why)?
-                if !who.is_empty() { wake.push(move who) }
-                who = finish(home, move again, .Failed, why, true)?
-                if !who.is_empty() { wake.push(move who) }
-            } else {
-                again.state = .Queued
-                save_message(home, again)?
+pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
+    let a = f.agent(id)?
+    for m in f.open_messages() {
+        if m.to != id || !(m.state is .Running) { continue }
+        let again = m.clone()
+        again.resumed = true
+        again.now = false
+        if crashed { again.attempts += 1 }
+        if again.attempts >= MAX_ATTEMPTS {
+            let why = "its host died $MAX_ATTEMPTS times"
+            if m.kind is .Reply && !m.parent.is_empty() {
+                let r = f.message(m.parent)?
+                let rest = [o.clone() for o in f.open_messages() if o.id != m.id]
+                if r.state is .Waiting && !has_open_children(r.id, rest) { f.finish(r, .Failed, why, true) }
             }
+            f.finish(again, .Failed, why, true)
+        } else {
+            again.state = .Queued
+            f.put_message(again)
         }
     }
     a.turn = []
     a.busy = false
     a.begun = false
-    a.attached = false
     a.interrupt = false
-    a.pid = 0
-    a.run = ""
-    save_agent(home, a)?
-    wake
+    a.interrupt_sent = false
+    a.approvals = []
+    a.activity = ""
+    f.put_agent(a)
 }
 
-/// Fails the request that `m` is the last open answer for. Before `m` itself ends, so that a crash
-/// in between leaves something to start again from.
-priv fn give_up(home: str, m: Message, why: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    if !(m.kind is .Reply) || m.parent.is_empty() { return "" }
-    let r = find_message(home, m.parent)?
-    let rest = [o.clone() for o in open_messages(home)? if o.id != m.id]
-    if !(r.state is .Waiting) || has_open_children(r.id, rest) { return "" }
-    finish(home, move r, .Failed, why, true)?
+pub fn Fleet.cancel(mut f: Fleet, id: str, by: str) fails { Fault } {
+    f.cancel_for(id, by, "")?
 }
 
-/// Cancels a message and everything sent while serving it. `by` is who asked: a sender that
-/// cancels its own request hears nothing back, unless its own answer is waiting on it.
-pub fn cancel(home: str, id: str, by: str) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    let m = find_message(home, id)?
-    if !m.state.is_open() { return [] }
-    let parent_waits = !m.parent.is_empty() && find_message(home, m.parent)?.state is .Waiting
+pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fault } {
+    let m = f.message(id)?
+    if !m.state.is_open() { return }
+    let parent_waits = !m.parent.is_empty() && f.message(m.parent)?.state is .Waiting
     let notify = m.from != by || parent_waits
-    let wake: Vec<str> = []
-    let doomed: Vec<(str, bool)> = [(m.id.clone(), notify)]
+    let doomed: Vec<str> = [id.clone()]
     let at: u64 = 0
     while at < doomed.len() {
-        let next = doomed[at].0.clone()
-        for o in open_messages(home)? {
-            if o.parent == next { doomed.push((o.id.clone(), false)) }
+        let next = doomed[at].clone()
+        for o in f.open_messages() {
+            if o.parent == next && !doomed.contains(o.id) { doomed.push(o.id.clone()) }
         }
         at += 1
     }
-    for d in doomed {
-        let target = find_message(home, d.0)?
+    for mid in doomed {
+        let target = f.message(mid)?
         if !target.state.is_open() { continue }
-        let to = target.to.clone()
-        let who = finish(home, move target, .Cancelled, "cancelled by $by", d.1)?
-        if !who.is_empty() { wake.push(move who) }
-        if to != HUMAN && agent_exists(home, to)? {
-            let a = load_agent(home, to)?
-            if !a.turn.is_empty() && !a.attached && (a.turn.contains(d.0) || context(find_message(home, a.turn[0])?) == d.0) {
+        f.finish(target, .Cancelled, if reason.is_empty() { "cancelled by $by" } else { "cancelled by $by: $reason" }, mid == id && notify)
+        if target.to != HUMAN && f.agents.contains(target.to) {
+            let a = f.agent(target.to)?
+            if !a.turn.is_empty() && (a.turn.contains(mid) || context(f.message(a.turn[0])?) == mid) {
                 a.interrupt = true
-                save_agent(home, a)?
+                f.put_agent(a)
             }
         }
     }
-    wake
 }
 
-/// Takes a Reply that its recipient `by` already read another way, so it does not start a turn. It
-/// leaves one whose turn has ended: that agent's own answer waits for this wake.
-pub fn collect(home: str, id: str, by: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    if !std.sys.Fs.exists("$home/open/$id.json")? { return }
-    let r = find_message(home, id)?
+pub fn Fleet.collect(mut f: Fleet, id: str, by: str) fails { Fault } {
+    let r = f.message(id)?
     if r.to != by || !(r.state is .Queued) { return }
-    if !r.parent.is_empty() && find_message(home, r.parent)?.state is .Waiting { return }
-    let _ = finish(home, move r, .Done, "", false)?
+    if !r.parent.is_empty() && f.message(r.parent)?.state is .Waiting { return }
+    f.finish(r, .Done, "", false)
+}
+
+@derive(std.Json)
+pub struct Pulse {
+    /// Largest action applied by this host. Events have their own strictly increasing number.
+    pub ack: u64 = 0
+    pub number: u64 = 0
+    pub op: str = ""
+    pub id: str = ""
+    pub text: str = ""
+    pub data: str = ""
+}
+
+pub fn Fleet.issue(mut f: Fleet, id: str, op: str, key: str, text: str, data: str) fails { Fault } {
+    let a = f.agent(id)?
+    if op == "close" { a.close_sent = true }
+    if op == "interrupt" { a.interrupt_sent = true }
+    a.issued += 1
+    a.pending.push(Action { seq: a.issued, op: op.clone(), id: key.clone(), text: text.clone(), data: data.clone() })
+    f.put_agent(a)
+}
+
+pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    a.run = ""
+    a.host = 0
+    a.pid = 0
+    a.started = 0
+    a.received = 0
+    a.issued = 0
+    a.pending = []
+    a.exit = false
+    a.close_sent = false
+    a.interrupt_sent = false
+    a.approvals = []
+    if a.once { a.archived = true }
+    f.put_agent(a)
+}
+
+pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
+    let a = f.agent(id)?
+    if p.ack > a.issued || p.number > a.received + 1 { fail Fault { text: "host stream out of sync" } }
+    if !a.pending.is_empty() && a.pending[0].seq <= p.ack {
+        a.pending = [x.clone() for x in a.pending if x.seq > p.ack]
+        f.put_agent(a)
+    }
+    if p.number > a.received {
+        a.received = p.number
+        a.last = f.now
+        f.put_agent(a)
+        match p.op {
+            "session" => {
+                if !p.text.is_empty() { a.session = p.text.clone() }
+                a.born = true
+                f.put_agent(a)
+            }
+            "activity" | "tool" | "text" => {
+                a.activity = clip(p.text, 240)
+                f.put_agent(a)
+            }
+            "approval" => {
+                if a.turn.is_empty() || a.interrupt || a.exit {
+                    f.issue(id, "deny", p.id, "turn ended", "")?
+                } else if a.grants.contains("${p.text}\n${p.data}") {
+                    f.issue(id, "allow", p.id, "", "")?
+                } else {
+                    let key = "approval-${f.sequence()}"
+                    a.approvals.push(Approval { id: key, key: p.id.clone(), tool: p.text.clone(), detail: p.data.clone(), at: f.now })
+                    f.put_agent(a)
+                }
+            }
+            "withdraw" => {
+                a.approvals = [v.clone() for v in a.approvals if v.key != p.id]
+                f.put_agent(a)
+            }
+            "interrupted" => f.requeue(id, false)?
+            "final" | "failed" => {
+                if a.interrupt { f.requeue(id, false)? }
+                else { f.settle(id, p.op == "final", p.text)? }
+            }
+            "gone" => {
+                if !a.turn.is_empty() {
+                    if a.interrupt || a.exit { f.requeue(id, false)? }
+                    else if !p.text.is_empty() { f.settle(id, false, p.text)? }
+                    else { f.requeue(id, true)? }
+                }
+                f.retire(id)?
+                return Action { op: "closed" }
+            }
+            _ => fail Fault { text: "unknown host event ${p.op}" }
+        }
+    }
+    f.agent(id)?.pending.get_cloned(0) ?? Action {}
+}
+
+pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails { Fault } {
+    if by.starts_with("hook:") { fail Fault { text: "hooks cannot answer approvals" } }
+    for id in f.agents.keys_view().to_vec() {
+        let a = f.agent(id)?
+        for p in a.approvals.clone() {
+            if p.id != key { continue }
+            a.approvals = [v.clone() for v in a.approvals if v.id != key]
+            if op == "session" { a.grants.push("${p.tool}\n${p.detail}") }
+            f.put_agent(a)
+            return f.issue(id, op, p.key, reason, by)?
+        }
+    }
+    fail Fault { text: "$key is not pending" }
+}
+
+/// Prepare a prompt or a control action. Only a committed action can leave the daemon.
+pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if a.harness == "none" { return }
+    if !a.run.is_empty() && (a.exit || a.stopped || a.archived || a.yield_until > f.now) {
+        if !a.close_sent { f.issue(id, "close", "", "", "")? }
+        return
+    }
+    if a.attached || a.stopped || a.archived || a.yield_until > f.now { return }
+    if !a.turn.is_empty() {
+        if a.interrupt {
+            if !a.interrupt_sent { f.issue(id, "interrupt", "", "", "")? }
+            return
+        }
+        for m in f.open_messages() {
+            if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) { continue }
+            if m.now {
+                a.interrupt = true
+                f.put_agent(a)
+                f.issue(id, "interrupt", "", "", "")?
+                return
+            }
+            if !m.steer || !(m.kind is .Note) || a.harness == "exec" { continue }
+            let input = m.clone()
+            if costly(input) {
+                if a.budget == 0 { input.held = true; input.delivery = "held"; f.put_message(input); continue }
+                input.charged = true
+                a.budget -= 1
+            }
+            input.delivery = "steered"
+            input.state = .Running
+            f.put_message(input)
+            a.turn.push(m.id.clone())
+            f.put_agent(a)
+            f.issue(id, "steer", m.id, f.prompt(a, [m.clone()])?, "")?
+            return
+        }
+        return
+    }
+    let turn = f.claim(id)?
+    if !turn.is_empty() {
+        f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, "")?
+    } else if !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || f.now - a.last >= a.idle_ms) {
+        a.exit = true
+        f.put_agent(a)
+        f.issue(id, "close", "", "", "")?
+    }
+}
+
+/// A stopped Thread keeps ordinary mail. Closing a subtree cancels work in child-first
+/// order so that a late child result cannot put a closed request back on its parent.
+pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fails { Fault } {
+    let a = f.agent(id)?
+    a.stopped = true
+    a.stop_reason = reason.clone()
+    if archive {
+        a.archived = true
+        a.archived_at = f.now
+        a.yield_until = 0
+        a.lease = ""
+    }
+    if !a.run.is_empty() || a.busy { a.exit = true }
+    f.put_agent(a)
+    for m in f.open_messages() {
+        let outgoing = m.from == id && (m.kind is .Request || m.due > f.now)
+        if m.to != id && !outgoing { continue }
+        if !(m.kind is .Request) && m.state is .Queued && !archive && !outgoing { continue }
+        if m.kind is .Request { f.cancel_for(m.id, by, reason)? }
+        else { f.finish(m, .Cancelled, reason, false) }
+    }
+    if a.run.is_empty() && !a.attached { f.requeue(id, false)? }
+}
+
+/// Resetting is different from speaking to a stopped Thread. Only speech resumes it.
+/// Already held Messages are released for free and keep their original queue position.
+pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } {
+    let a = f.agent(id)?
+    let count = 0u64
+    if speech {
+        a.stopped = false
+        a.stop_reason = ""
+    }
+    a.budget = a.limit
+    if !a.stopped {
+        for m in f.open_messages() {
+            if m.to != id || !m.held { continue }
+            let free = m.clone()
+            free.held = false
+            free.exempt = true
+            free.delivery = "queued"
+            f.put_message(free)
+            count += 1
+        }
+    }
+    f.put_agent(a)
+    count
+}
+
+pub fn Fleet.spoken_to(mut f: Fleet, id: str) fails { Fault } {
+    for child in f.subtree(id) {
+        let _ = f.refill(child, child == id)?
+    }
+}
+
+priv fn costly(m: Message) -> bool {
+    m.from != HUMAN && !(m.kind is .Reply) && !m.charged && !m.exempt
+}
+
+pub fn Fleet.release_due(mut f: Fleet) fails { Fault } {
+    for id in f.pending.clone() {
+        let .Some(msg) = f.messages.get_view(id) else { continue }
+        if msg.due == 0 || msg.due > f.now || msg.delivery != "delayed" { continue }
+        let m = msg.to_owned()
+        if m.to != HUMAN {
+            let a = f.agent(m.to)?
+            if m.from == HUMAN && !a.stopped { f.spoken_to(m.to)? }
+            m.held = a.stopped || (costly(m) && a.budget == 0)
+        }
+        m.delivery = if m.held { "held" } else { "queued" }
+        f.put_message(m)
+    }
 }

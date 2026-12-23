@@ -1,0 +1,123 @@
+namespace regent
+
+@derive(std.Json)
+priv struct StatusReport { pid: u32, protocol: u64, version: str, threads: u64 }
+
+pub fn daemon_command(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let args = parse_args(words, ["--json", "--downgrade"])?
+    if args.rest.len() != 2 || !(["status", "stop", "restart"].any { s => s == args.rest[1] }) {
+        fail Fault { text: "usage: regent daemon status|stop|restart" }
+    }
+    let json = args.has("--json")
+    let action = args.rest[1].clone()
+    let call = request(words)?
+    if action != "status" {
+        call.words = ["daemon", action.clone()]
+        let stopped = exchange(home, call) catch {
+            std.sys.IoError { kind: .NotFound, .. } => result("already stopped")
+            std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ECONNREFUSED => result("already stopped")
+            _ => ?
+        }
+        let deadline = now_ms() + 15_000
+        while stopped.output == "closing" {
+            if now_ms() >= deadline { fail Fault { text: "hosts still closing, check daemon status" } }
+            std.sys.Clock.sleep(std.time.millis(50))
+            stopped = exchange(home, call)?
+        }
+        if stopped.code != 0 { return report(stopped, json)? }
+        // The ownership lock is released after the database and listener are closed.
+        let lock = std.sys.Fs.open("$home/daemon.lock", .ReadWriteCreate)?
+        defer std.sys.Fs.close_quiet(move lock)
+        std.sys.Fs.lock(lock, .Exclusive)?
+        if action == "stop" { return report(if json { result("{\"stopped\":true}") } else { stopped }, json)? }
+    }
+    call.words = ["daemon", "status"]
+    if json { call.words.push("--json") }
+    report(rpc(home, call)?, json)?
+}
+
+pub fn daemon(home: str) needs { std.sys.Host, std.sys.ProcSys } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let lock = std.sys.Fs.open("$home/daemon.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return
+        _ => ?
+    }
+    serve(home) catch {
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path }
+        std.os.Errno { code } => fail std.os.Errno { code }
+        Fault { text } => fail Fault { text }
+        e => fail Fault { text: "database: $e" }
+    }
+}
+
+priv fn serve(home: str) needs { std.sys.Host, std.sys.ProcSys } fails { std.sys.IoError, std.os.Errno, bsqlite.Error, Fault } {
+    let db = bsqlite.Database.open_rw("$home/regent.db")?
+    defer bsqlite.Database.close(move db)
+    setup(mut db)?
+    let f = restore(mut db)?
+    let fd = bind_api(home)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let path = socket_path(home)?
+    defer std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+    std.sys.Net.set_nonblocking(fd, true)?
+    let idle = std.num.parse_u64(std.sys.Env.var("REGENT_DAEMON_IDLE_SECONDS") ?? "600") catch { std.Malformed { .. } | std.Overflow { .. } => 600u64 }
+    let last = now_ms()
+    let children: Vec<i32> = []
+    let stop = false
+    while !stop {
+        f.now = now_ms()
+        if idle > 0 && f.now > last && (f.now - last) / 1000 >= idle && f.pending.is_empty() { break }
+        reap(mut children)?
+        schedule(home, mut db, mut f, mut children)?
+        if !wait_fd(fd, false, 250)? { continue }
+        let client = std.sys.Unix.accept(fd) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => continue
+            _ => ?
+        }
+        defer std.sys.Fs.close_quiet(move client)
+        std.sys.Net.set_nonblocking(client, true)?
+        let line = get_frame(client, 2_000) catch { std.sys.IoError { .. } => continue }
+        let call = std.json.decode<Call>(line) catch { std.json.Bad { .. } => continue }
+        f.now = now_ms()
+        last = f.now
+        let r = operate(home, mut db, mut f, call, mut stop)?
+        send_frame(client, std.json.encode(r), 2_000) catch { std.sys.IoError { .. } => () }
+    }
+}
+
+priv fn operate(home: str, mut db: bsqlite.Database, mut f: Fleet, c: Call, mut stop: bool) -> Response needs { std.sys.Host } fails { bsqlite.Error } {
+    if c.protocol != PROTOCOL { return problem("protocol mismatch, expected $PROTOCOL") }
+    if c.words.is_empty() { return problem("no command") }
+    if c.words[0] == "daemon" {
+        if c.words.len() == 2 && (c.words[1] == "stop" || c.words[1] == "restart") {
+            if c.words[1] == "stop" {
+                f.draining = true
+                for id in f.agents.keys_view() {
+                    if f.agents.get_view(id) is .Some(a) && !a.run.is_empty() { return result("closing") }
+                }
+            }
+            stop = true
+            return result("stopped")
+        }
+        let s = StatusReport { pid: std.sys.Process.pid(), protocol: PROTOCOL, version: VERSION, threads: f.agents.len() }
+        if c.words.contains("--json") { return result(std.json.encode(s)) }
+        return result("regent $VERSION pid ${s.pid} · ${s.threads} threads")
+    }
+    if recalled(mut db, c.id)? is .Some(previous) { return previous.clone() }
+    let r = command(home, mut f, c) catch {
+        Fault { text } => problem(text)
+        std.sys.IoError { kind, path } => problem("$kind: $path")
+        std.os.Errno { code } => problem("system error $code")
+    }
+    if r.code == 0 { commit(mut db, mut f, c.id, r)? }
+    else if !f.dirty.is_empty() { f = restore(mut db)? }
+    r
+}
+
+priv fn command(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    if c.words[0] == "_hello" || c.words[0] == "_pulse" || c.words[0] == "_begin" {
+        return from_host(mut f, c)?
+    }
+    execute(home, mut f, c)?
+}

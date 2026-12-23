@@ -1,0 +1,208 @@
+"""Run unmodified harness executables with an isolated profile and scripted loopback model.
+
+REGENT_CLAUDE_SDK may name the installed SDK module. No credential, Regent state,
+project file, or settings are copied from the user's profile. The scripted tool
+only writes a marker in the disposable project.
+"""
+import contextlib
+import http.server
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+REGENT = ROOT / "build/regent"
+seq = itertools.count()
+trace = []
+slow = threading.Event()
+release = threading.Event()
+
+
+def script(messages):
+    data = json.dumps(messages)
+    prompts = re.findall(r"PARITY_(?:ALPHA|GATE|STEER|SLOW|URGENT|OMEGA)", data)
+    key = prompts[-1] if prompts else "auxiliary"
+    trace.append(key)
+    if key == "PARITY_GATE" and "parity-proof.txt" not in data:
+        return None
+    if key == "PARITY_SLOW" and not slow.is_set():
+        slow.set()
+        release.wait(30)
+    return "ack " + key.removeprefix("PARITY_")
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, body):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(body).encode())
+
+    def sse(self, events):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(("event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n").encode())
+            self.wfile.flush()
+
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or "{}")
+        try:
+            if "count_tokens" in self.path:
+                self.respond(dict(input_tokens=100))
+            elif "/messages" in self.path:
+                self.anthropic(request)
+            else:
+                self.send_error(404)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # Interrupt closes the stream.
+
+    def anthropic(self, req):
+        answer = script(req["messages"])
+        block = (dict(type="text", text=answer) if answer else
+                 dict(type="tool_use", id="toolu_123", name="Write",
+                      input=dict(file_path=str(self.server.project / "parity-proof.txt"), content="permitted")))
+        usage = dict(input_tokens=120, output_tokens=10, cache_creation_input_tokens=0, cache_read_input_tokens=0)
+        message = dict(id=f"msg_{next(seq)}", type="message", role="assistant", content=[block], usage=usage,
+                       model=req["model"], stop_reason="end_turn" if answer else "tool_use", stop_sequence=None)
+        if not req.get("stream"):
+            self.respond(message)
+            return
+        delta = dict(type="text_delta", text=answer) if answer else dict(type="input_json_delta", partial_json=json.dumps(block["input"]))
+        self.sse([
+            dict(type="message_start", message={**message, "stop_reason": None, "content": []}),
+            dict(type="content_block_start", index=0, content_block=dict(type="text", text="") if answer else {**block, "input": {}}),
+            dict(type="content_block_delta", index=0, delta=delta),
+            dict(type="content_block_stop", index=0),
+            dict(type="message_delta", delta=dict(stop_reason=message["stop_reason"], stop_sequence=None), usage=usage),
+            dict(type="message_stop"),
+        ])
+
+
+def until(fn, seconds=20):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        v = fn()
+        if v:
+            return v
+        time.sleep(.1)
+    raise AssertionError(f"timed out waiting for {fn.__name__} after {seconds}s")
+
+
+@contextlib.contextmanager
+def scratch(harness):
+    trace.clear()
+    release.clear()
+    slow.clear()
+    with tempfile.TemporaryDirectory(prefix="rgt-", dir="/tmp") as name:
+        root = Path(name).resolve()
+        project = root / "project"
+        project.mkdir()
+        node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+        path = str(Path(node).parent) + ":" + os.environ["PATH"]
+        env = dict(PATH=path, LANG="en_US.UTF-8", TERM="xterm-256color",
+                   HOME=str(root), TMPDIR=str(root) + "/", REGENT_HOME=str(root / "state"),
+                   REGENT_CONFIG_DIR=str(root / "settings"), REGENT_DAEMON_IDLE_SECONDS="60",
+                   CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"),
+                   PI_CODING_AGENT_DIR=str(root / "pi"), XDG_CONFIG_HOME=str(root / "config"),
+                   XDG_STATE_HOME=str(root / "xdg"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"), XDG_RUNTIME_DIR=str(root / "run"),
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
+                   DISABLE_TELEMETRY="1", DO_NOT_TRACK="1", PI_SKIP_VERSION_CHECK="1",
+                   OPENCODE_DISABLE_AUTOUPDATE="true", OPENCODE_DISABLE_MODELS_FETCH="true")
+        if "REGENT_CLAUDE_SDK" in os.environ:
+            env["REGENT_CLAUDE_SDK"] = os.environ["REGENT_CLAUDE_SDK"]
+        for key in ("CODEX_HOME", "PI_CODING_AGENT_DIR", "CLAUDE_CONFIG_DIR", "XDG_RUNTIME_DIR"):
+            Path(env[key]).mkdir(mode=0o700)
+        with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+            server.project = project
+            url = "http://127.0.0.1:" + str(server.server_port)
+            env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY="scratch-only")
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            def cli(*words, check=True):
+                result = subprocess.run([str(REGENT), *words], cwd=project, env=env, capture_output=True, text=True, timeout=35)
+                if check and result.returncode:
+                    raise AssertionError(f"{words}: {result.returncode}, {result.stderr[:300]} {result.stdout[:300]}")
+                return result.stdout.strip()
+
+            version = subprocess.run([harness, "--version"], cwd=project, env=env, capture_output=True, text=True, timeout=12)
+            print(harness, version.stdout.strip(), flush=True)
+            try:
+                yield cli, project, env
+            except Exception:
+                print("provider events", trace, file=sys.stderr)
+                for log in (root / "state/logs").glob("*.log"):
+                    print(log.name, log.read_text(errors="replace")[-1200:], file=sys.stderr)
+                raise
+            finally:
+                release.set()
+                cli("daemon", "stop")
+                server.shutdown()
+                thread.join()
+
+
+def check_warm(harness):
+    with scratch(harness) as (r, project, env):
+        r("new", "pilot", "-H", harness, "--permission-mode", "default")
+        def show():
+            return json.loads(r("show", "pilot"))
+        def ask(text, *args):
+            return r("send", "pilot", "PARITY_" + text, "--ask", *args)
+        def expect(mid, key):
+            got = r("wait", mid, "--timeout", "25")
+            assert got == "ack " + key, (key, got[:500])
+        expect(ask("ALPHA"), "ALPHA")
+        before = show()
+        assert before["pid"] and before["host"] and before["born"]
+        print(harness, "started", flush=True)
+        if harness == "claude":
+            request = ask("GATE")
+            def approval():
+                return json.loads(r("inbox", "--json"))["approvals"]
+            item, = until(approval)
+            assert item["tool"] == "Write"
+            assert not (project / "parity-proof.txt").exists()
+            r("daemon", "restart")
+            assert approval()[0]["id"] == item["id"]
+            subprocess.run([sys.executable, str(ROOT / "tests/terminal.py")], env={**env, "R": str(REGENT), "EXPECT_ROW": item["id"]}, cwd=project, timeout=10, check=True)
+            r("send", "pilot", "PARITY_STEER", "--mode", "steer")
+            until(lambda: not show()["pending"])
+            time.sleep(.3)
+            r("approve", item["id"])
+            expect(request, "STEER")
+            assert (project / "parity-proof.txt").read_text() == "permitted"
+            print(harness, "steered at tool boundary after daemon restart and approved", flush=True)
+        request = ask("SLOW")
+        assert slow.wait(20)
+        urgent = ask("URGENT", "--now")
+        expect(urgent, "URGENT")
+        release.set()
+        expect(request, "SLOW")
+        expect(ask("OMEGA"), "OMEGA")
+        after = show()
+        for field in ("host", "session", "pid"):
+            assert before[field] == after[field], field
+        print(harness, "interrupted, retried and continued with same host, pid and session", flush=True)
+        if "--attach" in sys.argv:
+            import harness_pty
+            harness_pty.exercise(REGENT, harness, project, env, r)
+
+
+if __name__ == "__main__":
+    for harness in [arg for arg in sys.argv[1:] if not arg.startswith("--")] or ["claude"]:
+        check_warm(harness)

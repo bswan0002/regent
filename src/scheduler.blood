@@ -1,0 +1,125 @@
+namespace regent
+
+// The launch token belongs to the transaction before spawn. A child that turns up late
+// after a crash cannot acquire another generation's session, even if the pid was reused.
+pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children: Vec<i32>) needs { std.sys.Host } fails { bsqlite.Error, std.sys.IoError, std.os.Errno, Fault } {
+    f.release_due()?
+    let launches: Vec<str> = []
+    for id in f.agents.keys_view().to_vec() {
+        let .Some(old) = f.agents.get_view(id) else { continue }
+        if old.harness == "none" || (old.run.is_empty() && old.archived) { continue }
+        let heard = f.heartbeat.lookup(id) ?? old.started
+        if old.attached && f.now > heard + 5_000 {
+            if !harness_runs(f.agent(id)?)? { f.detach(id)? }
+            continue
+        }
+        if !old.run.is_empty() && f.now > heard + 5_000 {
+            let lost = if old.host == 0 { true } else {
+                match started_at(old.host)? {
+                    .Some(at) => at > old.started + 2000
+                    .None => true
+                }
+            }
+            if lost {
+                if harness_runs(f.agent(id)?)? { continue }
+                f.requeue(id, true)?
+                f.retire(id)?
+            }
+        }
+        if f.draining {
+            let a = f.agent(id)?
+            if !a.run.is_empty() && !a.exit {
+                a.exit = true
+                f.put_agent(a)
+                f.issue(id, "close", "", "", "")?
+            }
+            continue
+        }
+        f.advance(id)?
+        let a = f.agent(id)?
+        if a.run.is_empty() && !a.pending.is_empty() && !a.attached {
+            a.run = new_session("claude")?
+            a.started = f.now
+            f.put_agent(a)
+            launches.push(id.clone())
+        }
+    }
+    commit(mut db, mut f, "", Response {})?
+    for id in launches {
+        let a = f.agent(id)?
+        let spawned = try launch_host(home, a)
+        match spawned {
+            .Ok(pid) => {
+                children.push(pid.to_i32())
+                a.host = pid
+                f.put_agent(a)
+            }
+            .Err(std.sys.IoError { kind, path }) => {
+                f.settle(id, false, "could not start host: $kind $path")?
+                f.retire(id)?
+            }
+        }
+        commit(mut db, mut f, "", Response {})?
+    }
+}
+
+pub fn assets() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    if std.sys.Env.var_non_empty("REGENT_ASSETS") is .Some(root) { return root }
+    let dir = std.path.parent(std.sys.Process.self_path()?) ?? "."
+    if std.sys.Fs.exists("$dir/adapters")? { return dir }
+    std.path.parent(dir) ?? "."
+}
+
+priv fn launch_host(home: str, a: Agent) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
+    let cli = std.sys.Process.self_path()?
+    let cmd = if a.harness == "claude" { captured(["node", "${assets()?}/adapters/claude.mjs"]) }
+        else { captured([cli.clone(), "_host"]) }
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(home, a)
+    env.push("REGENT_CLI=$cli")
+    if std.sys.Env.var_non_empty("REGENT_CLAUDE_SDK") is .Some(path) { env.push("REGENT_CLAUDE_SDK=$path") }
+    cmd.env = .Some(move env)
+    let log = std.sys.Stream.File { path: "$home/logs/${a.id}.log", append: true }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: log, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true
+    })?
+    let pid = child.pid().to_u64()
+    leave(move child)?
+    pid
+}
+
+@derive(std.Json)
+pub struct HostConfig {
+    pub agent: Agent
+    pub instructions: str
+}
+
+pub fn from_host(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let a = f.agent(c.actor)?
+    if c.words[0] == "_begin" && !a.lease.is_empty() && c.run == a.lease { return begin_tui(mut f, c)? }
+    if c.run.is_empty() || c.run != a.run { fail Fault { text: "host lease expired" } }
+    if c.words[0] == "_begin" {
+        if c.words.len() != 2 { fail Fault { text: "expected pid" } }
+        let pid = std.num.parse_u64(c.words[1]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid pid" } }
+        if pid < 2 || (a.pid != 0 && pid != a.pid) || a.exit { fail Fault { text: "session is held" } }
+        a.pid = pid
+        a.pid_at = f.now
+        f.put_agent(a)
+        return result("")
+    }
+    if a.host != 0 && c.pid != a.host { fail Fault { text: "different host holds session" } }
+    f.heartbeat.insert(a.id.clone(), f.now)
+    if a.host == 0 {
+        a.host = c.pid
+        f.put_agent(a)
+    }
+    if c.words[0] == "_hello" {
+        a.pending = []
+        a.creator = f.label(a.creator)
+        let instructions = guide(a, std.sys.Process.self_path()?)
+        return result(std.json.encode(HostConfig { agent: a, instructions }))
+    }
+    let p = std.json.decode<Pulse>(c.input) catch { std.json.Bad { .. } => fail Fault { text: "bad host event" } }
+    let next = f.pulse(a.id, p)?
+    result(std.json.encode(next))
+}

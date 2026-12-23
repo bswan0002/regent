@@ -6,10 +6,63 @@ pub const HUMAN: str = "human"
 /// How many times a turn is restarted after its runner died, before its message fails.
 pub const MAX_ATTEMPTS: u64 = 3
 
+/// A host repeats pending events until acknowledged. It deduplicates commands by sequence.
+@derive(std.Json)
+pub struct Action {
+    pub seq: u64 = 0
+    pub op: str = ""
+    pub id: str = ""
+    pub text: str = ""
+    pub data: str = ""
+}
+
+@derive(std.Json)
+pub struct Approval {
+    pub id: str
+    pub key: str
+    pub tool: str
+    pub detail: str
+    pub at: u64
+}
+
 /// A named inbox, and what runs when something is in it.
 @derive(std.Json)
 pub struct Agent {
+    pub id: str = ""
     pub name: str
+    pub parent: str = ""
+    pub project: str = ""
+    pub role: str = ""
+    pub permission: str = "auto"
+    pub archived: bool = false
+    pub stopped: bool = false
+    pub order: u64 = 0
+    pub stop_reason: str = ""
+    pub archived_at: u64 = 0
+    pub max_depth: u64 = 8
+    pub max_children: u64 = 32
+    pub restart: bool = false
+    pub budget: u64 = 20
+    pub limit: u64 = 20
+    pub last: u64 = 0
+    pub pending: Vec<Action> = []
+    pub received: u64 = 0
+    pub issued: u64 = 0
+    pub approvals: Vec<Approval> = []
+    pub grants: Vec<str> = []
+    pub holding: Vec<str> = []
+    pub idle_ms: u64 = 120000
+    pub host: u64 = 0
+    pub started: u64 = 0
+    pub activity: str = ""
+    pub attached_by: str = ""
+    pub idle_wake: str = "channel"
+    pub waiter: u64 = 0
+    pub lease: str = ""
+    pub user_at: u64 = 0
+    pub block: str = ""
+    pub exit: bool = false
+    pub until: u64 = 0
     /// `claude`, `pi`, `codex`, `opencode`, or `exec`, which runs `command`.
     pub harness: str
     pub dir: str
@@ -34,8 +87,8 @@ pub struct Agent {
     pub begun: bool = false
     /// Asks the runner to stop the harness and put the turn's messages back in the inbox.
     pub interrupt: bool = false
-    /// Agents that this one's turn gave work to, for its runner to start.
-    pub wake: Vec<str> = []
+    pub interrupt_sent: bool = false
+    pub close_sent: bool = false
     /// Until this time (ms) no runner starts, so that an attach can take over.
     pub yield_until: u64 = 0
     /// Names one run of the harness: a turn, or an attached TUI. What that process reports carries
@@ -89,6 +142,16 @@ pub struct Message {
     /// Send order.
     pub n: u64
     pub kind: Kind
+    pub recipients: Vec<str> = []
+    pub batch: str = ""
+    pub summary: str = ""
+    pub due: u64 = 0
+    pub held: bool = false
+    pub steer: bool = false
+    pub question: bool = false
+    pub charged: bool = false
+    pub delivery: str = ""
+    pub exempt: bool = false
     pub to: str
     pub from: str
     pub body: str

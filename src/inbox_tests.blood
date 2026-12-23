@@ -1,217 +1,160 @@
 namespace regent
 
-// The message life cycle on a file system in memory. `CrashFs` stops at any chosen write, as a
-// killed process would, and the random walk checks that nothing is lost or answered twice.
-
-priv shareable service Crash {
-    /// Every write from the `n`th on fails. 0 never does.
-    fn arm(n: u64);
-    fn dead() -> bool;
+priv fn world(names: [str]) -> Fleet {
+    let f = Fleet {}
+    for name in names { f.put_agent(Agent { id: name.clone(), name: name.clone(), harness: "none", dir: "/" }) }
+    f
 }
 
-priv layer CrashCount: Crash {
-    let left: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
-    fn arm(n: u64) { left.with_mutex(|mut s: u64| { s = n }) }
-    fn dead() -> bool {
-        left.with_mutex(|mut s: u64| -> bool {
-            if s > 1 { s -= 1 }
-            s == 1
-        })
-    }
+priv fn ask(mut f: Fleet, from: str, to: str, join: bool) -> str fails { Fault } {
+    f.post(Draft { to: to.clone(), from: from.clone(), body: "do it", join })?
 }
 
-priv layer CrashFs(): std.sys.Fs needs { std.sys.Fs, Crash } {
-    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
-        if Crash.dead() { fail std.sys.io(.Denied, "crash") }
-        std.sys.Fs.write_all(fd, bytes)?
-    }
-    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
-        if Crash.dead() { fail std.sys.io(.Denied, "crash") }
-        std.sys.Fs.rename_os(from, to)?
-    }
-    fn remove(path: str) fails { std.sys.IoError } {
-        if Crash.dead() { fail std.sys.io(.Denied, "crash") }
-        std.sys.Fs.remove(path)?
-    }
-    ..
-}
-
-const H: str = "/r"
-
-priv fn world(names: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
-    for sub in ["agents", "done", "logs", "removed", "roles", "open"] { std.sys.Fs.make_dir_all("$H/$sub")? }
-    for name in names { save_agent(H, Agent { name: name.clone(), harness: "none", dir: "/" })? }
-}
-
-priv fn ask(from: str, to: str, join: bool) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    post(H, Draft { to: to.clone(), from: from.clone(), body: "do it", join })?
-}
-
-priv fn state_of(id: str) -> State needs { std.sys.Fs } fails { std.sys.IoError, Fault } { find_message(H, id)?.state }
+priv fn state_of(f: Fleet, id: str) -> State fails { Fault } { f.message(id)?.state }
 
 priv fn ids(turn: [Message]) -> str { std.text.join([m.id.clone() for m in turn], " ") }
 
 test "a turn's final text answers its request, once" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a"])?
-        let id = ask(HUMAN, "a", false)?
-        assert ids(claim(H, "a")?) == id
-        assert claim(H, "a")?.is_empty()
-        settle(H, "a", true, "42")?
-        let r = find_message(H, "$id.r")?
-        assert r.to == HUMAN && r.body == "42" && r.re == id
-        assert state_of(id)? is .Done
-        assert claim(H, "a")?.is_empty()
-    }
+    let f = world(["a"])
+    let id = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == id
+    assert f.claim("a")?.is_empty()
+    f.settle("a", true, "42")?
+    let r = f.message("$id.r")?
+    assert r.to == HUMAN && r.body == "42" && r.re == id
+    assert state_of(f, id)? is .Done
+    assert f.claim("a")?.is_empty()
 }
 
 test "a request waits for what was sent while serving it" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a", "b"])?
-        let top = ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        let sub = ask("a", "b", false)?
-        settle(H, "a", true, "asked b")?
-        assert state_of(top)? is .Waiting
-        claim(H, "b")?
-        assert settle(H, "b", true, "sub answer")? == ["a"]
-        // The reply's turn works for the same request, so its text is the answer.
-        assert ids(claim(H, "a")?) == "$sub.r"
-        assert serving(H, "a")? == top
-        settle(H, "a", true, "all done")?
-        assert find_message(H, "$top.r")?.body == "all done"
-    }
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let sub = ask(mut f, "a", "b", false)?
+    f.settle("a", true, "asked b")?
+    assert state_of(f, top)? is .Waiting
+    f.claim("b")?
+    f.settle("b", true, "sub answer")?
+    // The reply's turn works for the same request, so its text is the answer.
+    assert ids(f.claim("a")?) == "$sub.r"
+    assert f.serving("a")? == top
+    f.settle("a", true, "all done")?
+    assert f.message("$top.r")?.body == "all done"
 }
 
 test "joined replies come together, and others as they end" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a", "b", "c"])?
-        ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        let x = ask("a", "b", true)?
-        let y = ask("a", "c", true)?
-        settle(H, "a", true, "")?
-        claim(H, "b")?
-        settle(H, "b", true, "x")?
-        assert claim(H, "a")?.is_empty()
-        claim(H, "c")?
-        settle(H, "c", false, "y broke")?
-        let turn = claim(H, "a")?
-        assert ids(turn) == "$x.r $y.r"
-        assert turn[1].outcome is .Failed
-    }
+    let f = world(["a", "b", "c"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let x = ask(mut f, "a", "b", true)?
+    let y = ask(mut f, "a", "c", true)?
+    f.settle("a", true, "")?
+    f.claim("b")?
+    f.settle("b", true, "x")?
+    assert f.claim("a")?.is_empty()
+    f.claim("c")?
+    f.settle("c", false, "y broke")?
+    let turn = f.claim("a")?
+    assert ids(turn) == "$x.r $y.r"
+    assert turn[1].outcome is .Failed
 }
 
 test "an urgent message goes first, and the one it cut off comes back" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a"])?
-        let slow = ask(HUMAN, "a", false)?
-        let next = ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        let now = post(H, Draft { to: "a", from: HUMAN, body: "stop", now: true })?
-        assert load_agent(H, "a")?.interrupt
-        requeue(H, "a", false)?
-        assert ids(claim(H, "a")?) == now
-        settle(H, "a", true, "")?
-        let again = claim(H, "a")?
-        assert ids(again) == slow && again[0].resumed && again[0].attempts == 0
-        settle(H, "a", true, "")?
-        assert ids(claim(H, "a")?) == next
-    }
+    let f = world(["a"])
+    let slow = ask(mut f, HUMAN, "a", false)?
+    let next = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let now = f.post(Draft { to: "a", from: HUMAN, body: "stop", now: true })?
+    assert f.agent("a")?.interrupt
+    f.requeue("a", false)?
+    assert ids(f.claim("a")?) == now
+    f.settle("a", true, "")?
+    let again = f.claim("a")?
+    assert ids(again) == slow && again[0].resumed && again[0].attempts == 0
+    f.settle("a", true, "")?
+    assert ids(f.claim("a")?) == next
 }
 
 test "a message that kills its runner three times fails" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a"])?
-        let id = ask(HUMAN, "a", false)?
-        for _ in 0..MAX_ATTEMPTS {
-            assert ids(claim(H, "a")?) == id
-            requeue(H, "a", true)?
-        }
-        assert state_of(id)? is .Failed
-        assert find_message(H, "$id.r")?.outcome is .Failed
+    let f = world(["a"])
+    let id = ask(mut f, HUMAN, "a", false)?
+    for _ in 0..MAX_ATTEMPTS {
+        assert ids(f.claim("a")?) == id
+        f.requeue("a", true)?
     }
+    assert state_of(f, id)? is .Failed
+    assert f.message("$id.r")?.outcome is .Failed
 }
 
 test "when that message was the last answer awaited, the request fails too" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a", "b"])?
-        let top = ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        ask("a", "b", false)?
-        settle(H, "a", true, "")?
-        claim(H, "b")?
-        settle(H, "b", true, "poison")?
-        for _ in 0..MAX_ATTEMPTS {
-            claim(H, "a")?
-            requeue(H, "a", true)?
-        }
-        assert state_of(top)? is .Failed
-        assert open_messages(H)?.len() == 1
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    ask(mut f, "a", "b", false)?
+    f.settle("a", true, "")?
+    f.claim("b")?
+    f.settle("b", true, "poison")?
+    for _ in 0..MAX_ATTEMPTS {
+        f.claim("a")?
+        f.requeue("a", true)?
     }
+    assert state_of(f, top)? is .Failed
+    assert f.open_messages().len() == 1
 }
 
 test "work that outlives its turn stays with its own request, or with none" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a", "b"])?
-        let top = ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        ask("a", "b", false)?
-        settle(H, "a", true, "")?
-        assert origin(H, top)? == top
-        cancel(H, top, HUMAN)?
-        let refusal = try { origin(H, top)? } catch {
-            Fault { text } => text
-            _ => ?
-        }
-        assert refusal.contains("cancelled")
-        let next = ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        settle(H, "a", true, "")?
-        assert origin(H, next)? == ""
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    ask(mut f, "a", "b", false)?
+    f.settle("a", true, "")?
+    assert f.origin(top)? == top
+    f.cancel(top, HUMAN)?
+    let refusal = try { f.origin(top)? } catch {
+        Fault { text } => text
     }
+    assert refusal.contains("cancelled")
+    let next = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.settle("a", true, "")?
+    assert f.origin(next)? == ""
 }
 
 test "cancelling takes everything sent for a request, and tells only who has to know" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a", "b"])?
-        let top = ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        let sub = ask("a", "b", false)?
-        claim(H, "b")?
-        cancel(H, top, HUMAN)?
-        assert state_of(top)? is .Cancelled && state_of(sub)? is .Cancelled
-        assert load_agent(H, "a")?.interrupt && load_agent(H, "b")?.interrupt
-        assert open_messages(H)?.is_empty()
-        // The runners stop, and find nothing to put back.
-        requeue(H, "a", false)?
-        requeue(H, "b", false)?
-        assert open_messages(H)?.is_empty()
-    }
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let sub = ask(mut f, "a", "b", false)?
+    f.claim("b")?
+    f.cancel(top, HUMAN)?
+    assert state_of(f, top)? is .Cancelled && state_of(f, sub)? is .Cancelled
+    assert f.agent("a")?.interrupt && f.agent("b")?.interrupt
+    assert f.open_messages().is_empty()
+    // The runners stop, and find nothing to put back.
+    f.requeue("a", false)?
+    f.requeue("b", false)?
+    assert f.open_messages().is_empty()
 }
 
 test "a note gets no answer" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a"])?
-        let id = post(H, Draft { to: "a", from: HUMAN, body: "fyi", kind: .Note })?
-        claim(H, "a")?
-        settle(H, "a", true, "noted")?
-        assert find_message(H, id)?.reply == "noted"
-        assert open_messages(H)?.is_empty()
-    }
+    let f = world(["a"])
+    let id = f.post(Draft { to: "a", from: HUMAN, body: "fyi", kind: .Note })?
+    f.claim("a")?
+    f.settle("a", true, "noted")?
+    assert f.message(id)?.reply == "noted"
+    assert f.open_messages().is_empty()
 }
 
 test "an attached TUI's turn is not about a message until it begins" {
-    provide { std.sys.MemFs, std.sys.Clock.Test } {
-        world(["a", "b"])?
-        let a = load_agent(H, "a")?
-        a.attached = true
-        save_agent(H, a)?
-        ask(HUMAN, "a", false)?
-        claim(H, "a")?
-        // What the user's own turn sends belongs to no request.
-        assert find_message(H, ask("a", "b", false)?)?.parent == ""
-    }
+    let f = world(["a", "b"])
+    let a = f.agent("a")?
+    a.attached = true
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    // What the user's own turn sends belongs to no request.
+    let child = ask(mut f, "a", "b", false)?
+    assert f.message(child)?.parent == ""
 }
 
 @derive(Copy)
@@ -224,63 +167,158 @@ priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
 }
 
 /// One step of a random workflow: an agent takes a turn, sends up to two requests, and ends it.
-priv fn random_step(name: str, mut d: Dice, mut budget: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    if claim(H, name)?.is_empty() { return false }
+priv fn random_step(mut f: Fleet, name: str, mut d: Dice, mut budget: u64) -> bool fails { Fault } {
+    if f.claim(name)?.is_empty() { return false }
     for _ in 0..d.roll(3) {
         if budget == 0 { break }
         budget -= 1
         let to = ["a", "b", "c", "d"][d.roll(4)].clone()
-        let id = ask(name, to, d.roll(2) == 0)?
-        if d.roll(8) == 0 { cancel(H, id, name)? }
+        let id = ask(mut f, name, to, d.roll(2) == 0)?
+        if d.roll(8) == 0 { f.cancel(id, name)? }
         // What `wait` and `inbox` do with an answer that came during the turn.
-        if d.roll(4) == 0 { for m in open_messages(H)? { if m.kind is .Reply { collect(H, m.id, name)? } } }
+        if d.roll(4) == 0 { for m in f.open_messages() { if m.kind is .Reply { f.collect(m.id, name)? } } }
     }
-    settle(H, name, d.roll(6) != 0, "text")?
+    f.settle(name, d.roll(6) != 0, "text")?
     true
 }
 
 /// Runs everyone until nobody has work.
-priv fn drain(mut d: Dice, mut budget: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
+priv fn drain(mut f: Fleet, mut d: Dice, mut budget: u64) fails { Fault } {
     let busy = true
     while busy {
         busy = false
         for name in ["a", "b", "c", "d"] {
-            if random_step(name, mut d, mut budget)? { busy = true }
+            if random_step(mut f, name, mut d, mut budget)? { busy = true }
         }
     }
 }
 
+// A crash at a transaction boundary may expose all or none of a command's dirty rows.
+// Simulate both outcomes and a host lost with a claimed turn, then deliver everything left.
 test "after a crash at any write, every request still ends and is answered once" (seed: u64) {
-    provide { std.sys.MemFs, std.sys.Clock.Test, CrashCount } {
-        provide { CrashFs() } {
-            let d = Dice { x: seed }
-            for _ in 0..4 { d.roll(2) }
-            world(["a", "b", "c", "d"])?
-            let sent: Vec<str> = []
-            for _ in 0..3 { sent.push(ask(HUMAN, ["a", "b"][d.roll(2)], d.roll(2) == 0)?) }
-            let budget: u64 = 12
-            // Again and again: in the recovery from the last one, and in the same message's turn until
-            // it gives up.
-            for _ in 0..4 {
-                Crash.arm(2 + d.roll(80))
-                try {
-                    for name in ["a", "b", "c", "d"] {
-                        if !load_agent(H, name)?.turn.is_empty() { requeue(H, name, true)? }
-                    }
-                    drain(mut d, mut budget)?
-                } catch { std.sys.IoError { .. } => (), _ => ? }
-            }
-            Crash.arm(0)
-            for name in ["a", "b", "c", "d"] {
-                if !load_agent(H, name)?.turn.is_empty() { requeue(H, name, true)? }
-            }
-            drain(mut d, mut budget)?
-
-            for id in sent {
-                assert !state_of(id)?.is_open()
-                assert find_message(H, "$id.r")?.to == HUMAN
-            }
-            for m in open_messages(H)? { assert m.to == HUMAN && m.kind is .Reply }
+    let d = Dice { x: seed }
+    let f = world(["a", "b", "c", "d"])
+    let sent: Vec<str> = []
+    for _ in 0..3 { sent.push(ask(mut f, HUMAN, ["a", "b"][d.roll(2)], d.roll(2) == 0)?) }
+    let budget: u64 = 12
+    for _ in 0..4 {
+        for _ in 0..d.roll(10) {
+            let id = ["a", "b", "c", "d"][d.roll(4)].clone()
+            let next = f.clone()
+            random_step(mut next, id, mut d, mut budget)?
+            if d.roll(4) != 0 { f = move next }
+        }
+        for name in ["a", "b", "c", "d"] {
+            if d.roll(2) == 0 { f.claim(name)? }
+            if !f.agent(name)?.turn.is_empty() { f.requeue(name, true)? }
         }
     }
+    drain(mut f, mut d, mut budget)?
+    for id in sent {
+        assert !state_of(f, id)?.is_open()
+        assert f.message("$id.r")?.to == HUMAN
+        let replies = [k.clone() for k in f.messages.keys_view() if f.message(k)?.re == id]
+        assert replies.len() == 1
+    }
+    for m in f.open_messages() { assert m.to == HUMAN && m.kind is .Reply }
+}
+
+test "lost ack on either side of a host reconnect never repeats a prompt or final" {
+    let f = world(["a"])
+    let id = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.issue("a", "prompt", id, "work", "")?
+    let first = f.pulse("a", Pulse {})?
+    assert first.seq == 1 && first.id == id
+    assert f.pulse("a", Pulse {})?.seq == first.seq
+    let done = Pulse { ack: 1, number: 1, op: "final", text: "done" }
+    assert f.pulse("a", done)?.seq == 0
+    assert f.pulse("a", done)?.seq == 0
+    assert f.message("$id.r")?.body == "done"
+    assert f.open_messages().len() == 1
+}
+
+test "a late approval cannot apply to the next turn" {
+    let f = world(["a"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.pulse("a", Pulse { number: 1, op: "approval", id: "tool-1", text: "Bash", data: "pwd" })?
+    let id = f.agent("a")?.approvals[0].id.clone()
+    f.decide(id, "allow", "", HUMAN)?
+    assert (try f.decide(id, "allow", "", HUMAN)).is_err()
+    f.pulse("a", Pulse { number: 2, op: "approval", id: "tool-2", text: "Bash", data: "pwd" })?
+    let expired = f.agent("a")?.approvals[0].id.clone()
+    f.pulse("a", Pulse { number: 3, op: "final", text: "ok" })?
+    assert (try f.decide(expired, "allow", "", HUMAN)).is_err()
+}
+
+test "wakes charge once per turn, survive retry, and release for free on parent speech" {
+    let f = world(["root", "a", "b"])
+    let a = f.agent("a")?
+    a.parent = "root"
+    a.budget = 1
+    a.limit = 1
+    f.put_agent(a)
+    let note = Draft { kind: .Note, to: "a", from: "b", body: "hi" }
+    f.post(note)?
+    f.post(note)?
+    assert f.claim("a")?.len() == 2
+    assert f.agent("a")?.budget == 0
+    f.requeue("a", true)?
+    assert f.claim("a")?.len() == 2
+    f.settle("a", true, "ready")?
+    let id = f.post(note)?
+    assert f.claim("a")?.is_empty() && f.message(id)?.held
+    f.post(Draft { kind: .Note, to: "root", from: HUMAN, body: "hello" })?
+    assert ids(f.claim("a")?) == id
+    assert f.agent("a")?.budget == 1
+}
+
+test "stop cancels work child first and holds due mail through a budget reset" {
+    let f = world(["a", "b"])
+    let r = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let child = ask(mut f, "a", "b", false)?
+    let later = f.post(Draft { from: "b", to: "a", kind: .Note, body: "hi", due: 10 })?
+    f.settle("a", true, "asked")?
+    f.halt("a", HUMAN, "done", false)?
+    assert state_of(f, child)? is .Cancelled
+    assert state_of(f, r)? is .Cancelled
+    f.now = 11
+    f.release_due()?
+    assert f.message(later)?.held
+    assert f.refill("a", false)? == 0 && f.claim("a")?.is_empty()
+    f.spoken_to("a")?
+    assert ids(f.claim("a")?) == later
+}
+
+test "moving a subtree preserves the Reply destination and cannot form a cycle" {
+    let f = world(["a", "b", "c", "d"])
+    let b = f.agent("b")?
+    b.parent = "a"
+    f.put_agent(b)
+    let r = ask(mut f, "a", "b", false)?
+    let args = parse_args(["--parent", "c"], THREAD_OPTIONS)?
+    f.place(mut b, args, HUMAN)?
+    f.put_agent(b)
+    assert f.subtree("a").len() == 1
+    assert (try f.validate_parent(f.agent("c")?, "b", HUMAN)).is_err()
+    f.halt("a", HUMAN, "stop", false)?
+    assert f.agent("b")?.parent == "c"
+    assert f.message(r)?.recipients == ["a"].to_vec()
+}
+
+test "interrupt is only issued once even after its ack and before the result" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    f.post(Draft { from: HUMAN, to: "a", body: "urgent", now: true })?
+    f.advance("a")?
+    assert f.pulse("a", Pulse { ack: 1 })?.op == "interrupt"
+    f.pulse("a", Pulse { ack: 2 })?
+    f.advance("a")?
+    assert f.agent("a")?.pending.is_empty()
 }

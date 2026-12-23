@@ -1,0 +1,139 @@
+namespace regent
+
+// A view of the same socket API as the CLI. Keep the last frame and selected identity
+// while the daemon is away. Never send a command to a different row after a refresh.
+pub struct App {
+    pub home: str
+    pub call: Call
+    pub rows: Vec<Status> = []
+    pub selected: str = ""
+    pub top: u64 = 0
+    pub notice: str = ""
+    pub offline: bool = false
+    pub quit: bool = false
+}
+
+pub fn App.index(app: App) -> u64 {
+    for i in 0..app.rows.len() { if app.rows[i].id == app.selected { return i } }
+    0
+}
+
+priv fn App.refresh(mut app: App) needs { std.sys.Host } {
+    let r = exchange(app.home, app.call) catch {
+        std.sys.IoError { .. } => {
+            app.offline = true
+            return
+        }
+    }
+    if r.code != 0 { app.notice = r.error; return }
+    let rows = std.json.decode<Vec<Status>>(r.output) catch { std.json.Bad { .. } => { app.notice = "Unreadable fleet"; return } }
+    let at = app.index()
+    app.rows = rows
+    app.offline = false
+    if app.rows.is_empty() { app.selected = ""; return }
+    if !(app.rows.any { a => a.id == app.selected }) { app.selected = app.rows[std.num.min(at, app.rows.len() - 1)].id.clone() }
+}
+
+pub fn paint(mut screen: terminal.Screen, y: u64, text: str, color: u8, selected: bool) {
+    if y >= screen.rows.to_u64() { return }
+    let style = terminal.Style {
+        fg: if color == 255 { .Default } else { .Ansi { idx: color } }
+        bg: .Default
+        attr: if selected { terminal.ATTR_REVERSE } else { terminal.Attr { bits: 0 } }
+    }
+    let safe = terminal.sanitize(text.replace("\n", " "))
+    let _ = terminal.put_str_clipped(mut screen.grid, 0, y, screen.cols.to_u64(), safe, style)
+}
+
+pub fn App.draw(app: App, mut u: terminal.Screen) {
+    terminal.clear(mut u.grid)
+    let h = u.rows.to_u64()
+    let count = app.rows.len()
+    let busy = 0u64
+    let pending = 0u64
+    for row in app.rows {
+        if row.state == "running" { busy += 1 }
+        pending += row.approvals.len()
+    }
+    paint(mut u, 0, " regent    Fleet  $count     ●  $busy working    ■  $pending approvals", 6, false)
+    if h < 3 { return }
+    if count == 0 { paint(mut u, 2, " No threads here. Use regent create to start one.", 8, false) }
+    let height = if h > 6 { h - 5 } else { h - 2 }
+    for i in app.top..std.num.min(count, app.top + height) {
+        let row = app.rows[i]
+        let mark = if !row.approvals.is_empty() { "■" } else if row.state == "running" { "●" } else if row.state == "waiting" { "◐" } else { "○" }
+        let selected = row.id == app.selected
+        let label = if selected { "▌" } else { " " }
+        let indent = if row.parent.is_empty() { "" } else { "  └ " }
+        paint(mut u, i - app.top + 1, "$label $indent$mark  ${row.name}    ${row.state}    ${row.harness}    ${row.serving}    ${row.activity}", if app.offline { 8 } else { 255 }, selected)
+    }
+    if h > 6 && !app.rows.is_empty() {
+        let row = app.rows[app.index()]
+        paint(mut u, h - 4, " ${row.name}  ·  ${row.harness} ${row.model}   ${row.open} queued   ${row.budget} wakes left", 6, false)
+        if !row.approvals.is_empty() {
+            let p = row.approvals[0]
+            paint(mut u, h - 3, " ${p.id}   ${p.tool}   ${p.detail}", 3, false)
+        } else { paint(mut u, h - 3, " ${row.activity}", 8, false) }
+    }
+    if app.offline { paint(mut u, h - 2, " Lost connection · retrying", 3, false) }
+    else { paint(mut u, h - 2, app.notice, 3, false) }
+    paint(mut u, h - 1, " ↑↓ select    y approve    d deny    r refresh    q quit", 6, false)
+}
+
+priv fn App.key(mut app: App, code: u32, mods: u8, height: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if code == 'q' || (code == 'c' && mods & ui.tokens.MOD_CTRL != 0) { app.quit = true; return }
+    if app.offline || app.rows.is_empty() { return }
+    let i = app.index()
+    if (code == 'j' || code == ui.tokens.KEY_DOWN) && i + 1 < app.rows.len() { i += 1 }
+    if (code == 'k' || code == ui.tokens.KEY_UP) && i > 0 { i -= 1 }
+    if code == 'g' { i = 0 }
+    if code == 'G' { i = app.rows.len() - 1 }
+    if i < app.top { app.top = i }
+    if i >= app.top + height { app.top = i + 1 - height }
+    app.selected = app.rows[i].id.clone()
+    if (code == 'y' || code == 'd') && !app.rows[i].approvals.is_empty() {
+        let call = app.call.clone()
+        call.id = new_session("claude")?
+        call.words = [if code == 'y' { "approve" } else { "deny" }, app.rows[i].approvals[0].id.clone()]
+        let reply = exchange(app.home, call) catch { std.sys.IoError { .. } => problem("connection lost") }
+        app.notice = if reply.code == 0 { reply.output.clone() } else { reply.error.clone() }
+    }
+}
+
+pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let call = request(words)?
+    call.words[0] = "list"
+    if call.words.contains("--json") { return report(rpc(home, call)?, true)? }
+    call.words.push("--json")
+    call.id = ""
+    let first = rpc(home, call)?
+    if first.code != 0 { return report(first, false)? }
+    let app = App { home: home.clone(), call }
+    {
+        let h = terminal.Host.open_options(terminal.HostOptions { probes: false })
+        defer terminal.Host.close(move h)
+        if !h.is_tty() { fail Fault { text: "tui needs a terminal" } }
+        let size = h.size()
+        let screen = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor }, size.ws_col, size.ws_row)
+        let rev: u64 = 0
+        let buf: [u8; 4096] = [0; 4096]
+        while !app.quit {
+            app.refresh()
+            app.draw(mut screen)
+            rev += 1
+            let bytes = screen.present(rev)
+            if !h.show(mut screen, bytes) { break }
+            let n = h.read(screen.wait_deadline(h.now() + 250_000_000), mut buf)
+            if n < 0 { break }
+            screen.keys_from_host(h)
+            loop {
+                let event = screen.read_event(buf[0..n.to_u64()])
+                if event is .None { break }
+                if event is .Key { code, mods, kind, .. } && kind != terminal.KEY_RELEASE {
+                    app.key(code, mods, if screen.rows > 6 { screen.rows.to_u64() - 5 } else { 1 })?
+                }
+            }
+        }
+    }
+    0
+}

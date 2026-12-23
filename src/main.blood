@@ -3,7 +3,7 @@ namespace regent
 pub fn main() -> u8 needs { std.sys.Host } {
     let words = std.os.args()
     try {
-        dispatch(words)?
+        provide { terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
     } catch {
         Fault { text } => {
             std.sys.Stdio.eprintln("regent: $text")
@@ -27,46 +27,26 @@ pub fn main() -> u8 needs { std.sys.Host } {
 
 priv fn asks_help(w: str) -> bool { w == "help" || w == "--help" || w == "-h" }
 
-priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
     if words.is_empty() || asks_help(words[0]) || (words.len() == 2 && asks_help(words[1])) {
         say(HELP.trim())?
         return 0
     }
     if words[0] == "--version" {
-        say("regent 0.1.0")?
+        say("regent $VERSION")?
         return 0
     }
     let home = open_home()?
-    let rest: Vec<str> = words.to_vec().slice(1, words.len())
+
     match words[0] {
-        "new" => cmd_new(home, rest)?
-        "set" => cmd_set(home, rest)?
-        "ls" => cmd_ls(home, rest)?
-        "log" => cmd_log(home, rest)?
-        "attach" => return cmd_attach(home, rest)?
-        "rm" => cmd_rm(home, rest)?
-        "roles" => cmd_roles(home, rest)?
-        "send" => return cmd_send(home, rest)?
-        "run" => cmd_run(home, rest)?
-        "wait" => return cmd_wait(home, rest)?
-        "reply" => cmd_reply(home, rest)?
-        "cancel" => cmd_cancel(home, rest)?
-        "show" => cmd_show(home, rest)?
-        "inbox" => cmd_inbox(home, rest)?
-        "up" => revive(home)?
-        "next" => cmd_next(home, rest)?
-        "settle" => cmd_settle(home, rest)?
-        // Regent's own: a runner, a harness process about to start, and what a TUI's adapter calls.
-        "_run" => {
-            let args = parse_args(rest, ["--after"])?
-            if args.rest.len() != 1 { fail Fault { text: "expected an agent" } }
-            run(home, args.rest[0], args.has("--after"))?
-        }
-        "_begin" => cmd_begin(home, rest)?
-        "_hook" => cmd_hook(home, rest)?
-        "_deliver" => cmd_deliver(home)?
+        "_daemon" => daemon(home)?
+        "_host" => host(home)?
         "_channel" => cmd_channel(home)?
-        _ => fail Fault { text: "no command ${words[0]}: see `regent help`" }
+        "_rewake" => return rewake(home)?
+        "attach" => return attach_here(home, request(words)?)?
+        "tui" => return fleet_tui(home, words)?
+        "daemon" => return daemon_command(home, words)?
+        _ => return client(home, words)?
     }
     0
 }
