@@ -89,7 +89,8 @@ pub struct Agent {
     pub user_at: u64 = 0
     pub block: str = ""
     pub exit: bool = false
-    pub until: u64 = 0
+    pub account: str = ""
+    pub failed_resumes: u64 = 0
     /// `claude`, `pi`, `codex`, `opencode`, or `exec`, which runs `command`.
     pub harness: str
     pub dir: str
@@ -183,6 +184,7 @@ pub struct Message {
     pub status: str = ""
     pub charged: bool = false
     pub delivery: str = ""
+    pub usage: str = ""
     pub read_at: u64 = 0
     pub exempt: bool = false
     pub to: str

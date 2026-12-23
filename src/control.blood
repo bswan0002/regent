@@ -42,6 +42,9 @@ priv fn service_at(f: Fleet, service: Service) -> Service {
 
 priv fn idle_to_close(f: Fleet) -> bool {
     if !f.active.is_empty() || !f.pending.is_empty() { return false }
+    for key in f.pauses.keys_view() {
+        if f.pauses.get_view(key) is .Some(p) && p.active && p.basis != "far" { return false }
+    }
     for key in f.agents.keys_view() {
         if f.agents.get_view(key) is .Some(a) && (!a.run.is_empty() || a.attached || a.yield_until > f.now) { return false }
     }

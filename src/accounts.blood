@@ -1,0 +1,250 @@
+namespace regent
+
+/// A pause belongs to the login, including idle Threads on the same login. A reset
+/// more than eight days away is displayed but never scheduled.
+@derive(std.Json)
+pub struct Pause {
+    pub account: str
+    pub thread: str
+    pub until: u64
+    pub basis: str
+    pub fallback: u64 = 0
+    pub active: bool = true
+}
+
+priv fn config_value(env: [str], name: str, otherwise: str) -> str needs { std.sys.Env } {
+    for pair in env {
+        if pair.starts_with("$name=") {
+            let value = pair[name.len() + 1..].clone()
+            return if value.is_empty() { otherwise.clone() } else { value }
+        }
+    }
+    std.sys.Env.var_non_empty(name) ?? otherwise
+}
+
+priv fn profile(home: str, dir: str) -> str needs { std.sys.Fs } {
+    let full = if dir.starts_with("/") { dir.clone() }
+        else if dir == "~" { home.clone() }
+        else if dir.starts_with("~/") { std.path.join(home, dir[2..].clone()) }
+        else { std.path.join(home, dir) }
+    std.sys.Fs.resolve(full) ?? full
+}
+
+pub fn account_key(a: Agent, env: [str]) -> str needs { std.sys.Env, std.sys.Fs } {
+    if a.once || a.harness == "exec" || a.harness == "none" { return "" }
+    let home = config_value(env, "HOME", a.dir)
+    let dir = match a.harness {
+        "claude" => config_value(env, "CLAUDE_CONFIG_DIR", "~/.claude")
+        "codex" => config_value(env, "CODEX_HOME", "~/.codex")
+        "opencode" => std.path.join(config_value(env, "XDG_DATA_HOME", "~/.local/share"), "opencode")
+        "pi" => {
+            let path = config_value(env, "PI_CODING_AGENT_DIR", "~/.pi/agent")
+            for i in 0..a.args.len() {
+                if a.args[i] == "--agent-dir" && i + 1 < a.args.len() { path = a.args[i+1].clone() }
+                if a.args[i].starts_with("--agent-dir=") { path = a.args[i][12..].clone() }
+            }
+            path
+        }
+        _ => return ""
+    }
+    let path = profile(home, dir)
+    let provider = if a.harness == "pi" { ":${a.model[0..(a.model.find("/") ?? 0)]}" } else { "" }
+    "${a.harness}:$path$provider"
+}
+
+priv fn Fleet.save_pause(mut f: Fleet, p: Pause) {
+    f.dirty.insert("pause/${p.account}", std.json.encode(p))
+    f.pauses.insert(p.account.clone(), p.clone())
+}
+
+pub fn Fleet.paused(f: Fleet, account: str) -> bool {
+    !account.is_empty() && f.pauses.get_view(account) is .Some(p) && p.active
+}
+
+/// A person can test an account before the timer expires, without also delivering
+/// the work already waiting there. A successful turn clears even an indefinite pause.
+pub fn Fleet.can_deliver(f: Fleet, a: Agent, m: Message) -> bool {
+    (!a.attached || m.usage.is_empty()) && (!f.paused(a.account) || (m.from == HUMAN && m.usage.is_empty()))
+}
+
+pub fn Fleet.lift(mut f: Fleet, account: str, success: bool) {
+    let .Some(p) = f.pauses.get_view(account) else { return }
+    if !p.active && (!success || p.fallback == 0) { return }
+    let lifted = p.to_owned()
+    lifted.active = false
+    if success { lifted.fallback = 0 }
+    f.save_pause(lifted)
+}
+
+pub fn Fleet.release_limits(mut f: Fleet) {
+    for key in f.pauses.keys_view().to_vec() {
+        if f.pauses.get_view(key) is .Some(p) && p.active && p.basis != "far" && f.now >= p.until {
+            f.lift(key, false)
+        }
+    }
+}
+
+priv fn Fleet.pause_for(mut f: Fleet, a: Agent, reset: u64) -> Pause {
+    let reported = reset > f.now
+    let far = reported && reset - f.now > 8 * 86_400_000
+    let old = f.pauses.get_view(a.account)
+    if old is .Some(p) && p.active && (!reported || reset <= p.until) { return p.to_owned() }
+    let base = std.num.max(f.limit_fallback, 1000)
+    let previous = if old is .Some(p) { p.fallback } else { 0u64 }
+    let wait = if previous == 0 { base } else { std.num.max(base, std.num.min(previous * 2, 18_000_000)) }
+    let pause = Pause {
+        account: a.account.clone(), thread: a.id.clone(), until: if reported { reset } else { f.now + wait },
+        basis: if far { "far" } else if reported { "reported" } else { "fallback" },
+        fallback: if reported { 0 } else { wait }
+    }
+    f.save_pause(pause)
+    pause
+}
+
+pub fn Fleet.limited(mut f: Fleet, id: str, text: str, reset: u64) fails { Fault } {
+    let a = f.agent(id)?
+    if a.account.is_empty() { return f.settle(id, false, text)? }
+    let p = f.pause_for(a, reset)
+    let retry = !a.turn.is_empty() && f.message(a.turn[0])?.usage == "reported"
+    if retry { a.failed_resumes += 1 }
+    if a.failed_resumes >= 3 {
+        a.stopped = true
+        a.stop_reason = "usage limit right after each of 3 resets"
+        f.put_agent(a)
+        return f.settle(id, false, "Stopped after hitting the usage limit right after each of 3 resets. Send a message to try again.")?
+    }
+    f.put_agent(a)
+    if a.attached || !f.resume_limits || a.turn.is_empty() {
+        f.settle(id, false, text)?
+    } else {
+        f.requeue(id, false)?
+        for mid in a.turn {
+            let m = f.message(mid)?
+            if !(m.state is .Queued) { continue }
+            m.usage = p.basis.clone()
+            m.delivery = "paused"
+            f.put_message(m)
+        }
+    }
+    let ended = f.agent(id)?
+    ended.trouble = ""
+    f.put_agent(ended)
+    f.record(Entry { thread: id.clone(), event: "usage-limit", text: text.clone(), status: p.basis.clone(), detail: "${p.until}" })
+}
+
+pub fn account_alerts(f: Fleet, cfg: Settings) -> Vec<Alert> {
+    let items: Vec<Alert> = []
+    for key in f.pauses.keys_view() {
+        let .Some(p) = f.pauses.get_view(key) else { continue }
+        if !p.active { continue }
+        let waiting: Vec<str> = []
+        for id in f.agents.keys_view() {
+            if f.agents.get_view(id) is .Some(a) && !a.archived && a.account == key { waiting.push("${a.project}:${a.name}") }
+        }
+        if waiting.is_empty() { continue }
+        let why = if p.basis == "far" { "No automatic resume. The reported reset is more than 8 days away." }
+            else if !cfg.resume { "resume_after_usage_limit is off." }
+            else if p.basis == "fallback" { "No reset reported. Retrying after ${p.fallback / 1000} seconds." }
+            else { "Waiting for the reported reset." }
+        let reset = if p.until <= 9_223_372_036_854 { std.time.format_rfc3339(std.time.Timestamp { ns: (p.until * 1_000_000).to_i64() }) } else { "an unknown future time" }
+        let message = "Usage limit on $key until $reset. $why Waiting for ${std.text.join(waiting, ", ")}."
+        items.push(Alert { key: "usage-limit/$key/${p.until}", kind: "usage-limit", thread: p.thread.clone(), summary: message,
+            how: "A successful turn lifts the pause for the account. Send a message to try now." })
+    }
+    items
+}
+
+
+/// Providers label failed turns differently. Only pi needs a text match, on its
+/// terminal errorMessage after its own retries. Never match assistant output.
+pub fn pi_limit(error: str) -> bool {
+    let text = std.text.lower(error)
+    for token in ["gousagelimiterror", "freeusagelimiterror", "monthly usage limit reached",
+        "available balance", "subscription_sharing_usage_limit_exceeded",
+        "subscription_sharing_workplace_individual_usage_limit_exceeded", "you have hit your chatgpt usage limit"] {
+        if text.contains(token) { return true }
+    }
+    let fields = text.split("\"code\"")
+    for i in 1..fields.len() {
+        let tail = fields[i].trim()
+        if !tail.starts_with(":") { continue }
+        let value = tail[1..].trim()
+        if value.starts_with("\"1308\"") { return true }
+        if value.starts_with("1308") && (value.len() == 4 || std.bytes.of_str(value)[4] < 48 || std.bytes.of_str(value)[4] > 57) { return true }
+    }
+    false
+}
+
+pub fn opencode_limit(e: std.json.Cursor, now: u64) -> Option<u64> fails { std.json.Bad } {
+    if !(e.kind()? is .Object) { return .None }
+    let limit = match e.str_or("type", "")? {
+        "provider.rate-limit" | "provider.free-limit" | "provider.go-limit" |
+        "provider.chatgpt-limit" | "provider.chatgpt-workspace-limit" => true
+        "provider.quota" => e.u64_or("status", 0)? != 402
+        _ => false
+    }
+    if !limit { return .None }
+    let after = e.u64_or("retryAfterMs", 0) catch { std.json.Bad { .. } => 0 }
+    .Some(if after == 0 || after > 9_223_372_036_854 { 0 } else { now + after })
+}
+
+pub struct CodexLimits {
+    primary: u64 = 0
+    secondary: u64 = 0
+    reached: str = ""
+}
+
+priv fn window(c: std.json.Cursor, key: str, old: u64) -> u64 fails { std.json.Bad } {
+    let .Some(w) = c.opt_field(key)? else { return old }
+    if !(w.kind()? is .Object) { return old }
+    let .Some(used) = w.opt_field("usedPercent")? else { return old }
+    if used.as_f64()? < 100.0 { return 0 }
+    let reset = w.u64_or("resetsAt", 0)?
+    // A missing reset on either exhausted window precludes a reliable schedule.
+    if reset == 0 || reset > 9_223_372_036 { 1 } else { reset * 1000 }
+}
+
+pub fn CodexLimits.update(mut l: CodexLimits, c: std.json.Cursor) fails { std.json.Bad } {
+    if !(c.kind()? is .Object) || c.str_or("limitId", "codex")? != "codex" { return }
+    l.primary = window(c, "primary", l.primary)?
+    l.secondary = window(c, "secondary", l.secondary)?
+    l.reached = c.str_or("rateLimitReachedType", l.reached)?
+}
+
+pub fn CodexLimits.reset(l: CodexLimits) -> u64 {
+    if l.primary == 1 || l.secondary == 1 { 0 } else { std.num.max(l.primary, l.secondary) }
+}
+
+pub fn CodexLimits.exhausted(l: CodexLimits, info: std.json.Cursor) -> bool fails { std.json.Bad } {
+    if l.reached == "workspace_owner_credits_depleted" || l.reached == "workspace_member_credits_depleted" { return false }
+    if info.kind()? is .Object {
+        if info.opt_field("responseTooManyFailedAttempts")? is .Some(retries) && retries.kind()? is .Object {
+            return retries.u64_or("httpStatusCode", 0)? == 429
+        }
+        return info.opt_field("usageLimitExceeded")? is .Some(_) || info.opt_field("rateLimitExceeded")? is .Some(_)
+    }
+    if !(info.kind()? is .Str) { return false }
+    let label = info.as_str()?
+    label == "usageLimitExceeded" || label == "rateLimitExceeded"
+}
+
+test "limits only on provider signals and complete account windows" {
+    assert pi_limit("Monthly usage limit reached") && pi_limit("{\"code\" : 1308}")
+    assert !pi_limit("rate_limit_error") && !pi_limit("billing quota exceeded") && !pi_limit("\"code\":13080")
+    assert opencode_limit(std.json.Cursor.new("{\"type\":\"provider.quota\",\"status\":402}"), 9)? is .None
+    assert opencode_limit(std.json.Cursor.new("{\"type\":\"provider.free-limit\",\"retryAfterMs\":23}"), 9)? is .Some(t) && t == 32
+    let l = CodexLimits {}
+    assert l.exhausted(std.json.Cursor.new("\"usageLimitExceeded\""))?
+    assert l.exhausted(std.json.Cursor.new("{\"responseTooManyFailedAttempts\":{\"httpStatusCode\":429}}"))?
+    assert !l.exhausted(std.json.Cursor.new("\"organizationSpendLimitExceeded\""))?
+    l.update(std.json.Cursor.new("{\"primary\":{\"usedPercent\":100,\"resetsAt\":21},\"secondary\":{\"usedPercent\":100,\"resetsAt\":42}}"))?
+    assert l.reset() == 42000
+    l.update(std.json.Cursor.new("{\"limitId\":\"spark\",\"primary\":{\"usedPercent\":100}}"))?
+    assert l.reset() == 42000
+    l.update(std.json.Cursor.new("{\"primary\":null,\"secondary\":{\"usedPercent\":3}}"))?
+    assert l.reset() == 21000
+    l.update(std.json.Cursor.new("{\"primary\":{\"usedPercent\":100,\"resetsAt\":null}}"))?
+    assert l.reset() == 0
+    l.update(std.json.Cursor.new("{\"rateLimitReachedType\":\"workspace_member_credits_depleted\"}"))?
+    assert !l.exhausted(std.json.Cursor.new("\"rateLimitExceeded\""))?
+}

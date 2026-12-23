@@ -74,7 +74,8 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
         if a.stopped || (costly(m) && (a.budget == 0 || (f.open_messages().any { o => o.to == d.to && o.held }))) {
             m.held = true
             m.delivery = "held"
-        } else if d.now && !a.turn.is_empty() && !a.attached {
+        } else if !f.can_deliver(a, m) { m.delivery = "paused" }
+        else if d.now && !a.turn.is_empty() && !a.attached {
             a.interrupt = true
             f.put_agent(a)
             m.delivery = "interrupt"
@@ -129,6 +130,9 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
                 f.put_message(m)
             }
         }
+    }
+    if a.attached || f.paused(a.account) {
+        for m in mut open { if m.to == id && !f.can_deliver(a, m) { m.held = true } }
     }
     let turn = next_turn(id, open, f.now)
     if turn.is_empty() { return turn }
@@ -188,6 +192,10 @@ pub fn has_open_children(id: str, open: [Message]) -> bool {
 
 pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
     let a = f.agent(id)?
+    if ok {
+        f.lift(a.account, true)
+        a.failed_resumes = 0
+    }
     f.record_turn(a, if ok { "done" } else { "failed" }, text)
     if !a.turn.is_empty() {
         let served = context(f.message(a.turn[0])?)
@@ -383,7 +391,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 a.begun = false
                 f.put_agent(a)
             }
-            "typed" => {
+            "typed" | "typed-failed" => {
+                if p.op == "typed" { f.lift(a.account, true) }
                 a.busy = false
                 a.begun = false
                 a.activity = ""
@@ -413,6 +422,10 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "withdraw" => {
                 a.approvals = [v.clone() for v in a.approvals if v.key != p.id]
                 f.put_agent(a)
+            }
+            "limit" => {
+                if a.interrupt { f.requeue(id, false)? }
+                else { f.limited(id, p.text, std.num.parse_u64(p.data) ?? 0)? }
             }
             "interrupted" => f.requeue(id, false)?
             "final" | "failed" => {
@@ -486,7 +499,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
             return
         }
         for m in f.open_messages() {
-            if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) { continue }
+            if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) || !f.can_deliver(a, m) { continue }
             if m.now {
                 a.interrupt = true
                 f.put_agent(a)
@@ -553,6 +566,7 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
     if speech {
         a.stopped = false
         a.stop_reason = ""
+        a.failed_resumes = 0
     }
     a.budget = a.limit
     if !a.stopped {

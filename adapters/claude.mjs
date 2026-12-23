@@ -81,11 +81,17 @@ function canUseTool(tool, input, context) {
 }
 
 async function observe(query) {
+  let error, reset
   try {
     for await (const msg of query) {
       if (closing) break
       if (msg.type === "system" && msg.subtype === "init") emit("session", msg.session_id)
+      if (msg.type === "rate_limit_event" && msg.rate_limit_info?.status === "rejected") {
+        reset = msg.rate_limit_info.resetsAt * 1000
+      }
       if (msg.type === "assistant") {
+        if (msg.parent_tool_use_id) continue
+        if (msg.error) error = msg.error
         for (const part of msg.message.content) {
           if (part.type === "text") emit("text", part.text)
           if (part.type === "tool_use") emit("tool", part.name, part.id, JSON.stringify(part.input))
@@ -96,7 +102,12 @@ async function observe(query) {
       }
       if (msg.type === "result") {
         const detail = msg.result || msg.errors?.join("\n") || ""
-        emit(interrupted ? "interrupted" : msg.is_error || msg.subtype !== "success" ? "failed" : "final", detail)
+        const status = msg.api_error_status
+        const failed = msg.is_error || msg.subtype !== "success" || status === 429 || status === 529
+        const limit = error === "rate_limit" || status === 429 && (!error || error === "unknown")
+        const op = interrupted ? "interrupted" : !failed ? "final" : limit ? "limit" : "failed"
+        emit(op, detail || error || "", "", op === "limit" && Number.isSafeInteger(reset) ? String(reset) : "")
+        error = reset = undefined
         active = interrupted = false
       }
     }
@@ -130,6 +141,7 @@ async function start({ agent: a, instructions }) {
     allowDangerouslySkipPermissions: a.permission === "bypassPermissions",
     systemPrompt: { type: "preset", preset: "claude_code", append: instructions },
     settingSources: ["user", "project", "local"], canUseTool,
+    mcpServersDelivery: "initialize",
     mcpServers: { regent: { command: cli, args: ["_tools"],
       env: { REGENT_HOME: home, REGENT_THREAD_ID: actor, REGENT_RUN: run } } },
     allowedTools: ["mcp__regent__*"],

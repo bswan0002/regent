@@ -3,6 +3,7 @@ namespace regent
 // The launch token belongs to the transaction before spawn. A child that turns up late
 // after a crash cannot acquire another generation's session, even if the pid was reused.
 pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children: Vec<i32>) needs { std.sys.Host } fails { bsqlite.Error, std.sys.IoError, std.os.Errno, Fault } {
+    f.release_limits()
     f.release_due()?
     f.poll_reviews()
     let launches: Vec<(str, Vec<str>)> = []
@@ -68,12 +69,23 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
             if queued || !current.blocked.is_empty() {
                 let problem = try { let _ = directory(current.dir)?; "" } catch { Fault { text } => text }
                 let pause = !problem.is_empty() && !(current.once && current.deadline <= f.now)
+                let known_account = !current.account.is_empty()
                 if problem != current.blocked {
                     let held = f.agent(id)?
                     held.blocked = problem.clone()
                     f.put_agent(held)
                 }
                 if pause { continue }
+                if queued && known_account && !f.pauses.is_empty() {
+                    // Launch settings can move a cold Thread on or off a paused login.
+                    let ready = f.agent(id)?
+                    let env = refresh_role(home, mut ready) catch { Fault { .. } | std.sys.IoError { .. } => [] }
+                    let key = account_key(ready, env)
+                    if key != ready.account {
+                        ready.account = key
+                        f.put_agent(ready)
+                    }
+                }
             }
         }
         f.advance(id)?
@@ -91,6 +103,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
                     continue
                 }
             }
+            a.account = account_key(a, extra)
             a.run = new_session("claude")?
             a.started = f.now
             f.put_agent(a)

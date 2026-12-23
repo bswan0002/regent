@@ -48,7 +48,9 @@ priv fn quote(body: str) -> str {
 /// `turn` is replies to requests sent for it, and `open` is how many of those are still out.
 pub fn frame(turn: [Message], served: Option<Message>, open: u64) -> str {
     let out = ""
-    if turn[0].resumed { out.push("[regent] Your last turn was cut off before it finished. Pick it up from where it stopped. It was about this:\n\n") }
+    if !turn[0].usage.is_empty() {
+        out.push("[regent] Your last turn reached the account's usage limit. Continue where you left off.\n\n")
+    } else if turn[0].resumed { out.push("[regent] Your last turn was cut off before it finished. Pick it up from where it stopped. It was about this:\n\n") }
     for m in turn { out.push("${heading(m)}\n${quote(m.body)}\n\n") }
     if turn[0].kind is .Reply && served is .Some(r) && r.state.is_open() {
         if open > 0 {

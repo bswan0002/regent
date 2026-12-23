@@ -155,9 +155,17 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
             let _ = link.send("text", "", text, "")?
         }
         "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
-            let op = if x.typed { "typed" } else if event.ends_with(".succeeded") { "final" } else if event.ends_with(".failed") { "failed" } else { "interrupted" }
-            if op == "failed" { x.answer = clip(raw_json(data)?, 2000) }
-            let _ = link.send(op, "", x.answer, "")?
+            let ok = event.ends_with(".succeeded")
+            let op = if x.typed { if ok { "typed" } else { "typed-failed" } } else if ok { "final" } else if event.ends_with(".failed") { "failed" } else { "interrupted" }
+            let reset = ""
+            if event.ends_with(".failed") {
+                x.answer = clip(raw_json(data)?, 2000)
+                if data.opt_field("error")? is .Some(e) && opencode_limit(e, now_ms())? is .Some(at) {
+                    op = "limit"
+                    reset = "$at"
+                }
+            }
+            let _ = link.send(op, "", x.answer, reset)?
             x.running = false
             x.approvals = Map.new()
             x.owners = Map.new()

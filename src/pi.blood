@@ -67,7 +67,7 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
         }
         if !pi.running || data.bool_or("isStreaming", false)? || data.bool_or("isCompacting", false)? { return }
         let failed = !pi.turn.error.is_empty()
-        let op = if pi.interrupted { "interrupted" } else if failed { "failed" } else { "final" }
+        let op = if pi.interrupted { "interrupted" } else if failed && pi_limit(pi.turn.error) { "limit" } else if failed { "failed" } else { "final" }
         link.send(op, "", if failed { pi.turn.error.clone() } else { pi.turn.text.clone() }, "")?
         pi.running = false
         pi.interrupted = false

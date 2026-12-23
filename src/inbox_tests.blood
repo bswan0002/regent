@@ -384,3 +384,103 @@ test "a lost wait reports failure and cannot repeat a command" {
     f.settle("owner", true, "handled")?
     assert f.message(root)?.reply == "handled"
 }
+
+
+priv fn accounts() -> Fleet fails { Fault } {
+    let f = world(["a", "b", "c"])
+    for id in ["a", "b", "c"] {
+        let a = f.agent(id)?
+        a.harness = "pi"
+        a.account = if id == "c" { "other" } else { "shared" }
+        f.put_agent(a)
+    }
+    f.now = 100
+    f
+}
+
+test "limits block other work on that account only and release once at reset" {
+    let f = accounts()?
+    let mid = ask(mut f, "c", "a", false)?
+    let other = ask(mut f, "a", "b", false)?
+    f.claim("a")?
+    let paid = f.agent("a")?.budget
+    f.pulse("a", Pulse { number: 1, op: "limit", text: "rate", data: "2000" })?
+    assert f.claim("a")?.is_empty() && f.claim("b")?.is_empty()
+    assert f.message(mid)?.usage == "reported" && f.message(mid)?.delivery == "paused"
+    let free = ask(mut f, "b", "c", false)?
+    assert ids(f.claim("c")?) == free
+    f.now = 1999
+    f.release_limits()
+    assert f.paused("shared")
+    f.now += 1
+    f.release_limits()
+    assert ids(f.claim("a")?) == mid
+    assert f.agent("a")?.budget == paid
+    assert ids(f.claim("b")?) == other
+}
+
+test "limits grow on missing resets, concurrent failures do not shorten, success clears" {
+    let f = accounts()?
+    f.limit_fallback = 1800000
+    ask(mut f, HUMAN, "a", false)?
+    ask(mut f, HUMAN, "b", false)?
+    f.claim("a")?
+    f.claim("b")?
+    f.limited("a", "no reset", 0)?
+    f.limited("b", "earlier", 10000)?
+    let when = f.pauses.get_view("shared")
+    assert when is .Some(p) && p.until == 1800100
+    for seconds in [3600u64, 7200, 14400, 18000, 18000] {
+        f.now += 18_000_000
+        f.release_limits()
+        assert !f.claim("a")?.is_empty()
+        f.limited("a", "past", f.now - 3)?
+        assert f.pauses.get_view("shared") is .Some(p) && p.fallback == seconds * 1000
+    }
+    assert !f.agent("a")?.stopped
+    let check = ask(mut f, HUMAN, "b", false)?
+    assert ids(f.claim("b")?) == check
+    f.settle("b", true, "paid")?
+    assert !f.paused("shared")
+    f.claim("a")?
+    f.limited("a", "again", 0)?
+    assert f.pauses.get_view("shared") is .Some(p) && p.fallback == 1800000
+}
+
+test "limits beyond eight days, disabled continuation and attached turns" {
+    let f = accounts()?
+    f.resume_limits = false
+    let mid = ask(mut f, "c", "a", false)?
+    f.claim("a")?
+    f.limited("a", "limit", f.now + 9 * 86_400_000)?
+    f.now += 20 * 86_400_000
+    f.release_limits()
+    assert f.paused("shared") && f.message(mid)?.state is .Failed
+    assert f.message("$mid.r")?.outcome is .Failed
+    f.resume_limits = true
+    let a = f.agent("a")?
+    a.attached = true
+    f.put_agent(a)
+    let check = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.limited("a", "limit", 0)?
+    assert f.message(check)?.state is .Failed
+    f.pulse("a", Pulse { op: "typed-failed", number: 1 })?
+    assert f.paused("shared")
+    f.pulse("a", Pulse { op: "typed", number: 2 })?
+    assert !f.paused("shared")
+}
+
+test "limits stop after three failed reported resets until a human wakes the Thread" {
+    let f = accounts()?
+    let mid = ask(mut f, "c", "a", false)?
+    for _ in 0..4 {
+        assert ids(f.claim("a")?) == mid
+        f.limited("a", "quota", f.now + 1000)?
+        f.now += 1000
+        f.release_limits()
+    }
+    assert f.agent("a")?.stopped && f.message("$mid.r")?.outcome is .Failed
+    let check = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == check && f.agent("a")?.failed_resumes == 0
+}

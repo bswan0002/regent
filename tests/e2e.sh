@@ -8,7 +8,9 @@ R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX")
 root=$(cd "$root" && pwd -P)
 export REGENT_CLAUDE_SDK="$here/claude.mjs"
-export R PATH="$here/bin:$PATH"
+# Resolve version-manager shims once, before changing HOME to each fixture.
+node=$(node -p process.execPath) || exit 1
+export R PATH="$here/bin:$(dirname "$node"):$PATH"
 unset REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
 export REGENT_DAEMON_IDLE_SECONDS=5
 failures=0
@@ -201,6 +203,7 @@ test_service() { python3 "$here/service.py" service || fail service; }
 test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
 test_versions() { python3 "$here/service.py" versions || fail versions; }
 test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
+test_accounts() { python3 "$here/accounts.py" || fail accounts; }
 test_history() { python3 "$here/history.py" history || fail history; }
 test_summaries() { python3 "$here/history.py" summaries || fail summaries; }
 test_streaming() { python3 "$here/history.py" streaming || fail streaming; }
@@ -534,8 +537,12 @@ tests=${*:-$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0")}
 # Each has a store of its own, so they run side by side.
 for t in $tests; do
   (
-    export REGENT_HOME="$root/$t"
+    export REGENT_HOME="$root/$t" HOME="$root/profile-$t"
+    mkdir -m 700 "$HOME" || exit 1
+    export XDG_STATE_HOME="$HOME/state" XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
     export REGENT_CONFIG_DIR="$REGENT_HOME/config"
+    export CLAUDE_CONFIG_DIR="$REGENT_HOME/.claude" CODEX_HOME="$REGENT_HOME/.codex"
+    export PI_CODING_AGENT_DIR="$REGENT_HOME/.pi" XDG_DATA_HOME="$REGENT_HOME/data"
     trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
     "test_$t" > "$root/$t.out" 2>&1
     if [ $failures -eq 0 ]; then echo "ok $t"; else echo "not ok $t (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi

@@ -254,6 +254,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? role.reply }, parent, actor)?
     let origin = sent_for(f, c)?
     let make = args.get("--workspace") ?? role.workspace
+    a.account = account_key(a, role.launch_env)
     a.session = session_ref(home, a)?
     if !make.is_empty() {
         if actor != HUMAN { fail Fault { text: "use a configured workspace provider" } }

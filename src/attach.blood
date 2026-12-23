@@ -187,6 +187,10 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             if a.endpoint.is_empty() || a.exit { return result("") }
         } else if !a.run.is_empty() { return result("") }
         let extra = refresh_role(home, mut a)?
+        if !a.shared() {
+            a.account = account_key(a, extra)
+            f.put_agent(a)
+        }
         let launch = a.clone()
         launch.run = a.lease.clone()
         let env = launch_env(home, launch, extra)
@@ -245,8 +249,14 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         }
         "Interrupt" => a.busy = false
         "Stop" | "StopFailure" => {
+            let ok = c.words[1] == "Stop"
+            if ok { f.lift(a.account, true) }
+            if !ok && (error == "rate_limit" || (a.harness == "pi" && pi_limit(error))) && (a.begun || a.turn.is_empty()) {
+                f.put_agent(a)
+                f.limited(actor, error, 0)?
+                return result("")
+            }
             if !a.turn.is_empty() && a.begun {
-                let ok = c.words[1] == "Stop"
                 f.put_agent(a)
                 f.settle(actor, ok, if ok || !said.is_empty() { said } else { error })?
                 return result("")

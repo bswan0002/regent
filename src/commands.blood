@@ -390,6 +390,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 a.grants = []
             }
             apply(mut a, args)?
+            if a.harness != old.harness || a.model != old.model || a.args != old.args {
+                let extra = refresh_role(home, mut a)?
+                a.account = account_key(a, extra)
+            }
             let settings = a.model != old.model || a.effort != old.effort || a.permission != old.permission
             let live = !a.run.is_empty() && !a.exit
             if a.harness != old.harness || !args.after.is_empty() {
@@ -488,7 +492,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
         }
         let state = if a.archived { "archived" } else if a.attached { "attached" }
             else if a.stopped { "stopped" } else if !a.blocked.is_empty() { "blocked" } else if !a.turn.is_empty() { "running" }
-            else if !waiting.is_empty() { "waiting" } else if count > 0 { "queued" } else { "idle" }
+            else if f.paused(a.account) { "paused" } else if !waiting.is_empty() { "waiting" } else if count > 0 { "queued" } else { "idle" }
         let on = f.serving(id)?
         let depth = 0u64
         let cursor = a.parent.clone()
@@ -566,6 +570,7 @@ priv struct HookSummary {
 
 pub fn show_thread(f: Fleet, a: Agent, actor: str) -> str {
     let raw = thread_json(f, a, actor)
+    let paused = if f.pauses.get_view(a.account) is .Some(p) && p.active { std.json.encode(p.to_owned()) } else { "null" }
     let hooks: Vec<HookSummary> = []
     let messages: Vec<Message> = []
     let waits: Vec<str> = []
@@ -588,7 +593,7 @@ pub fn show_thread(f: Fleet, a: Agent, actor: str) -> str {
         messages.push(entry)
         if messages.len() > 16 { messages = messages.slice(1, messages.len()) }
     }
-    "${raw[0..raw.len()-1].trim()},\n  \"waits\": ${std.json.encode(waits)},\n  \"messages\": ${std.json.encode(messages)},\n  \"hooks\": ${std.json.encode(hooks)}\n}"
+    "${raw[0..raw.len()-1].trim()},\n  \"paused\": $paused,\n  \"waits\": ${std.json.encode(waits)},\n  \"messages\": ${std.json.encode(messages)},\n  \"hooks\": ${std.json.encode(hooks)}\n}"
 }
 
 pub fn request_json(m: Message) -> str {

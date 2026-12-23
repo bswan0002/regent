@@ -20,6 +20,15 @@ export function query({ prompt, options }) {
       appendFileSync(home + "/turns-" + name, process.pid + "\n")
       writeFileSync(seen, "")
       emit({ type: "system", subtype: "init", session_id: session })
+      if (text.includes("account fixture") && !existsSync(seen + "-limit")) {
+        writeFileSync(seen + "-limit", "")
+        const seconds = Math.ceil(Date.now() / 1000) + 3
+        if (text.includes("reported")) emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: seconds } })
+        const error = text.includes("billing") ? "billing_error" : "rate_limit"
+        emit({ type: "assistant", error, message: { content: [] } })
+        emit({ type: "result", subtype: "success", api_error_status: 429, result: error, is_error: true })
+        continue
+      }
       if (text.includes("host crash")) {
         await new Promise(resolve => setTimeout(resolve, 250))
         process.exit(8)

@@ -28,7 +28,7 @@ release = threading.Event()
 
 def script(messages):
     data = json.dumps(messages)
-    prompts = re.findall(r"PARITY_(?:ALPHA|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
+    prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
     key = prompts[-1] if prompts else "auxiliary"
     if key == "PARITY_DELEGATE" and data.rfind("[regent reply to") > data.rfind(key):
         key = "PARITY_FINISHED"
@@ -102,6 +102,18 @@ class Model(http.server.BaseHTTPRequestHandler):
         try:
             if "count_tokens" in self.path:
                 self.respond(dict(input_tokens=100))
+            elif "PARITY_LIMIT" in str(request) and "Continue where you left off." not in str(request):
+                trace.append("LIMITED")
+                error = dict(type="rate_limit_error", message="Monthly usage limit reached")
+                if self.server.harness == "codex":
+                    error.update(type="usage_limit_reached", code="usage_limit_reached", plan_type="plus",
+                                 resets_at=int(time.time()) + 5)
+                self.send_response(400 if self.server.harness == "pi" else 429)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Retry-After", "1")
+                self.send_header("x-should-retry", "false")
+                self.end_headers()
+                self.wfile.write(json.dumps({"type": "error", "error": error}).encode())
             elif "/chat/completions" in self.path:
                 self.completions(request)
             elif "/responses" in self.path:
@@ -235,6 +247,7 @@ def scratch(harness):
             Path(env[key]).mkdir(mode=0o700)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
             server.project = project
+            server.harness = harness
             url = "http://127.0.0.1:" + str(server.server_port)
             env.update(ANTHROPIC_BASE_URL=url, ANTHROPIC_API_KEY="scratch-only")
             if harness == "opencode":
@@ -254,6 +267,8 @@ base_url = "{url}/v1"
 env_key = "LOOP_API_KEY"
 wire_api = "responses"
 supports_websockets = false
+request_max_retries = 0
+stream_max_retries = 0
 [projects."{project}"]
 trust_level = "trusted"
 """)
@@ -292,6 +307,10 @@ def check_warm(harness):
         extra = ["--model", "loop/claude-sonnet-4-6"] if harness == "pi" else []
         if harness == "opencode":
             extra = ["--model", "loop/fixture"]
+        if "--limits" in sys.argv:
+            cfg = Path(env["REGENT_CONFIG_DIR"])
+            cfg.mkdir(exist_ok=True)
+            (cfg / "config.toml").write_text("usage_limit_fallback_seconds=3\n")
         r("new", "pilot", "-H", harness, "--permission-mode", "manual", *extra)
         def show():
             return json.loads(r("show", "pilot"))
@@ -304,6 +323,19 @@ def check_warm(harness):
         before = show()
         assert before["pid"] and before["host"] and before["born"]
         print(harness, "started", flush=True)
+        if "--limits" in sys.argv:
+            mid = ask("LIMIT")
+            try:
+                until(lambda: show()["paused"], seconds=210)
+            except AssertionError:
+                print("last state", show()["turns"][-2:], show()["trouble"], file=sys.stderr)
+                raise
+            r("daemon", "restart")
+            expect(mid, "LIMIT")
+            assert show()["paused"] is None and trace.count("PARITY_LIMIT") == 1, trace
+            assert show()["session"] == before["session"]
+            print(harness, "usage limit and continuation through restart", flush=True)
+            return
         if "--tools" in sys.argv:
             mid = ask("TOOLS")
             if harness == "codex":

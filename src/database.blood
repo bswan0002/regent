@@ -10,6 +10,9 @@ pub struct Fleet {
     pub opened: Map<str, str> = Map.new()
     pub events: Vec<Life> = []
     pub changes: Vec<Entry> = []
+    pub pauses: Map<str, Pause> = Map.new()
+    pub resume_limits: bool = true
+    pub limit_fallback: u64 = 1800000
     pub cause: Principal = Principal {}
     pub audited: u64 = 0
     pub jobs: Map<str, Job> = Map.new()
@@ -100,6 +103,9 @@ pub fn restore(mut db: bsqlite.Database) -> Fleet needs { std.sys.Fs } fails { b
         } else if key.starts_with("a/") {
             let a = unpack<Agent>(value)?
             f.agents.insert(a.id.clone(), move a)
+        } else if key.starts_with("pause/") {
+            let p = unpack<Pause>(value)?
+            f.pauses.insert(p.account.clone(), move p)
         } else if key.starts_with("alert/") {
             let item = unpack<Alert>(value)?
             if item.resolved == 0 { f.opened.insert(item.key.clone(), item.id.clone()) }
