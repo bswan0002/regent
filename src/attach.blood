@@ -34,8 +34,7 @@ priv fn open_tui(home: str, a: Agent, ticket: Call) -> u8 needs { std.sys.Host }
     let l = tui_launch(a, guide(a, cli))
     if a.harness == "claude" { claude_adapter(cli, a.idle_wake == "hook", mut l.args) }
     if a.harness == "pi" {
-        let path = "$home/pi-adapter.ts"
-        std.sys.Fs.write_atomic(path, PI_ADAPTER)?
+        let path = "${assets()?}/adapters/pi.ts"
         l.args.push("--extension")
         l.args.push(path)
     }
@@ -45,6 +44,7 @@ priv fn open_tui(home: str, a: Agent, ticket: Call) -> u8 needs { std.sys.Host }
     launch.run = a.lease.clone()
     let env = child_env(home, launch)
     env.push("REGENT_CLI=$cli")
+    env.push("REGENT_ATTACHED=1")
     if a.harness == "opencode" { env.push("OPENCODE_PASSWORD=${a.credential}") }
     cmd.env = .Some(move env)
     let call = ticket.clone()
@@ -232,10 +232,10 @@ priv fn claude_adapter(cli: str, wake: bool, mut args: Vec<str>) {
     args.push("server:regent")
 }
 
-/// Claude Code's channel: an MCP server on stdin and stdout with no tools, which pushes messages
-/// into the TUI while it is idle.
-pub fn cmd_channel(home: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+/// A stdio MCP server. Only an attached Claude channel also takes deliveries.
+pub fn cmd_channel(home: str, channel: bool, short: bool) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
     let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) catch { std.sys.IoError { .. } => () }
     std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
     let events: Vec<std.sys.PollEvent> = []
     let input = std.bytes.Bytes.new()
@@ -251,93 +251,40 @@ pub fn cmd_channel(home: str) needs { std.sys.Host } fails { std.sys.IoError, st
                 if end + line.len() >= text.len() { break }
                 end += line.len() + 1
                 if line.contains("\"notifications/initialized\"") { ready = true }
-                let answer = answer_mcp(line) catch { std.json.Bad { .. } => "" }
+                let answer = answer_mcp(home, line, channel, short) catch { std.json.Bad { .. } => "" }
                 if !answer.is_empty() { say(answer)? }
             }
             let rest = input.view_of()[end..].to_vec()
             input.clear()
             input.push_bytes(rest)
         }
-        if ready && next_delivery(home)? is .Some(d) {
+        if channel && ready && next_delivery(home)? is .Some(d) {
             say("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/claude/channel\",\"params\":{\"content\":${std.json.encode(d.prompt)},\"meta\":{\"id\":\"${d.id}\"}}}")?
         }
     }
 }
 
-priv fn answer_mcp(line: str) -> str fails { std.json.Bad } {
+priv fn answer_mcp(home: str, line: str, channel: bool, short: bool) -> str needs { std.sys.Host } fails { std.json.Bad } {
     let c = std.json.Cursor.new(line)
     let .Some(id) = c.opt_field("id")? else { return "" }
     let method = c.str_or("method", "")?
     let result = match method {
         "initialize" => {
             let version = c.field("params")?.str_or("protocolVersion", "2025-06-18")?
-            "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"experimental\":{\"claude/channel\":{}}},\"serverInfo\":{\"name\":\"regent\",\"version\":\"0.1.0\"}}"
+            let extra = if channel { ",\"experimental\":{\"claude/channel\":{}}" } else { "" }
+            "{\"protocolVersion\":${j(version)},\"capabilities\":{\"tools\":{}$extra},\"serverInfo\":{\"name\":\"regent\",\"version\":\"$VERSION\"}}"
         }
         "ping" => "{}"
-        "tools/list" => "{\"tools\":[]}"
+        "tools/list" => tool_catalog(short)
+        "tools/call" => call_mcp(home, c.field("params")?)?
+        "resources/list" => "{\"resources\":[]}"
+        "prompts/list" => "{\"prompts\":[]}"
         _ => ""
     }
     let head = "{\"jsonrpc\":\"2.0\",\"id\":${std.sys.decode_utf8_lossy(id.raw()?.to_vec())}"
     if result.is_empty() { return "$head,\"error\":{\"code\":-32601,\"message\":\"no such method\"}}" }
     "$head,\"result\":$result}"
 }
-
-/// pi loads this file into the attached TUI, so it has to be TypeScript. It does nothing but call
-/// `regent _deliver` and `regent _hook`.
-priv const PI_ADAPTER: str = r#"import { spawn } from "node:child_process";
-const cli = process.env.REGENT_CLI;
-
-export default function (pi) {
-  let waiting, said = "";
-  // Runs regent and resolves to its output.
-  const regent = (args, input = "") => {
-    const child = spawn(cli, args, { stdio: ["pipe", "pipe", "ignore"] });
-    let out = "";
-    child.stdout.on("data", (chunk) => (out += chunk));
-    child.stdin.on("error", () => {});
-    child.stdin.end(input);
-    const done = new Promise((resolve) => {
-      child.on("error", () => resolve(""));
-      child.on("close", () => resolve(out));
-    });
-    return { child, done };
-  };
-  const report = (event, ctx, more) =>
-    regent(["_hook", event], JSON.stringify({ session_id: ctx.sessionManager.getSessionId(), ...more })).done;
-
-  const deliver = async (mine, ctx) => {
-    while (waiting === mine) {
-      const next = regent(["_deliver"]);
-      mine.child = next.child;
-      const out = await next.done;
-      if (waiting !== mine) return;
-      // Nothing: the TUI is closing, or regent could not run. Either way, do not spin.
-      if (out.trim() === "") await new Promise((resolve) => setTimeout(resolve, 2000));
-      else pi.sendUserMessage(JSON.parse(out).prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
-    }
-  };
-  pi.on("session_start", (_event, ctx) => {
-    // Not awaited: pi finishes starting only when this handler returns.
-    void deliver((waiting = {}), ctx);
-  });
-  pi.on("session_shutdown", () => {
-    waiting?.child?.kill();
-    waiting = undefined;
-  });
-  pi.on("before_agent_start", async (event, ctx) => {
-    said = "";
-    await report("UserPromptSubmit", ctx, { prompt: event.prompt });
-  });
-  pi.on("message_end", (event) => {
-    if (event.message.role !== "assistant") return;
-    const text = event.message.content.filter((part) => part.type === "text").map((part) => part.text);
-    if (text.length > 0) said = text.join("\n\n");
-  });
-  pi.on("agent_settled", async (event, ctx) => {
-    await report(event.aborted ? "Interrupt" : "Stop", ctx, { last_assistant_message: said });
-  });
-}
-"#
 
 /// An asynchronous Claude hook can wake a TUI whose account has no channels. Only the
 /// newest hook may take a delivery. It exits quietly if detached or a user starts typing.

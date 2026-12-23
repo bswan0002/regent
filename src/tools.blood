@@ -1,0 +1,122 @@
+namespace regent
+
+/// The same API and credentials as an agent's shell. Values travel as arguments or
+/// stdin, never through a shell expression. A tool cannot choose its sending Thread.
+priv fn tool_words(name: str, input: std.json.Cursor, mut call: Call) fails { std.json.Bad, Fault } {
+    let request_id = input.str_or("client_request_id", "")?
+    if !request_id.is_empty() {
+        if request_id.len() > 256 { fail Fault { text: "request id too long" } }
+        call.id = "tool/${call.actor}/$name/$request_id"
+    }
+    match name {
+        "threads" => call.words = ["list", "--json", "--all"]
+        "roles" => call.words = ["roles", "--json"]
+        "create" => {
+            call.words = ["tool-create"]
+            call.input = raw_json(input)?
+        }
+        "request" => {
+            call.words = ["requests", "--json", "--mine"]
+            if input.opt_str("request_id")? is .Some(id) { call.words.push(id) }
+        }
+        "send" => {
+            call.input = input.field("body")?.as_str()?
+            call.words = ["send", "--json", "--mode", input.str_or("mode", "queue")?]
+            if input.opt_str("after")? is .Some(d) {
+                call.words.push("--after")
+                call.words.push(d)
+            }
+            call.words.push(input.field("to")?.as_str()?)
+            call.words.push("-")
+        }
+        "ask" => {
+            call.input = input.field("question")?.as_str()?
+            call.words = ["ask", "--json", "-"]
+        }
+        "answer" => {
+            call.input = input.field("answer")?.as_str()?
+            call.words = ["answer", input.field("question_id")?.as_str()?, "-"]
+        }
+        "stop" | "cancel" => {
+            let key = if name == "stop" { "thread" } else { "request_id" }
+            call.words = [name.clone(), input.field(key)?.as_str()?, "--reason", input.str_or("reason", "")?]
+        }
+        "fail" => {
+            call.input = input.field("reason")?.as_str()?
+            call.words = ["fail", "-"]
+        }
+        "wait" => {
+            call.words = ["run", "--timeout", input.str_or("timeout", "2h")?, "--"]
+            let command = input.field("command")?.decode<Vec<str>>()?
+            if command.is_empty() || command[0].is_empty() { fail Fault { text: "expected a program and its arguments" } }
+            for arg in command { call.words.push(arg.clone()) }
+        }
+        _ => fail Fault { text: "unknown agent tool $name" }
+    }
+}
+
+pub fn invoke(home: str, tool: str, data: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let call = request(["tools"])?
+    if call.actor == HUMAN || call.run.is_empty() { return problem("agent tools require a live Regent launch") }
+    let name = if tool.starts_with("regent_") { tool[7..].clone() } else { tool.clone() }
+    tool_words(name, std.json.Cursor.new(data), mut call) catch {
+        std.json.Bad { .. } => return problem("invalid arguments for $tool")
+        Fault { text } => return problem(text)
+    }
+    rpc(home, call)?
+}
+
+pub fn call_mcp(home: str, params: std.json.Cursor) -> str needs { std.sys.Host } fails { std.json.Bad } {
+    let tool = params.str_or("name", "")?
+    let data = if params.opt_field("arguments")? is .Some(v) { raw_json(v)? } else { "{}" }
+    let r = invoke(home, tool, data) catch {
+        Fault { text } => problem(text)
+        std.sys.IoError { kind, path } => problem("$kind: $path")
+        std.os.Errno { code } => problem("system error $code")
+    }
+    let text = if r.code == 0 { r.output.clone() } else { r.error.clone() }
+    "{\"isError\":${r.code != 0},\"content\":[{\"type\":\"text\",\"text\":${j(text)}}]}"
+}
+
+test "the two native tool catalogs have the same eleven schemas" {
+    for short in [true, false] {
+        let root = std.json.Cursor.new(tool_catalog(short))
+        let tools = root.field("tools")?
+        let count = 0u64
+        while tools.next_elem()? is .Some(tool) {
+            let name = tool.str_or("name", "")?
+            assert name.starts_with("regent_") != short
+            assert tool.field("inputSchema")?.str_or("type", "")? == "object"
+            count += 1
+        }
+        assert count == 11
+    }
+}
+
+pub fn adapter_env(a: Agent, home: str) -> str {
+    "{\"REGENT_THREAD_ID\":${j(a.id)},\"REGENT_RUN\":${j(a.run)},\"REGENT_HOME\":${j(home)}}"
+}
+
+/// Set one JSON object field without dropping the rest of the role's config.
+pub fn put_json(object: str, key: str, value: str) -> str fails { std.json.Bad } {
+    let members: Vec<str> = []
+    let fields = std.json.Cursor.new(object)
+    while fields.next_field()? is .Some(field) {
+        let name = std.sys.decode_utf8_lossy(field.key_raw.to_vec())
+        if name != key { members.push("\"$name\":${raw_json(field.value)?}") }
+    }
+    members.push("${j(key)}:$value")
+    "{${std.text.join(members, ",")}}"
+}
+
+priv fn json_object(object: str, key: str) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(object)
+    if c.opt_field(key)? is .Some(v) { raw_json(v)? } else { "{}" }
+}
+
+pub fn opencode_config(config: str, cli: str, home: str, a: Agent) -> str fails { std.json.Bad } {
+    let mcp = json_object(config, "mcp")?
+    let servers = json_object(mcp, "servers")?
+    let adapter = "{\"type\":\"local\",\"command\":[${j(cli)},\"_opencode\"],\"environment\":${adapter_env(a, home)}}"
+    put_json(config, "mcp", put_json(mcp, "servers", put_json(servers, "regent", adapter)?)?)?
+}

@@ -57,7 +57,7 @@ priv fn words_of(a: Args) -> Vec<str> {
 }
 
 /// The text of a command that takes some: its words, or stdin for `-`.
-priv fn body(words: [str], input: str) -> str fails { Fault } {
+pub fn body(words: [str], input: str) -> str fails { Fault } {
     let text = if words.len() == 1 && words[0] == "-" { input.clone() } else { std.text.join(words.to_vec(), " ") }
     if text.trim().is_empty() { fail Fault { text: "no text: give some, or - to read stdin" } }
     text
@@ -84,7 +84,7 @@ priv fn dir_of(args: Args, otherwise: str) -> str needs { std.sys.Fs } fails { s
 }
 
 /// Puts the options of `new` and `set` into an agent.
-priv fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
     a.dir = dir_of(args, a.dir)?
     if args.get("--harness") is .Some(h) { a.harness = h }
     if args.get("--model") is .Some(m) { a.model = m }
@@ -114,7 +114,7 @@ priv fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoE
 }
 
 /// Runs a shell command that makes a directory for `name`, and takes its last line as the path.
-priv fn workspace(make: str, dir: str, name: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+pub fn workspace(make: str, dir: str, name: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let cmd = captured(["/bin/sh", "-c", make.clone()])
     std.sys.in_dir(mut cmd, dir)
     let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "REGENT_NAME"]
@@ -160,9 +160,12 @@ pub fn Fleet.find_thread(f: Fleet, project: str, ref: str) -> Agent fails { Faul
 }
 
 pub fn Fleet.actor(f: Fleet, c: Call) -> str fails { Fault } {
-    if c.actor == HUMAN { return HUMAN }
+    if c.actor == HUMAN {
+        if !c.run.is_empty() { fail Fault { text: "launch token without a thread" } }
+        return HUMAN
+    }
     let a = f.find_thread("", c.actor)?
-    if a.archived || (!c.run.is_empty() && c.run != a.run && c.run != a.lease) {
+    if (c.run.is_empty() && a.harness != "none") || a.archived || (!c.run.is_empty() && c.run != a.run && c.run != a.lease) {
         fail Fault { text: "expired launch for ${a.name}" }
     }
     a.id.clone()
@@ -175,7 +178,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
     let project = if actor == HUMAN { "" } else { f.agent(actor)?.project }
     match cmd {
         "_seize" | "_opening" | "_leave" | "_watch_tui" | "_waiter" | "_deliver" | "_hook" | "detach" => return attach_event(mut f, c, actor, project)?
-        "new" | "create" | "run" => return create_thread(home, mut f, c, actor, project)?
+        "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
         "list" | "ls" => return listing(f, project, w)?
         "send" | "ask" => {
             let args = parse_args(w, ["--ask", "--wait", "--note", "--now", "--join", "--json", "--after=", "--mode="])?
@@ -203,15 +206,12 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if f.messages.contains(ref) { return result(std.json.encode_pretty(f.message(ref)?)) }
             let a = f.find_thread(project, ref)?
             if cmd == "show" {
-                a.credential = ""
-                a.run = ""
-                if actor != HUMAN { a.lease = "" }
-                return result(std.json.encode_pretty(a))
+                return result(std.json.encode_pretty(public_agent(a, actor)))
             }
             return result(tail("$home/logs/${a.id}.log")?)
         }
         "_wait" | "requests" => {
-            let args = parse_args(w, ["--json", "--all"])?
+            let args = parse_args(w, ["--json", "--all", "--mine"])?
             let ref = args.rest.get_cloned(0) ?? ""
             let items: Vec<Message> = []
             if f.messages.contains(ref) {
@@ -220,6 +220,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 for key in f.messages.keys_view() {
                     let .Some(m) = f.messages.get_view(key) else { continue }
                     if !(m.kind is .Request) { continue }
+                    if args.has("--mine") && ref.is_empty() && m.from != actor { continue }
                     if ref.is_empty() && !args.has("--all") && !m.state.is_open() { continue }
                     if !ref.is_empty() && m.batch != ref { continue }
                     items.push(m.to_owned())
@@ -228,8 +229,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if !ref.is_empty() && items.is_empty() { fail Fault { text: "no request or batch $ref" } }
             if cmd == "_wait" {
                 for m in items {
-                    if !m.state.is_open() && m.from == actor && f.messages.contains("${m.id}.r") {
-                        f.collect("${m.id}.r", actor)?
+                    if m.state.is_open() { continue }
+                    for i in 0..m.recipients.len() {
+                        let key = if i == 0 { "${m.id}.r" } else { "${m.id}.r$i" }
+                        if m.recipients[i] == actor && f.messages.contains(key) { f.collect(key, actor)? }
                     }
                 }
             }
@@ -248,7 +251,8 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let mail: Vec<Message> = []
             for key in f.messages.keys_view() {
                 let .Some(m) = f.messages.get_view(key) else { continue }
-                if m.to != actor || m.due > f.now || (!args.has("--all") && !(m.state is .Queued)) { continue }
+                let human_question = actor == HUMAN && m.question && m.state.is_open()
+                if (m.to != actor && !human_question) || m.due > f.now || (!human_question && !args.has("--all") && !(m.state is .Queued)) { continue }
                 if actor != HUMAN && m.kind is .Reply && !m.parent.is_empty() && f.message(m.parent)?.state is .Waiting { continue }
                 mail.push(m.to_owned())
             }
@@ -280,13 +284,28 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             f.finish(m, .Done, text, true)
             return result("answered ${m.id}")
         }
+        "fail" => {
+            let args = parse_args(w, ["--json"])?
+            let id = f.serving(actor)?
+            if id.is_empty() { fail Fault { text: "not serving a request" } }
+            let m = f.message(id)?
+            if !(m.kind is .Request) || m.to != actor || !m.state.is_open() || m.question { fail Fault { text: "not serving an open request" } }
+            f.finish(m, .Failed, body(args.rest, c.input)?, true)
+            return result("failed $id")
+        }
         "cancel" => {
             let args = parse_args(w, ["--json", "--reason="])?
             let id = one(args, "id")?
-            let m = f.message(id)?
-            if m.kind is .Reply { fail Fault { text: "a reply cannot be cancelled separately" } }
-            f.cancel(id, actor)?
-            return result("cancelled $id")
+            let ids = if f.messages.contains(id) { [id.clone()].to_vec() }
+                else { [m.id.clone() for m in f.open_messages() if m.batch == id && m.kind is .Request] }
+            if ids.is_empty() { fail Fault { text: "no open request or batch $id" } }
+            for mid in ids {
+                let m = f.message(mid)?
+                if m.kind is .Reply { fail Fault { text: "a reply cannot be cancelled separately" } }
+                if actor != HUMAN && m.from != actor { fail Fault { text: "only the sender can cancel ${m.id}" } }
+                f.cancel_for(mid, actor, args.get("--reason") ?? "")?
+            }
+            return result(if args.has("--json") { std.json.encode(ids) } else { "cancelled $id" })
         }
         "next" | "settle" => {
             let args = parse_args(w, ["--failed"])?
@@ -302,6 +321,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         }
         "roles" => {
             let roles = load_roles(home, c.cwd)?
+            if w.contains("--json") { return result(std.json.encode(roles)) }
             return result(std.text.join(["${r.name}: ${r.description}" for r in roles], "\n"))
         }
         "set" => {
@@ -334,7 +354,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 let values = LiveSettings { model: a.model.clone(), effort: a.effort.clone(), permission: a.permission.clone() }
                 f.issue(a.id, "settings", "", a.effort, std.json.encode(values))?
             }
-            return result(if args.has("--json") { std.json.encode(a) } else { "" })
+            return result(if args.has("--json") { std.json.encode(public_agent(a, actor)) } else { "" })
         }
         "rename" | "archive" | "unarchive" | "rm" | "stop" | "budget" => return tree_command(mut f, project, actor, cmd, w)?
         "up" => ()
@@ -366,59 +386,10 @@ pub fn summary_of(text: str) -> str {
 @derive(std.Json)
 pub struct LiveSettings { pub model: str, pub effort: str, pub permission: str }
 
-pub const THREAD_OPTIONS: [str; 25] = [
+pub const THREAD_OPTIONS: [str; 32] = [
     "-r|--role=", "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-w|--workspace=", "-i|--instructions=", "-a|--arg=",
-    "--name=", "--json", "--parent=", "--no-parent", "--reply=", "--summary=", "--permission-mode=", "--wake=", "--join", "--attach", "--no-attach", "--here", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget="
+    "--name=", "--json", "--parent=", "--no-parent", "--reply=", "--summary=", "--permission-mode=", "--wake=", "--join", "--attach", "--no-attach", "--here", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget=", "--targets=", "--project=", "--branch=", "--isolation=", "--layout=", "--rex-block=", "--timeout="
 ]
-
-priv fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
-    let cmd = c.words[0].clone()
-    let args = parse_args(c.words[1..], THREAD_OPTIONS)?
-    let role = if args.get("--role") is .Some(r) { load_role(home, c.cwd, r)? } else { Role { name: "general" } }
-    let mut_name = if cmd == "new" { one(args, "name")? } else { args.get("--name") ?? "" }
-    if cmd == "run" && args.after.is_empty() { fail Fault { text: "expected -- COMMAND" } }
-    let name = mut_name.clone()
-    let i = 0u64
-    while name.is_empty() {
-        i += 1
-        let prefix = if cmd == "run" { "run" } else { role.name.clone() }
-        let candidate = "$prefix-$i"
-        if (try f.find_thread(project, candidate)).is_err() { name = candidate }
-    }
-    validate_name(name)?
-    if (try f.find_thread(project, name)).is_ok() { fail Fault { text: "$name already exists" } }
-    let parent = if args.has("--no-parent") { "" } else if args.get("--parent") is .Some(p) {
-        f.find_thread(project, p)?.id
-    } else if actor == HUMAN { "" } else { actor.clone() }
-    let dir = if !parent.is_empty() { f.agent(parent)?.dir } else { c.cwd.clone() }
-    let id = "thread-${f.agents.len() + 1}"
-    let a = Agent {
-        id: id.clone(), name: name.clone(), parent, project: project.clone(), role: role.name.clone(),
-        harness: if role.harness.is_empty() { "claude" } else { role.harness.clone() },
-        dir, model: role.model.clone(), effort: role.effort.clone(), args: role.args.clone(),
-        instructions: role.instructions.clone(), creator: actor.clone(), once: cmd == "run",
-        created: f.now, permission: args.get("--permission-mode") ?? "auto"
-    }
-    a.order = f.siblings(a.project, a.parent).len()
-    f.validate_parent(a, a.parent, actor)?
-    apply(mut a, args)?
-    let make = args.get("--workspace") ?? role.workspace
-    if !make.is_empty() { a.dir = workspace(make, a.dir, name)? }
-    a.session = session_ref(home, a)?
-    f.put_agent(a)
-    if cmd == "run" || (cmd == "create" && !args.rest.is_empty()) {
-        let task = if cmd == "run" { "" } else { body(args.rest, c.input)? }
-        let mid = f.post(Draft {
-            from: actor.clone(), to: id.clone(), body: task, join: args.has("--join"),
-            summary: summary_of(args.get("--summary") ?? ""), parent: sent_for(f, c)?
-        })?
-        if args.has("--json") { return result("{\"id\":\"$id\",\"name\":${std.json.encode(name)},\"request\":\"$mid\"}") }
-        if cmd == "run" { return result(mid) }
-        return result("$name $mid")
-    }
-    if args.has("--json") { return result(std.json.encode(a)) }
-    result(name)
-}
 
 @derive(std.Json)
 pub struct Status {
@@ -522,4 +493,12 @@ priv fn listing(f: Fleet, project: str, words: [str]) -> Response fails { Fault 
     let rows: Vec<str> = ["THREAD  PROJECT  HARNESS  MODE  STATE  REQUEST  INBOX  BUDGET"]
     for a in all { rows.push("${a.name}  ${a.project}  ${a.harness}  ${a.mode}  ${a.state}  ${a.serving}  ${a.open}  ${a.budget}  ${a.activity}") }
     result(std.text.join(rows, "\n"))
+}
+
+pub fn public_agent(a: Agent, actor: str) -> Agent {
+    let out = a.clone()
+    out.credential = ""
+    out.run = ""
+    if actor != HUMAN { out.lease = "" }
+    out
 }

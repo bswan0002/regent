@@ -2,6 +2,7 @@ namespace regent
 
 /// A starting point for an agent: a Markdown file of `key: value` lines between `---` lines, with
 /// the agent's instructions below them.
+@derive(std.Json)
 pub struct Role {
     pub name: str
     pub description: str = ""

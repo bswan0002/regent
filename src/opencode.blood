@@ -196,7 +196,11 @@ pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } f
     let cli = std.sys.Process.self_path()?
     let cmd = recorded(cli, Launch { program: "opencode", args })
     std.sys.in_dir(mut cmd, a.dir)
-    let env = child_env(link.home, a)
+    let inherited = child_env(link.home, a)
+    let config = std.sys.Env.var_non_empty("OPENCODE_CONFIG_CONTENT") ?? "{}"
+    let env = [item.clone() for item in inherited if !item.starts_with("OPENCODE_CONFIG_CONTENT=")]
+    let merged = opencode_config(config, cli, link.home, a) catch { std.json.Bad { .. } => fail Fault { text: "invalid OpenCode JSON configuration" } }
+    env.push("OPENCODE_CONFIG_CONTENT=$merged")
     let password = new_session("claude") catch { std.os.Errno { code } => fail Fault { text: "no random password: $code" } }
     env.push("OPENCODE_PASSWORD=$password")
     env.push("REGENT_CLI=$cli")

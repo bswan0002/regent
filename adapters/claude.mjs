@@ -117,6 +117,9 @@ async function start({ agent: a, instructions }) {
     allowDangerouslySkipPermissions: a.permission === "bypassPermissions",
     systemPrompt: { type: "preset", preset: "claude_code", append: instructions },
     settingSources: ["user", "project", "local"], canUseTool,
+    mcpServers: { regent: { command: cli, args: ["_tools"],
+      env: { REGENT_HOME: home, REGENT_THREAD_ID: actor, REGENT_RUN: run } } },
+    allowedTools: ["mcp__regent__*"],
     onElicitation: async () => ({ action: "cancel" }),
     onUserDialog: async () => ({ behavior: "cancelled" }),
     spawnClaudeCodeProcess({ command, args, env, cwd, signal }) {

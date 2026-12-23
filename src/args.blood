@@ -60,3 +60,12 @@ pub fn Args.get(a: Args, name: str) -> Option<str> {
 }
 
 pub fn Args.all(a: Args, name: str) -> Vec<str> { [f.1.clone() for f in a.flags if f.0 == name] }
+
+pub fn Args.set(mut args: Args, key: str, value: str) {
+    args.flags = [item.clone() for item in args.flags if item.0 != key]
+    args.flags.push((key.clone(), value.clone()))
+}
+
+pub fn Args.unset(mut args: Args, key: str) {
+    args.flags = [item.clone() for item in args.flags if item.0 != key]
+}

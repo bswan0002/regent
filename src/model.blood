@@ -83,6 +83,7 @@ pub struct Agent {
     pub born: bool = false
     /// Archive the agent when its inbox is empty: a one-off command from `regent run`.
     pub once: bool = false
+    pub deadline: u64 = 0
     /// The messages the current turn answers. Empty between turns, and in a turn the user typed.
     pub turn: Vec<str> = []
     /// An attached TUI is mid-turn.

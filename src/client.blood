@@ -5,7 +5,17 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.
     let call = request(words)?
     let name = words[0].clone()
     if name == "wait" { return wait_for(home, call, false)? }
-    if name == "settle" || name == "_hook" || (name != "run" && call.words.contains("-")) {
+    if name == "create" {
+        let args = parse_args(words[1..], THREAD_OPTIONS)?
+        if args.get("--targets") is .Some(path) {
+            call.input = if path == "-" { read_stdin()? } else {
+                std.sys.Fs.read_text(path) catch {
+                    std.Malformed { .. } => fail Fault { text: "expected UTF-8 targets file" }
+                    _ => ?
+                }
+            }
+        } else if args.rest.len() == 1 && args.rest[0] == "-" { call.input = read_stdin()? }
+    } else if name == "settle" || name == "_hook" || (name != "run" && name != "new" && call.words.contains("-")) {
         call.input = read_stdin()?
     }
     let json = call.words.contains("--json")
@@ -23,6 +33,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.
         }
         if name == "send" && call.words.contains("--wait") {
             call.words = ["wait", r.output.clone()]
+            if json { call.words.push("--json") }
             return wait_for(home, call, true)?
         }
         if !watch { return report(r, json)? }

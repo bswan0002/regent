@@ -112,6 +112,8 @@ pub fn drive_pi(mut link: Link, info: HostConfig) needs { std.sys.Host } fails {
     }
     let args: Vec<str> = ["--mode", "rpc", "--session", a.session.clone()]
     settings(a, info.instructions, mut args)
+    args.push("--extension")
+    args.push("${assets()?}/adapters/pi.ts")
     let cli = std.sys.Process.self_path()?
     let cmd = recorded(cli, Launch { program: "pi", args })
     std.sys.in_dir(mut cmd, a.dir)

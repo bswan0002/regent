@@ -16,6 +16,7 @@ priv struct Codex {
     effort: str = ""
     model: str = ""
     approvals: Map<str, str> = Map.new()
+    elicitations: Vec<str> = []
     permissions: Map<str, str> = Map.new()
     pending: Map<str, str> = Map.new()
     serial: u64 = 0
@@ -47,6 +48,7 @@ priv fn Codex.open_thread(mut x: Codex, fd: std.os.Fd, link: Link) needs { std.s
     let a = x.info.agent.clone()
     let cli = std.sys.Process.self_path()?
     let config = "\"shell_environment_policy.set.REGENT_THREAD_ID\":${j(a.id)},\"shell_environment_policy.set.REGENT_HOME\":${j(link.home)},\"shell_environment_policy.set.REGENT_RUN\":${j(a.run)},\"shell_environment_policy.set.REGENT_CLI\":${j(cli)}${member("model_reasoning_effort", a.effort)}"
+    config.push(",\"mcp_servers.regent\":{\"command\":${j(cli)},\"args\":[\"_tools\"],\"env\":${adapter_env(a, link.home)}}")
     let params = "\"cwd\":${j(a.dir)},${codex_policy(a.permission)},\"developerInstructions\":${j(x.info.instructions)},\"config\":{$config}${member("model", a.model)}"
     if !a.session.is_empty() {
         x.request(fd, "thread/resume", "{$params,\"threadId\":${j(a.session)},\"excludeTurns\":true}")?
@@ -56,7 +58,10 @@ priv fn Codex.open_thread(mut x: Codex, fd: std.os.Fd, link: Link) needs { std.s
 priv fn Codex.decide(mut x: Codex, fd: std.os.Fd, a: Action) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     if !x.approvals.contains(a.id) { return }
     let scope = if a.op == "session" { "session" } else { "turn" }
-    let answer = if x.permissions.lookup(a.id) is .Some(info) {
+    let answer = if x.elicitations.contains(a.id) {
+        if a.op == "deny" { "{\"action\":\"decline\",\"content\":null,\"_meta\":null}" }
+        else { "{\"action\":\"accept\",\"content\":{},\"_meta\":null}" }
+    } else if x.permissions.lookup(a.id) is .Some(info) {
         let allowed = if a.op == "deny" { "{}" } else { info.clone() }
         "{\"permissions\":$allowed,\"scope\":\"$scope\"}"
     } else {
@@ -178,6 +183,26 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             x.own = false
             x.approvals = Map.new()
             x.permissions = Map.new()
+            x.elicitations = []
+        }
+        "mcpServer/elicitation/request" => {
+            let meta = p.opt_field("_meta")?
+            if meta is .Some(m) && m.kind()? is .Object && m.str_or("codex_approval_kind", "")? == "mcp_tool_call" {
+                let detail = raw_json(m.field("tool_params")?)?
+                let name = "${p.str_or("serverName", "MCP")?} ${m.str_or("tool_name", "tool")?}"
+                x.approvals.insert(id.clone(), detail.clone())
+                x.elicitations.push(id.clone())
+                if !x.attached { let _ = link.send("approval", id, name, detail)? }
+            } else if !x.attached {
+                x.web.write(fd, "{\"id\":$id,\"result\":{\"action\":\"cancel\",\"content\":null,\"_meta\":null}}")?
+                let _ = link.send("activity", "", "Headless MCP dialog cancelled", "")?
+            }
+        }
+        "item/tool/requestUserInput" => {
+            if !x.attached {
+                x.web.write(fd, "{\"id\":$id,\"result\":{\"answers\":{}}}")?
+                let _ = link.send("activity", "", "Headless Codex dialog cancelled", "")?
+            }
         }
         "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" | "item/permissions/requestApproval" => {
             let detail = raw_json(p)?

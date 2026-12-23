@@ -28,8 +28,12 @@ release = threading.Event()
 
 def script(messages):
     data = json.dumps(messages)
-    prompts = re.findall(r"PARITY_(?:ALPHA|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
+    prompts = re.findall(r"PARITY_(?:ALPHA|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
     key = prompts[-1] if prompts else "auxiliary"
+    if key == "PARITY_DELEGATE" and data.rfind("[regent reply to") > data.rfind(key):
+        key = "PARITY_FINISHED"
+    elif not prompts and "DELEGATED_FIXTURE" in data:
+        key = "PARITY_CHILD"
     trace.append(key)
     if key == "PARITY_GATE" and "parity-proof.txt" not in data:
         return None
@@ -58,6 +62,37 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.wfile.write(("event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n").encode())
             self.wfile.flush()
 
+    def send_tool(self, req, answer):
+        if answer == "ack TOOLS":
+            target = "regent_send"
+            args = dict(to="human", body="TOOL_RECEIPT", client_request_id="fixture-001")
+        elif answer == "ack DELEGATE":
+            target = "regent_create"
+            args = dict(name="side", task="DELEGATED_FIXTURE", client_request_id="fixture-002")
+        else:
+            return None
+        if getattr(self.server, target, False):
+            return None
+        tools = req.get("tools", [])
+        names = []
+        for tool in tools:
+            name = tool.get("name") or tool.get("function", {}).get("name", "")
+            names.append(name)
+            for child in tool.get("tools", []):
+                if child.get("name", "").endswith(target):
+                    self.namespace = name
+                    name = child["name"]
+                    break
+            if name.endswith(target):
+                setattr(self.server, target, True)
+                return name, args
+        if "execute" in names and "regent (11 tools" in json.dumps(req):
+            setattr(self.server, target, True)
+            return "execute", dict(code="return await tools.regent." + target[7:] + "(" + json.dumps(args) + ")")
+        if names:
+            print("registered tools", [x for x in names if "regent" in x], names[:25], flush=True)
+        return None
+
     def do_POST(self):
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.headers.get("Content-Encoding") == "zstd":
@@ -81,6 +116,7 @@ class Model(http.server.BaseHTTPRequestHandler):
     def completions(self, req):
         text = script(req["messages"])
         index = str(next(seq))
+        tool = self.send_tool(req, text)
         meta = dict(id="chatcmpl-" + index, model="fixture", created=int(time.time()))
         usage = dict(prompt_tokens=120, completion_tokens=10, total_tokens=130)
         if not req.get("stream"):
@@ -90,7 +126,12 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        for delta, reason in [(dict(role="assistant", content=text), None), ({}, "stop")]:
+        chunks = [(dict(role="assistant", content=text), None), ({}, "stop")]
+        if tool:
+            name, args = tool
+            call = dict(id="call_1", index=0, type="function", function=dict(name=name, arguments=json.dumps(args)))
+            chunks = [(dict(role="assistant", tool_calls=[call]), None), ({}, "tool_calls")]
+        for delta, reason in chunks:
             event = dict(**meta, object="chat.completion.chunk", usage=usage,
                          choices=[dict(index=0, delta=delta, finish_reason=reason)])
             self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
@@ -104,6 +145,18 @@ class Model(http.server.BaseHTTPRequestHandler):
         message = dict(id=mid, type="message", role="assistant", content=[], phase="final_answer", status="in_progress")
         final = {**message, "status": "completed", "content": [dict(type="output_text", text=answer, annotations=[])]}
         usage = dict(input_tokens=123, output_tokens=12, total_tokens=135)
+        tool = self.send_tool(req, answer)
+        if tool:
+            name, args = tool
+            call = dict(id="fc_1", type="function_call", call_id="call_1", name=name, arguments=json.dumps(args))
+            if hasattr(self, "namespace"):
+                call["namespace"] = self.namespace
+            self.sse([
+                dict(type="response.created", response=response),
+                dict(type="response.output_item.done", output_index=0, item=call),
+                dict(type="response.completed", response={**response, "status": "completed", "output": [call], "usage": usage}),
+            ])
+            return
         completed = {**response, "status": "completed", "output": [final], "usage": usage}
         self.sse([
             dict(type="response.created", response=response),
@@ -118,6 +171,11 @@ class Model(http.server.BaseHTTPRequestHandler):
         block = (dict(type="text", text=answer) if answer else
                  dict(type="tool_use", id="toolu_123", name="Write",
                       input=dict(file_path=str(self.server.project / "parity-proof.txt"), content="permitted")))
+        tool = self.send_tool(req, answer)
+        if tool:
+            name, args = tool
+            answer = None
+            block = dict(type="tool_use", id="toolu_0123X", name=name, input=args)
         usage = dict(input_tokens=120, output_tokens=10, cache_creation_input_tokens=0, cache_read_input_tokens=0)
         message = dict(id=f"msg_{next(seq)}", type="message", role="assistant", content=[block], usage=usage,
                        model=req["model"], stop_reason="end_turn" if answer else "tool_use", stop_sequence=None)
@@ -157,18 +215,18 @@ def scratch(harness):
         node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
         path = str(Path(node).parent) + ":" + os.environ["PATH"]
         env = dict(PATH=path, LANG="en_US.UTF-8", TERM="xterm-256color",
-                   HOME=str(root), TMPDIR=str(root) + "/", REGENT_HOME=str(root / "state"),
+                   HOME=str(root), TMPDIR=str(root / "tmp") + "/", REGENT_HOME=str(root / "state"),
                    REGENT_CONFIG_DIR=str(root / "settings"), REGENT_DAEMON_IDLE_SECONDS="60",
                    CLAUDE_CONFIG_DIR=str(root / "claude"), CODEX_HOME=str(root / "codex"),
                    PI_CODING_AGENT_DIR=str(root / "pi"), XDG_CONFIG_HOME=str(root / "config"),
                    XDG_STATE_HOME=str(root / "xdg"), XDG_DATA_HOME=str(root / "data"),
                    XDG_CACHE_HOME=str(root / "cache"), XDG_RUNTIME_DIR=str(root / "run"),
-                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
+                   ENABLE_TOOL_SEARCH="false", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
                    DISABLE_TELEMETRY="1", DO_NOT_TRACK="1", PI_SKIP_VERSION_CHECK="1",
                    OPENCODE_DISABLE_AUTOUPDATE="true", OPENCODE_DISABLE_MODELS_FETCH="true")
         if "REGENT_CLAUDE_SDK" in os.environ:
             env["REGENT_CLAUDE_SDK"] = os.environ["REGENT_CLAUDE_SDK"]
-        for key in ("CODEX_HOME", "PI_CODING_AGENT_DIR", "CLAUDE_CONFIG_DIR", "XDG_RUNTIME_DIR"):
+        for key in ("TMPDIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "CLAUDE_CONFIG_DIR", "XDG_RUNTIME_DIR"):
             Path(env[key]).mkdir(mode=0o700)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
             server.project = project
@@ -241,6 +299,27 @@ def check_warm(harness):
         before = show()
         assert before["pid"] and before["host"] and before["born"]
         print(harness, "started", flush=True)
+        if "--tools" in sys.argv:
+            mid = ask("TOOLS")
+            if harness == "codex":
+                item, = until(lambda: json.loads(r("show", "pilot"))["approvals"])
+                assert item["tool"].endswith("regent_send") and "TOOL_RECEIPT" in item["detail"]
+                r("approve", item["id"])
+            expect(mid, "TOOLS")
+            items = json.loads(r("inbox", "--json"))["messages"]
+            hits = [m for m in items if m["body"] == "TOOL_RECEIPT" and m["from"] == before["id"]]
+            assert len(hits) == 1, items
+            print(harness, "agent tool delivered one authenticated note", flush=True)
+            mid = ask("DELEGATE")
+            if harness == "codex":
+                item, = until(lambda: json.loads(r("show", "pilot"))["approvals"])
+                assert item["tool"].endswith("regent_create") and "DELEGATED_FIXTURE" in item["detail"]
+                r("approve", item["id"])
+            expect(mid, "FINISHED")
+            side = json.loads(r("show", "side"))
+            assert side["parent"] == before["id"] and side["harness"] == harness
+            assert "PARITY_CHILD" in trace and "PARITY_FINISHED" in trace
+            print(harness, "created child and resumed to answer after its Reply", flush=True)
         if harness == "claude":
             request = ask("GATE")
             def approval():

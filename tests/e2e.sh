@@ -83,6 +83,78 @@ test_delivery() {
   $R send a --after 1000000000d no 2>/dev/null && fail "duration overflow"
 }
 
+test_batch() {
+  $R new parent -H none
+  $R new elsewhere -H none
+  json='[{"name":"one","task":"one","reply":["parent","creator"]},{"name":"two","task":"two","reply":["parent"]},{"task":"secret","name":"three","reply":[]},{"name":"four","role":"missing","task":"bad"}]'
+  result=$(echo "$json" | $R create -H none --parent parent --targets - --json) || { fail "batch: $result"; return; }
+  batch=$(echo "$result" | python3 -c 'import json,sys; b=json.load(sys.stdin); assert len(b["targets"])==4 and b["targets"][3]["error"]; print(b["batch"])') || { fail "partial result"; return; }
+  $R set one --parent elsewhere
+  $R next one >/dev/null; echo first | $R settle one
+  is waiting "$($R next parent)" ""
+  $R next two >/dev/null; echo second | $R settle two
+  is waiting "$($R next parent)" ""
+  $R wait "$batch" --timeout 1s
+  is timeout $? 2
+  $R next three >/dev/null; echo third | $R settle three
+  both=$($R next parent)
+  has first "$both" first; has second "$both" second; hasnt none "$both" third
+  is moved "$($R next elsewhere)" ""
+  echo finished | $R settle parent
+  has durable "$($R wait "$batch" --timeout 2s)" third
+  $R create 'do re' 'mi fa' --wake each --parent parent -H none >/dev/null
+  $R next general-1 >/dev/null; echo fast | $R settle general-1
+  has early "$($R next parent)" fast
+  $R next general-2 >/dev/null; echo slow | $R settle general-2
+  echo fine | $R settle parent
+  has late "$($R next parent)" slow
+}
+
+test_question() {
+  $R new parent -H none; $R new child -H none --parent parent
+  main=$($R send child work --ask)
+  $R next child >/dev/null
+  question=$(REGENT_AGENT=child $R ask "which one?")
+  echo waiting | $R settle child
+  has prompt "$($R next parent)" "which one"
+  echo "not an answer" | $R settle parent
+  has pending "$($R inbox)" "which one"
+  $R answer "$question" second || fail answer
+  REGENT_AGENT=parent $R answer "$question" later 2>/dev/null && fail "a late answer won"
+  has answer "$($R next child)" second
+  REGENT_AGENT=child $R fail "cannot proceed" || fail failure
+  echo "wrong" | $R settle child
+  is terminal "$(field "$main" state)" Failed
+  is why "$($R wait "$main" --timeout 2)" "cannot proceed"
+}
+
+test_wait_command() {
+  $R new a -H none
+  main=$($R send a work --ask)
+  $R next a >/dev/null
+  job=$(REGENT_AGENT=a $R run --timeout 1s -- sleep 60)
+  echo waiting | $R settle a
+  $R daemon restart || fail restart
+  has timeout "$($R wait "$job" --timeout 5s)" "timed out"
+  has wake "$($R next a)" "timed out"
+  echo reported | $R settle a
+  is after "$($R wait "$main" --timeout 3)" reported
+  $R new b -H none
+  batch=$($R create "one" "two" --parent b -H none | head -1 | cut -d' ' -f1)
+  $R cancel "$batch" --reason changed || fail cancel
+  has cancel "$($R wait "$batch" --timeout 2)" changed
+}
+
+test_agent_tools() {
+  $R new bridge -- python3 "$here/tools.py" || { fail new; return; }
+  mid=$($R send bridge --ask begin)
+  reply=$($R wait "$mid" --timeout 20)
+  is failed "$reply" "intentional end"
+  until_ok 5 test -f "$REGENT_HOME/tools-passed"
+  is once "$($R inbox | grep -c 'quoted')" 1
+  echo '{}' | "$R" _tool threads 2>/dev/null && fail "unidentified client used agent tools"
+}
+
 test_tui() {
   $R new pilot -H none || { fail new; return; }
   python3 "$here/terminal.py" || fail "terminal client"
@@ -363,7 +435,7 @@ test_names_are_not_reused_by_accident() {
   $R run -- echo hi > /dev/null; sleep 1
   is "an agent that looks like a one-off is safe" "$(ls_state run-1)" idle
   $R new b -- sh -c 'exec sleep 60' > /dev/null
-  $R new a -- cat > /dev/null; REGENT_AGENT=a $R send b --ask private > /dev/null
+  $R new a -H none > /dev/null; REGENT_AGENT=a $R send b --ask private > /dev/null
   $R rm a 2> /dev/null && fail "removed with a question still out"
   $R rm a --force
   until_ok 5 agent_is b idle

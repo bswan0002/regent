@@ -143,5 +143,5 @@ pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) ->
         tree.reverse()
         for id in tree { f.halt(id, actor, args.get("--reason") ?? cmd, archiving)? }
     }
-    result(if json { std.json.encode(f.agent(a.id)?) } else { "${a.name} (${a.id})" })
+    result(if json { std.json.encode(public_agent(f.agent(a.id)?, actor)) } else { "${a.name} (${a.id})" })
 }

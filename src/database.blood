@@ -71,14 +71,19 @@ pub fn restore(mut db: bsqlite.Database) -> Fleet needs { std.sys.Fs } fails { b
     f
 }
 
-pub fn recalled(mut db: bsqlite.Database, id: str) -> Option<Response> needs { std.sys.Fs } fails { bsqlite.Error } {
+@derive(std.Json)
+priv struct Receipt { proof: str, response: Response }
+
+pub fn recalled(mut db: bsqlite.Database, id: str, proof: str) -> Option<Response> needs { std.sys.Fs } fails { bsqlite.Error } {
     if id.is_empty() { return .None }
     let rows = db.query_params("SELECT v FROM receipts WHERE id=?", [db_value(id)])?
     if rows.rows.is_empty() { return .None }
-    .Some(unpack<Response>(db_text(rows.rows[0].vals[0])?)?)
+    let saved = unpack<Receipt>(db_text(rows.rows[0].vals[0])?)?
+    if saved.proof != proof { return .Some(problem("this request id was already used with different arguments")) }
+    .Some(saved.response.clone())
 }
 
-pub fn commit(mut db: bsqlite.Database, mut f: Fleet, id: str, r: Response) needs { std.sys.Fs } fails { bsqlite.Error } {
+pub fn commit(mut db: bsqlite.Database, mut f: Fleet, id: str, r: Response, proof: str = "") needs { std.sys.Fs } fails { bsqlite.Error } {
     if f.dirty.is_empty() { return }
     db.exec("BEGIN IMMEDIATE")?
     for key in f.dirty.keys_view() {
@@ -86,7 +91,7 @@ pub fn commit(mut db: bsqlite.Database, mut f: Fleet, id: str, r: Response) need
         db.exec_params("INSERT INTO state(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [db_value(key), db_value(value)])?
     }
     if !id.is_empty() {
-        db.exec_params("INSERT INTO receipts(id,v) VALUES(?,?)", [db_value(id), db_value(std.json.encode(r))])?
+        db.exec_params("INSERT INTO receipts(id,v) VALUES(?,?)", [db_value(id), db_value(std.json.encode(Receipt { proof: proof.clone(), response: r.clone() }))])?
     }
     db.exec("COMMIT")?
     f.dirty = Map.new()

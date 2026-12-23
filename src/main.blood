@@ -41,7 +41,14 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std
     match words[0] {
         "_daemon" => daemon(home)?
         "_host" => host(home)?
-        "_channel" => cmd_channel(home)?
+        "_channel" => cmd_channel(home, true, false)?
+        "_tools" => cmd_channel(home, false, false)?
+        "_opencode" => cmd_channel(home, false, true)?
+        "_catalog" => say(tool_catalog(false))?
+        "_tool" => {
+            if words.len() != 2 { fail Fault { text: "expected a tool name" } }
+            return report(invoke(home, words[1], read_stdin()?)?, false)?
+        }
         "_rewake" => return rewake(home)?
         "attach" => return attach_here(home, request(words)?)?
         "tui" => return fleet_tui(home, words)?

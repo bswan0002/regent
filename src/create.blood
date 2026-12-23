@@ -1,0 +1,207 @@
+namespace regent
+
+// CLI flags and the tool's object are defaults for each individual target. In
+// particular, null clears an inherited parent and [] promises no Reply delivery.
+pub fn target_args(base: Args, item: std.json.Cursor) -> Args fails { std.json.Bad, Fault } {
+    let args = base.clone()
+    let fields = item
+    while fields.next_field()? is .Some(field) {
+        let key = std.sys.decode_utf8_lossy(field.key_raw.to_vec())
+        let value = field.value
+        match key {
+            "task" => args.rest = [value.as_str()?]
+            "role" | "name" | "summary" | "branch" | "isolation" | "project" | "wake" => args.set("--$key", value.as_str()?)
+            "parent" => {
+                args.unset("--no-parent")
+                args.unset("--parent")
+                if value.kind()? is .Null { args.set("--no-parent", "") }
+                else { args.set("--parent", value.as_str()?) }
+            }
+            "attach" => {
+                args.unset("--attach")
+                args.unset("--no-attach")
+                args.set(if value.as_bool()? { "--attach" } else { "--no-attach" }, "")
+            }
+            "reply" => args.set("--reply", std.text.join(value.decode<Vec<str>>()?, ","))
+            "overrides" => {
+                while value.next_field()? is .Some(o) {
+                    let name = std.sys.decode_utf8_lossy(o.key_raw.to_vec())
+                    match name {
+                        "harness" | "model" | "effort" | "permission_mode" | "layout" => args.set("--${name.replace("_", "-")}", o.value.as_str()?)
+                        _ => fail Fault { text: "unknown override $name" }
+                    }
+                }
+            }
+            "targets" | "client_request_id" => ()
+            _ => fail Fault { text: "unknown target field $key" }
+        }
+    }
+    args
+}
+
+priv fn targets(args: Args, c: Call) -> Vec<Args> fails { Fault, std.json.Bad } {
+    let all: Vec<Args> = []
+    if args.has("--targets") {
+        if args.rest.len() > 1 { fail Fault { text: "only one default task may go with --targets" } }
+        let input = std.json.Cursor.new(c.input)
+        while input.next_elem()? is .Some(value) {
+            let target = target_args(args, value)?
+            if target.rest.is_empty() { fail Fault { text: "each target needs a task" } }
+            all.push(target)
+        }
+        if all.is_empty() { fail Fault { text: "no targets" } }
+    } else if c.words[0] == "create" && args.rest.len() > 1 {
+        for task in args.rest {
+            let target = args.clone()
+            target.rest = [task.clone()]
+            all.push(target)
+        }
+    } else {
+        let target = args.clone()
+        if c.words[0] == "create" && args.rest.len() == 1 && args.rest[0] == "-" { target.rest = [c.input.clone()] }
+        all.push(target)
+    }
+    if all.len() > 1 && (args.has("--name") || args.has("--branch") || args.has("--summary") || args.has("--here")) {
+        fail Fault { text: "set name, branch and summary on individual targets and use --here for one thread" }
+    }
+    if all.len() > 256 { fail Fault { text: "at most 256 targets per call" } }
+    all
+}
+
+pub fn promised(reply: str, parent: str, creator: str) -> Vec<str> fails { Fault } {
+    let out: Vec<str> = []
+    if reply.is_empty() { return out }
+    for part in reply.split(",") {
+        let dest = match part.trim() {
+            "parent" => if parent.is_empty() { HUMAN } else { parent.clone() }
+            "creator" => creator.clone()
+            "human" => HUMAN
+            _ => fail Fault { text: "unknown reply recipient $part" }
+        }
+        if !out.contains(dest) { out.push(dest) }
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct Creation {
+    pub id: str = ""
+    pub name: str = ""
+    pub request: str = ""
+    pub error: str = ""
+    pub recipients: Vec<str> = []
+}
+
+pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let args = parse_args(c.words[1..], THREAD_OPTIONS)?
+    if c.words[0] == "tool-create" {
+        let json = std.json.Cursor.new(c.input)
+        args = target_args(args, json) catch {
+            std.json.Bad { .. } => fail Fault { text: "bad create arguments" }
+            _ => ?
+        }
+        args.set("--json", "")
+    }
+    let input = c.clone()
+    if c.words[0] == "tool-create" {
+        input.words[0] = "create"
+        let json = std.json.Cursor.new(c.input)
+        let nested = try {
+            if json.opt_field("targets")? is .Some(list) { raw_json(list)? } else { "" }
+        } catch { std.json.Bad { .. } => fail Fault { text: "invalid target list" } }
+        if !nested.is_empty() {
+            args.set("--targets", "-")
+            input.input = nested
+        } else if !args.rest.is_empty() { input.input = args.rest[0].clone() }
+    }
+    let all = targets(args, input) catch {
+        std.json.Bad { .. } => fail Fault { text: "expected a JSON array of targets" }
+        _ => ?
+    }
+    let wake = args.get("--wake") ?? "all"
+    if wake != "all" && wake != "each" { fail Fault { text: "use --wake all or each" } }
+    let batch = if all.len() > 1 { "batch-${f.sequence()}" } else { "" }
+    let out: Vec<Creation> = []
+    let lines: Vec<str> = []
+    if !batch.is_empty() { lines.push("$batch ($wake)") }
+    for target in all {
+        let item = create_one(home, mut f, input, target, actor, project, batch) catch {
+            Fault { text } => {
+                if batch.is_empty() { fail Fault { text } }
+                Creation { error: text, name: target.get("--name") ?? target.get("--role") ?? "target" }
+            }
+            std.sys.IoError { kind, path } => {
+                if batch.is_empty() { fail std.sys.IoError { kind, path } }
+                Creation { error: "$kind: $path", name: target.get("--name") ?? "target" }
+            }
+            _ => ?
+        }
+        if !item.error.is_empty() { lines.push("${item.name} failed: ${item.error}") }
+        else if input.words[0] == "run" { lines.push(item.request.clone()) }
+        else { lines.push("${item.name} ${item.request}".trim()) }
+        out.push(item)
+    }
+    if args.has("--json") {
+        if batch.is_empty() { return result(std.json.encode(out[0])) }
+        return result("{\"batch\":${j(batch)},\"wake\":${j(wake)},\"targets\":${std.json.encode(out)}}")
+    }
+    result(std.text.join(lines, "\n"))
+}
+
+priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let cmd = c.words[0].clone()
+    let wait = cmd == "run"
+    if wait && (args.after.is_empty() || !args.rest.is_empty()) { fail Fault { text: "expected -- COMMAND" } }
+    if args.has("--no-parent") && args.has("--parent") { fail Fault { text: "choose --parent or --no-parent" } }
+    if args.has("--attach") && args.has("--no-attach") { fail Fault { text: "choose --attach or --no-attach" } }
+    let parent = if args.has("--no-parent") { "" } else if args.get("--parent") is .Some(p) {
+        f.find_thread(scope, p)?.id
+    } else if actor == HUMAN { "" } else { actor.clone() }
+    let project = if !parent.is_empty() { f.agent(parent)?.project } else { args.get("--project") ?? scope }
+    let dir = if !parent.is_empty() { f.agent(parent)?.dir } else { c.cwd.clone() }
+    let role = if args.get("--role") is .Some(r) && r != "general" { load_role(home, dir, r)? } else { Role { name: "general" } }
+    let name = if cmd == "new" { one(args, "name")? } else { args.get("--name") ?? "" }
+    let i = 0u64
+    while name.is_empty() {
+        i += 1
+        let prefix = if wait { "run" } else { role.name.clone() }
+        let candidate = "$prefix-$i"
+        if (try f.find_thread(project, candidate)).is_err() { name = candidate }
+    }
+    validate_name(name)?
+    if (try f.find_thread(project, name)).is_ok() { fail Fault { text: "$name already exists" } }
+    let id = "thread-${f.agents.len() + 1}"
+    let a = Agent {
+        id: id.clone(), name: name.clone(), parent: parent.clone(), project: project.clone(), role: role.name.clone(),
+        harness: if role.harness.is_empty() { "claude" } else { role.harness.clone() },
+        dir, model: role.model.clone(), effort: role.effort.clone(), args: role.args.clone(),
+        instructions: role.instructions.clone(), creator: actor.clone(), once: wait,
+        created: f.now, permission: args.get("--permission-mode") ?? "auto"
+    }
+    if !parent.is_empty() && parent == actor && !wait {
+        let p = f.agent(parent)?
+        if role.harness.is_empty() && p.harness != "exec" { a.harness = p.harness.clone() }
+        if role.model.is_empty() { a.model = p.model.clone() }
+        if role.effort.is_empty() { a.effort = p.effort.clone() }
+        if !args.has("--permission-mode") { a.permission = p.permission.clone() }
+    }
+    if wait { a.deadline = f.now + duration(args.get("--timeout") ?? "2h")? }
+    a.order = f.siblings(a.project, a.parent).len()
+    f.validate_parent(a, a.parent, actor)?
+    apply(mut a, args)?
+    let task = if cmd == "create" && !args.rest.is_empty() { body(args.rest, "")? } else { "" }
+    let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? "parent" }, parent, actor)?
+    let origin = sent_for(f, c)?
+    let make = args.get("--workspace") ?? role.workspace
+    a.session = session_ref(home, a)?
+    if !make.is_empty() { a.dir = workspace(make, a.dir, name)? }
+    f.put_agent(a)
+    let request = if wait || !task.is_empty() {
+        f.post(Draft {
+            from: actor.clone(), to: id.clone(), body: task, batch: batch.clone(), recipients: .Some(recipients.clone()),
+            join: args.has("--join") || (!batch.is_empty() && (args.get("--wake") ?? "all") == "all"),
+            summary: summary_of(args.get("--summary") ?? ""), parent: origin
+        })?
+    } else { "" }
+    Creation { id, name, request, recipients }
+}

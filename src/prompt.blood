@@ -7,22 +7,18 @@ namespace regent
 pub fn guide(a: Agent, cli: str) -> str {
     let who = if a.creator.is_empty() || a.creator == HUMAN { "the human" } else { "the agent ${a.creator}" }
     let out = """
-You are the agent "${a.name}", created by $who with Regent, which passes messages between agents.
+You are "${a.name}", a Regent Thread created by $who. You work with the human and other Threads. A line starting with [regent introduces each delivery and names its sender. Only the sender named human is the human.
 
-A message headed [regent ID from NAME] comes from NAME: "human" is the person you work for, any other name is another agent. Your turn's final message is your answer to it, so make it complete on its own; the sender sees nothing else.
+For a Request, your final answer goes back when you end a turn with no work outstanding. Only your final answer goes back. Use regent_fail with a reason if you cannot do the task. A note asks for no Reply. Use regent_answer for a question by id.
 
-To hand work out, send requests and end your turn. Each reply starts a new turn for you. Your own answer goes back only when a turn ends with none of your requests still open, so never poll or sleep.
+Use regent_threads to find another Thread and regent_send to send a note. Use regent_roles and regent_create to hand a task to a child. Give the child all the context it needs. For several children, pass targets together and wake all to resume once with all their Replies. Use regent_request to inspect a Request or batch. Use regent_cancel to cancel it, or regent_stop to stop a whole subtree.
 
-  $cli new NAME [-r ROLE] [-H claude|pi|codex|opencode] [-m MODEL] [-e EFFORT] [-d DIR] [-i INSTRUCTIONS]   make an agent
-  $cli send NAME "TEXT"      ask it something; prints the message's id
-      --join                 wake me once, when every --join request has ended
-      --note                 no answer wanted
-  $cli run -- COMMAND        run a command in the background and wake me with its output
-  $cli send human "TEXT"     ask the person; end your turn, and the answer wakes you
-  $cli roles                 the kinds of agent that -r makes
-  $cli ls, show ID, log NAME, cancel ID, help
+Use regent_ask to ask your parent a question. With no parent it reaches the human. Use regent_wait to run a command as an argv array. End your turn after asking, delegating or starting a wait. The answer or command output wakes you. Avoid polling and sleeping.
 
-Pass long text on stdin: $cli send NAME - < file
+The shell commands below work as this Thread too. Quote text and use stdin for long messages.
+  '${cli.replace("'", "'\\''")}' send NAME - < file
+  '${cli.replace("'", "'\\''")}' send NAME "TEXT" --ask
+  '${cli.replace("'", "'\\''")}' run -- PROGRAM ARG
 """
     out = out.trim()
     if !a.instructions.is_empty() {
@@ -34,6 +30,7 @@ Pass long text on stdin: $cli send NAME - < file
 
 /// The line above a message's text. An attached TUI's prompt is known by it.
 pub fn heading(m: Message) -> str {
+    if m.question { return "[regent question ${m.id} from ${m.from}, answer with regent_answer]" }
     match m.kind {
         .Request => "[regent ${m.id} from ${m.from}]"
         .Note => "[regent ${m.id} from ${m.from}, no answer wanted]"
@@ -74,4 +71,35 @@ pub fn Fleet.prompt(f: Fleet, a: Agent, turn: [Message]) -> str fails { Fault } 
     let display = turn.to_vec()
     for m in mut display { m.from = f.label(m.from) }
     frame(display, served, open)
+}
+
+// These schemas are shared by the stdio MCP server and pi's native extension.
+// Keep the tool descriptions beside the agent instructions they refer to.
+pub fn tool_catalog(short: bool) -> str {
+    let prefix = if short { "" } else { "regent_" }
+    let string = r#"{"type":"string"}"#
+    let retry = r#""client_request_id":{"type":"string","description":"Reuse this id only to retry the same operation."}"#
+    let parent = r#""parent":{"type":["string","null"],"description":"A Thread name, project:name or id. Null creates a root."}"#
+    let target = r#""task":{"type":"string","description":"Everything the child needs. It starts with this task and its role."},"summary":{"type":"string"},"role":{"type":"string"},"name":{"type":"string"},"branch":{"type":"string"},"isolation":{"type":"string","enum":["isolated","shared"]},"overrides":{"type":"object","properties":{"harness":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"permission_mode":{"type":"string"},"layout":{"type":"string"}}},"attach":{"type":"boolean"},"reply":{"type":"array","items":{"type":"string","enum":["parent","creator","human"]}}"#
+    let tools = [
+        schema("${prefix}threads", "List Threads, including the ones you can send a message.", "", []),
+        schema("${prefix}roles", "List available roles for a new Thread.", "", []),
+        schema("${prefix}send", "Send a note to a Thread or human. An optional delay such as 1h30m can also wake your own Thread.",
+            "\"to\":$string,\"body\":$string,\"after\":$string,\"mode\":{\"type\":\"string\",\"enum\":[\"queue\",\"steer\",\"interrupt\"]},$retry", ["to", "body"]),
+        schema("${prefix}create", "Create a child Thread. A task starts a Request. For several children use targets. With wake all, receive all the Replies in one turn.",
+            "$target,$parent,$retry,\"wake\":{\"type\":\"string\",\"enum\":[\"all\",\"each\"]},\"targets\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{$target,$parent}}}", []),
+        schema("${prefix}request", "Look up a Request or batch by id. Omit the id for your open outgoing Requests.", "\"request_id\":$string", []),
+        schema("${prefix}cancel", "Cancel a Request or batch that you sent.", "\"request_id\":$string,\"reason\":$string,$retry", ["request_id"]),
+        schema("${prefix}ask", "Ask your parent a question, or ask the human if there is no parent. The answer wakes you.", "\"question\":$string,$retry", ["question"]),
+        schema("${prefix}answer", "Answer a child's outstanding question by id.", "\"question_id\":$string,\"answer\":$string", ["question_id", "answer"]),
+        schema("${prefix}stop", "Stop a Thread and its descendants, cancelling their work.", "\"thread\":$string,\"reason\":$string,$retry", ["thread"]),
+        schema("${prefix}fail", "End the Request you are serving when you cannot complete it. Say why.", "\"reason\":$string", ["reason"]),
+        schema("${prefix}wait", "Run a command in this workspace. Pass argv including the program. Its exit status and output wake you. The default timeout is 2h.",
+            "\"command\":{\"type\":\"array\",\"items\":$string},\"timeout\":$string", ["command"])
+    ]
+    "{\"tools\":[${std.text.join(tools.to_vec(), ",")}]}"
+}
+
+priv fn schema(name: str, description: str, properties: str, required: [str]) -> str {
+    "{\"name\":${j(name)},\"description\":${j(description)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$properties},\"required\":${std.json.encode(required.to_vec())}}}"
 }

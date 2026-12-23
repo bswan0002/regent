@@ -131,8 +131,7 @@ pub fn rpc(home: str, call: Call) -> Response needs { std.sys.Host } fails { std
             std.sys.IoError { kind, path } => {
                 if kind is .Invalid || kind is .TimedOut { fail Fault { text: "$kind: $path" } }
                 if !started {
-                    if !call.run.is_empty() { fail Fault { text: "daemon unavailable, retry when it restarts" } }
-                    start(home, ["_daemon"])?
+                    if call.run.is_empty() { start(home, ["_daemon"])? }
                     started = true
                 }
                 std.sys.Clock.sleep(std.time.millis(if i < 10 { 10 } else { 50 }))

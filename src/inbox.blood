@@ -107,7 +107,7 @@ pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
     let turn: Vec<Message> = [lead.clone()]
     if lead.kind is .Reply {
         for m in open {
-            if m.id != lead.id && m.to == id && m.kind is .Reply && m.state is .Queued && m.parent == lead.parent && !is_held(m, open) {
+            if m.id != lead.id && m.to == id && m.kind is .Reply && m.state is .Queued && m.parent == lead.parent && m.batch == lead.batch && (m.batch.is_empty() || m.join) && !is_held(m, open) {
                 turn.push(m.clone())
             }
         }
@@ -191,7 +191,10 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
             let r = f.message(served)?
             if r.kind is .Request && r.state.is_open() {
                 let rest = [m.clone() for m in f.open_messages() if !a.turn.contains(m.id)]
-                if ok && has_open_children(r.id, rest) {
+                if r.question {
+                    r.state = .Waiting
+                    f.put_message(r)
+                } else if ok && has_open_children(r.id, rest) {
                     r.state = .Waiting
                     r.reply = text.clone()
                     f.put_message(r)
@@ -248,10 +251,6 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     a.approvals = []
     a.activity = ""
     f.put_agent(a)
-}
-
-pub fn Fleet.cancel(mut f: Fleet, id: str, by: str) fails { Fault } {
-    f.cancel_for(id, by, "")?
 }
 
 pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fault } {
@@ -389,7 +388,10 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "interrupted" => f.requeue(id, false)?
             "final" | "failed" => {
                 if a.interrupt { f.requeue(id, false)? }
-                else { f.settle(id, p.op == "final", p.text)? }
+                else if a.once && p.text.len() > 4096 {
+                    let at = p.text.floor_char_boundary(p.text.len() - 4096)
+                    f.settle(id, p.op == "final", "…${p.text[at..]}")?
+                } else { f.settle(id, p.op == "final", p.text)? }
             }
             "gone" => {
                 if !a.turn.is_empty() {
@@ -425,6 +427,15 @@ pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails
 pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
     let a = f.agent(id)?
     if a.harness == "none" { return }
+    if a.once && !a.exit && a.deadline != 0 && f.now >= a.deadline {
+        for m in f.open_messages() {
+            if m.to == id { f.finish(m, .Failed, "wait timed out", true) }
+        }
+        a.exit = !a.run.is_empty()
+        a.archived = true
+        a.pending = []
+        f.put_agent(a)
+    }
     if !a.run.is_empty() && (a.exit || a.stopped || a.archived || (a.yield_until > f.now && !a.shared())) {
         if !a.close_sent { f.issue(id, "close", "", "", "")? }
         return

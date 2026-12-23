@@ -109,7 +109,7 @@ test "work that outlives its turn stays with its own request, or with none" {
     ask(mut f, "a", "b", false)?
     f.settle("a", true, "")?
     assert f.origin(top)? == top
-    f.cancel(top, HUMAN)?
+    f.cancel_for(top, HUMAN, "")?
     let refusal = try { f.origin(top)? } catch {
         Fault { text } => text
     }
@@ -126,7 +126,7 @@ test "cancelling takes everything sent for a request, and tells only who has to 
     f.claim("a")?
     let sub = ask(mut f, "a", "b", false)?
     f.claim("b")?
-    f.cancel(top, HUMAN)?
+    f.cancel_for(top, HUMAN, "")?
     assert state_of(f, top)? is .Cancelled && state_of(f, sub)? is .Cancelled
     assert f.agent("a")?.interrupt && f.agent("b")?.interrupt
     assert f.open_messages().is_empty()
@@ -174,7 +174,7 @@ priv fn random_step(mut f: Fleet, name: str, mut d: Dice, mut budget: u64) -> bo
         budget -= 1
         let to = ["a", "b", "c", "d"][d.roll(4)].clone()
         let id = ask(mut f, name, to, d.roll(2) == 0)?
-        if d.roll(8) == 0 { f.cancel(id, name)? }
+        if d.roll(8) == 0 { f.cancel_for(id, name, "")? }
         // What `wait` and `inbox` do with an answer that came during the turn.
         if d.roll(4) == 0 { for m in f.open_messages() { if m.kind is .Reply { f.collect(m.id, name)? } } }
     }
