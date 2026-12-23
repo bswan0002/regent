@@ -195,6 +195,7 @@ test_rex() {
 }
 
 test_relocate() { python3 "$here/relocate.py" || fail "tree drag and move"; }
+test_desk() { python3 "$here/desk.py" || fail "Inbox actions"; }
 test_fleet() { python3 "$here/fleet.py" || fail "interactive fleet"; }
 test_tui() {
   $R new pilot -H none || { fail new; return; }

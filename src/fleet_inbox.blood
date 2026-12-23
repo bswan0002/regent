@@ -1,0 +1,90 @@
+namespace regent
+
+/// Pin the action to the original request, even when a different alert takes
+/// its place in the list. An uncertain send may reuse only the same payload.
+pub struct Composer {
+    pub purpose: str = ""
+    pub thread: str = ""
+    pub alert: str = ""
+    pub action: str = ""
+    pub box: TextBox = TextBox {}
+    pub receipt: str = ""
+    pub error: str = ""
+}
+
+pub fn Composer.words(c: Composer) -> Vec<str> {
+    let text = c.box.current.text.clone()
+    if c.purpose == "answer" { ["answer", c.action.clone(), "--", text] }
+    else if c.purpose == "deny" { ["deny", c.action.clone(), "--", text] }
+    else { ["send", c.thread.clone(), "--", text] }
+}
+
+pub fn Composer.closed(c: Composer, frame: FleetFrame) -> bool {
+    if c.purpose == "deny" || c.purpose == "answer" {
+        return !(frame.item(c.alert) is .Some(a) && a.resolved == 0 && a.action == c.action && a.thread == c.thread)
+    }
+    !(frame.thread(c.thread) is .Some(t) && t.state != "archived")
+}
+
+pub fn App.compose_inbox(mut app: App, a: Alert, deny: bool) {
+    let purpose = if deny { "deny" } else if a.kind == "question" || (a.kind == "message" && !a.request.is_empty()) { "answer" }
+        else if a.kind == "message" { "reply" } else { "message" }
+    app.compose = Composer { purpose, alert: a.id.clone(), action: a.action.clone(), thread: a.thread.clone() }
+}
+
+pub fn App.inbox_edit(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
+    if code == terminal.KEY_ESCAPE || (code == 'c' && mods & terminal.MOD_CTRL != 0) {
+        app.compose = Composer {}
+        return
+    }
+    if code != terminal.KEY_ENTER {
+        if app.compose.receipt.is_empty() { app.compose.box.edit(code, mods, false) }
+        return
+    }
+    if mods != 0 || repeat || app.offline { return }
+    let c = app.compose.clone()
+    if c.closed(app.frame) || (c.purpose != "deny" && c.box.current.text.trim().is_empty()) { return }
+    if c.receipt.is_empty() { c.receipt = new_session("claude")? }
+    let call = app.call.clone()
+    call.words = c.words()
+    call.id = c.receipt.clone()
+    if !app.submit(call)? {
+        if !app.offline { c.receipt = "" }
+        c.error = app.notice.clone()
+        app.compose = c
+        return
+    }
+    if c.purpose == "reply" && app.call.actor == HUMAN { let _ = app.command(["read", c.action.clone()])? }
+    app.compose = Composer {}
+    app.notice = "Sent"
+}
+
+pub fn App.draw_inbox_edit(app: App, mut u: terminal.Screen) {
+    let c = app.compose
+    let name = app.frame.name(c.thread)
+    let label = match c.purpose {
+        "answer" => "Answer $name"
+        "reply" => "Reply to $name"
+        "deny" => "Deny $name because"
+        _ => "Message $name"
+    }
+    let h = app.lines
+    let title = if c.closed(app.frame) { "Already closed. Esc to return." }
+        else if !c.receipt.is_empty() { "Delivery unknown. Enter retries safely. Esc to return." }
+        else if !c.error.is_empty() { c.error.clone() }
+        else if c.purpose == "deny" { "Enter deny with optional reason   Esc cancel" }
+        else { "Enter send   Esc cancel" }
+    let point = c.box.current
+    let left = point.text[0..point.at].clone()
+    let space = std.num.max(1u64, offset(app.width, text_cols(label)+5))
+    let cut = byte_at_column(left, offset(text_cols(left), space))
+    let draft = point.caret()
+    paint(mut u, h-2, " $label > ${draft[cut..]}", 255, true)
+    paint(mut u, h-1, " $title", 3, false)
+}
+
+pub fn App.paste(mut app: App, text: str) {
+    if !app.compose.purpose.is_empty() && app.compose.receipt.is_empty() {
+        app.compose.box.insert(clean_input(text, false))
+    }
+}

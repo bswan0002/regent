@@ -21,13 +21,14 @@ pub fn help_panel() -> Panel {
         "Enter   Open       o   Attach or focus       m   Menu",
         "X   Archive with confirmation       i Tab   Inbox / tree",
         "Inbox    y   Allow once       Y   Allow this session",
-        "d   Deny       x   Mark read       b   Reset budget",
+        "d   Deny       r   Reply / answer       x   Mark read       b   Reset budget",
         "a   Include read Messages       r   Retry when offline",
         "Right-click   Menu       ? Esc   Close help       q   Quit"
     ] }
 }
 
 pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
+    if !app.compose.purpose.is_empty() { app.draw_inbox_edit(mut u); return }
     let menu = app.menu
     if menu.kind.is_empty() { return }
     if menu.kind == "archive" {
@@ -124,8 +125,9 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
 pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
     let id = row.thread.clone()
     if app.inbox && app.frame.item(row.key) is .Some(a) {
-        if a.kind == "approval" && (code == 'y' || code == 'Y' || code == 'd') {
-            let words: Vec<str> = [if code == 'd' { "deny" } else { "approve" }, a.action.clone()]
+        if code == 'r' || (code == 'd' && a.kind == "approval") { app.compose_inbox(a, code == 'd'); return }
+        if a.kind == "approval" && (code == 'y' || code == 'Y') {
+            let words: Vec<str> = ["approve", a.action.clone()]
             if code == 'Y' { words.push("--session") }
             let _ = app.command(words)?
             return
@@ -146,7 +148,7 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
-    if app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
+    if !app.compose.purpose.is_empty() || app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
     if app.moving.mode == "drag" || app.moving.mode == "press" { app.drag_mouse(kind, y)?; return }
     if !app.moving.mode.is_empty() { return }
     if !app.menu.kind.is_empty() {

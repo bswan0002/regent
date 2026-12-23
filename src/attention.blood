@@ -162,7 +162,7 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         if m.question && (m.to == HUMAN || m.held || gated || elapsed(f.now, start, cfg.question_ms)) {
             items.push(Alert { key: "question/$mid", kind: "question", thread: m.from.clone(), summary: label, action: mid.clone(), request: mid.clone(), how: "answer $mid TEXT" })
         } else if m.to == HUMAN && m.state is .Queued {
-            items.push(Alert { key: "mail/$mid", kind: "message", thread: id, summary: label, action: mid.clone(), how: if m.kind is .Request { "answer $mid TEXT" } else { "open inbox" } })
+            items.push(Alert { key: "mail/$mid", kind: "message", thread: id, summary: label, action: mid.clone(), request: if m.kind is .Request { mid.clone() } else { "" }, how: if m.kind is .Request { "answer $mid TEXT" } else { "open inbox" } })
         } else if f.agents.get_view(id) is .Some(a) && !a.archived && !a.stopped {
             if m.held && a.budget == 0 {
                 items.push(Alert { key: "budget/$id", kind: "budget", thread: id.clone(), summary: "${a.name} spent its wake budget", how: "budget $id --reset or speak to ${a.name}" })

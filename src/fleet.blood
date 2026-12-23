@@ -28,6 +28,7 @@ pub struct App {
     pub pending: Vec<Call> = []
     pub moving: Moving = Moving {}
     pub follow: str = ""
+    pub compose: Composer = Composer {}
     pub menu: Panel = Panel {}
 }
 
@@ -158,6 +159,7 @@ pub fn App.change_view(mut app: App) {
 
 pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
     let ctrl = mods & terminal.MOD_CTRL != 0
+    if !app.compose.purpose.is_empty() { app.inbox_edit(code, mods, repeat)?; return }
     if ctrl && code == 'c' { app.quit = true; return }
     if mods & (terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return }
     if repeat && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != 'j' && code != 'k' { return }
@@ -249,8 +251,13 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
                 let event = screen.read_event(buf[0..n.to_u64()])
                 if event is .None { break }
                 if event is .Key { code, mods, kind, .. } && kind != terminal.KEY_RELEASE {
-                    app.key(code, mods, kind == terminal.KEY_REPEAT)?
+                    // The library maps CR and LF to Enter. A literal LF is
+                    // Ctrl+J on legacy terminals and must never submit text.
+                    if code == terminal.KEY_ENTER && screen.keys.at > 0 && screen.rx.view_of()[screen.keys.at-1] == '\n' {
+                        app.key('j', terminal.MOD_CTRL, kind == terminal.KEY_REPEAT)?
+                    } else { app.key(code, mods, kind == terminal.KEY_REPEAT)? }
                 }
+                if event is .Paste { span } { app.paste(std.sys.decode_utf8_lossy(screen.rx.view_span(span).to_vec())) }
                 if event is .Mouse { kind, button, col, row, mods, .. } {
                     app.mouse(kind, button, col.to_u64(), row.to_u64(), mods)?
                 }

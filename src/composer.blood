@@ -1,0 +1,172 @@
+namespace regent
+
+/// Positions are UTF-8 byte offsets. Moves and edits snap to whole graphemes.
+pub struct TextPoint {
+    pub text: str = ""
+    pub at: u64 = 0
+    pub anchor: u64 = 0
+    pub marked: bool = false
+}
+
+pub struct TextBox {
+    pub current: TextPoint = TextPoint {}
+    pub undo: Vec<TextPoint> = []
+    pub redo: Vec<TextPoint> = []
+}
+
+pub fn scalar_text(code: u32) -> str {
+    if code < 32 || (code >= 127 && code < 160) || (code >= 0xd800 && code <= 0xdfff) || (code >= 0xe000 && code < 0xf900) || code > 0x10ffff { return "" }
+    let b = std.bytes.Bytes.new()
+    let _ = b.push_scalar(code)
+    b.to_str() ?? ""
+}
+
+pub fn text_cols(s: str) -> u64 { ui.tokens.str_width_with(s, .Unicode) }
+
+pub fn clean_input(raw: str, multiline: bool) -> str {
+    let lines = raw.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
+    std.text.join([terminal.sanitize(line) for line in lines], if multiline { "\n" } else { " " })
+}
+
+pub fn grapheme_step(s: str, at: u64) -> u64 {
+    if at >= s.len() { return s.len() }
+    std.text.cluster_bounded(s, at, s.len()).end
+}
+
+pub fn grapheme_back(s: str, at: u64) -> u64 {
+    let i = 0u64
+    while i < at {
+        let after = grapheme_step(s, i)
+        if after >= at || after == i { return i }
+        i = after
+    }
+    0
+}
+
+pub fn byte_at_column(s: str, col: u64) -> u64 {
+    let i = 0u64
+    let cells = 0u64
+    while i < s.len() {
+        let next = grapheme_step(s, i)
+        let width = ui.tokens.cluster_width_with(s, i, next, .Unicode)
+        if next <= i || cells + width > col { break }
+        cells += width
+        i = next
+    }
+    i
+}
+
+pub fn TextPoint.first(p: TextPoint) -> u64 { if p.marked { std.num.min(p.anchor, p.at) } else { p.at } }
+
+pub fn TextPoint.last(p: TextPoint) -> u64 { if p.marked { std.num.max(p.anchor, p.at) } else { p.at } }
+
+pub fn TextPoint.selected(p: TextPoint) -> str { p.text[p.first()..p.last()].clone() }
+
+pub fn TextBox.goto(mut box: TextBox, at: u64, shift: bool) {
+    if shift && !box.current.marked { box.current.anchor = box.current.at }
+    box.current.at = std.num.min(at, box.current.text.len())
+    box.current.marked = shift && box.current.at != box.current.anchor
+}
+
+pub fn TextBox.replace(mut box: TextBox, start: u64, end: u64, value: str) {
+    let p = box.current
+    if start > end || end > p.text.len() || (start == end && value.is_empty()) { return }
+    let text = "${p.text[0..start]}$value${p.text[end..]}"
+    let at = start + value.len()
+    // Bound the history even if a whole file was pasted.
+    let limit = if p.text.len() > 65536 { 4u64 } else { 100u64 }
+    if box.undo.len() >= limit { box.undo = box.undo.slice(box.undo.len()+1-limit, box.undo.len()) }
+    box.undo.push(p.clone())
+    box.redo = []
+    box.current = TextPoint { text, at }
+}
+
+pub fn TextBox.insert(mut box: TextBox, value: str) {
+    let first = box.current.first()
+    let last = box.current.last()
+    box.replace(first, last, value)
+}
+
+priv fn line_start(s: str, at: u64) -> u64 {
+    let i = at
+    while i != 0 && s.byte(i-1) != '\n' { i -= 1 }
+    i
+}
+
+priv fn line_end(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) != '\n' { i += 1 }
+    i
+}
+
+pub fn TextBox.edit(mut box: TextBox, code: u32, mods: u8, multiline: bool) {
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    let alt = mods & terminal.MOD_ALT != 0
+    let shift = mods & terminal.MOD_SHIFT != 0
+    let p = box.current.clone()
+    let s = p.text.clone()
+    let at = p.at
+    if mods & terminal.MOD_SUPER != 0 { return }
+    if ctrl && code == 'z' {
+        let last = box.undo.pop() catch { std.NotFound { .. } => return }
+        box.redo.push(p)
+        box.current = last
+    } else if ctrl && code == 'y' {
+        let next = box.redo.pop() catch { std.NotFound { .. } => return }
+        box.undo.push(p)
+        box.current = next
+    } else if code == terminal.KEY_LEFT {
+        box.goto(if p.marked && !shift { p.first() } else { grapheme_back(s, at) }, shift)
+    } else if code == terminal.KEY_RIGHT {
+        box.goto(if p.marked && !shift { p.last() } else { grapheme_step(s, at) }, shift)
+    } else if code == terminal.KEY_HOME || (ctrl && code == 'a') { box.goto(line_start(s, at), shift) }
+    else if code == terminal.KEY_END || (ctrl && code == 'e') { box.goto(line_end(s, at), shift) }
+    else if code == terminal.KEY_BACKSPACE || code == terminal.KEY_DELETE {
+        if p.marked { box.insert("") }
+        else if code == terminal.KEY_BACKSPACE { box.replace(grapheme_back(s, at), at, "") }
+        else { box.replace(at, grapheme_step(s, at), "") }
+    } else if multiline && (code == terminal.KEY_UP || code == terminal.KEY_DOWN) {
+        let start = line_start(s, at)
+        let end = line_end(s, at)
+        let col = text_cols(s[start..at])
+        if code == terminal.KEY_UP && start > 0 {
+            let begin = line_start(s, start-1)
+            box.goto(begin + byte_at_column(s[begin..start-1], col), shift)
+        } else if code == terminal.KEY_DOWN && end < s.len() {
+            let stop = line_end(s, end+1)
+            box.goto(end+1 + byte_at_column(s[end+1..stop], col), shift)
+        }
+    } else if multiline && ((ctrl && code == 'j') || (code == terminal.KEY_ENTER && (shift || alt))) { box.insert("\n") }
+    else if multiline && code == terminal.KEY_TAB { box.insert("    ") }
+    else if ctrl && code == 'u' { box.replace(line_start(s, at), at, "") }
+    else if ctrl && code == 'k' { box.replace(at, line_end(s, at), "") }
+    else if !ctrl && !alt {
+        let text = scalar_text(code)
+        if !text.is_empty() { box.insert(text) }
+    }
+}
+
+pub fn TextPoint.caret(p: TextPoint) -> str {
+    "${p.text[0..p.at]}▏${p.text[p.at..]}"
+}
+
+test "composer edits whole graphemes and keeps multiline selections through undo" {
+    let box = TextBox {}
+    box.insert("ab界👨‍👧")
+    box.edit(terminal.KEY_BACKSPACE, 0, true)
+    assert box.current.text == "ab界"
+    box.edit(terminal.KEY_LEFT, terminal.MOD_SHIFT, true)
+    assert box.current.selected() == "界"
+    box.insert("z")
+    box.edit('z', terminal.MOD_CTRL, true)
+    assert box.current.selected() == "界"
+    box.edit('y', terminal.MOD_CTRL, true)
+    box.edit('j', terminal.MOD_CTRL, true)
+    box.insert(clean_input("first\r\nsecond", true))
+    assert box.current.text == "abz\nfirst\nsecond"
+    box.edit(terminal.KEY_UP, 0, true)
+    box.edit(terminal.KEY_HOME, 0, true)
+    box.edit('Q', 0, true)
+    assert box.current.text == "abz\nQfirst\nsecond"
+    assert clean_input("a\r\nb", false) == "a b"
+}
