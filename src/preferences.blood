@@ -159,7 +159,7 @@ priv fn save_pref(home: str, index: u64, old: str, value: str) -> Preferences ne
 }
 
 pub fn App.load_prefs(mut app: App) needs { std.sys.Host } {
-    app.prefs = try { preferences(read_settings(app.home)?.source)? } catch { Fault { text } => { app.notice = text; return } }
+    app.prefs = try { preferences(read_settings(app.home)?.source)? } catch { Fault { text } => { app.notice = text; Preferences {} } }
 }
 
 pub fn App.open_settings(mut app: App, index: u64) needs { std.sys.Host } {

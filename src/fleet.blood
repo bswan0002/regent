@@ -34,6 +34,8 @@ pub struct App {
     pub editors: Vec<i32> = []
     pub files: Vec<(i32, EditFile)> = []
     pub prefs: Preferences = Preferences {}
+    pub chat: Chat = Chat {}
+    pub shelf: Vec<Drafts> = []
     pub palette: Palette = Palette {}
     pub recent: Vec<str> = []
     pub menu: Panel = Panel {}
@@ -108,6 +110,7 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
         app.pending = []
         for job in pending { let _ = app.submit(job)? }
     }
+    if !app.chat.id.is_empty() { app.refresh_chat(); return }
     if app.inbox && app.current() is .Some(row) && app.frame.item(row.key) is .Some(item) {
         if app.detail_id != item.id {
             app.detail_id = ""
@@ -127,7 +130,9 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
 // Seen is an observation about a presented frame. It is independent of the
 // read receipt that a deliberate Inbox action or visible Chat message issues.
 priv fn App.presented(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
-    if app.offline || !app.inbox || app.lines < 8 || !app.menu.kind.is_empty() || app.call.actor != HUMAN { return }
+    if app.offline || !app.menu.kind.is_empty() || app.call.actor != HUMAN { return }
+    if !app.chat.id.is_empty() { app.present_chat()?; return }
+    if !app.inbox || app.lines < 8 { return }
     let .Some(row) = app.current() else { return }
     let .Some(a) = app.frame.item(row.key) else { return }
     if a.seen == 0 && a.resolved == 0 { let _ = app.command(["seen", a.id.clone()])? }
@@ -168,6 +173,7 @@ pub fn App.change_view(mut app: App) {
 pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
     let ctrl = mods & terminal.MOD_CTRL != 0
     if !app.compose.purpose.is_empty() { app.inbox_edit(code, mods, repeat)?; return }
+    if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_key(code, mods, repeat)?; return }
     if ctrl && code == 'c' { app.quit = true; return }
     if mods & (terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return }
     if repeat && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != 'j' && code != 'k' { return }
@@ -244,6 +250,7 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
         if !h.is_tty() { fail Fault { text: "tui needs a terminal" } }
         let size = h.size()
         let screen = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, size.ws_col, size.ws_row)
+        let mouse = true
         let rev: u64 = 0
         let buf: [u8; 4096] = [0; 4096]
         while !app.quit && app.edit.path.is_empty() {
@@ -259,6 +266,10 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
             if !app.clipboard.is_empty() {
                 let _ = h.write(terminal.clip_seq(app.clipboard))
                 app.clipboard = ""
+            }
+            if mouse != app.chat.mouse {
+                mouse = app.chat.mouse
+                let _ = h.write(if mouse { "\u{1b}[?1002h\u{1b}[?1006h" } else { "\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l" })
             }
             app.refresh()?
             app.draw(mut screen)

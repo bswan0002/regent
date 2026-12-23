@@ -86,7 +86,8 @@ pub fn read_native(s: NativeSource, before: u64, parent: str) -> NativePage need
     if s.harness == "codex" { return codex_history(s, before) }
     if snapshot(s.path).ino == 0 { return NativePage { warning: "Native history unavailable" } }
     if s.harness == "opencode" {
-        return sql_history(s, before) catch { _ => NativePage { warning: "Native history unavailable" } }
+        let .Ok(page) = try sql_history(s,before) else { return NativePage { warning: "Native history unavailable" } }
+        return page
     }
     file_history(s, before, parent) catch {
         std.sys.IoError { .. } | Fault { .. } | std.json.Bad { .. } => NativePage { warning: "Native history unavailable" }

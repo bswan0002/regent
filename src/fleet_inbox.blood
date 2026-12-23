@@ -20,7 +20,7 @@ pub fn Composer.words(c: Composer) -> Vec<str> {
 }
 
 pub fn Composer.closed(c: Composer, frame: FleetFrame) -> bool {
-    if c.purpose == "deny" || c.purpose == "answer" {
+    if c.is_card() || c.purpose == "deny" || c.purpose == "answer" {
         return !(frame.item(c.alert) is .Some(a) && a.resolved == 0 && a.action == c.action && a.thread == c.thread)
     }
     !(frame.thread(c.thread) is .Some(t) && t.state != "archived")
@@ -48,6 +48,7 @@ pub fn App.inbox_edit(mut app: App, code: u32, mods: u8, repeat: bool) needs { s
     if c.receipt.is_empty() { c.receipt = new_session("claude")? }
     let call = app.call.clone()
     call.words = c.words()
+    if c.box.current.text == "-" { call.input = "-" }
     call.id = c.receipt.clone()
     if !app.submit(call)? {
         if !app.offline { c.receipt = "" }
@@ -86,6 +87,10 @@ pub fn App.draw_inbox_edit(app: App, mut u: terminal.Screen) {
 
 pub fn App.paste(mut app: App, text: str) {
     if app.menu.kind == "palette" { app.palette.query.insert(clean_input(text, false)); app.palette.search(); return }
+    if !app.chat.id.is_empty() && app.menu.kind.is_empty() && app.chat.editable() && app.chat.drafts.active.receipt.is_empty() {
+        app.chat.drafts.active.box.insert(clean_input(text, true))
+        return
+    }
     if !app.compose.purpose.is_empty() && app.compose.receipt.is_empty() {
         app.compose.box.insert(clean_input(text, false))
     }

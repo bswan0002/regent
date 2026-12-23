@@ -59,7 +59,7 @@ with Tui("--ascii", rows=15, cwd=root) as t:
     t.expect("kid")
     t.click(7,3,2)
     t.expect("Open in")
-    t.send("j\r", "fixture")
+    t.send("jj\r", "fixture")
     t.send("G\r")
     until(lambda:(home/"layout-called").exists())
     assert child in (home/"layout-called").read_text()

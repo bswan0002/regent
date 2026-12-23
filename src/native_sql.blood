@@ -114,7 +114,7 @@ pub fn codex_history(s: NativeSource, before: u64) -> NativePage needs { std.sys
     let .Ok(dir) = try std.path.parent(s.path) else { return missing }
     let state = "$dir/state_5.sqlite"
     if snapshot(state).ino == 0 { return missing }
-    let file = rollout_path(state, s.session) catch { _ => return missing }
+    let .Ok(file) = try rollout_path(state,s.session) else { return missing }
     if !file.starts_with("/") || (!file.ends_with(".jsonl") && !file.ends_with(".jsonl.zst")) { return missing }
     let segments = file.split("/")
     let stem = segments[segments.len()-1].replace(".jsonl.zst", "").replace(".jsonl", "").split("_")
@@ -130,14 +130,14 @@ pub fn codex_history(s: NativeSource, before: u64) -> NativePage needs { std.sys
         ref.session = uuid
     }
     if snapshot(ref.path).ino != 0 {
-        let page = sql_history(ref, before) catch { _ => return missing }
+        let .Ok(page) = try sql_history(ref,before) else { return missing }
         if !page.rows.is_empty() || page.before != 0 || before != 0 {
             if ref.session != s.session && page.before == 0 { page.warning = "History before revert unavailable" }
             return page
         }
     }
     if file.ends_with(".zst") || snapshot(file).ino == 0 { return missing }
-    legacy_rollout(s, file, before) catch { _ => missing }
+    legacy_rollout(s, file, before) catch { std.sys.IoError { .. } | std.json.Bad { .. } | Fault { .. } => missing }
 }
 
 /// A legacy file can repeat display decisions and unmoderated representations

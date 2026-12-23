@@ -1,0 +1,215 @@
+namespace regent
+
+pub struct ChatHistory {
+    pub rows: Vec<Entry> = []
+    pub older: bool = false
+    pub saved: NativePage = NativePage {}
+    pub session: str = ""
+    pub refreshed: u64 = 0
+    pub loaded: bool = false
+    pub loading: bool = false
+    pub lines: Vec<ChatLine> = []
+    pub recording: str = ""
+    pub dirty: bool = true
+    pub top: u64 = 0
+    pub height: u64 = 1
+    pub width: u64 = 0
+    pub follow: bool = true
+}
+
+pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status, now: u64, previous: bool) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let c = call.clone()
+    c.id = ""
+    c.words = ["history", t.id.clone(), "--limit", "80"]
+    if !log.rows.is_empty() {
+        if previous { c.words.push("--before"); c.words.push("${log.rows[0].seq}") }
+        else { c.words.push("--since"); c.words.push("${log.rows[log.rows.len()-1].seq}") }
+    }
+    let r = exchange(home, c, 1500)?
+    if r.code != 0 { fail Fault { text: r.error } }
+    let page = std.json.decode<Page>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "Could not read history" } }
+    if previous || log.rows.is_empty() { log.older = page.more }
+    if !page.rows.is_empty() {
+        log.dirty = true
+        if previous {
+            let rows = page.rows.clone()
+            for e in log.rows { rows.push(e.clone()) }
+            log.rows = rows
+        } else {
+            for e in page.rows { log.rows.push(e.clone()) }
+        }
+    }
+    if log.session != t.session {
+        log.saved = NativePage {}
+        log.session = t.session.clone()
+        log.refreshed = 0
+        log.dirty = true
+    }
+    if call.actor != HUMAN || t.harness == "none" || t.harness == "exec" { return }
+    if previous && log.saved.before == 0 { return }
+    // Files and databases can outlive a process. Refresh the active end of
+    // a saved session without resetting the cursor below a reader's feet.
+    if !previous && log.refreshed != 0 && (now < log.refreshed+1000 || (!log.follow && log.loaded)) { return }
+    let ref = native_request(home, call, t.id)?
+    if ref.session != t.session { return }
+    let native = read_native(ref, if previous { log.saved.before } else { 0 }, if previous { log.saved.parent.clone() } else { "" })
+    log.refreshed = now
+    if previous {
+        for e in log.saved.rows { native.rows.push(e.clone()) }
+        log.loaded = true
+    } else if log.loaded && native.before != 0 {
+        let earlier: Vec<Entry> = []
+        if !native.rows.is_empty() {
+            let first = native.rows[0].source.clone()
+            for e in log.saved.rows {
+                if e.source == first { break }
+                earlier.push(e.clone())
+            }
+        }
+        if !earlier.is_empty() {
+            for e in native.rows { earlier.push(e.clone()) }
+            native.rows = earlier
+            native.before = log.saved.before
+            native.parent = log.saved.parent.clone()
+        }
+    }
+    if std.json.encode(native) != std.json.encode(log.saved) { log.dirty = true }
+    log.saved = native
+}
+
+pub fn ChatHistory.up(mut log: ChatHistory, n: u64) {
+    log.follow = false
+    if log.top < n && (log.older || log.saved.before != 0) { log.loading = true }
+    log.top = offset(log.top,n)
+}
+
+pub fn ChatHistory.down(mut log: ChatHistory, n: u64) {
+    let last = offset(log.lines.len(),log.height)
+    log.top = std.num.min(last,log.top+n)
+    if log.top == last { log.follow = true }
+}
+
+priv fn ChatHistory.anchor(log: ChatHistory) -> (str,u64) {
+    if log.follow || log.top >= log.lines.len() { return ("",0) }
+    (log.lines[log.top].key.clone(), log.lines[log.top].offset)
+}
+
+priv fn ChatHistory.restore_anchor(mut log: ChatHistory, key: str, column: u64) {
+    if log.follow { log.top = offset(log.lines.len(),log.height); return }
+    if !key.is_empty() {
+        for i in 0..log.lines.len() {
+            if log.lines[i].key == key && log.lines[i].offset <= column { log.top = i }
+        }
+    }
+    log.top = std.num.min(log.top,offset(log.lines.len(),log.height))
+}
+
+priv fn ChatHistory.block(mut log: ChatHistory, key: str, title: str, body: str, role: str, markdown: bool, receipt: str) {
+    let bar = role == "human" || role == "agent"
+    let mark = if bar && log.width >= 5 { "┃ " } else if role == "muted" && log.width >= 5 { "  " } else { "" }
+    if !title.is_empty() {
+        log.lines.push(ChatLine { key: key.clone(), text: "$mark$title", role: role.clone() })
+    }
+    if body.is_empty() { return }
+    let indent = text_cols(mark)
+    let available = std.num.max(1u64,offset(log.width,indent))
+    let column = 1u64
+    for part in chat_blocks(body, available, markdown) {
+        let line = part.clone()
+        line.key = key.clone()
+        line.offset = column
+        line.receipt = receipt.clone()
+        column += line.text.len()+1
+        if line.role.is_empty() && role == "muted" { line.role = role.clone() }
+        if !mark.is_empty() {
+            for i in 0..line.spans.len() { line.spans[i].start += mark.len(); line.spans[i].end += mark.len() }
+            if bar { line.spans.push(InkSpan { start: 0, end: mark.len(), role: role.clone() }) }
+            line.spans.sort_by_key { s => s.start }
+            line.text = "$mark${line.text}"
+        }
+        log.lines.push(line)
+        if log.lines.len() >= 30000 { break }
+    }
+}
+
+priv fn echo_kind(e: Entry) -> str {
+    if e.event == "turn" && e.status == "done" { "text" } else { e.event.clone() }
+}
+
+priv fn ChatHistory.merged(log: ChatHistory) -> Vec<Entry> {
+    let all = log.rows.clone()
+    let echoes: Map<str,u64> = Map.new()
+    for e in log.rows {
+        let kind = echo_kind(e)
+        if kind != "text" && kind != "user" && kind != "tool" && kind != "compaction" { continue }
+        let key = "$kind/${hash_text(e.text)}"
+        echoes.insert(key.clone(), 1 + (echoes.lookup(key) ?? 0))
+    }
+    for e in log.saved.rows {
+        let key = "${e.event}/${hash_text(e.text)}"
+        let matches = echoes.lookup(key) ?? 0
+        if matches > 0 { echoes.insert(key, matches-1) }
+        else { all.push(e.clone()) }
+    }
+    all.sort_by_key { e => e.at }
+    all
+}
+
+pub fn ChatHistory.layout(mut log: ChatHistory, f: FleetFrame, t: Status, width: u64, height: u64) {
+    let (key, at) = log.anchor()
+    log.height = height
+    if !log.dirty && width == log.width && t.preview == log.recording {
+        log.restore_anchor(key, at)
+        return
+    }
+    log.width = width
+    log.dirty = false
+    log.recording = t.preview.clone()
+    log.lines = []
+    let receipts: Map<str,str> = Map.new()
+    let replies: Map<str,str> = Map.new()
+    let completed: Map<str,str> = Map.new()
+    for e in log.rows {
+        if e.event == "delivery" || e.event == "receipt" { receipts.insert(e.message.clone(), e.status.clone()) }
+        if e.event == "out" && e.detail == "reply" { replies.insert(e.message.split(".")[0].clone(), e.text.clone()) }
+        if e.event == "turn" && e.status == "done" { completed.insert(e.message.clone(), e.text.clone()) }
+    }
+    let last_body = ""
+    for e in log.merged() {
+        let tag = if e.status == "native" { "native/${e.source}/${hash_text(e.text)}" } else { "seq/${e.seq}" }
+        let sender = if e.source == HUMAN { "You" } else { f.name(e.source) }
+        let state = receipts.lookup(e.message) ?? e.status
+        match e.event {
+            "in" => {
+                let person = e.source == HUMAN
+                let receipt = if state.is_empty() { "" } else { "   $state" }
+                log.block(tag, "$sender  ${e.detail} ${e.message}$receipt", e.text, if person { "human" } else { "agent" }, !person, "")
+            }
+            "out" => {
+                let read = if e.source == HUMAN && e.detail != "request" && e.detail != "question" && state != "done" { e.message.clone() } else { "" }
+                let title = if e.detail == "reply" { "${t.name}   Reply to $sender" } else { "${t.name} → $sender   ${e.detail}" }
+                log.block(tag, "$title   $state", e.text, "speaker", true, read)
+            }
+            "turn" => {
+                if e.status == "started" { last_body = ""; continue }
+                if e.status == "done" && ((replies.lookup(e.message) ?? "") == e.text || last_body == e.text) { continue }
+                if !e.text.is_empty() { log.block(tag, "${t.name}  ${e.status}", e.text, "speaker", true, "") }
+                else if e.status != "done" { log.block(tag, e.status, "", "muted", false, "") }
+            }
+            "text" => {
+                if e.status != "native" && !e.message.is_empty() && (completed.lookup(e.message) ?? "") == e.text && (replies.lookup(e.message) ?? "") == e.text { continue }
+                log.block(tag, t.name, e.text, "speaker", true, "")
+                last_body = e.text.clone()
+            }
+            "user" => log.block(tag, "You", e.text, "human", false, "")
+            "tool" => log.block(tag, "↳ ${e.text}", if e.status == "native" { "" } else { clip(e.detail,1024) }, "muted", false, "")
+            "compaction" | "compact" => log.block(tag, "Context compacted", "", "muted", false, "")
+            "approval" => log.block(tag, "${e.detail}   ${e.status}", e.text, "muted", false, "")
+            "notice" | "activity" | "recovered" | "settings" | "dropped" => log.block(tag, "${e.event} ${e.status}", e.text, "muted", false, "")
+            _ => ()
+        }
+    }
+    if !t.preview.is_empty() { log.block("preview", "${t.name}   streaming", t.preview, "speaker", true, "") }
+    if log.lines.is_empty() { log.lines.push(ChatLine { text: " No conversation yet.", role: "muted" }) }
+    log.restore_anchor(key,at)
+}

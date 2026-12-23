@@ -1,0 +1,245 @@
+namespace regent
+
+/// Only local drafts survive a visit. The target and receipt travel with
+/// their original text, never with the current selection in the tree.
+pub struct Drafts {
+    pub id: str = ""
+    pub active: Composer = Composer {}
+    pub parked: Vec<Composer> = []
+    pub failed: Vec<Composer> = []
+}
+
+pub struct Chat {
+    pub id: str = ""
+    pub log: ChatHistory = ChatHistory {}
+    pub drafts: Drafts = Drafts {}
+    pub targets: Vec<Composer> = []
+    pub decision: str = ""
+    pub review: u64 = 0
+    pub select: ChatSelection = ChatSelection {}
+    pub input: Vec<ChatLine> = []
+    pub input_top: u64 = 0
+    pub input_row: u64 = 0
+    pub shown: u64 = 0
+    pub paging: bool = false
+    pub mouse: bool = true
+}
+
+pub fn Composer.is_card(c: Composer) -> bool { c.purpose == "approval" }
+
+pub fn Chat.editable(chat: Chat) -> bool { !chat.drafts.active.is_card() || chat.decision == "deny" }
+
+priv fn Drafts.change(mut d: Drafts, next: Composer) {
+    if next.alert == d.active.alert && next.purpose == d.active.purpose { return }
+    let prior = d.active.clone()
+    d.active = next.clone()
+    for c in d.parked {
+        if c.alert == next.alert && c.purpose == next.purpose { d.active = c.clone(); break }
+    }
+    d.parked = [c.clone() for c in d.parked if c.alert != next.alert || c.purpose != next.purpose]
+    if !prior.purpose.is_empty() && (!prior.box.current.text.is_empty() || !prior.receipt.is_empty()) {
+        if d.parked.len() >= 32 { d.parked = d.parked.slice(1,32) }
+        d.parked.push(prior)
+    }
+}
+
+priv fn target(a: Alert) -> Composer {
+    let purpose = if a.kind == "approval" { "approval" } else if a.kind == "question" || !a.request.is_empty() { "answer" } else { "reply" }
+    Composer { purpose, thread: a.thread.clone(), alert: a.id.clone(), action: a.action.clone() }
+}
+
+priv fn Chat.sync(mut chat: Chat, f: FleetFrame) {
+    let next: Vec<Composer> = []
+    let fresh = false
+    for kind in ["question","message","approval"] {
+        for a in f.alerts {
+            if a.thread != chat.id || a.resolved != 0 || a.kind != kind || (kind == "message" && a.request.is_empty()) { continue }
+            if !(chat.targets.any { c => c.alert == a.id }) { fresh = true }
+            next.push(target(a))
+        }
+    }
+    next.push(Composer { purpose: "message", thread: chat.id.clone() })
+    let c = chat.drafts.active
+    if c.purpose.is_empty() || (fresh && c.purpose == "message" && c.box.current.text.is_empty()) {
+        chat.drafts.change(next[0])
+    }
+    chat.targets = next
+}
+
+priv fn Chat.cycle(mut chat: Chat) {
+    if chat.targets.is_empty() { return }
+    let i = 0u64
+    for j in 0..chat.targets.len() {
+        if chat.targets[j].alert == chat.drafts.active.alert { i = (j+1)%chat.targets.len(); break }
+    }
+    chat.drafts.change(chat.targets[i])
+    chat.decision = ""
+    chat.review = 0
+}
+
+pub fn App.leave_chat(mut app: App) {
+    if app.chat.id.is_empty() { return }
+    let d = app.chat.drafts
+    if !d.active.box.current.text.is_empty() || !d.failed.is_empty() || !d.parked.is_empty() {
+        if app.shelf.len() >= 24 { app.shelf = app.shelf.slice(1,24) }
+        app.shelf.push(d.clone())
+    }
+    app.chat = Chat {}
+    app.notice = ""
+}
+
+pub fn App.open_thread(mut app: App, id: str, item: str, how: str) needs { std.sys.Host } fails { std.os.Errno } {
+    let .Some(t) = app.frame.thread(id) else { app.notice = "Thread is no longer visible"; return }
+    app.notice = ""
+    app.load_prefs()
+    let mode = if how == "enter" || (how == "click" && app.prefs.click.is_empty()) { app.prefs.open.clone() }
+        else if how == "click" { app.prefs.click.clone() } else { how.clone() }
+    if mode == "select" { return }
+    app.visit(id)
+    if mode == "attach" {
+        if t.state == "archived" { app.notice = "Archived"; return }
+        let _ = app.command(["attach",id.clone()])?
+        return
+    }
+    if app.chat.id == id { return }
+    let warning = app.notice.clone()
+    app.leave_chat()
+    app.notice = warning
+    app.chat = Chat { id: id.clone(), drafts: Drafts { id: id.clone() } }
+    for d in app.shelf { if d.id == id { app.chat.drafts = d.clone(); break } }
+    app.shelf = [d.clone() for d in app.shelf if d.id != id]
+    app.chat.sync(app.frame)
+    if app.frame.item(item) is .Some(a) && a.thread == id && (a.kind == "question" || a.kind == "approval" || a.kind == "message") {
+        app.chat.drafts.change(target(a))
+    }
+}
+
+pub fn App.refresh_chat(mut app: App) needs { std.sys.Host } {
+    let .Some(t) = app.frame.thread(app.chat.id) else { app.notice = "Thread unavailable. Esc back."; return }
+    app.chat.sync(app.frame)
+    let more = app.chat.log.loading
+    app.chat.log.loading = false
+    app.chat.log.fetch(app.home, app.call, t, app.frame.now, more) catch {
+        Fault { text } => { app.notice = text; return }
+        std.sys.IoError { .. } => { app.offline = true; return }
+    }
+    app.chat.paging = more
+}
+
+pub fn App.present_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let words: Vec<str> = ["read"]
+    let log = app.chat.log
+    for i in log.top..std.num.min(log.lines.len(),log.top+app.chat.shown) {
+        let id = log.lines[i].receipt.clone()
+        if id.is_empty() || words.contains(id) { continue }
+        if (app.frame.alerts.any { a => a.kind == "message" && a.action == id && a.resolved == 0 && a.thread == app.chat.id }) {
+            words.push(id)
+        }
+    }
+    if words.len() > 1 { let _ = app.command(words)? }
+}
+
+priv fn App.deliver_draft(mut app: App, c: Composer) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    let call = app.call.clone()
+    call.id = c.receipt.clone()
+    if call.id.is_empty() { call.id = new_session("claude")? }
+    call.words = c.words()
+    if c.box.current.text == "-" { call.input = "-" }
+    if !app.submit(call)? {
+        let failed = c.clone()
+        failed.error = if app.offline { "Delivery unknown. Ctrl+R retries safely." } else { app.notice.clone() }
+        if app.offline { failed.receipt = call.id.clone() } else { failed.receipt = "" }
+        if c.purpose == "answer" {
+            app.chat.drafts.active = failed
+        } else {
+            app.chat.drafts.failed.push(failed)
+        }
+        return false
+    }
+    if c.purpose == "reply" && app.call.actor == HUMAN { let _ = app.command(["read",c.action.clone()])? }
+    app.notice = "Sent"
+    app.chat.log.follow = true
+    true
+}
+
+priv fn App.send_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let c = app.chat.drafts.active.clone()
+    if c.closed(app.frame) { app.notice = "Already closed. Tab to move on."; return }
+    if c.is_card() {
+        if app.chat.decision.is_empty() || app.offline { return }
+        let words: Vec<str> = ["approve", c.action.clone()]
+        if app.chat.decision == "session" { words.push("--session") }
+        if app.chat.decision == "deny" { words = ["deny", c.action.clone(), "--", c.box.current.text.clone()] }
+        app.chat.decision = ""
+        if !app.command(words)? { return }
+        app.notice = "Decision sent"
+    } else {
+        if c.box.current.text.trim().is_empty() { return }
+        if !app.deliver_draft(c)? && c.purpose == "answer" { return }
+    }
+    app.chat.drafts.active = Composer {}
+    app.chat.targets = [t.clone() for t in app.chat.targets if t.alert != c.alert || c.alert.is_empty()]
+    if !app.chat.targets.is_empty() { app.chat.drafts.change(app.chat.targets[0]) }
+    app.chat.review = 0
+}
+
+priv fn App.retry_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline { app.retry = true; app.refresh()? }
+    if app.offline { return }
+    let pending = app.chat.drafts.failed.clone()
+    app.chat.drafts.failed = []
+    for c in pending {
+        if app.offline { app.chat.drafts.failed.push(c.clone()); continue }
+        let _ = app.deliver_draft(c)?
+    }
+}
+
+pub fn App.chat_key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    if ctrl && code == 'p' { app.palette_start(false); return }
+    if ctrl && code == 't' && !repeat { app.chat.mouse = !app.chat.mouse; app.notice = ""; return }
+    if ctrl && code == 'g' {
+        app.clipboard = app.chat.selection()
+        app.notice = if app.clipboard.is_empty() { "Select text first" } else { "Copied selection" }
+        return
+    }
+    if code == terminal.KEY_ESCAPE || (ctrl && code == 'c') {
+        if !app.chat.decision.is_empty() { app.chat.decision = ""; return }
+        app.leave_chat()
+        return
+    }
+    if code == terminal.KEY_PAGE_UP || code == terminal.KEY_PAGE_DOWN {
+        app.chat.scroll(code == terminal.KEY_PAGE_UP, app.chat.log.height)
+        return
+    }
+    if ctrl && (code == 'l' || code == terminal.KEY_END) { app.chat.log.follow = true; app.chat.review = 0; return }
+    if ctrl && code == 'r' && !repeat { app.retry_chat()?; return }
+    app.notice = ""
+    app.chat.select = ChatSelection {}
+    let c = app.chat.drafts.active
+    if code == terminal.KEY_TAB && (app.chat.targets.len() > 1 || c.purpose != "message") {
+        app.chat.cycle()
+        return
+    }
+    if code == terminal.KEY_ENTER && mods == 0 {
+        if !repeat && !c.purpose.is_empty() { app.send_chat()? }
+        return
+    }
+    if c.is_card() && app.chat.decision != "deny" {
+        if !repeat && !ctrl && mods & (terminal.MOD_ALT | terminal.MOD_SUPER) == 0 && !c.closed(app.frame) {
+            if code == 'y' { app.chat.decision = "once" }
+            if code == 'Y' { app.chat.decision = "session" }
+            if code == 'd' { app.chat.decision = "deny" }
+        }
+        return
+    }
+    if code == terminal.KEY_UP && c.purpose == "message" && c.box.current.text.is_empty() && !app.chat.drafts.failed.is_empty() {
+        let last = app.chat.drafts.failed.len()-1
+        if !app.chat.drafts.failed[last].receipt.is_empty() { app.notice = "Delivery unknown. Use Ctrl+R."; return }
+        let failed = app.chat.drafts.failed.pop() catch { std.NotFound { .. } => return }
+        failed.error = ""
+        app.chat.drafts.active = failed
+        return
+    }
+    if c.receipt.is_empty() && !c.purpose.is_empty() { app.chat.drafts.active.box.edit(code,mods,true) }
+}

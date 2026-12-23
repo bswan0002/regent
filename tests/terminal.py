@@ -6,6 +6,7 @@ import os
 import pty
 import re
 import select
+import signal
 import struct
 import subprocess
 import termios
@@ -18,12 +19,12 @@ escape = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P
 
 
 class Tui:
-    def __init__(self, *args, cols=104, rows=24, cwd=None, **env):
+    def __init__(self, *args, cols=104, rows=24, cwd=None, variables=None, executable=None, **env):
         self.master, self.slave = pty.openpty()
         self.resize(cols, rows)
         self.original = termios.tcgetattr(self.slave)
-        self.app = subprocess.Popen([os.environ["R"], "tui", *args], stdin=self.slave, stdout=self.slave,
-                                    stderr=self.slave, cwd=cwd, env=dict(os.environ, **env))
+        self.app = subprocess.Popen([executable or os.environ["R"], "tui", *args], stdin=self.slave, stdout=self.slave,
+                                    stderr=self.slave, cwd=cwd, env=dict(os.environ if variables is None else variables, **env))
         self.decode = codecs.getincrementaldecoder("utf8")("replace")
         self.partial = ""
         self.raw = b""
@@ -34,6 +35,8 @@ class Tui:
         self.top, self.bottom = 0, rows
         self.clear()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        if hasattr(self,"app"):
+            self.app.send_signal(signal.SIGWINCH)
 
     def clear(self):
         self.cells = [[" "] * self.w for _ in range(self.h)]

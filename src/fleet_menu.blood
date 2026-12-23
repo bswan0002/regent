@@ -18,7 +18,7 @@ pub fn help_panel() -> Panel {
         "Space   Toggle fold       p   All projects / this project",
         "n N   Next / previous needing you       a   Show archived",
         "R   Refresh pull requests       c   Cancel oldest command wait",
-        "Enter   Open       o   Attach or focus       m   Menu",
+        "Enter   Open    C   Chat    o   Attach or focus       m   Menu",
         "X   Archive with confirmation       i Tab   Inbox / tree",
         "Inbox    y   Allow once       Y   Allow this session",
         "d   Deny       r   Reply / answer       x   Mark read       b   Reset budget",
@@ -50,8 +50,8 @@ pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
 
 pub fn App.menu_for(mut app: App, id: str) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread no longer available"; return }
-    let lines: Vec<str> = if t.state == "archived" { ["Unarchive"] }
-        else { [if t.mode == "attached" { "Focus" } else { "Attach" }, "Open in >", "Refresh pull requests", "Move Thread…", "Archive…"] }
+    let lines: Vec<str> = if t.state == "archived" { ["Unarchive","Chat"] }
+        else { ["Chat",if t.mode == "attached" { "Focus" } else { "Attach" }, "Open in >", "Refresh pull requests", "Move Thread…", "Archive…"] }
     app.menu = Panel { kind: "actions", title: t.name.clone(), target: id.clone(), lines }
 }
 
@@ -109,6 +109,7 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
     app.menu = Panel {}
     if kind == "layouts" { let _ = app.command(["attach", id, "--layout", label])?; return }
     match label {
+        "Chat" => app.open_thread(id, "", "chat")?
         "Attach" | "Focus" => { let _ = app.command(["attach", id])? }
         "Open in >" => {
             let lines: Vec<str> = ["tab", "float"]
@@ -139,7 +140,8 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
     }
     if id.is_empty() { return }
     if code == 'o' { let _ = app.command(["attach", id])?; return }
-    if code == 'm' || code == terminal.KEY_ENTER { app.menu_for(id) }
+    if code == 'm' { app.menu_for(id) }
+    if code == 'C' || code == terminal.KEY_ENTER { app.open_thread(id,row.key,if code == 'C' { "chat" } else { "enter" })? }
     if !app.inbox && code == 'M' { app.begin_move(id, "keyboard", 0) }
     if !app.inbox && code == 'X' { app.ask_archive(id) }
     if !app.inbox && code == 'c' {
@@ -151,6 +153,7 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
     if app.menu.kind == "palette" { app.palette_mouse(kind, button, y)?; return }
+    if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_mouse(kind,button,x,y); return }
     if !app.compose.purpose.is_empty() || app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
     if app.menu.kind.is_empty() && kind == terminal.MOUSE_PRESS && y + 1 == app.lines && x < 18 { app.palette_start(false); return }
     if app.moving.mode == "drag" || app.moving.mode == "press" { app.drag_mouse(kind, y)?; return }
@@ -177,5 +180,5 @@ pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) n
     if row.thread.is_empty() || (!app.inbox && x <= 2 && row.children > 0) { app.toggle_fold(row, !row.collapsed); return }
     if !app.inbox && app.frame.thread(row.thread) is .Some(t) && t.state != "archived" {
         app.begin_move(row.thread, "press", y)
-    } else { app.row_key(row, terminal.KEY_ENTER)? }
+    } else { app.open_thread(row.thread, row.key, "click")? }
 }

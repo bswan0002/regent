@@ -436,6 +436,35 @@ def check_warm(harness):
                 release.set()
                 ui.close()
             return
+        if "--chat" in sys.argv:
+            from terminal import Tui
+            assert "--preview" in sys.argv
+            with Tui(cwd=project, executable=REGENT, variables=env, rows=32, cols=109) as t:
+                t.expect("pilot")
+                t.send("C","Message")
+                alpha = ask("ALPHA")
+                try:
+                    until(slow.is_set)
+                    t.expect("streaming")
+                    t.expect("ack ALPHA")
+                    t.expect("Working")
+                finally:
+                    release.set()
+                expect(alpha,"ALPHA")
+                t.check(lambda ui: "streaming" not in ui.text and "ack ALPHA" in ui.text)
+                session = show()["session"]
+                t.send("PARITY_OMEGA\r","ack OMEGA")
+                t.check(lambda ui: "streaming" not in ui.text and "idle" in ui.lines[0])
+                assert show()["session"] == session and not show()["attached"]
+                t.send("\x1b","Fleet")
+                r("set","pilot","--instructions","Check chat after host exit")
+                until(lambda: not show()["host"])
+                t.send("C","ack OMEGA")
+                assert t.text.count("ack ALPHA") == t.text.count("ack OMEGA") == 1, t.text
+                assert t.text.count("PARITY_ALPHA") == t.text.count("PARITY_OMEGA") == 1, t.text
+                t.send("\x1b","Fleet")
+            print(harness,"chat streamed, sent and reopened after host exit with one copy of each prompt and result",flush=True)
+            return
         alpha = ask("ALPHA")
         if "--preview" in sys.argv:
             try:

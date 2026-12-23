@@ -88,8 +88,9 @@ priv fn App.details(app: App, mut u: terminal.Screen, r: ViewRow, y: u64) {
     paint(mut u, y+2, " ${a.budget} wakes left   ${a.held} held   ${a.open} queued   ${a.dir}", 8, false)
 }
 
-pub fn App.draw(app: App, mut u: terminal.Screen) {
+pub fn App.draw(mut app: App, mut u: terminal.Screen) {
     terminal.clear(mut u.grid)
+    if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
     let h = u.rows.to_u64()
     if h < 3 { paint(mut u, 0, " Regent  q quit", 6, false); return }
     let count = 0u64

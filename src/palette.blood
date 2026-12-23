@@ -97,6 +97,7 @@ pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
     if app.current() is .Some(row) {
         if app.frame.thread(row.thread) is .Some(t) && t.state != "archived" {
             let name = t.name.clone()
+            p.add("chat", "Chat    $name  C", "conversation", t.id)
             p.add("menu", "Menu    $name  m", "layouts actions", t.id)
             let open = if t.mode == "attached" { "Focus" } else { "Attach" }
             p.add("attach", "$open    $name  o", "native terminal", t.id)
@@ -173,7 +174,7 @@ priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
     if !app.offline { app.refresh()? }
     if app.offline && c.action != "retry" && c.action != "quit" && c.action != "keys" { app.notice = "Offline. Reconnect first."; return }
     let id = c.target.clone()
-    if (["open", "attach", "menu", "archive", "move"].any { op => op == c.action }) {
+    if (["open", "chat", "attach", "menu", "archive", "move"].any { op => op == c.action }) {
         if !(app.frame.thread(id) is .Some(t) && t.state != "archived") { app.notice = "Thread no longer available"; return }
     }
     if c.action == "read" || c.action == "reply" || c.action == "budget" {
@@ -181,8 +182,9 @@ priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
         app.focus(id)
     }
     app.menu = Panel {}
+    if (["view","next","reply","budget","read","scope","archive-view","move","archive","menu"].any { op => op == c.action }) { app.leave_chat() }
     match c.action {
-        "open" => { app.open_tree(id); app.visit(id); app.menu_for(id) }
+        "open" | "chat" => { app.open_tree(id); app.open_thread(id,"",if c.action == "open" { "enter" } else { "chat" })? }
         "settings" | "open-pref" => app.open_settings(0)
         "click-pref" => app.open_settings(1)
         "hint-pref" => app.open_settings(2)
@@ -201,7 +203,7 @@ priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
         "archive-view" => app.key('a', 0, false)?
         "refresh" => app.refresh_pulls()?
         "retry" => app.retry = true
-        "keys" => app.menu = help_panel()
+        "keys" => app.menu = if app.chat.id.is_empty() { help_panel() } else { chat_keys() }
         "quit" => app.quit = true
         _ => ()
     }

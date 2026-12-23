@@ -249,7 +249,7 @@ pub fn App.drag_mouse(mut app: App, kind: u8, y: u64) needs { std.sys.Host } fai
         app.moving = Moving {}
         let .Some(row) = app.current() else { return }
         if row.thread == id && y > 0 && app.scroll.top + y - 1 == (app.scroll.index(app.rows) ?? app.rows.len()) {
-            app.row_key(row, terminal.KEY_ENTER)?
+            app.open_thread(row.thread, row.key, "click")?
         }
     }
 }

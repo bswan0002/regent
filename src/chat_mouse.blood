@@ -1,0 +1,91 @@
+namespace regent
+
+pub struct ChatSelection {
+    pub area: str = ""
+    pub anchor: u64 = 0
+    pub start: u64 = 0
+    pub line: u64 = 0
+    pub end: u64 = 0
+    pub dragging: bool = false
+}
+
+pub fn ChatSelection.range(s: ChatSelection, row: u64, width: u64) -> (u64,u64) {
+    if s.area != "history" || row < std.num.min(s.line,s.anchor) || row > std.num.max(s.line,s.anchor) { return (0,0) }
+    let forward = s.anchor < s.line || (s.anchor == s.line && s.start <= s.end)
+    if forward { (if row == s.anchor { s.start } else { 0 }, if row == s.line { s.end } else { width }) }
+    else { (if row == s.line { s.end } else { 0 }, if row == s.anchor { s.start } else { width }) }
+}
+
+pub fn Chat.selection(chat: Chat) -> str {
+    let sel = chat.select
+    if sel.area != "history" { return chat.drafts.active.box.current.selected() }
+    let result: Vec<str> = []
+    let last = std.num.max(sel.line, sel.anchor)
+    if last >= chat.log.lines.len() { return "" }
+    for i in std.num.min(sel.line,sel.anchor)..last+1 {
+        let line = chat.log.lines[i].text
+        let (a,b) = sel.range(i,line.len())
+        result.push(line[a..b].clone())
+    }
+    std.text.join(result,"\n")
+}
+
+pub fn Chat.scroll(mut chat: Chat, up: bool, amount: u64) {
+    if chat.drafts.active.is_card() && (chat.review > 0 || up) {
+        chat.review = if up { chat.review + amount } else { offset(chat.review,amount) }
+    } else if up { chat.log.up(amount) } else { chat.log.down(amount) }
+}
+
+pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) {
+    if !app.chat.mouse { return }
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        app.chat.scroll(kind == terminal.MOUSE_SCROLL_UP, 3)
+        return
+    }
+    let press = kind == terminal.MOUSE_PRESS
+    if press && button != 0 { return }
+    if press {
+        app.chat.select = ChatSelection {}
+        if !app.chat.log.follow && y+1 == app.lines { app.chat.log.follow = true; return }
+    } else if !app.chat.select.dragging || (kind != terminal.MOUSE_DRAG && kind != terminal.MOUSE_RELEASE) { return }
+    if kind == terminal.MOUSE_RELEASE { app.chat.select.dragging = false }
+    if y >= app.chat.input_row && y+1 < app.lines && app.chat.editable() && (press || app.chat.select.area == "input") {
+        let index = y - app.chat.input_row + app.chat.input_top
+        let .Some(line) = app.chat.input.get_cloned(index) else { return }
+        let at = line.offset + byte_at_column(line.text,offset(x,2))
+        if press { app.chat.select = ChatSelection { area: "input", dragging: true } }
+        app.chat.drafts.active.box.goto(at,!press)
+        return
+    }
+    if y < 1 || y > app.chat.shown || (!press && app.chat.select.area != "history") { return }
+    let row = app.chat.log.top + y-1
+    let .Some(line) = app.chat.log.lines.get_cloned(row) else { return }
+    let at = byte_at_column(line.text,x)
+    if press { app.chat.select = ChatSelection { area: "history", anchor: row, start: at, dragging: true } }
+    app.chat.select.line = row
+    app.chat.select.end = at
+}
+
+pub fn chat_keys() -> Panel {
+    Panel { kind: "help", title: "Chat keys", lines: [
+        "Esc   Back   Ctrl+P   Commands and Threads",
+        "PgUp PgDn   Wheel   Scroll   Ctrl+L Ctrl+End   Latest",
+        "Enter   Send    Ctrl+J Alt+Enter   New line",
+        "Tab   Next question, approval or Message, otherwise indent",
+        "y Y d   Allow once / for session / deny   Enter confirm   Esc cancel",
+        "Ctrl+Z Ctrl+Y   Undo / redo   Shift+arrows   Select text",
+        "Ctrl+A Ctrl+E   Start / end    Ctrl+U Ctrl+K   Cut to start / end",
+        "Ctrl+G   Copy selection    Ctrl+T   Toggle mouse",
+        "Ctrl+R   Retry failed Messages or reconnect   Up   Edit last failure",
+        "@   Mention a skill or file    /   Commands    Tab   Complete"
+    ] }
+}
+
+test "chat selection is directional and counts whole graphemes" {
+    let chat = Chat {}
+    chat.log.lines = [ChatLine { text: "äb" },ChatLine { text: "界" },ChatLine { text: "xyz" }]
+    chat.select = ChatSelection { area: "history", anchor: 2, start: 2, line: 0, end: 2 }
+    assert chat.selection() == "b\n界\nxy"
+    chat.select = ChatSelection { area: "history", anchor: 1, start: 0, line: 1, end: 3 }
+    assert chat.selection() == "界"
+}
