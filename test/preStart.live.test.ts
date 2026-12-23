@@ -18,7 +18,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { BIN } from "./cliProcess.ts";
+import { BIN, RUNTIME } from "./cliProcess.ts";
 import {
   CLAUDE_MODEL,
   claudeRows,
@@ -40,7 +40,7 @@ import { execFileSync } from "node:child_process";
 const input = JSON.parse(readFileSync(0, "utf8"));
 const attach = input.parent?.attach ?? null;
 if (attach?.status === "running" && attach.block) {
-  execFileSync(process.execPath, [${JSON.stringify(BIN)}, "attach", input.thread.id, "--rex-block", attach.block], { stdio: "inherit" });
+  execFileSync(${JSON.stringify(RUNTIME)}, [${JSON.stringify(BIN)}, "attach", input.thread.id, "--rex-block", attach.block], { stdio: "inherit" });
 }
 `;
 

@@ -16,6 +16,7 @@
  *    Effect's `makeSqliteAcquirers` does, so the writer is not left inside a transaction.
  * 4. Service keys are named `regent/sqlite/NodeSqliteClient/...` instead of `@t3tools/...`.
  * 5. regent: size the reader pool per client and limit young generations on all workers.
+ * 6. On Bun, checks the SQLite it runs on: on macOS Bun loads the system's, which is older.
  */
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
@@ -45,6 +46,7 @@ import * as Client from "effect/sql/SqlClient";
 import type { Borrower, Connection } from "effect/sql/SqlConnection";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 import * as Statement from "effect/sql/Statement";
+import { compareVersions } from "../version.ts";
 
 const ATTR_DB_SYSTEM_NAME = "db.system.name";
 
@@ -157,6 +159,21 @@ const checkNodeSqliteCompat = Effect.fn("checkNodeSqliteCompat")(function () {
   // regent: Node 24.15 bundles SQLite 3.51.3, the first without the WAL-reset bug that this
   // client's writer plus checkpoint worker can trigger (https://www.sqlite.org/wal.html#walresetbug).
   const supported = (major === 24 && minor >= 15) || major > 24;
+
+  // regent: Bun reports a Node version whatever SQLite it runs on, so ask SQLite itself.
+  if (process.versions["bun"] !== undefined) {
+    const db = new NodeSqlite.DatabaseSync(":memory:");
+    const version = String(db.prepare("SELECT sqlite_version() AS version").get()?.["version"]);
+    db.close();
+    if (compareVersions(version, "3.51.3") < 0) {
+      return Effect.die(
+        new UnsupportedNodeSqliteVersionError({
+          nodeVersion: `${process.versions.node} (Bun ${process.versions["bun"]}, SQLite ${version})`,
+          requirement: "SQLite >=3.51.3, which the compiled package ships",
+        }),
+      );
+    }
+  }
 
   if (!supported) {
     return Effect.die(

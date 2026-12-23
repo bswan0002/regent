@@ -12,7 +12,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePerfHooks from "node:perf_hooks";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { BIN } from "./cliProcess.ts";
+import { BIN, RUNTIME } from "./cliProcess.ts";
 import {
   CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
@@ -47,7 +47,7 @@ describe.skipIf(!LIVE)("attaching a Thread mid tool call, live", () => {
   /** The tool call peek's snapshot shows running in the Thread's headless turn. */
   const runningTool = (ref: string) =>
     new Promise<string | undefined>((resolve, reject) => {
-      const peek = NodeChildProcess.spawn(process.execPath, [BIN, "peek", ref, "--json"], {
+      const peek = NodeChildProcess.spawn(RUNTIME, [BIN, "peek", ref, "--json"], {
         env: live.env,
         stdio: ["ignore", "pipe", "ignore"],
       });

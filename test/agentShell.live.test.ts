@@ -17,7 +17,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { BIN } from "./cliProcess.ts";
+import { BIN, RUNTIME } from "./cliProcess.ts";
 import {
   CLEANUP_TIMEOUT,
   LIVE,
@@ -67,7 +67,7 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
     bin = NodeFS.mkdtempSync(NodePath.join(live.configDir, "bin-"));
     NodeFS.writeFileSync(
       NodePath.join(bin, "regent"),
-      `#!/bin/sh\nexec '${process.execPath}' '${BIN}' "$@"\n`,
+      `#!/bin/sh\nexec '${RUNTIME}' '${BIN}' "$@"\n`,
       { mode: 0o755 },
     );
     NodeFS.copyFileSync(

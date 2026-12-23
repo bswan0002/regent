@@ -43,7 +43,7 @@ import { daemonEnv } from "../env.ts";
 import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import { describeBuild, orderBuilds } from "../buildIdentity.ts";
 import { currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
-import { entryFile } from "../regentFiles.ts";
+import { BUN_VERSION, entryFile } from "../regentFiles.ts";
 import * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
 import { type StopOutcome, stopDaemon } from "./stopDaemon.ts";
@@ -151,7 +151,8 @@ const spawnDaemon = (paths: StatePaths) =>
     try {
       const child = NodeChildProcess.spawn(
         process.execPath,
-        ["--max-semi-space-size=1", DAEMON_ENTRY],
+        // V8's flag. A compiled regent would read it as an argument of its own.
+        BUN_VERSION === undefined ? ["--max-semi-space-size=1", DAEMON_ENTRY] : [DAEMON_ENTRY],
         {
           detached: true,
           stdio: ["ignore", log, log],

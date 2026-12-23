@@ -20,6 +20,19 @@ import { isDaemonCommand } from "../src/regentFiles.ts";
 export const BIN =
   process.env["REGENT_TEST_BIN"] || NodePath.resolve(import.meta.dirname, "../bin/regent.ts");
 
+/**
+ * What runs `BIN`: this Node, or what `REGENT_TEST_RUNTIME` names, such as a compiled package's
+ * `bin/regent` (`scripts/bun/build.ts`), which takes the same arguments. Another checkout's CLI
+ * always runs on this Node.
+ */
+export const RUNTIME = process.env["REGENT_TEST_RUNTIME"] || process.execPath;
+
+/** Whether the tests run this checkout's CLI, not an installed package's. */
+export const RUNS_CHECKOUT = !process.env["REGENT_TEST_BIN"];
+
+/** Whether it runs on Node, and so takes `NODE_OPTIONS` and keeps V8's compile cache. */
+export const RUNS_ON_NODE = RUNTIME === process.execPath && process.versions["bun"] === undefined;
+
 export interface CliRun {
   readonly code: number | null;
   readonly stdout: string;
@@ -62,7 +75,7 @@ export const runCli = (
   }: { readonly bin?: string; readonly signal?: AbortSignal; readonly inherit?: boolean } = {},
 ): Promise<CliRun> =>
   new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(process.execPath, [bin, ...args], {
+    const child = NodeChildProcess.spawn(bin === BIN ? RUNTIME : process.execPath, [bin, ...args], {
       ...(cwd === undefined ? {} : { cwd }),
       ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" }),
       env: asHuman(env, inherit),
@@ -81,7 +94,7 @@ export const runCli = (
  * and stdout piped and its stderr this process's, for a test that talks to it while it runs.
  */
 export const spawnCli = (args: ReadonlyArray<string>, env: Record<string, string>) =>
-  NodeChildProcess.spawn(process.execPath, [BIN, ...args], {
+  NodeChildProcess.spawn(RUNTIME, [BIN, ...args], {
     env: asHuman(env),
     stdio: ["pipe", "pipe", "inherit"],
   });

@@ -20,6 +20,9 @@
     "plugins/regent/tests/*.test.tsx",
     // #924's benchmark scripts, run by hand with node.
     "bench/**/*.ts",
+    // `bun compile`'s entry (scripts/bun/build.ts), and a preload BUN_OPTIONS names.
+    "bin/regent.compiled.ts",
+    "scripts/bun/sqlitePreload.ts",
   ],
   // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
   // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.

@@ -7,6 +7,7 @@
 import * as Effect from "effect/Effect";
 import { render, type RenderOptions } from "ink";
 import type { ReactElement } from "react";
+import { BUN_VERSION } from "../regentFiles.ts";
 
 const rawMode = (stdin: NodeJS.ReadableStream | NodeJS.ReadStream, on: boolean) => {
   if (!("setRawMode" in stdin) || !stdin.isTTY) return false;
@@ -33,7 +34,7 @@ export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
       // streaming text updates paced by Chat. An idle screen does no extra work.
       Effect.sync(() => {
         const stdout = options.stdout ?? process.stdout;
-        return render(app, {
+        const instance = render(app, {
           maxFps: 120,
           incrementalRendering: true,
           // Ink would otherwise take a terminal for a log when `CI` is set, and lend it as it is.
@@ -43,8 +44,16 @@ export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
           // Only a terminal that answers for this protocol tells Shift+Enter from Enter.
           kittyKeyboard: { mode: "auto" },
         });
+        // Ink hears of an uncaught error through signal-exit, which patches `process.emit`. Bun
+        // does not call the patch then, and would leave the terminal in the alternate screen.
+        if (BUN_VERSION !== undefined) process.once("exit", instance.unmount);
+        return instance;
       }),
       (instance) => Effect.promise(() => instance.waitUntilExit()),
-      (instance) => Effect.sync(() => instance.unmount()),
+      (instance) =>
+        Effect.sync(() => {
+          process.off("exit", instance.unmount);
+          instance.unmount();
+        }),
     ),
   );

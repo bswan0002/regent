@@ -35,6 +35,7 @@ import { orderBuilds } from "../buildIdentity.ts";
 import { recordsAttaches } from "../attach/attachRoots.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
+import { COMPILED, runtimeFor } from "../regentFiles.ts";
 import {
   buildsInUse,
   cliEntry,
@@ -159,11 +160,14 @@ export const processRun =
       Effect.provide(NodeServices.layer),
     );
 
-/** The release workflow's build: install the dependencies, then `vp run build:package`. */
+/**
+ * The release workflow's build: install the dependencies, then `vp run build:package`. A compiled
+ * regent builds a compiled one, so an upgrade does not change the runtime.
+ */
 const packageBuild: Build = Effect.fn("upgrade.packageBuild")(function* (dir, run) {
   yield* run("vp", ["install", "--frozen-lockfile"], { cwd: dir });
-  yield* run("vp", ["run", "build:package"], { cwd: dir });
-  const dist = NodePath.join(dir, "dist");
+  yield* run("vp", ["run", COMPILED ? "build:bun" : "build:package"], { cwd: dir });
+  const dist = NodePath.join(dir, "dist", ...(COMPILED ? ["bun", "aot"] : []));
   const tarball = NodeFS.readdirSync(dist).find((file) => file.endsWith(".tgz"));
   if (tarball === undefined) {
     return yield* new UpgradeFailed({ reason: `the build left no tarball in ${dist}.` });
@@ -405,7 +409,7 @@ const restartDaemon = (
       return;
     }
     const child = NodeChildProcess.spawn(
-      process.execPath,
+      runtimeFor(live.root),
       [
         cliEntry(live.root),
         "daemon",

@@ -15,29 +15,14 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import packageJson from "../package.json" with { type: "json" };
-import { isReleaseVersion, localVersion, readCommitBuild } from "../src/buildIdentity.ts";
 import { ENTRIES } from "../src/regentFiles.ts";
+import { bundledLicences, copyAsIs, packageVersion } from "./packageParts.ts";
 
 const REPO = NodePath.resolve(import.meta.dirname, "..");
 const DIST = NodePath.join(REPO, "dist");
 const PACKAGE = NodePath.join(DIST, "package");
-/**
- * Files the package carries as they are: the licences, and Claude's marketplace and the plugin it
- * lists, which Claude Code installs from the package's own root (#398).
- */
-const AS_IS = ["LICENSE", "THIRD_PARTY_NOTICES.md", ".claude-plugin", "plugins"];
-/** The plugin's own tests, which `claude plugin test` runs from the repo: no install needs them. */
-const PLUGIN_TESTS = NodePath.join(REPO, "plugins", "regent", "tests");
-
 const { values } = NodeUtil.parseArgs({ options: { version: { type: "string" } } });
-// A tag's leading `v` is not part of its version.
-const requested = values.version?.replace(/^v/, "");
-if (requested !== undefined && !isReleaseVersion(requested)) {
-  throw new Error(
-    `--version ${values.version} is not a release's semver version, such as 1.2.3. Leave it out for a local build.`,
-  );
-}
-const version = requested ?? localVersion(readCommitBuild(REPO));
+const version = packageVersion(values.version);
 
 const bin = `${ENTRIES.cli}.js`;
 if (!NodeFS.existsSync(NodePath.join(PACKAGE, bin))) {
@@ -60,47 +45,15 @@ NodeFS.writeFileSync(
   NodePath.join(PACKAGE, "package.json"),
   `${JSON.stringify(manifest, null, 2)}\n`,
 );
-for (const file of AS_IS) {
-  NodeFS.cpSync(NodePath.join(REPO, file), NodePath.join(PACKAGE, file), {
-    recursive: true,
-    filter: (source) => source !== PLUGIN_TESTS,
-  });
-}
+copyAsIs(PACKAGE);
 
-// Use the source maps to collect notices from the exact package versions in the chunks,
-// including transitive dependencies. Fail closed when a new package omits its licence.
-const notices = new Map<string, string>();
-for (const map of NodeFS.globSync("**/*.js.map", { cwd: PACKAGE })) {
+// Use the source maps to collect notices from the exact package versions in the chunks.
+const bundled = NodeFS.globSync("**/*.js.map", { cwd: PACKAGE }).flatMap((map) => {
   const path = NodePath.join(PACKAGE, map);
   const { sources }: { sources: string[] } = JSON.parse(NodeFS.readFileSync(path, "utf8"));
-  for (const source of sources) {
-    const match = /^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//.exec(source);
-    if (!match) continue;
-    const dir = NodePath.resolve(NodePath.dirname(path), match[1]!);
-    const { name, version } = JSON.parse(
-      NodeFS.readFileSync(NodePath.join(dir, "package.json"), "utf8"),
-    );
-    const id = `${name}@${version}`;
-    if (notices.has(id)) continue;
-    const files = NodeFS.readdirSync(dir)
-      .filter((file) => /^(licen[cs]e|notice|copyright)/i.test(file))
-      .sort()
-      .map((file) => NodePath.join(dir, file));
-    // https://github.com/facebook/yoga/blob/v3.2.1/LICENSE is omitted from npm.
-    if (id === "yoga-layout@3.2.1")
-      files.push(NodePath.join(import.meta.dirname, "yoga-LICENSE.txt"));
-    if (!files.length) throw new Error(`Missing licence for ${id}`);
-    notices.set(id, files.map((file) => NodeFS.readFileSync(file, "utf8")).join("\n"));
-  }
-}
-if (!notices.size) throw new Error("No bundled dependencies found in source maps");
-NodeFS.writeFileSync(
-  NodePath.join(PACKAGE, "BUNDLED-LICENSES.txt"),
-  [...notices.keys()]
-    .sort()
-    .map((id) => `=== ${id} ===\n\n${notices.get(id)}`)
-    .join("\n\n"),
-);
+  return sources.map((source) => NodePath.resolve(NodePath.dirname(path), source));
+});
+NodeFS.writeFileSync(NodePath.join(PACKAGE, "BUNDLED-LICENSES.txt"), bundledLicences(bundled));
 
 // One tarball in dist/, so the smoke test cannot pick up an older one.
 for (const file of NodeFS.readdirSync(DIST)) {

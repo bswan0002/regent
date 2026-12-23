@@ -7,7 +7,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, describe, expect, it, onTestFinished } from "vite-plus/test";
-import { isAlive, runCli, spawnCli } from "./cliProcess.ts";
+import { isAlive, runCli, RUNS_ON_NODE, spawnCli } from "./cliProcess.ts";
 
 const dirs: Array<string> = [];
 const tempDir = () => {
@@ -42,7 +42,9 @@ const envWith = (scripts: Record<string, string>) => ({
  * a command killed before it wrote its pid.
  */
 const startRegentSleeper = (script: string, nodeOptions?: string) => {
-  const pidFile = NodePath.join(tempDir(), "pid");
+  // Its own directory: afterEach empties `dirs` before the cleanup below reads the pid.
+  const pidDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-sub-pid-"));
+  const pidFile = NodePath.join(pidDir, "pid");
   const env = envWith({
     "regent-sleeper": [
       `echo $$ > '${pidFile}'`,
@@ -57,10 +59,11 @@ const startRegentSleeper = (script: string, nodeOptions?: string) => {
       : { ...env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} ${nodeOptions}` },
   );
   onTestFinished(() => {
+    const command = NodeFS.existsSync(pidFile) ? Number(NodeFS.readFileSync(pidFile, "utf8")) : 0;
+    NodeFS.rmSync(pidDir, { recursive: true, force: true });
     // regent exits with a code only after its command has exited.
     if (regent.exitCode !== null) return;
     if (regent.signalCode === null) regent.kill("SIGKILL");
-    const command = NodeFS.existsSync(pidFile) ? Number(NodeFS.readFileSync(pidFile, "utf8")) : 0;
     if (command > 0 && isAlive(command)) process.kill(command, "SIGKILL");
   });
   let stdout = "";
@@ -122,16 +125,20 @@ describe("regent <name> with regent-<name> on PATH", () => {
   });
 
   // #200: the preload sends it after the spawn returns and before the next line runs.
-  it("passes on a SIGTERM that reaches regent as the spawn returns", async () => {
-    const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");
-    const run = startRegentSleeper(":", `--import="${preload}"`);
+  // Bun takes no `NODE_OPTIONS=--import`.
+  it.skipIf(!RUNS_ON_NODE)(
+    "passes on a SIGTERM that reaches regent as the spawn returns",
+    async () => {
+      const preload = NodePath.resolve(import.meta.dirname, "fixtures/sigterm-after-spawn.ts");
+      const run = startRegentSleeper(":", `--import="${preload}"`);
 
-    expect(await run.exited).toEqual({
-      code: 128 + NodeOS.constants.signals.SIGTERM,
-      signal: null,
-    });
-    await run.closed;
-  });
+      expect(await run.exited).toEqual({
+        code: 128 + NodeOS.constants.signals.SIGTERM,
+        signal: null,
+      });
+      await run.closed;
+    },
+  );
 
   it("never shadows a built-in command", async () => {
     const env = envWith({ "regent-daemon": "echo shadowed; exit 9" });

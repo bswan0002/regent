@@ -98,7 +98,14 @@ export const currentHost = Effect.fn("doctor.currentHost")(function* (
 
 const nodeCheck = (host: DoctorHost): Check =>
   compareVersions(host.nodeVersion, MIN_NODE_VERSION) >= 0
-    ? { id: "node", status: "ok", summary: `Node ${host.nodeVersion}.` }
+    ? {
+        id: "node",
+        status: "ok",
+        summary:
+          host.bunVersion === undefined
+            ? `Node ${host.nodeVersion}.`
+            : `Bun ${host.bunVersion}, compatible with Node ${host.nodeVersion}.`,
+      }
     : {
         id: "node",
         status: "fail",

@@ -11,7 +11,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { processHookRunner } from "../src/hooks/HookRunner.ts";
-import { BIN } from "./cliProcess.ts";
+import { BIN, RUNTIME } from "./cliProcess.ts";
 import { setupCreate } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
@@ -26,7 +26,7 @@ const input = fs.readFileSync(0, "utf8");
 const payload = JSON.parse(input);
 if (payload.thread.name !== "trigger") process.exit(0);
 const regent = (...args) => {
-  const run = child.spawnSync(${JSON.stringify(process.execPath)}, [${JSON.stringify(BIN)}, ...args], { encoding: "utf8" });
+  const run = child.spawnSync(${JSON.stringify(RUNTIME)}, [${JSON.stringify(BIN)}, ...args], { encoding: "utf8" });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 };
 const results = {

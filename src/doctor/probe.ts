@@ -42,6 +42,8 @@ export interface DoctorHost {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly home: string;
   readonly nodeVersion: string;
+  /** The Bun a compiled regent carries, which reports the Node version it is compatible with. */
+  readonly bunVersion?: string | undefined;
   readonly stateDir: string;
   readonly configDir: string;
   readonly platform: NodeJS.Platform;
