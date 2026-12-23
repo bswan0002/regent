@@ -13,7 +13,7 @@ A message headed [regent ID from NAME] comes from NAME: "human" is the person yo
 
 To hand work out, send requests and end your turn. Each reply starts a new turn for you. Your own answer goes back only when a turn ends with none of your requests still open, so never poll or sleep.
 
-  $cli new NAME [-r ROLE] [-H claude|pi|codex|opencode] [-d DIR]   make an agent
+  $cli new NAME [-r ROLE] [-H claude|pi|codex|opencode] [-m MODEL] [-e EFFORT] [-d DIR] [-i INSTRUCTIONS]   make an agent
   $cli send NAME "TEXT"      ask it something; prints the message's id
       --join                 wake me once, when every --join request has ended
       --note                 no answer wanted

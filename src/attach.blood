@@ -242,8 +242,7 @@ export default function (pi) {
   const report = (event, ctx, more) =>
     regent(["_hook", name, event], JSON.stringify({ session_id: ctx.sessionManager.getSessionId(), ...more })).done;
 
-  pi.on("session_start", async (_event, ctx) => {
-    const mine = (waiting = {});
+  const deliver = async (mine, ctx) => {
     while (waiting === mine) {
       const next = regent(["next", name, "--adapter"]);
       mine.child = next.child;
@@ -253,6 +252,10 @@ export default function (pi) {
       if (out.trim() === "") await new Promise((resolve) => setTimeout(resolve, 2000));
       else pi.sendUserMessage(JSON.parse(out).prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
     }
+  };
+  pi.on("session_start", (_event, ctx) => {
+    // Not awaited: pi finishes starting only when this handler returns.
+    void deliver((waiting = {}), ctx);
   });
   pi.on("session_shutdown", () => {
     waiting?.child?.kill();

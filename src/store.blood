@@ -86,16 +86,29 @@ pub fn load_agents(home: str) -> Vec<Agent> needs { std.sys.Fs } fails { std.sys
     out
 }
 
-/// Every message that has not ended, in send order. Needs the lock: it finishes a move to `done/`
-/// that a crash cut off.
+/// Every message that has not ended, in send order. Needs the lock: it completes what a crash cut
+/// off in the middle of `finish`.
 pub fn open_messages(home: str) -> Vec<Message> needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
     let out: Vec<Message> = []
     for id in stems("$home/open")? {
         if std.sys.Fs.exists("$home/done/$id.json")? {
             std.sys.Fs.remove("$home/open/$id.json")?
-        } else {
-            out.push(load<Message>("$home/open/$id.json")?)
+            continue
         }
+        let m = load<Message>("$home/open/$id.json")?
+        if m.kind is .Request {
+            for dir in ["open", "done"] {
+                if !std.sys.Fs.exists("$home/$dir/$id.r.json")? { continue }
+                let r = load<Message>("$home/$dir/$id.r.json")?
+                m.state = r.outcome
+                m.reply = r.body.clone()
+                m.ended = r.created
+                save("$home/done/$id.json", m)?
+                std.sys.Fs.remove("$home/open/$id.json")?
+                break
+            }
+        }
+        if m.state.is_open() { out.push(move m) }
     }
     out.sort_by { a, b => std.Ord.cmp(a.n, b.n) }
     out

@@ -1,0 +1,33 @@
+namespace regent
+
+test "flags, values, the rest and what follows --" {
+    let a = parse_args(["boss", "-m", "opus", "--join", "--dir=/x=y", "-", "--", "ls", "-l"], ["-m|--model=", "--join", "-d|--dir="])?
+    assert a.get("--model") is .Some("opus") && a.get("--dir") is .Some("/x=y") && a.has("--join")
+    assert a.rest == ["boss", "-"] && a.after == ["ls", "-l"]
+}
+
+test "what is not a flag is refused, not ignored" {
+    for bad in [["--jion"], ["--join=1"], ["-m"]] {
+        let text = try {
+            parse_args(bad, ["-m|--model=", "--join"])?
+            ""
+        } catch { Fault { text } => text }
+        assert !text.is_empty()
+    }
+}
+
+test "names are safe as file names" {
+    assert valid_name("fix-12.b_C")
+    for bad in ["", ".x", "-x", "a/b", "a b", "é"] { assert !valid_name(bad) }
+}
+
+test "a role is settings and instructions" {
+    let r = parse_role("w", "---\nharness: pi\nmodel: a:b\nargs: --x  1\n# why\n---\nDo it.\n\nWell.\n")?
+    assert r.harness == "pi" && r.model == "a:b" && r.args == ["--x", "1"] && r.instructions == "Do it.\n\nWell."
+    assert parse_role("w", "Only text.")?.instructions == "Only text."
+    let text = try {
+        parse_role("w", "---\nmodle: x\n---\n")?
+        ""
+    } catch { Fault { text } => text }
+    assert text.contains("modle")
+}

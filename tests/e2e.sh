@@ -1,6 +1,6 @@
 #!/bin/sh
 # Drives a built regent through whole workflows, in a store of its own.
-#   tests/e2e.sh [PATH_TO_REGENT] [TEST...]
+#   tests/e2e.sh [PATH_TO_REGENT [TEST...]]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
@@ -177,6 +177,16 @@ test_attach() {
   has "headless again" "$($R send bot third --wait)" third
 }
 
+test_attach_takes_over_a_turn() {
+  $R new bot > /dev/null
+  id=$($R send bot "sh: touch $REGENT_HOME/started; sleep 60")
+  until_ok 10 test -e "$REGENT_HOME/started"
+  $R attach bot > /dev/null 2>&1 && fail "attached to a running turn without --now"
+  $R attach bot --now > /dev/null 2>&1
+  is "the TUI got the cut-off message" "$($R wait "$id" --timeout 20)" "from the TUI"
+  has "and was told so" "$(cat "$REGENT_HOME/tui-push")" "cut off"
+}
+
 test_refusals() {
   $R new 'a/b' 2> /dev/null && fail "a bad name"
   $R new human 2> /dev/null && fail "the name human"
@@ -188,10 +198,16 @@ test_refusals() {
 }
 
 tests=${*:-$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0")}
+# Each has a store of its own, so they run side by side.
 for t in $tests; do
-  export REGENT_HOME="$root/$t"
-  before=$failures
-  "test_$t"
-  if [ $failures -eq $before ]; then echo "ok $t"; else echo "not ok $t (store: $REGENT_HOME)"; fi
+  (
+    export REGENT_HOME="$root/$t"
+    "test_$t" > "$root/$t.out" 2>&1
+    if [ $failures -eq 0 ]; then echo "ok $t"; else echo "not ok $t (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
+  ) &
+  jobs="${jobs:-} $!"
 done
-if [ $failures -eq 0 ]; then rm -rf "$root"; else exit 1; fi
+status=0
+for j in $jobs; do wait "$j" || status=1; done
+[ $status -ne 0 ] || rm -rf "$root"
+exit $status
