@@ -1,0 +1,86 @@
+# Blood parity ledger
+
+Target [main at 83eeed60ff7321e245ab2900202a2fda2dc05ef0](https://github.com/bswan0002/regent/tree/83eeed60ff7321e245ab2900202a2fda2dc05ef0). Verified against GitHub and origin/main on 2026-12-23. Base [blood-rewrite at e4c9d89d](https://github.com/bswan0002/regent/pull/964). New store and interfaces are intentional. An empty box includes partial or unverified work. Only mark a row complete with evidence for the whole row. A simulated protocol test alone cannot verify a real harness or terminal.
+
+## Inventory
+
+Read paths below against the pinned tree. The sources are docs/user/{get-started,concepts,guides,reference,examples}, all 31 commands in reference/cli, reference/config.md, src/cli, bin, src/protocol.ts, adapters, drivers, the plugin, the 249 test/*.test.ts suites and the integration evidence under docs/{adr,research}. Suite names below omit the test suffix. Keep this ledger separate from measurements of the earlier daemonless experiment.
+
+### First slice and service boundaries
+
+- [ ] D1 One auto-started daemon per private home, versioned Unix API, one bsqlite writer, lock contention, stale sockets, simultaneous clients and long paths. daemon.writer, handshake, daemonLifetime
+- [ ] D2 Process-free inbox, atomic transitions and pending actions, crash seeds, command idempotency and bounded event replay. engine, staging, boundedFeed, senderOperations
+- [ ] D3 One socket host per working Thread, lease and launch token, capture pid before work, stale process refusal, full duplex large input and log, crash cleanup. processTracker, launchToken, watchedProcess
+- [ ] D4 Same warm Claude session for multiple turns, steer into a running turn, answer an approval, interrupt and continue, observe in Fleet and attach. claude.live, claudeInterrupt.live, chatAttached
+- [ ] D5 Restart daemon mid-turn, reconnect to host, replay only unacknowledged results, no second launch or duplicate Reply. daemonRestart, recovery, restart.process
+- [ ] D6 daemon status/stop/restart, preflight incompatible database and build, downgrade guard, exit report, idle timeout, clean shutdown. daemonStop, buildIdentity, cliDaemon
+- [ ] D7 Command agent, manual next/settle, Markdown role, custom workspace, nested fan-out and preserved crash and prompt protections from #964. tests/e2e.sh
+
+### Threads, messages and time
+
+- [ ] M1 create idle/task/stdin, name allocation, explicit overrides, branch names, global and scoped IDs, parent defaults/none, notices, creator and recipient independent. createParent, parentNotice
+- [ ] M2 Multi-target create including JSON defaults, partial workspace failures, batch handles, all vs each, separate delivery per recipient including none. batchAll, batchHandle, batchWorkspaces
+- [ ] M3 send queue/steer/interrupt, first outcome, compound delay, later self-wake, cancellation/stop/hold and due timers across restarts. sendAfter, due, deliveryModes
+- [ ] M4 Request/Note/Reply, explicit fail, cancellation chain, no early answer while waiting, late work keeps origin, human turns never answer. responderFail, turnLedger, replyDelivery
+- [ ] M5 requests open/all/id/batch, wait streaming through restart, timeout 2, summarize once at 120 characters, metadata stays out of prompt. requestSummary, wait
+- [ ] M6 Command waits in workspace, detached from harness, log tail, success/failure/timeout/cancel, wake with status, stop cancels. realWait, waits.process
+- [ ] M7 ask parent or human by ID, first answer wins, timeout attention and cancellation. questions
+- [ ] M8 Wake budget, agent and hook charges, exempt Replies and waits, human subtree refill, reset releases held inbox. wakeBudget, drainHeld
+- [ ] M9 Account pause, scheduled reset and growing fallback, implausible reset, optional continuation, user bypass and early success. accountPauseFallback, usageLimitLoop
+- [ ] M10 Approval once/session/deny reason, expire withdrawn calls, stale decision refused and hook restrictions. approvals, permissionCap
+- [ ] M11 inbox ordering and history, attention deduplication/auto-resolve/seen vs read, silence thresholds for idle/tool/request, adapter, session, workspace, failure and hook diagnostics. attentionSeen, turnSilent, failureAttention
+- [ ] M12 list project/all/archived/descendants/watch, show leases, waits, turns, hooks and messages, peek activity, changes only and clean broken pipe. listWatch, cliText, fleetScope
+- [ ] M13 set parent/order and subtree restrictions, limits, same workspace and promised recipients after move, rename without changing identity. moveThread, unarchive
+- [ ] M14 stop child first with reason, no stray work, idle until human wake, archive subtree, attached guards/force and if-idle exit 2, unarchive by ID, reusable name. cancelStop, archiveAttached, archiveIfIdle
+
+### Sessions and tools
+
+- [ ] H1 Warm Claude SDK, context/resume, permissions, model and effort live, subagent/background holds and monitors, limits and native dialogs. ClaudeDriver, sessionHold, claudeFailure
+- [ ] H2 Warm pi RPC, resume, steer/abort, idle reconfigure, live effort, advisory permissions, extension and skills. piDriver, piInputs, pi.live
+- [ ] H3 Codex shared app-server, native attach, MCP, sandbox, approvals, steer, interrupt, turn overrides, resume and compaction. codexTransport, attachCodex.live, contextReinjection
+- [ ] H4 OpenCode shared server, attach, model/variant and permissions live, MCP, approvals, steering, abort, resume. openCodeServer, openCode.live
+- [ ] H5 Agent shell and MCP identity, credentials, retries, safe quoting, unidentified agent accounting, no sandbox inheritance. agentScope, agentShell.live, shellIdentity
+- [ ] H6 Tools regent_{threads,roles,create,send,request,cancel,ask,answer,fail,stop,wait} from every harness. AdapterModule, AgentLink, pi/extension
+- [ ] H7 Per-delivery receipts and native evidence, lost, dropped and identical prompts, possible repeat warning, transcript changes and recovery, skill expansion. ADRs 17 and 28, *Evidence, settle, transcriptTip
+- [ ] H8 Idle timeout, model/effort/clear/permission changes, idle harness swap, brief and rollback, session birth and resume failure, external writers. harnessSwap, sessionChanges, resume
+- [ ] H9 Claude plugin marketplace, channel inert outside Regent, hooks, turn origin, interrupt and live child band with click. plugins/regent, channelServer, claudeBand.live
+- [ ] H10 Launch args/env, login PATH, colour, cwd, role refresh, instructions at first typed prompt and after compaction, headless dialog handling. launchEnv.live, roleInstructions.live
+- [ ] H11 Claude and pi attach, tool-boundary handoff, attached delivery, user turns, delegated work continues after close/crash, restart. attachClaude, piExtension, detachOnClose.live
+- [ ] H12 Codex and OpenCode attach join active session, live delivery, approvals routed natively, detach continues and survives restart. attachCodex, attachOpenCode
+
+### Projects, configuration and integrations
+
+- [ ] P1 TOML reload, unknown keys and scoped errors, project add/list/rename/rm including manual rename and disabled entries, git root and deepest project, projectless cwd and missing directory. projectCli, projectless
+- [ ] P2 roles and provenance, general/default, inheritance and layer precedence, parent/reply, launch validation, role hooks and project overrides. roles, launchEnv, create
+- [ ] P3 Shared and isolated single/multi-repo git worktrees, inherited base, existing branches, safe rename, concurrent create, rollback. workspaces, workspaceProviders
+- [ ] P4 Command and wt providers, environment, repo-owned defaults without executable commands, restore hook and failed restore rollback. workspaces.live, unarchive
+- [ ] P5 Keep dirty, unpushed or in-use workspace, attention and workspace rm/force, branch rules, restore at same path. workspaces, archiveIfIdle
+- [ ] P6 hooks list/test, sources and exact inputs for pre-start and ten post events across global/project/role. hookConfig, hookLayers, modeHooks
+- [ ] P7 Ordered durable hooks, timeouts, recursion bound, failure recovery, principal and permission cap, pre-start attach barrier. hookPrincipal, hooks.process, preStart.live
+- [ ] P8 attach here/dry-run/role/project/override and named layout JSON, Rex tab/float, origin, session, focus, fallback binary, readiness, block watch. fakeLayout, defaultLayout.live, rexScratch.live
+- [ ] P9 Pane first, cancellable wait, failure/timeout, detach guard for user activity, idempotent close, human-only read receipts. attachPaneFirst, attachOpenTimeout, detach
+- [ ] P10 gh workspace PR discovery, polling after turns, branch and owner matching, link/unlink/refresh, state, badge, URL, hooks only for genuine workspace transitions. pullRequestMatch, pullRequestLinks, pullRequestHooks
+- [ ] P11 init interactive and unattended, plugin handling, doctor dependencies/adapters/trust/stuck delivery fix and actionable output. doctor, cliProjects
+- [ ] P12 Managed install/upgrade by ref, rollback, restart report, retained active builds, pruning safeguards and uninstall. upgrade, get-started/install
+- [ ] P13 Help/version, JSON success and failure, stdin and flag validation, completions, wizard/log controls, regent-<name> extension precedence and status. cliReference, customSubcommands
+
+### Fleet, Inbox and Chat
+
+- [ ] T1 Live scoped tree, modes, state, details, badges, counts, ages, PR links, refresh and ASCII, fold, archive visibility, reconnect and retry. tuiFeed, tuiRows, tuiDetail
+- [ ] T2 Keyboard and mouse bindings, scroll and hidden selection safety, jump to attention, contextual menu/layout, wait cancel, archive confirmation and help. tuiBindings, tuiTreeScroll, tuiMenu
+- [ ] T3 Drag and keyboard reorder/reparent, validation, confirmation, unfold, autoscroll, cross-client order. tuiMove
+- [ ] T4 Inbox groups, read and seen receipts, detail safety, approvals, denial and reply composer, questions, reset, chat/attach. tuiInbox, tuiSeen
+- [ ] T5 Stable command palette, fuzzy search, scope and commands filter, waiting/recent, no stale row actions. tuiCommandPalette
+- [ ] T6 Settings open/click/hints, atomic edits preserving comments and symlinks, errors, theme and config editor with terminal restore. editSettings, tuiSettings, tuiEditor.process
+- [ ] T7 Chat native history and Regent timeline, streaming, tool activity, delivery and read receipts, paging, truncation and anchors. nativeHistory, tuiChatHistory, chatFinals
+- [ ] T8 Markdown, tables, narrow and short panes, Unicode, selection, OSC 52 and mouse toggle. tuiChatMarkdown, tuiShort, mouse
+- [ ] T9 Composer multiline/paste, undo/redo, per-thread drafts, failed send retry without duplicates, questions and approvals with stale protections. tuiChatComposer, tuiChatApproval, tuiChatDrafts
+- [ ] T10 Slash commands, @file and directory search, ignore rules, harness skill discovery, selected mentions and invocation or safe fallback. tuiChatPicker, skillDiscovery.live, skillInvocation.live
+- [ ] T11 Visit-local enter/leave commands with opaque state, limits, no agent execution, safe terminal restore. tuiChatLifecycle, tuiExit.process
+
+### Whole workflows and release evidence
+
+- [ ] V1 Walk get-started/first-thread, write-a-role, hand-off-and-walk-away and triage on scratch state.
+- [ ] V2 Compose examples including reviewer follows parent, PR review, UI fan-out, ensemble, advisor, cross-project create, nudge, summary and layouts.
+- [ ] V3 Real Claude Code, pi, Codex and OpenCode. Record versions and results per mode. No shared settings, live data or installed Regent.
+- [ ] V4 scripts/check.sh, extended crash run, macOS and Linux CI, benchmark method and ranges, two independent reviews with disposition.
