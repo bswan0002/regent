@@ -33,7 +33,7 @@ priv fn service_at(f: Fleet, service: Service) -> Service {
             let .Some(m) = f.messages.get_view(mid) else { continue }
             if m.read_at == 0 {
                 s.unsettled.push(mid.clone())
-                if a.attached && !a.begun && f.now > a.last + 5000 && !a.shared() { s.stuck.push(mid.clone()) }
+                if a.stuck(f.now) { s.stuck.push(mid.clone()) }
             }
         }
     }

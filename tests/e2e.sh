@@ -419,6 +419,11 @@ test_custom_adapter() {
   is "answer" "$($R wait "$id")" "by hand"
 }
 
+test_init() { python3 "$here/doctor.py" --init || fail "init and doctor"; }
+test_doctor_stuck() {
+  [ "${TEST_SLOW:-}" = 1 ] || return 0
+  python3 "$here/doctor.py" --stuck || fail "attached delivery fix"
+}
 test_plugin() { python3 "$here/plugin.py" || fail "Claude plugin"; }
 
 test_attach() {
@@ -426,7 +431,7 @@ test_attach() {
   $R send bot first --wait > /dev/null
   $R new gate -- sh -c 'cat > /dev/null' > /dev/null
   # The message waits in the inbox until the TUI is up to take it.
-  $R attach bot --here > /dev/null 2>&1 & tui=$!
+  $R attach bot --here --idle-wake channel > /dev/null 2>&1 & tui=$!
   until_ok 10 agent_is bot attached
   is "answered from the TUI, not by what the person typed" "$($R send bot second --wait)" "from the TUI"
   wait $tui

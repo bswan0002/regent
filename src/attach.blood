@@ -156,7 +156,11 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         if !a.barrier.is_empty() || (f.preparing(a.id) && !own_hook) { return Response { again: true } }
         if a.harness == "exec" || a.harness == "none" || a.archived { fail Fault { text: "${a.name} has no TUI" } }
         if a.attached || (a.yield_until > f.now && !a.lease.is_empty()) { fail Fault { text: "already attaching or attached" } }
-        a.idle_wake = args.get("--idle-wake") ?? a.idle_wake
+        a.idle_wake = args.get("--idle-wake") ?? (if a.harness == "claude" { "auto" } else { "channel" })
+        if a.idle_wake == "auto" {
+            let env = refresh_role(home, mut a)?
+            a.idle_wake = claude_wake(config_value(env, "CLAUDE_CONFIG_DIR", claude_config()))
+        }
         if a.idle_wake != "hook" && a.idle_wake != "channel" { fail Fault { text: "use --idle-wake channel or hook" } }
         a.lease = new_session("claude")?
         if via.is_empty() {
@@ -230,7 +234,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         return result("")
     }
     if cmd == "_waiter" {
-        if a.idle_wake != "hook" { fail Fault { text: "not a hook session" } }
+        if a.idle_wake != "hook" || (!c.input.is_empty() && c.input != a.session) { fail Fault { text: "not this hook session" } }
         a.waiter = c.pid
         f.put_agent(a)
         return result("")
@@ -523,8 +527,9 @@ priv fn answer_mcp(home: str, line: str, channel: bool, short: bool) -> str need
 /// An asynchronous Claude hook can wake a TUI whose account has no channels. Only the
 /// newest hook may take a delivery. It exits quietly if detached or a user starts typing.
 pub fn rewake(home: str) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
-    let _ = read_stdin()?
+    let hook = read_stdin()?
     let call = request(["_waiter"])?
+    call.input = std.json.Cursor.new(hook).str_or("session_id", "") ?? ""
     if rpc(home, call)?.code != 0 { return 0 }
     std.sys.Clock.sleep(std.time.millis(2100))
     call.id = new_session("claude")?

@@ -39,6 +39,7 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, term
         return 0
     }
     let store = if words[0] == "attach" { parse_args(words[1..], ATTACH_OPTIONS)?.get("--store") ?? "" } else { "" }
+    if words[0] == "doctor" { return doctor(home_path()?, words)? }
     let home = open_home(store)?
 
     match words[0] {
@@ -58,6 +59,7 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, term
             if words.to_vec().contains("--here") && !words.to_vec().contains("--dry-run") { return attach_here(home, request(words)?)? }
             return client(home, words)?
         }
+        "init" => return initialize(home, words)?
         "tui" => return fleet_tui(home, words)?
         "daemon" => return daemon_command(home, words)?
         _ => return client(home, words)?

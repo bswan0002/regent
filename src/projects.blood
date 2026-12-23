@@ -27,7 +27,7 @@ pub fn directory(dir: str) -> str needs { std.sys.Fs } fails { Fault } {
     full
 }
 
-priv fn project_root(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+pub fn project_root(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Fault } {
     let expanded = expand_path(path)?
     if !expanded.starts_with("/") { fail Fault { text: "root must be absolute or start with ~/" } }
     let root = directory(expanded)?
@@ -83,7 +83,7 @@ pub fn project_for(home: str, name: str, cwd: str) -> Project needs { std.sys.Fs
     declaration(read_table(path)?, name)?
 }
 
-priv fn declarations(home: str) -> Vec<Declaration> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+pub fn declarations(home: str) -> Vec<Declaration> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let dir = "${config_dir(home)}/projects"
     let all: Vec<Declaration> = []
     for name in entries_in(dir, ".toml")? {

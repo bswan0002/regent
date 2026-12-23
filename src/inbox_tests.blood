@@ -943,3 +943,21 @@ test "Esc in an attached turn leaves a served Request open and frees the next de
     assert state_of(f, second)? is .Running
     assert !f.agent("a")?.busy
 }
+
+test "only a minute-old, unused attached delivery can be stuck" {
+    let a = Agent { id: "pilot", name: "pilot", dir: "/", harness: "claude", last: 4000, turn: ["m1"], attached: true }
+    assert !a.stuck(63999)
+    assert a.stuck(64000)
+    a.busy = true
+    assert !a.stuck(64000)
+    a.busy = false
+    a.begun = true
+    assert !a.stuck(64000)
+    a.begun = false
+    a.harness = "codex"
+    assert !a.stuck(64000)
+    a.harness = "pi"
+    assert a.stuck(64000)
+    a.attached = false
+    assert !a.stuck(64000)
+}

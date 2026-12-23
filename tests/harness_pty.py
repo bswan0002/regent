@@ -18,9 +18,8 @@ class NativeUI:
         self.r = r
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 130, 0, 0))
-        flags = ["--idle-wake", "hook"] if harness == "claude" else []
         controller = "import fcntl,os,sys,termios;fcntl.ioctl(0,termios.TIOCSCTTY,0);os.execv(sys.argv[1],sys.argv[1:])"
-        self.child = subprocess.Popen([sys.executable, "-c", controller, str(regent), "attach", "pilot", "--here", *flags],
+        self.child = subprocess.Popen([sys.executable, "-c", controller, str(regent), "attach", "pilot", "--here"],
                                       stdin=slave, stdout=slave, stderr=slave, env=env, cwd=project,
                                       start_new_session=True)
         os.close(slave)

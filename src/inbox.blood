@@ -930,3 +930,24 @@ priv fn background_tasks(data: str) -> (bool, bool) fails { std.json.Bad } {
     }
     (warm, hold)
 }
+
+/// Time alone cannot make a working or shared-server turn safe to recover.
+/// The CLI and daemon use the same one-minute boundary for idle native TUIs.
+pub fn Agent.stuck(a: Agent, now: u64) -> bool {
+    a.attached && !a.archived && !a.shared() && !a.begun && !a.busy && !a.turn.is_empty() &&
+        now >= a.last && now - a.last >= 60000
+}
+
+pub fn Fleet.unstick(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if !a.stuck(f.now) { return }
+    let checked = f.message(a.turn[0])?
+    let status = if checked.verdict.is_empty() { "unknown" } else { checked.verdict.clone() }
+    f.record(Entry { thread: id.clone(), event: "recovered", message: checked.id.clone(), status })
+    if checked.read_at > 0 {
+        let current = f.agent(id)?
+        current.begun = true
+        f.put_agent(current)
+        f.end_attached_turn(id)?
+    } else { f.requeue(id, false)? }
+}
