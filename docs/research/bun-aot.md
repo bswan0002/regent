@@ -120,7 +120,23 @@ what a Daemon does over days.
 
 ## Tests
 
-@@TESTS@@
+Only the last two rows run the machine code. The suite on Bun checks the port's JavaScript on Bun's
+JIT, which says nothing about the compiler.
+
+| What ran                                                                               | Runtime       | Result                                                                           |
+| -------------------------------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------- |
+| Baseline: the full suite, on Linux in CI                                               | Node          | CI's `Test 1` to `Test 3` jobs                                                   |
+| The suite without the oxlint plugin and V8 compile cache tests (`scripts/bun/test.sh`) | Bun, JIT      | 3,377 passed, 76 skipped, 1 failed                                               |
+| 8 files that start a real CLI and Daemon (`scripts/bun/test-compiled.sh`)              | Compiled, AOT | 43 passed, 6 skipped                                                             |
+| Package smoke test and upgrades, with no Node on `PATH` (`scripts/smoke-package.sh`)   | Compiled, AOT | Passed: CLI, Daemon, TUI, all four Adapters, doctor, AOT to AOT, and Node to AOT |
+
+- The failure was `landSkill`'s 1-second time budget on a loaded machine. The file passes alone, 19 of 19.
+- The 6 skipped cases test V8's compile cache, `NODE_OPTIONS`, or running from a checkout. A package cannot
+  pass the last kind: the Node package fails them too.
+- In `attachWrapper`, 3 of 8 cases run the executable. Of the TUI, only the smoke test's start and exit do.
+- Against real Harnesses, with their own state directory and Rex session, the compiled regent passed one
+  Claude round trip, 2 pi tests, 3 OpenCode tests, and 1 Codex attach test. The other live tests were not run on it.
+- CI's `Bun` job repeats the build, the smoke test, the upgrade, and both Bun test runs on Linux.
 
 ## Why not now
 
