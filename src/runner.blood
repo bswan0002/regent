@@ -60,8 +60,10 @@ pub fn rouse(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoErro
 }
 
 /// A runner that finds another at work, or an empty inbox, exits at once.
-priv fn start_all(home: str, names: [str]) needs { std.sys.Host } fails { std.sys.IoError } {
-    for name in names { start(home, ["_run", name.clone()])? }
+priv fn start_all(home: str, names: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    for name in names {
+        if agent_exists(home, name)? && load_agent(home, name)?.harness != "none" { start(home, ["_run", name.clone()])? }
+    }
 }
 
 /// Runs regent in a session of its own, so that it outlives this command.
@@ -87,12 +89,26 @@ priv fn leave(move child: std.sys.IoChild) needs { std.sys.Process } fails { std
 
 /// Runs `name`'s inbox until it is empty. With `after`, waits for an attached TUI to close first.
 pub fn run(home: str, name: str, after: bool) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    if !valid_name(name) { fail Fault { text: "no agent named $name" } }
     if after {
         // Waiting for the store's lock at the same time would block everyone, so only this waits
         // outside it.
         let .Some(fd) = take_lock(home, name, true)? else { return }
         std.sys.Fs.close_quiet(move fd)
     }
+    loop {
+        run_now(home, name)?
+        // An attach that asked for the agent may never come, so somebody has to stay for its mail.
+        if !is_yielding(home, name)? { return }
+        while is_yielding(home, name)? { std.sys.Clock.sleep(std.time.millis(200)) }
+    }
+}
+
+priv fn is_yielding(home: str, name: str) -> bool needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Fault } {
+    agent_exists(home, name)? && load_agent(home, name)?.yield_until > now_ms()
+}
+
+priv fn run_now(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let tx = begin(home)?
     let lock = try {
         if can_run(home, name)? { take_lock(home, name, false)? } else { Option<std.os.Fd>.None }
@@ -119,11 +135,9 @@ priv fn can_run(home: str, name: str) -> bool needs { std.sys.Fs, std.sys.Clock 
 pub fn recover(home: str, name: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let a = load_agent(home, name)?
     if a.turn.is_empty() && !a.attached && a.wake.is_empty() { return }
-    if a.pid != 0 && !a.pid_started.is_empty() && started(a.pid) == a.pid_started {
-        // The harness outlived its runner, and two processes must never write to one session.
-        // A TUI shares its shell's process group, so only the TUI itself goes.
-        end_process(a.pid, if a.attached { "${a.pid}" } else { "-${a.pid}" })?
-    }
+    // The harness can outlive its runner, and two processes must never write to one session. If it
+    // cannot be stopped, this fails and the agent stays as it is.
+    stop_harness(a)?
     fresh_session(home, name)?
     let tx = begin(home)?
     defer Tx.end(move tx)
@@ -139,22 +153,73 @@ pub fn captured(argv: [str]) -> std.sys.Command {
     cmd
 }
 
-/// When the process `pid` started, or "" when there is none.
-priv fn started(pid: u64) -> str needs { std.sys.Process } {
-    let cmd = captured(["/bin/ps", "-o", "lstart=", "-p", "$pid"])
-    try { std.sys.Process.run_status(cmd)?.stdout.trim() } catch { std.sys.IoError { .. } => "" }
+/// When the process `pid` started, in ms, give or take a second. `.None` when there is none.
+priv fn started(pid: u64) -> Option<u64> needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Fault } {
+    // How long it has run, and not `lstart`: that is a local time, and time zones change.
+    let out = std.sys.Process.run_status(captured(["/bin/ps", "-o", "etime=", "-p", "$pid"]))?
+    let text = out.stdout.trim()
+    if text.is_empty() && out.status is .Code(1) { return .None }
+    let seconds = parse_etime(text) catch { _ => fail Fault { text: "cannot tell when process $pid started: `$text`" } }
+    .Some(now_ms() - seconds * 1000)
 }
 
-/// Ends `target`, a process or a group that `pid` leads: it asks, and after 3 seconds insists.
-priv fn end_process(pid: u64, target: str) needs { std.sys.Host } fails { std.sys.IoError } {
-    let was = started(pid)
-    let _ = std.sys.Process.run_status(captured(["/bin/kill", "-TERM", "--", target.clone()]))?
-    for _ in 0..30 {
-        if started(pid) != was { return }
-        std.sys.Clock.sleep(std.time.millis(100))
-    }
-    let _ = std.sys.Process.run_status(captured(["/bin/kill", "-KILL", "--", target.clone()]))?
+/// Reads `ps`'s `[[days-]hours:]minutes:seconds`.
+pub fn parse_etime(text: str) -> u64 fails { std.Malformed, std.Overflow } {
+    let parts = text.replace("-", ":").split(":")
+    if parts.len() < 2 || parts.len() > 4 { fail std.Malformed { at: 0 } }
+    let units: Vec<u64> = [1, 60, 3600, 86400]
+    let total = 0u64
+    for i in 0..parts.len() { total += std.num.parse_u64(parts[parts.len() - 1 - i])? * units[i] }
+    total
 }
+
+/// Whether the harness process that `a` recorded still runs.
+priv fn harness_runs(a: Agent) -> bool needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError, Fault } {
+    if a.pid == 0 { return false }
+    match started(a.pid)? {
+        .Some(at) => at <= a.pid_at + 1500
+        .None => false
+    }
+}
+
+/// Ends a harness that its runner left behind: it asks, after 3 seconds insists, and fails if the
+/// process is still there. A TUI shares its shell's process group, so only the TUI itself is asked.
+priv fn stop_harness(a: Agent) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    for signal in ["-TERM", "-KILL"] {
+        if !harness_runs(a)? { return }
+        let target = if a.attached { "${a.pid}" } else { "-${a.pid}" }
+        let _ = std.sys.Process.run_status(captured(["/bin/kill", signal.clone(), "--", target]))?
+        for _ in 0..30 {
+            if !harness_runs(a)? { return }
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    fail Fault { text: "${a.name}'s harness, process ${a.pid}, does not stop" }
+}
+
+/// Wraps a harness's command line so that its process records itself and only then becomes the
+/// harness. However its runner dies, nothing runs that `recover` does not know of.
+pub fn recorded(cli: str, l: Launch) -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    for a in ["-c", "\"$$0\" _begin $$$$ && exec \"$$@\"", cli.clone(), l.program.clone()] { std.sys.arg(mut cmd, a) }
+    for a in l.args { std.sys.arg(mut cmd, a) }
+    cmd
+}
+
+/// What `recorded` runs. It fails when the run it belongs to is over.
+pub fn cmd_begin(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if words.len() != 1 { fail Fault { text: "expected a process" } }
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    let a = load_agent(home, caller())?
+    if !is_run(a) { fail Fault { text: "this run of ${a.name} is over" } }
+    a.pid = std.num.parse_u64(words[0]) catch { _ => fail Fault { text: "expected a process" } }
+    a.pid_at = now_ms()
+    save_agent(home, a)?
+}
+
+/// Whether the caller belongs to `a`'s current run.
+pub fn is_run(a: Agent) -> bool needs { std.sys.Env } { !a.run.is_empty() && (std.sys.Env.var("REGENT_RUN") ?? "") == a.run }
 
 /// Runs one turn. False when the inbox is empty and the lock is released.
 priv fn step(home: str, name: str, lock: std.os.Fd) -> bool needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
@@ -173,6 +238,8 @@ priv fn step(home: str, name: str, lock: std.os.Fd) -> bool needs { std.sys.Host
             return false
         }
         a = load_agent(home, name)?
+        a.run = "${next_n(home)?}"
+        save_agent(home, a)?
         prompt = opening(home, a, turn)?
     }
     let out = play(home, mut a, prompt)?
@@ -215,10 +282,9 @@ pub struct Outcome { pub ok: bool, pub interrupted: bool, pub text: str }
 priv fn play(home: str, mut a: Agent, prompt: str) -> Outcome needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let cli = std.sys.Process.self_path()?
     let l = turn_launch(a, guide(a, cli))
-    let cmd = std.sys.command(l.program)
-    for arg in l.args { std.sys.arg(mut cmd, arg) }
+    let cmd = recorded(cli, l)
     std.sys.in_dir(mut cmd, a.dir)
-    let env = child_env(home, a.name)
+    let env = child_env(home, a)
     env.push("REGENT_MESSAGE=${std.text.join(a.turn, " ")}")
     cmd.env = .Some(move env)
     let log = "$home/logs/${a.name}.log"
@@ -242,7 +308,7 @@ priv fn play(home: str, mut a: Agent, prompt: str) -> Outcome needs { std.sys.Ho
     }
     match end {
         .Exited(_) => leave(move child)?
-        .Interrupted | .Stuck => std.sys.IoChild.abort(move child)
+        .Interrupted => std.sys.IoChild.abort(move child)
     }
     fresh_session(home, a.name)?
     let status = match end {
@@ -250,7 +316,6 @@ priv fn play(home: str, mut a: Agent, prompt: str) -> Outcome needs { std.sys.Ho
             append(log, "=== interrupted\n")?
             return Outcome { ok: false, interrupted: true, text: "" }
         }
-        .Stuck => { return Outcome { ok: false, interrupted: false, text: "${a.harness} closed its output and did not exit" } }
         .Exited(status) => status
     }
 
@@ -267,53 +332,60 @@ priv fn play(home: str, mut a: Agent, prompt: str) -> Outcome needs { std.sys.Ho
 }
 
 @derive(Copy)
-priv enum End { Exited(std.sys.Exit), Interrupted, Stuck }
+priv enum End { Exited(std.sys.Exit), Interrupted }
 
 /// Gives the harness its prompt and reads it until it exits or the turn is interrupted.
 priv fn watch(home: str, mut a: Agent, mut child: std.sys.IoChild, prompt: str, mut t: Turn, log: str) -> End needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let pid = std.sys.IoChild.pid(child).to_u64()
-    note_pid(home, a.name, pid)?
-    // A harness that dies at once breaks the pipe. Its exit status and stderr say why.
-    std.sys.IoChild.write_all(mut child, prompt) catch { std.sys.IoError { .. } => () }
-    std.sys.IoChild.close_stdin(mut child)
+    let input = std.bytes.of_str(prompt)
+    let sent = 0u64
     let chunk = std.bytes.Bytes.new()
     let line = std.bytes.Bytes.new()
+    let closed = false
     let exit: Option<std.sys.Exit> = .None
     let checked = std.sys.Clock.now()
     loop {
+        // A bit at a time between reads: a harness that does not read yet must still hear a cancel.
+        if sent < input.len() {
+            sent += std.sys.IoChild.write_some(mut child, input[sent..]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => 0
+                // A harness that dies at once. Its exit status and stderr say why.
+                std.sys.IoError { kind: .BrokenPipe, .. } => input.len() - sent
+                _ => ?
+            }
+        }
+        if sent >= input.len() { std.sys.IoChild.close_stdin(mut child) }
+
         chunk.clear()
         let quiet = false
-        let n = std.sys.IoChild.read_stdout_within(mut child, mut chunk, POLL_NS) catch {
-            std.sys.IoError { kind: .TimedOut, .. } => {
-                quiet = true
-                0u64
+        if !closed {
+            let n = std.sys.IoChild.read_stdout_within(mut child, mut chunk, if sent < input.len() { 5_000_000 } else { POLL_NS }) catch {
+                std.sys.IoError { kind: .TimedOut, .. } => {
+                    quiet = true
+                    0u64
+                }
+                _ => ?
             }
-            _ => ?
+            if n > 0 { take_lines(a.harness, chunk, mut line, mut t, log)? }
+            closed = n == 0 && !quiet
+            // At once, not at the end: a crash from here on must resume this session, not start another.
+            if t.began && !a.born { a = keep_session(home, a.name, t)? }
         }
-        if n > 0 { take_lines(a.harness, chunk, mut line, mut t, log)? }
-        // At once, not at the end: a crash from here on must resume this session, not start another.
-        if t.began && !a.born { a = keep_session(home, a.name, t)? }
-        if n == 0 && !quiet { break }
+        if exit is .None { exit = if closed { std.sys.IoChild.wait_within(mut child, POLL_NS)? } else { std.sys.IoChild.try_wait(mut child)? } }
         // Something it left in the background can hold its stdout open after it exits.
-        if quiet && exit is .Some(_) { break }
-        if exit is .None { exit = std.sys.IoChild.try_wait(mut child) catch { std.sys.IoError { .. } => .None } }
-        if std.sys.Clock.now() - checked >= POLL_NS {
-            checked = std.sys.Clock.now()
-            let now = load_agent(home, a.name)?
-            if !now.wake.is_empty() { rouse_now(home, a.name)? }
-            if now.interrupt {
-                // It asks, and the caller's abort insists 5 seconds later.
-                std.sys.Process.kill(pid, 15) catch { std.os.Errno { .. } => () }
-                let _ = std.sys.IoChild.wait_within(mut child, 5_000_000_000) catch { std.sys.IoError { .. } => .None }
-                return .Interrupted
-            }
+        if exit is .Some(status) && (closed || quiet) {
+            if line.len() > 0 { take_lines(a.harness, b"\n", mut line, mut t, log)? }
+            return .Exited(status)
         }
-    }
-    if line.len() > 0 { take_lines(a.harness, b"\n", mut line, mut t, log)? }
-    if exit is .None { exit = std.sys.IoChild.wait_within(mut child, 10_000_000_000) catch { std.sys.IoError { .. } => .None } }
-    match exit {
-        .Some(status) => End.Exited(status)
-        .None => End.Stuck
+        if exit is .Some(_) || std.sys.Clock.now() - checked < POLL_NS { continue }
+        checked = std.sys.Clock.now()
+        let now = load_agent(home, a.name)?
+        if !now.wake.is_empty() { rouse_now(home, a.name)? }
+        if now.interrupt {
+            // It asks, and the caller's abort insists 5 seconds later.
+            std.sys.Process.kill(std.sys.IoChild.pid(child).to_u64(), 15) catch { std.os.Errno { .. } => () }
+            let _ = std.sys.IoChild.wait_within(mut child, 5_000_000_000) catch { std.sys.IoError { .. } => .None }
+            return .Interrupted
+        }
     }
 }
 
@@ -335,16 +407,6 @@ priv fn take_lines(harness: str, chunk: [u8], mut line: std.bytes.Bytes, mut t: 
         line.clear()
     }
     line.push_bytes(chunk[from..])
-}
-
-pub fn note_pid(home: str, name: str, pid: u64) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let since = started(pid)
-    let tx = begin(home)?
-    defer Tx.end(move tx)
-    let a = load_agent(home, name)?
-    a.pid = pid
-    a.pid_started = since
-    save_agent(home, a)?
 }
 
 /// Records that the harness has made the session, so that the next turn resumes it.
@@ -389,14 +451,15 @@ priv const NESTED: [str; 14] = [
     "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS"
 ]
 
-/// This process's environment for a harness, with what `regent` needs to know which agent calls it.
-pub fn child_env(home: str, name: str) -> Vec<str> needs { std.sys.Env } {
+/// This process's environment for a harness, with what `regent` needs to know who calls it.
+pub fn child_env(home: str, a: Agent) -> Vec<str> needs { std.sys.Env } {
     let out: Vec<str> = []
     for v in std.sys.Env.vars() {
         if v.0.starts_with("REGENT_") || (NESTED.any { n => n == v.0 }) { continue }
         out.push("${v.0}=${v.1}")
     }
     out.push("REGENT_HOME=$home")
-    out.push("REGENT_AGENT=$name")
+    out.push("REGENT_AGENT=${a.name}")
+    out.push("REGENT_RUN=${a.run}")
     out
 }

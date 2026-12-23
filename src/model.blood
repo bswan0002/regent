@@ -38,9 +38,13 @@ pub struct Agent {
     pub wake: Vec<str> = []
     /// Until this time (ms) no runner starts, so that an attach can take over.
     pub yield_until: u64 = 0
-    /// The harness process, and when `ps` says it started, so that a reused pid is never killed.
+    /// Names one run of the harness: a turn, or an attached TUI. What that process reports carries
+    /// it, so a process left over from an earlier run cannot speak for this one.
+    pub run: str = ""
+    /// The harness process, and a time (ms) at which it was running. Another process with that pid
+    /// can only have started later, which is how a reused pid is told apart.
     pub pid: u64 = 0
-    pub pid_started: str = ""
+    pub pid_at: u64 = 0
     pub created: u64 = 0
 }
 
@@ -111,12 +115,19 @@ pub struct Message {
 /// Something the person or agent at the command line can fix.
 pub struct Fault { pub text: str }
 
-/// Letters, digits, `.`, `_` and `-`, as an agent's name is also a file name.
+/// Lower-case letters, digits, `.`, `_` and `-`, as an agent's name is also a file name. Capitals
+/// are out because macOS would take `Bot` and `bot` for the same file.
 pub fn valid_name(name: str) -> bool {
     if name.is_empty() || name.len() > 64 || name.starts_with(".") || name.starts_with("-") { return false }
     for c in std.bytes.of_str(name) {
-        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
         if !ok { return false }
     }
     true
+}
+
+/// Whether `name` reads as a message's id, such as `m12` or `m12.r`.
+pub fn is_message_id(name: str) -> bool {
+    let n = name.replace(".r", "")
+    n.len() > 1 && n.starts_with("m") && (try { std.num.parse_u64(n[1..])?; true } catch { std.Malformed { .. } => false, std.Overflow { .. } => true })
 }

@@ -25,8 +25,10 @@ pub fn main() -> u8 needs { std.sys.Host } {
     }
 }
 
+priv fn asks_help(w: str) -> bool { w == "help" || w == "--help" || w == "-h" }
+
 priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
-    if words.is_empty() || words[0] == "help" || (words.any { w => w == "--help" || w == "-h" }) {
+    if words.is_empty() || asks_help(words[0]) || (words.len() == 2 && asks_help(words[1])) {
         say(HELP.trim())?
         return 0
     }
@@ -49,15 +51,21 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoEr
         "wait" => return cmd_wait(home, rest)?
         "reply" => cmd_reply(home, rest)?
         "cancel" => cmd_cancel(home, rest)?
-        "retry" => cmd_retry(home, rest)?
         "show" => cmd_show(home, rest)?
         "inbox" => cmd_inbox(home, rest)?
         "up" => revive(home)?
         "next" => cmd_next(home, rest)?
         "settle" => cmd_settle(home, rest)?
-        "_run" => run(home, rest[0], rest.len() > 1)?
+        // Regent's own: a runner, a harness process about to start, and what a TUI's adapter calls.
+        "_run" => {
+            let args = parse_args(rest, ["--after"])?
+            if args.rest.len() != 1 { fail Fault { text: "expected an agent" } }
+            run(home, args.rest[0], args.has("--after"))?
+        }
+        "_begin" => cmd_begin(home, rest)?
         "_hook" => cmd_hook(home, rest)?
-        "_channel" => cmd_channel(home, rest)?
+        "_deliver" => cmd_deliver(home)?
+        "_channel" => cmd_channel(home)?
         _ => fail Fault { text: "no command ${words[0]}: see `regent help`" }
     }
     0

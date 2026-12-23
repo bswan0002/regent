@@ -23,10 +23,12 @@ This is an experiment written in [Blood](https://blood-lang.org). It shares no c
 You need macOS 15 on Apple silicon, or Linux, and Clang 16 or later.
 
 ```sh
-scripts/install.sh ~/some/dir    # fetches the pinned Blood compiler if you do not have it
+scripts/install.sh ~/regent-blood    # fetches the pinned Blood compiler if you do not have it
+export PATH="$HOME/regent-blood:$PATH"
+regent --version                     # regent 0.1.0
 ```
 
-The result is one program of about 1 MB with no runtime to install. The script stops if `~/some/dir/regent` is a different program. To remove Regent, delete that file and `~/.regent`.
+The result is one program of about 1 MB with no runtime to install. The script never replaces a different program called `regent`, such as the Node one. To remove this one, delete that directory and `~/.regent`.
 
 ## Try it without a model
 
@@ -70,8 +72,9 @@ This opens the sandbox. The agents and commands that it starts through Regent ru
 | A wake-up when CI ends | `regent run -- gh pr checks 12 --watch` |
 | A worktree for each agent | `regent new fix-12 -w 'git worktree add -q ../fix-12 -b fix-12 && echo ../fix-12'` |
 | A reusable kind of agent | a role file, below |
-| An agent in a new terminal pane | `rex split -- regent attach fix-12`, or the same with tmux |
-| Something done on every event | `tail -n 0 -f ~/.regent/events.jsonl \| while read -r e; do ...; done` |
+| An agent in a new terminal pane | `rex split --env PATH --env REGENT_HOME -- regent attach fix-12` |
+| A view of the fleet | `while :; do clear; regent ls; sleep 1; done` in a pane |
+| Something done on every event | `tail -n 0 -f "${REGENT_HOME:-$HOME/.regent}/events.jsonl" \| while read -r e; do ...; done` |
 | A question for you | the agent runs `regent send human "..."`, and you run `regent reply ID "..."` |
 | A script as an agent | `regent new triage -- ./triage.sh`; its stdin is the message, and `REGENT_AGENT` and `REGENT_MESSAGE` say which |
 
@@ -95,7 +98,12 @@ regent new fix-12 -r worker && regent send fix-12 "Ticket 12"
 
 ## Attach
 
-`regent attach NAME` opens the agent's session in its harness's own TUI, in this terminal. Messages keep arriving in the TUI while you use it, and what you type is not mistaken for an answer to one. When you close it, the agent goes on without a terminal, including a turn you cut off.
+`regent attach NAME` opens the agent's session in its harness's own TUI, in this terminal. Messages keep arriving in the TUI while you use it, and a turn that you start is not taken for the answer to one. When you close the TUI:
+
+- A message that the agent was working on goes on without a terminal.
+- Work that you typed into the TUI stops, as it would without Regent. To give work and leave, use `regent send`.
+
+If you interrupt the agent while it works on a message, what you type next counts as part of that work.
 
 - **Claude Code** shows a warning about development channels each time, because the adapter is not on Anthropic's list. Press Enter.
 - **Codex and OpenCode** have no adapter yet. Messages wait until you close the TUI.
@@ -104,11 +112,13 @@ regent new fix-12 -r worker && regent send fix-12 "Ticket 12"
 ## When something goes wrong
 
 - `regent log NAME` shows what an agent's turns did, and `regent show ID` everything about a message.
-- An agent whose runner died is `stalled`. Its message starts again with the next `send` to it, or with `regent up`. A message that kills its runner three times fails.
+- An agent whose runner died is `stalled`. Its message starts again with the next `send` to it, or with `regent up`, after what is left of the old turn is stopped. A message that kills its runner three times fails.
 - After a reboot nothing starts by itself. Run `regent up` when you log in.
 - An agent runs with the environment of the shell that started the work, such as yours when you ran `send`.
 
-Everything is a JSON file under `~/.regent`, readable by you only. Nothing is ever deleted from it: remove `done/` and `logs/` yourself when they grow.
+Everything is a JSON file under `~/.regent`, in a directory that only you can open. It includes the commands that agents ran, and instructions appear in the harness's command line, so keep secrets out of both. Regent deletes nothing. Clear out `done/` and `logs/` yourself when they grow, while `regent ls` shows every agent idle.
+
+Agents are not protected from each other. Any of them can send as another by setting `REGENT_AGENT`, or edit the files.
 
 ## License
 

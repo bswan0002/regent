@@ -35,12 +35,15 @@ pub fn open_home() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoEr
         }
     }
     if !home.starts_with("/") { fail Fault { text: "REGENT_HOME must be an absolute path: $home" } }
-    if !std.sys.Fs.exists("$home/open")? {
-        if !std.sys.Fs.exists(home)? {
-            std.sys.Fs.make_dir_all(std.path.parent(home) ?? "/")?
-            std.sys.Fs.create_dir_mode(home, 0o700) catch { std.sys.IoError { kind: .Exists, .. } => (), _ => ? }
-        }
-        for sub in ["agents", "done", "logs", "removed", "roles", "open"] { std.sys.Fs.make_dir_all("$home/$sub")? }
+    if !std.sys.Fs.exists(home)? {
+        std.sys.Fs.make_dir_all(std.path.parent(home) ?? "/")?
+        std.sys.Fs.create_dir_mode(home, 0o700) catch { std.sys.IoError { kind: .Exists, .. } => (), _ => ? }
+    }
+    // It holds what agents said and the commands they run. This one directory's mode guards it all.
+    let st = std.sys.Fs.stat(home)?
+    if !(st.kind is .Dir) || (st.mode & 0o077) != 0 { fail Fault { text: "others can open $home: run `chmod 700 $home` if it is yours" } }
+    for sub in ["agents", "done", "logs", "removed", "roles", "open"] {
+        if !std.sys.Fs.exists("$home/$sub")? { std.sys.Fs.make_dir_all("$home/$sub")? }
     }
     home
 }

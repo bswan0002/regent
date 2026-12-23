@@ -67,3 +67,9 @@ test "clip cuts between characters" {
     assert clip("aé", 2) == "a…"
     assert clip("abc", 3) == "abc"
 }
+
+test "ps's elapsed times" {
+    assert parse_etime("00:05")? == 5
+    assert parse_etime("01:02:03")? == 3723
+    assert parse_etime("2-01:00:00")? == 176400
+}

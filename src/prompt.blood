@@ -18,7 +18,8 @@ To hand work out, send requests and end your turn. Each reply starts a new turn 
       --join                 wake me once, when every --join request has ended
       --note                 no answer wanted
   $cli run -- COMMAND        run a command in the background and wake me with its output
-  $cli wait ID...            or block here until these are answered, for quick ones only
+  $cli send human "TEXT"     ask the person; end your turn, and the answer wakes you
+  $cli roles                 the kinds of agent that -r makes
   $cli ls, show ID, log NAME, cancel ID, help
 
 Pass long text on stdin: $cli send NAME - < file
@@ -40,12 +41,18 @@ pub fn heading(m: Message) -> str {
     }
 }
 
+/// A body with every line that could pass for a heading marked, so that a sender cannot speak as another.
+priv fn quote(body: str) -> str {
+    if !body.contains("[regent") { return body.clone() }
+    std.text.join([if line.trim().starts_with("[regent") { "> $line" } else { line.clone() } for line in body.lines()], "\n")
+}
+
 /// What a turn over `turn` starts with. `asked_by` is the sender of the request being served, when
 /// `turn` is replies to requests sent for it, and `open` is how many of those are still out.
 pub fn frame(turn: [Message], served: Option<Message>, open: u64) -> str {
     let out = ""
     if turn[0].resumed { out.push("[regent] Your last turn was cut off before it finished. Pick it up from where it stopped. It was about this:\n\n") }
-    for m in turn { out.push("${heading(m)}\n${m.body}\n\n") }
+    for m in turn { out.push("${heading(m)}\n${quote(m.body)}\n\n") }
     if turn[0].kind is .Reply && served is .Some(r) && r.state.is_open() {
         if open > 0 {
             out.push("[regent] You are serving ${r.id} from ${r.from}. $open more to come, and each wakes you.")

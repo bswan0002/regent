@@ -40,16 +40,16 @@ fi
 fifo=$REGENT_HOME/fifo; mkfifo "$fifo"
 { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
   echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-  while [ ! -e "$REGENT_HOME/tui-done" ]; do sleep 0.1; done; } | "$REGENT_CLI" _channel "$REGENT_AGENT" > "$fifo" &
+  while [ ! -e "$REGENT_HOME/tui-done" ]; do sleep 0.1; done; } | "$REGENT_CLI" _channel > "$fifo" &
 {
   read -r hello; echo "$hello" > "$REGENT_HOME/tui-hello"
   read -r push; echo "$push" > "$REGENT_HOME/tui-push"
 } < "$fifo"
 content=$(printf %s "$push" | sed 's/.*"content":\(".*"\),"meta".*/\1/')
-printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | "$REGENT_CLI" _hook "$REGENT_AGENT" UserPromptSubmit
-printf '{"session_id":"%s","last_assistant_message":"to the person"}' "$session" | "$REGENT_CLI" _hook "$REGENT_AGENT" Stop
-printf '{"session_id":"%s","prompt":%s}' "$session" "$content" | "$REGENT_CLI" _hook "$REGENT_AGENT" UserPromptSubmit
-printf '{"session_id":"%s","last_assistant_message":"from the TUI"}' "$session" | "$REGENT_CLI" _hook "$REGENT_AGENT" Stop
+printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | "$REGENT_CLI" _hook UserPromptSubmit
+printf '{"session_id":"%s","last_assistant_message":"to the person"}' "$session" | "$REGENT_CLI" _hook Stop
+printf '{"session_id":"%s","prompt":%s}' "$session" "$content" | "$REGENT_CLI" _hook UserPromptSubmit
+printf '{"session_id":"%s","last_assistant_message":"from the TUI"}' "$session" | "$REGENT_CLI" _hook Stop
 : > "$REGENT_HOME/tui-done"
 wait
 rm "$fifo"

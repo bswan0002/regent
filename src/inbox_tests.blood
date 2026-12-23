@@ -133,6 +133,45 @@ test "a message that kills its runner three times fails" {
     }
 }
 
+test "when that message was the last answer awaited, the request fails too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        world(["a", "b"])?
+        let top = ask(HUMAN, "a", false)?
+        claim(H, "a")?
+        ask("a", "b", false)?
+        settle(H, "a", true, "")?
+        claim(H, "b")?
+        settle(H, "b", true, "poison")?
+        for _ in 0..MAX_ATTEMPTS {
+            claim(H, "a")?
+            requeue(H, "a", true)?
+        }
+        assert state_of(top)? is .Failed
+        assert open_messages(H)?.len() == 1
+    }
+}
+
+test "work that outlives its turn stays with its own request, or with none" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        world(["a", "b"])?
+        let top = ask(HUMAN, "a", false)?
+        claim(H, "a")?
+        ask("a", "b", false)?
+        settle(H, "a", true, "")?
+        assert origin(H, top)? == top
+        cancel(H, top, HUMAN)?
+        let refusal = try { origin(H, top)? } catch {
+            Fault { text } => text
+            _ => ?
+        }
+        assert refusal.contains("cancelled")
+        let next = ask(HUMAN, "a", false)?
+        claim(H, "a")?
+        settle(H, "a", true, "")?
+        assert origin(H, next)? == ""
+    }
+}
+
 test "cancelling takes everything sent for a request, and tells only who has to know" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         world(["a", "b"])?
@@ -193,6 +232,8 @@ priv fn random_step(name: str, mut d: Dice, mut budget: u64) -> bool needs { std
         let to = ["a", "b", "c", "d"][d.roll(4)].clone()
         let id = ask(name, to, d.roll(2) == 0)?
         if d.roll(8) == 0 { cancel(H, id, name)? }
+        // What `wait` and `inbox` do with an answer that came during the turn.
+        if d.roll(4) == 0 { for m in open_messages(H)? { if m.kind is .Reply { collect(H, m.id, name)? } } }
     }
     settle(H, name, d.roll(6) != 0, "text")?
     true
@@ -218,9 +259,10 @@ test "after a crash at any write, every request still ends and is answered once"
             let sent: Vec<str> = []
             for _ in 0..3 { sent.push(ask(HUMAN, ["a", "b"][d.roll(2)], d.roll(2) == 0)?) }
             let budget: u64 = 12
-            // Twice, so that the second can fall in the recovery from the first.
-            for _ in 0..2 {
-                Crash.arm(2 + d.roll(150))
+            // Again and again: in the recovery from the last one, and in the same message's turn until
+            // it gives up.
+            for _ in 0..4 {
+                Crash.arm(2 + d.roll(80))
                 try {
                     for name in ["a", "b", "c", "d"] {
                         if !load_agent(H, name)?.turn.is_empty() { requeue(H, name, true)? }

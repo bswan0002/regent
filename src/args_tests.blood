@@ -17,8 +17,8 @@ test "what is not a flag is refused, not ignored" {
 }
 
 test "names are safe as file names" {
-    assert valid_name("fix-12.b_C")
-    for bad in ["", ".x", "-x", "a/b", "a b", "é"] { assert !valid_name(bad) }
+    assert valid_name("fix-12.b_c")
+    for bad in ["", ".x", "-x", "a/b", "a b", "é", "Bot"] { assert !valid_name(bad) }
 }
 
 test "a role is settings and instructions" {

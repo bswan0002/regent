@@ -11,7 +11,7 @@ Agents
                        With -- COMMAND, each message is that command's stdin and its output
                        is the answer. -w runs a shell command that makes a workspace and
                        prints its path. -i gives instructions, -a an argument for the harness.
-  set NAME ...         change any of those
+  set NAME ...         change any of those but the role and the workspace
   ls [--json]          every agent and what it is doing
   log NAME [-f]        what its turns did
   attach NAME [--now]  open its session in the harness's own TUI, here
@@ -30,17 +30,16 @@ Messages
                        block until these have ended, and print the answers
   reply ID [TEXT|-]    answer a message yourself, before or instead of your turn's final text
   cancel ID|NAME       end a message, and all that was sent for it
-  retry ID             send a failed or cancelled message again
   show ID|NAME         everything known about it, as JSON
   inbox                what was sent to you: read answers are cleared, requests stay
 
 Keeping it going
   up                   start whatever should be running, after a crash or a reboot
 
-Writing an adapter for a TUI
-  next NAME            take the next message as JSON, or print nothing
+Running an agent yourself, made with `new NAME -H none`
+  next NAME            take its next message as JSON, or print nothing
   settle NAME [--failed]
-                       end its turn; stdin is the final text
+                       end the turn; stdin is the final text
 
 State is in $$REGENT_HOME (~/.regent): JSON files, and events.jsonl to follow with tail -f.
 """
@@ -84,7 +83,8 @@ pub const AGENT_FLAGS: [str; 8] = [
 pub fn cmd_new(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let args = parse_args(words, AGENT_FLAGS)?
     let name = one(args, "name")?
-    if !valid_name(name) || name == HUMAN { fail Fault { text: "$name cannot be a name: use letters, digits, `.`, `_` and `-`" } }
+    if !valid_name(name) || name == HUMAN { fail Fault { text: "$name cannot be a name: use lower-case letters, digits, `.`, `_` and `-`" } }
+    if is_message_id(name) { fail Fault { text: "$name would be taken for a message" } }
     if agent_exists(home, name)? { fail Fault { text: "$name exists: `regent rm $name` puts it away" } }
     let a = Agent { name: name.clone(), harness: "claude", dir: cwd()?, creator: caller(), created: now_ms() }
     let role = Role { name: "" }
@@ -143,6 +143,7 @@ priv fn workspace(make: str, dir: str, name: str) -> str needs { std.sys.Host } 
     let path = ""
     for line in out.stdout.lines() { if !line.trim().is_empty() { path = line.trim() } }
     let full = std.sys.Fs.resolve(std.path.join(dir, path)) catch { std.sys.IoError { .. } => fail Fault { text: "the workspace command printed no directory: $path" } }
+    if path.is_empty() { fail Fault { text: "the workspace command printed no directory" } }
     if !(std.sys.Fs.stat(full)?.kind is .Dir) { fail Fault { text: "the workspace command printed no directory: $path" } }
     full
 }
@@ -156,6 +157,9 @@ pub fn cmd_set(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.I
     let a = load_agent(home, name)?
     let was = a.harness.clone()
     apply(mut a, args)?
+    if a.harness != was || !args.after.is_empty() {
+        if is_live(home, name)? || !a.turn.is_empty() { fail Fault { text: "$name is in a turn: change its harness when that has ended" } }
+    }
     if a.harness != was {
         // Another harness cannot read the old one's session.
         a.session = new_session(a.harness)?
@@ -187,10 +191,18 @@ priv fn send(home: str, d: Draft) -> str needs { std.sys.Host } fails { std.sys.
     {
         let tx = begin(home)?
         defer Tx.end(move tx)
-        id = post(home, d)?
+        id = post_as_caller(home, d)?
         if d.to != HUMAN { wake(home, [d.to.clone()])? }
     }
     id
+}
+
+/// Posts for the request that the caller's turn is about, even when that turn is over.
+priv fn post_as_caller(home: str, d: Draft) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, Fault } {
+    let draft = d.clone()
+    let ids = (std.sys.Env.var("REGENT_MESSAGE") ?? "").split(" ")
+    if !ids[0].is_empty() { draft.parent = .Some(origin(home, ids[0])?) }
+    post(home, draft)?
 }
 
 pub fn cmd_run(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
@@ -205,13 +217,14 @@ pub fn cmd_run(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.I
         once: true
         created: now_ms()
     }
-    {
-        let tx = begin(home)?
-        defer Tx.end(move tx)
-        a.name = "run-${next_n(home)?}"
-        save_agent(home, a)?
-    }
-    say(send(home, Draft { to: a.name.clone(), from: caller(), body: "", join: args.has("--join") })?)?
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    a.name = "run-${next_n(home)?}"
+    while agent_exists(home, a.name)? { a.name = "run-${next_n(home)?}" }
+    save_agent(home, a)?
+    let id = post_as_caller(home, Draft { to: a.name.clone(), from: caller(), body: "", join: args.has("--join") })?
+    wake(home, [a.name.clone()])?
+    say(id)?
 }
 
 pub fn cmd_wait(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
@@ -232,6 +245,7 @@ priv fn await(home: str, ids: [str], any: bool, limit: Option<u64>) -> u8 needs 
     let status: u8 = 0
     let begun = std.sys.Clock.now()
     let nudged = begun
+    let hinted = false
     while !left.is_empty() {
         let still: Vec<str> = []
         for id in left {
@@ -243,7 +257,7 @@ priv fn await(home: str, ids: [str], any: bool, limit: Option<u64>) -> u8 needs 
             {
                 let tx = begin(home)?
                 defer Tx.end(move tx)
-                collect(home, id, me)?
+                collect(home, "$id.r", me)?
             }
             if ids.len() > 1 { say("=== $id ${m.to} ${m.state.label()}")? }
             say(m.reply)?
@@ -258,10 +272,20 @@ priv fn await(home: str, ids: [str], any: bool, limit: Option<u64>) -> u8 needs 
             // Whoever waits is the one who would notice that a runner died.
             nudged = now
             revive(home)?
+            if me == HUMAN && !hinted && has_question(home)? {
+                hinted = true
+                std.sys.Stdio.eprintln("an agent is asking you something: `regent inbox` shows it")
+            }
         }
         std.sys.Clock.sleep(std.time.millis(25))
     }
     status
+}
+
+priv fn has_question(home: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let tx = begin(home)?
+    defer Tx.end(move tx)
+    open_messages(home)?.any { m => m.to == HUMAN && m.kind is .Request }
 }
 
 pub fn cmd_reply(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
@@ -272,6 +296,7 @@ pub fn cmd_reply(home: str, words: [str]) needs { std.sys.Host } fails { std.sys
     let tx = begin(home)?
     defer Tx.end(move tx)
     let m = find_message(home, args.rest[0])?
+    if !(m.kind is .Request) { fail Fault { text: "${m.id} is not a request, so it takes no answer" } }
     if !m.state.is_open() { fail Fault { text: "${m.id} is ${m.state.label()} already" } }
     if m.to != me && me != HUMAN { fail Fault { text: "${m.id} was sent to ${m.to}, not to you" } }
     let who = finish(home, move m, .Done, text, true)?
@@ -284,19 +309,15 @@ pub fn cmd_cancel(home: str, words: [str]) needs { std.sys.Host } fails { std.sy
     defer Tx.end(move tx)
     let ids: Vec<str> = []
     if agent_exists(home, what)? {
-        ids = [m.id.clone() for m in open_messages(home)? if m.to == what]
+        // An answer goes when the request that waits for it does.
+        ids = [m.id.clone() for m in open_messages(home)? if m.to == what && (!(m.kind is .Reply) || m.parent.is_empty())]
     } else {
-        if !(find_message(home, what)?.state.is_open()) { fail Fault { text: "$what has ended already" } }
+        let m = find_message(home, what)?
+        if m.kind is .Reply { fail Fault { text: "$what is an answer: cancel the request that waits for it" } }
+        if !m.state.is_open() { fail Fault { text: "$what has ended already" } }
         ids.push(what.clone())
     }
     for id in ids { wake(home, cancel(home, id, caller())?)? }
-}
-
-pub fn cmd_retry(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let id = one(parse_args(words, [])?, "message")?
-    let m = find_message(home, id)?
-    if !(m.state is .Failed | .Cancelled) { fail Fault { text: "$id is ${m.state.label()}: only a failed or cancelled message is sent again" } }
-    say(send(home, Draft { to: m.to.clone(), from: m.from.clone(), body: m.body.clone(), kind: m.kind, join: m.join, parent: .Some(m.parent.clone()) })?)?
 }
 
 /// What an agent is doing, as `ls` shows it.
@@ -367,9 +388,16 @@ priv fn tree(all: [Status], s: Status, depth: u64, mut rows: Vec<Vec<str>>) {
     let name = ""
     for _ in 0..depth { name.push("  ") }
     name.push(s.name)
-    rows.push([name, s.harness.clone(), s.state.clone(), s.serving.clone(), "${s.open}", s.dir.clone()])
+    rows.push([name, s.harness.clone(), s.state.clone(), s.serving.clone(), "${s.open}", shorten(s.dir)])
     if depth > 16 { return }
     for o in all { if o.creator == s.name && o.name != s.name { tree(all, o, depth + 1, mut rows) } }
+}
+
+/// The end of a path, which is the part that tells workspaces apart.
+priv fn shorten(dir: str) -> str {
+    if dir.len() <= 32 { return dir.clone() }
+    let parts = dir.split("/")
+    "…/${parts[parts.len() - 1]}"
 }
 
 priv fn table(rows: [Vec<str>]) -> str {
@@ -421,6 +449,8 @@ pub fn cmd_inbox(home: str, words: [str]) needs { std.sys.Host } fails { std.sys
     defer Tx.end(move tx)
     for m in open_messages(home)? {
         if m.to != me || !(m.state is .Queued) { continue }
+        // An agent's own request waits for this one to wake it.
+        if me != HUMAN && m.kind is .Reply && !m.parent.is_empty() && find_message(home, m.parent)?.state is .Waiting { continue }
         let about = if m.kind is .Reply { "${if m.outcome is .Done { "answer to" } else { "no answer (${m.outcome.label()}) to" }} ${m.re} from ${m.from}" } else if m.kind is .Note { "${m.id}, a note from ${m.from}" } else { "${m.id} from ${m.from}, answer with `regent reply ${m.id} TEXT`" }
         say("=== $about\n${m.body}\n")?
         if !(m.kind is .Request) { let _ = finish(home, move m.clone(), .Done, "", false)? }
@@ -434,14 +464,17 @@ pub fn cmd_rm(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.Io
     let name = one(args, "agent")?
     let tx = begin(home)?
     defer Tx.end(move tx)
-    let _ = load_agent(home, name)?
-    let mine = [m.id.clone() for m in open_messages(home)? if m.to == name]
+    if load_agent(home, name)?.attached { fail Fault { text: "$name is attached: close its TUI first" } }
+    // Both ways: an answer to what it asked must not find a new agent of the same name.
+    let mine = [m.id.clone() for m in open_messages(home)? if m.to == name || (m.from == name && m.kind is .Request)]
     if !mine.is_empty() && !args.has("--force") { fail Fault { text: "$name has ${mine.len()} open messages: --force cancels them" } }
-    for id in mine { wake(home, cancel(home, id, caller())?)? }
+    for id in mine {
+        let m = find_message(home, id)?
+        if m.state.is_open() { wake(home, cancel(home, id, if m.from == name { name } else { caller() })?)? }
+    }
     if is_live(home, name)? {
         // It stops by itself, as its messages are gone. Taking its file away first would break it.
         let a = load_agent(home, name)?
-        if a.attached { fail Fault { text: "$name is attached: close its TUI first" } }
         a.once = true
         save_agent(home, a)?
     } else { archive(home, name)? }
