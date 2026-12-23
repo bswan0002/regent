@@ -122,8 +122,7 @@ pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str)
     if wake != "all" && wake != "each" { fail Fault { text: "use --wake all or each" } }
     let batch = if all.len() > 1 { "batch-${f.sequence()}" } else { "" }
     let out: Vec<Creation> = []
-    let lines: Vec<str> = []
-    if !batch.is_empty() { lines.push("$batch ($wake)") }
+    let work: Vec<str> = []
     for target in all {
         let item = create_one(home, mut f, input, target, actor, project, batch) catch {
             Fault { text } => {
@@ -136,14 +135,43 @@ pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str)
             }
             _ => ?
         }
-        if !item.error.is_empty() { lines.push("${item.name} failed: ${item.error}") }
-        else if input.words[0] == "run" { lines.push(item.request.clone()) }
-        else { lines.push("${item.name} ${item.request}".trim()) }
+        if !item.id.is_empty() {
+            let job = f.agent(item.id)?.barrier
+            if !job.is_empty() { work.push(job) }
+        }
         out.push(item)
     }
-    if args.has("--json") {
-        if batch.is_empty() { return result(std.json.encode(out[0])) }
-        return result("{\"batch\":${j(batch)},\"wake\":${j(wake)},\"targets\":${std.json.encode(out)}}")
+    let record = CreateResult { json: args.has("--json"), wait: input.words[0] == "run", batch, wake, targets: out }
+    if work.is_empty() { return display_creation(record) }
+    Response { format: "create", work, output: std.json.encode(record) }
+}
+
+@derive(std.Json)
+priv struct CreateResult { json: bool, wait: bool, batch: str, wake: str, targets: Vec<Creation> }
+
+pub fn creations_done(encoded: str, done: [Job]) -> Response {
+    let r = std.json.decode<CreateResult>(encoded) catch { std.json.Bad { .. } => return problem("invalid creation receipt") }
+    for i in 0..r.targets.len() {
+        for job in done {
+            if job.agent == r.targets[i].id && !job.error.is_empty() { r.targets[i].error = job.error.clone() }
+        }
+    }
+    display_creation(r)
+}
+
+priv fn display_creation(r: CreateResult) -> Response {
+    let lines: Vec<str> = []
+    if r.batch.is_empty() {
+        if !r.targets[0].error.is_empty() { return problem(r.targets[0].error) }
+        if r.json { return result(std.json.encode(r.targets[0])) }
+    } else {
+        if r.json { return result("{\"batch\":${j(r.batch)},\"wake\":${j(r.wake)},\"targets\":${std.json.encode(r.targets)}}") }
+        lines.push("${r.batch} (${r.wake})")
+    }
+    for item in r.targets {
+        if !item.error.is_empty() { lines.push("${item.name} failed: ${item.error}") }
+        else if r.wait { lines.push(item.request.clone()) }
+        else { lines.push("${item.name} ${item.request}".trim()) }
     }
     result(std.text.join(lines, "\n"))
 }
@@ -221,6 +249,8 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
         if actor != HUMAN { fail Fault { text: "use a configured workspace provider" } }
         a.dir = workspace(make, a.dir, name)?
     }
+    plan_workspace(mut f, mut a, p, args)?
+    name = a.name.clone()
     f.put_agent(a)
     let request = if wait || !task.is_empty() {
         f.post(Draft {

@@ -36,6 +36,8 @@ pub struct Agent {
     pub custom_instructions: bool = false
     pub isolation: str = "shared"
     pub branch: str = ""
+    pub checkout: Workspace = Workspace {}
+    pub barrier: str = ""
     pub auto_attach: bool = false
     pub blocked: str = ""
     pub layout: Vec<str> = []

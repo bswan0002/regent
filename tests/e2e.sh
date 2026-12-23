@@ -159,6 +159,14 @@ test_config() {
   python3 "$here/config.py" || fail "configuration"
 }
 
+test_worktrees() { python3 "$here/workspaces.py" simple || fail "worktree lifecycle"; }
+test_branches() { python3 "$here/workspaces.py" branches || fail "branch safeguards"; }
+test_multi_repo() { python3 "$here/workspaces.py" multi || fail "multi-repository creation"; }
+test_workspace_commands() { python3 "$here/workspaces.py" commands || fail "workspace commands"; }
+test_worktrunk() {
+  [ "${TEST_WT:-0}" != 1 ] || python3 "$here/workspaces.py" wt || fail "Worktrunk"
+}
+
 test_tui() {
   $R new pilot -H none || { fail new; return; }
   python3 "$here/terminal.py" || fail "terminal client"

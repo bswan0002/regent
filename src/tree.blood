@@ -80,7 +80,7 @@ pub fn validate_name(name: str) fails { Fault } {
     if !valid_name(name) || reserved { fail Fault { text: "invalid thread name $name" } }
 }
 
-pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) -> Response fails { Fault } {
+pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     let args = parse_args(w, ["--json", "--reset", "--force", "--if-idle", "--parent=", "--no-parent", "--reason="])?
     if args.rest.len() != (if cmd == "rename" { 2 } else { 1 }) { fail Fault { text: "expected a thread${if cmd == "rename" { " and new name" } else { "" }}" } }
     let a = f.find_thread(scope, args.rest[0])?
@@ -92,15 +92,25 @@ pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) ->
         return result(if json { "{\"left\":$left,\"held\":$held,\"released\":$released,\"limit\":${a.limit}}" }
             else { "${a.name}: $left/${a.limit} wakes, $held held, $released released" })
     }
+    let work: Vec<str> = []
+    if !a.barrier.is_empty() && cmd != "stop" { fail Fault { text: "waiting for ${a.barrier}" } }
     if cmd == "unarchive" {
         if a.archived {
             if (try f.find_thread(a.project, a.name)).is_ok() { fail Fault { text: "${a.name} is taken" } }
             if !a.run.is_empty() { fail Fault { text: "wait for the host to finish closing" } }
+            let _ = project_for(home, a.project, a.dir)?
             f.place(mut a, args, actor)?
-            a.archived = false
-            a.archived_at = 0
-            a.stopped = false
-            a.stop_reason = ""
+            if !a.checkout.state.is_empty() {
+                if a.checkout.state == "failed" { fail Fault { text: "this workspace failed to start" } }
+                if f.using_workspace(a) && a.checkout.state != "kept" { fail Fault { text: "workspace still in use" } }
+                a.barrier = f.workspace_job(a, "restore", false, "")
+                work.push(a.barrier.clone())
+            } else {
+                a.archived = false
+                a.archived_at = 0
+                a.stopped = false
+                a.stop_reason = ""
+            }
             f.put_agent(a)
         }
     } else if cmd == "rename" {
@@ -108,6 +118,10 @@ pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) ->
         validate_name(name)?
         if a.archived { fail Fault { text: "unarchive it before renaming it" } }
         if (try f.find_thread(a.project, name)).is_ok() { fail Fault { text: "$name is taken" } }
+        if !a.branch.is_empty() && a.name == a.branch && !a.checkout.explicit {
+            a.barrier = f.workspace_job(a, "rename", false, name)
+            work.push(a.barrier.clone())
+        }
         a.name = name
         f.put_agent(a)
     } else if !a.archived {
@@ -118,6 +132,7 @@ pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) ->
         let close: Vec<str> = []
         for key in tree {
             let t = f.agent(key)?
+            if !t.barrier.is_empty() && archiving { fail Fault { text: "waiting for ${t.barrier}" } }
             if idle {
                 if t.busy || !t.turn.is_empty() || !t.approvals.is_empty() { fail Fault { text: "${t.name} is busy" } }
                 for m in f.open_messages() {
@@ -141,7 +156,17 @@ pub fn tree_command(mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) ->
             return Response { again: true }
         }
         tree.reverse()
-        for id in tree { f.halt(id, actor, args.get("--reason") ?? cmd, archiving)? }
+        for id in tree {
+            f.halt(id, actor, args.get("--reason") ?? cmd, archiving)?
+            let done = f.agent(id)?
+            if archiving && done.checkout.state == "ready" {
+                done.barrier = f.workspace_job(done, "archive", false, "")
+                work.push(done.barrier.clone())
+                f.put_agent(done)
+            }
+        }
     }
-    result(if json { std.json.encode(public_agent(f.agent(a.id)?, actor)) } else { "${a.name} (${a.id})" })
+    let r = result(if json { std.json.encode(public_agent(f.agent(a.id)?, actor)) } else { "${a.name} (${a.id})" })
+    if !work.is_empty() { r.work = work; r.format = if json { "json" } else { "tree" } }
+    r
 }

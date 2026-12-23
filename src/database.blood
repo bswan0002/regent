@@ -6,6 +6,8 @@ pub struct Fleet {
     pub agents: Map<str, Agent> = Map.new()
     pub messages: Map<str, Message> = Map.new()
     pub pending: Vec<str> = []
+    pub jobs: Map<str, Job> = Map.new()
+    pub active: Vec<str> = []
     pub draining: bool = false
     pub heartbeat: Map<str,u64> = Map.new()
     pub serial: u64 = 0
@@ -62,6 +64,10 @@ pub fn restore(mut db: bsqlite.Database) -> Fleet needs { std.sys.Fs } fails { b
         } else if key.starts_with("a/") {
             let a = unpack<Agent>(value)?
             f.agents.insert(a.id.clone(), move a)
+        } else if key.starts_with("j/") {
+            let job = unpack<Job>(value)?
+            if job.ended == 0 { f.active.push(job.id.clone()) }
+            f.jobs.insert(job.id.clone(), move job)
         } else if key.starts_with("m/") {
             let m = unpack<Message>(value)?
             if m.state.is_open() { f.pending.push(m.id.clone()) }

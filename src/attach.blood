@@ -84,6 +84,7 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
             f.put_agent(a)
             return result("detaching")
         }
+        if !a.barrier.is_empty() { fail Fault { text: "waiting for ${a.barrier}" } }
         if a.harness == "exec" || a.harness == "none" || a.archived { fail Fault { text: "${a.name} has no TUI" } }
         if a.attached || a.yield_until > f.now { fail Fault { text: "already attaching or attached" } }
         a.idle_wake = args.get("--idle-wake") ?? a.idle_wake

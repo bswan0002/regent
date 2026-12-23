@@ -1,0 +1,489 @@
+namespace regent
+
+/// Paths and branch tips are facts about the workspace we actually made. The
+/// project file may change later. Never infer a removal path from a new name.
+@derive(std.Json)
+pub struct Checkout {
+    pub repo: str
+    pub path: str = ""
+    pub source: str = ""
+    pub tip: str = ""
+    pub made: bool = false
+}
+
+@derive(std.Json)
+pub struct Workspace {
+    pub state: str = ""
+    pub reason: str = ""
+    pub root: str = ""
+    pub path: str = ""
+    pub provider: str = ""
+    pub base: str = ""
+    pub branch: str = ""
+    pub explicit: bool = false
+    pub repos: Vec<Checkout> = []
+}
+
+@derive(std.Json)
+priv struct WorkPlan {
+    project: str, name: str, workspace: Workspace, force: bool = false, target: str = ""
+}
+
+priv struct Provider {
+    name: str, preset: str, base: str, create: str, remove: str, restore: str
+}
+
+priv fn provider(p: Project) -> Provider needs { std.sys.Fs } fails { Fault } {
+    let file = p.file.clone()
+    let t = file.sub("workspace")?
+    let repo = read_table("${p.info.root}/.regent.toml")?
+    // The checkout is not a source of executable commands.
+    repo.check("workspace_provider workspace")?
+    let local = repo.sub("workspace")?
+    local.check("preset base")?
+    let base = t.string("base", local.string("base", "")?)?
+    let create = t.string("create", "")?
+    let remove = t.string("remove", "")?
+    let restore = t.string("restore", "")?
+    let own = t.has("create") || t.has("remove")
+    let preset = t.choice("preset", "wt", if own { "" } else { local.choice("preset", "wt", "")? })?
+    let inherited = repo.choice("workspace_provider", "git-worktree shared command", if preset.is_empty() { "git-worktree" } else { "command" })?
+    let name = file.string("workspace_provider", if own || t.has("preset") { "command" } else { inherited })?
+    if name == "command" {
+        if !preset.is_empty() && (own || t.has("restore")) { fail Fault { text: "${t.origin}: choose a preset or commands" } }
+        if preset.is_empty() && (create.trim().is_empty() || remove.trim().is_empty()) { fail Fault { text: "${t.origin}: command needs both create and remove" } }
+        if preset == "wt" && p.info.repos.len() != 1 { fail Fault { text: "wt requires a single repository" } }
+    }
+    Provider { name, create, remove, restore, preset, base }
+}
+
+pub fn clean_env() -> Vec<str> needs { std.sys.Env } {
+    ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !v.0.starts_with("REGENT_") && v.0 != "GIT_DIR" && v.0 != "GIT_WORK_TREE" && v.0 != "GIT_INDEX_FILE" && v.0 != "GIT_COMMON_DIR"]
+}
+
+pub fn git_probe(repo: str, args: [str]) -> std.sys.Output needs { std.sys.Process, std.sys.Env } fails { Fault } {
+    let cmd = captured(["git", "-C", repo.clone()])
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.env = .Some(clean_env())
+    cmd.timeout_ns = 60_000_000_000
+    std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, .. } => fail Fault { text: "git in $repo: $kind" } }
+}
+
+pub fn git_in(repo: str, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Fault } {
+    let out = git_probe(repo, args)?
+    if !(out.status is .Code(0)) { fail Fault { text: "git ${args[0]} in $repo: ${out.stderr.trim()}" } }
+    out.stdout.trim()
+}
+
+priv fn resolve_ref(repo: str, name: str) -> str needs { std.sys.Process, std.sys.Env } fails { Fault } {
+    let out = git_probe(repo, ["rev-parse", "--verify", "--quiet", "--end-of-options", "$name^{commit}"])?
+    if out.status is .Code(0) { out.stdout.trim() } else { "" }
+}
+
+priv fn slot(dir: str, branch: str) -> str { "$dir.${branch.replace("/", "-")}" }
+
+priv fn child_path(path: str, root: str, repo: str, many: bool, used: Vec<str>) -> str {
+    if !many { return path.clone() }
+    let parts = repo.split("/")
+    let name = if repo.starts_with("$root/") { repo[root.len() + 1..].clone() } else { parts[parts.len() - 1].clone() }
+    let result = "$path/$name"
+    let n = 1u64
+    while used.contains(result) { n += 1; result = "$path/$name-$n" }
+    result
+}
+
+priv fn collision(name: str, branch: str) -> bool {
+    name == branch || name.starts_with("$branch/") || branch.starts_with("$name/")
+}
+
+pub fn Fleet.using_workspace(f: Fleet, a: Agent) -> bool {
+    for id in f.agents.keys_view() {
+        let .Some(b) = f.agents.get_view(id) else { continue }
+        if id == a.id || (b.archived && b.run.is_empty() && !b.attached) { continue }
+        if beneath(b.dir, a.checkout.path) { return true }
+        if b.project == a.project && !b.branch.is_empty() && b.branch == a.branch { return true }
+    }
+    false
+}
+
+pub fn plan_workspace(mut f: Fleet, mut a: Agent, p: Project, args: Args) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if a.isolation != "isolated" { return }
+    if a.project.is_empty() { fail Fault { text: "declare a project for isolated work" } }
+    if args.has("--dir") || args.has("--workspace") { fail Fault { text: "an isolated workspace chooses its directory" } }
+    let settings = provider(p)?
+    if settings.name == "shared" {
+        if args.has("--branch") { fail Fault { text: "the shared provider has no branch" } }
+        a.isolation = "shared"
+        return
+    }
+    let explicit = args.has("--branch")
+    let branch = args.get("--branch") ?? a.name
+    let seeds: Vec<str> = []
+    let branches: Vec<str> = []
+    for id in f.agents.keys_view() {
+        let .Some(t) = f.agents.get_view(id) else { continue }
+        if t.project != a.project || t.branch.is_empty() || (t.archived && (t.checkout.state == "removed" || t.checkout.state == "failed")) { continue }
+        if explicit && collision(t.branch, branch) { fail Fault { text: "branch $branch belongs to ${t.name}" } }
+        branches.push(t.branch.clone())
+    }
+    let repos = p.info.repos.clone()
+    for repo in repos {
+        if git_in(repo, ["rev-parse", "--show-toplevel"])? != repo { fail Fault { text: "$repo is not a repository root" } }
+        if !explicit {
+            for name in git_in(repo, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"])?.lines() { branches.push(name.clone()) }
+        }
+        let source = if a.parent.is_empty() { p.info.root.clone() } else { a.dir.clone() }
+        seeds.push(if source == p.info.root { repo.clone() } else { child_path(source, p.info.root, repo, repos.len() > 1, seeds) })
+    }
+    let root = if repos.len() == 1 { repos[0].clone() } else { p.info.root.clone() }
+    if !explicit {
+        let stem = branch.clone()
+        let n = 1u64
+        while (branches.any { b => collision(b, branch) }) || std.sys.Fs.exists(slot(root, branch))? || (try f.find_thread(a.project, branch)).is_ok() {
+            n += 1
+            if n > 1000 { fail Fault { text: "no free branch for $stem" } }
+            branch = "$stem-$n"
+        }
+        validate_name(branch)?
+        a.name = branch.clone()
+    }
+    if branch.is_empty() || branch.starts_with("-") || branch == "HEAD" || branch.contains("@{") || !(git_probe(repos[0], ["check-ref-format", "refs/heads/$branch"])?.status is .Code(0)) {
+        fail Fault { text: "invalid workspace branch $branch" }
+    }
+    let ws = Workspace { state: "creating", provider: settings.name, path: slot(root, branch), root: p.info.root.clone(), branch: branch.clone(), base: settings.base, explicit }
+    let used: Vec<str> = []
+    for i in 0..repos.len() {
+        let path = child_path(ws.path, ws.root, repos[i], repos.len() > 1, used)
+        used.push(path.clone())
+        ws.repos.push(Checkout { repo: repos[i].clone(), path, source: seeds[i].clone() })
+    }
+    a.branch = branch
+    a.dir = ws.path.clone()
+    a.checkout = ws
+    a.barrier = f.workspace_job(a, "create", false, "")
+}
+
+pub fn Fleet.workspace_job(mut f: Fleet, a: Agent, op: str, force: bool, target: str) -> str {
+    let plan = WorkPlan { name: a.name.clone(), project: a.project.clone(), workspace: a.checkout.clone(), force, target: target.clone() }
+    f.enqueue(a.id, "workspace/${a.project}", op, std.json.encode(plan))
+}
+
+priv fn holder(repo: str, branch: str) -> str needs { std.sys.Env, std.sys.Process } fails { Fault } {
+    let lines = git_in(repo, ["worktree", "list", "--porcelain", "-z"])?
+    let path = ""
+    let n = 0u64
+    for field in lines.split("\u{0}") {
+        if field.starts_with("worktree ") { path = field[9..].clone(); n += 1 }
+        if field == "branch refs/heads/$branch" {
+            if n == 1 || path == repo { fail Fault { text: "$branch belongs to the main checkout at $path" } }
+            return path.clone()
+        }
+    }
+    ""
+}
+
+priv fn verify_checkout(c: Checkout, branch: str) needs { std.sys.Host } fails { Fault } {
+    let path = holder(c.repo, branch)?
+    if path.is_empty() || path != c.path || directory(path)? != c.path || path == c.repo || git_in(path, ["symbolic-ref", "--short", "HEAD"])? != branch {
+        fail Fault { text: "expected a linked worktree of ${c.repo} on $branch at ${c.path}, found $path" }
+    }
+    let origin = git_in(c.repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
+    if git_in(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])? != origin { fail Fault { text: "$path belongs to a different repository" } }
+}
+
+priv fn provider_command(plan: WorkPlan, provider: Provider, op: str, existing: bool) -> str needs { std.sys.Host } fails { Fault } {
+    let ws = plan.workspace.clone()
+    let cwd = if op == "restore" { ws.path.clone() } else { ws.root.clone() }
+    let script = match op { "create" => provider.create.clone(), "restore" => provider.restore.clone(), _ => provider.remove.clone() }
+    let base = if ws.base.is_empty() { ws.repos[0].tip.clone() } else { ws.base.clone() }
+    let preset = provider.preset == "wt"
+    let cmd = if preset && op == "create" {
+        let wt = captured(["wt", "switch"])
+        if !existing { std.sys.arg(mut wt, "--create") }
+        std.sys.arg(mut wt, ws.branch)
+        if !existing { std.sys.arg(mut wt, "--base"); std.sys.arg(mut wt, base) }
+        for arg in ["--no-cd", "--yes", "--format", "json"] { std.sys.arg(mut wt, arg) }
+        wt
+    } else if preset && op == "restore" {
+        captured(["/bin/sh", "-c", "wt hook pre-start --yes && wt hook post-start --yes"])
+    } else if preset {
+        let wt = captured(["wt", "remove", ws.path.clone(), "--foreground", "--yes", "--no-delete-branch"])
+        if plan.force { std.sys.arg(mut wt, "--force") }
+        wt
+    } else {
+        if script.is_empty() { fail Fault { text: "missing workspace $op command" } }
+        captured(["/bin/sh", "-c", script])
+    }
+    let env = clean_env()
+    env.push("REGENT_PROJECT_ROOT=${ws.root}")
+    env.push("REGENT_WORKSPACE_REPOS=${std.text.join([c.repo.clone() for c in ws.repos], "\n")}")
+    env.push("REGENT_WORKSPACE_BRANCH=${ws.branch}")
+    env.push("REGENT_WORKSPACE_THREAD=${plan.name}")
+    env.push("REGENT_WORKSPACE_BASE=$base")
+    env.push("REGENT_WORKSPACE_SUGGESTED_PATH=${ws.path}")
+    if existing { env.push("REGENT_WORKSPACE_BRANCH_EXISTS=1") }
+    if op != "create" { env.push("REGENT_WORKSPACE_PATH=${ws.path}") }
+    if plan.force { env.push("REGENT_WORKSPACE_FORCE=1") }
+    std.sys.in_dir(mut cmd, cwd)
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 600_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, .. } => fail Fault { text: "workspace $op: $kind" } }
+    if !(out.status is .Code(0)) { fail Fault { text: "workspace $op failed: ${out.stderr.trim()} [${out.status}]" } }
+    if op != "create" { return "" }
+    let path = ""
+    if preset {
+        path = std.json.Cursor.new(out.stdout).field("path")?.as_str()? catch { std.json.Bad { .. } => fail Fault { text: "wt did not return a path" } }
+    } else {
+        for line in out.stdout.lines() { if !line.trim().is_empty() { path = line.trim() } }
+    }
+    if path.is_empty() { fail Fault { text: "workspace create did not print its directory" } }
+    directory(if path.starts_with("/") { path } else { std.path.join(cwd, path) })?
+}
+
+priv fn update_paths(mut ws: Workspace, root: str) {
+    ws.path = root.clone()
+    let used: Vec<str> = []
+    for i in 0..ws.repos.len() {
+        let path = child_path(root, ws.root, ws.repos[i].repo, ws.repos.len() > 1, used)
+        ws.repos[i].path = path.clone()
+        used.push(path)
+    }
+}
+
+priv fn make_workspace(mut plan: WorkPlan, provider: Provider, restore: bool, mut made: Vec<Checkout>) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let ws = plan.workspace.clone()
+    let branch = ws.branch.clone()
+    let existing = false
+    let holders: Vec<str> = []
+    for i in 0..ws.repos.len() {
+        let c = ws.repos[i].clone()
+        let found = resolve_ref(c.repo, "refs/heads/$branch")?
+        if !found.is_empty() {
+            if !restore && !ws.explicit { fail Fault { text: "branch $branch was taken in ${c.repo}" } }
+            existing = true
+            c.tip = found
+        } else if !restore {
+            c.tip = if ws.base.is_empty() { resolve_ref(c.source, "HEAD")? } else { resolve_ref(c.repo, ws.base)? }
+            c.made = true
+        }
+        if c.tip.is_empty() || resolve_ref(c.repo, c.tip)?.is_empty() { fail Fault { text: "no starting commit in ${c.repo} for ${ws.base}" } }
+        let path = holder(c.repo, branch)?
+        if !path.is_empty() {
+            if !std.sys.Fs.exists(path)? && restore && path == c.path {
+                let _ = git_in(c.repo, ["worktree", "remove", "--force", path])?
+            } else {
+                holders.push(directory(path)?)
+            }
+        }
+        ws.repos[i] = c
+    }
+    if !holders.is_empty() && !restore {
+        if holders.len() != ws.repos.len() { fail Fault { text: "$branch is checked out in only some repositories" } }
+        let root = if holders.len() == 1 { holders[0].clone() } else {
+            let suffix = ws.repos[0].path[ws.path.len()..].clone()
+            if !holders[0].ends_with(suffix) { fail Fault { text: "inconsistent checkout paths" } }
+            holders[0][0..holders[0].len() - suffix.len()].clone()
+        }
+        update_paths(mut ws, root)
+    } else if !restore && ws.provider == "command" {
+        plan.workspace = ws.clone()
+        let path = provider_command(plan, provider, "create", existing)?
+        update_paths(mut ws, path)
+    } else {
+        if !restore && std.sys.Fs.exists(ws.path)? { fail Fault { text: "refusing existing directory ${ws.path}" } }
+        for c in ws.repos {
+            if holders.contains(c.path) { verify_checkout(c, branch)?; continue }
+            if std.sys.Fs.exists(c.path)? { fail Fault { text: "refusing existing ${c.path}" } }
+            std.sys.Fs.make_dir_all(std.path.parent(c.path) ?? ws.root)?
+            let new_branch = resolve_ref(c.repo, "refs/heads/$branch")?.is_empty()
+            if new_branch {
+                let _ = git_in(c.repo, ["worktree", "add", "-b", branch.clone(), c.path.clone(), c.tip.clone()])?
+            } else {
+                let _ = git_in(c.repo, ["worktree", "add", c.path.clone(), branch.clone()])?
+            }
+            let built = c.clone()
+            built.made = new_branch
+            made.push(built)
+        }
+    }
+    for c in ws.repos { verify_checkout(c, branch)? }
+    if ws.path.is_empty() || directory(ws.path)? != ws.path || beneath(ws.root, ws.path) { fail Fault { text: "unsafe workspace path ${ws.path}" } }
+    ws.state = "ready"
+    ws.reason = ""
+    plan.workspace = ws
+    if restore && (!provider.restore.is_empty() || provider.preset == "wt") {
+        let _ = provider_command(plan, provider, "restore", true)?
+    }
+}
+
+/// Undo only worktrees made in this attempt. Never discard edits on a failed
+/// restore or delete a branch whose tip has moved.
+priv fn rollback(made: [Checkout], branch: str) needs { std.sys.Host } {
+    for c in made {
+        if (try verify_checkout(c, branch)).is_err() { continue }
+        if (try git_in(c.repo, ["worktree", "remove", c.path.clone()])).is_err() { continue }
+        if c.made { let _ = try git_in(c.repo, ["update-ref", "-d", "refs/heads/$branch", c.tip.clone()]) }
+    }
+}
+
+priv fn merged_into(repo: str, tip: str, source: str, branch: str) -> bool needs { std.sys.Env, std.sys.Process } fails { Fault } {
+    let head = git_probe(source, ["symbolic-ref", "--short", "HEAD"])?
+    if head.stdout.trim() == branch { return false }
+    let target = resolve_ref(source, "HEAD")?
+    if target.is_empty() { return false }
+    if tip == target || git_probe(repo, ["merge-base", "--is-ancestor", tip.clone(), target.clone()])?.status is .Code(0) { return true }
+    let tree = git_in(repo, ["rev-parse", "$target^{tree}"])?
+    if git_in(repo, ["rev-parse", "$tip^{tree}"])? == tree { return true }
+    let bases = git_probe(repo, ["merge-base", "--all", target.clone(), tip.clone()])?
+    if !(bases.status is .Code(0)) { return false }
+    let base = bases.stdout.trim()
+    if !base.contains("\n") && git_probe(repo, ["diff-tree", "--ignore-submodules=none", "--quiet", base, tip.clone(), "--"])?.status is .Code(0) { return true }
+    let merge = git_probe(repo, ["merge-tree", "--write-tree", target, tip.clone()])?
+    merge.status is .Code(0) && merge.stdout.trim() == tree
+}
+
+priv fn remove_workspace(mut plan: WorkPlan, provider: Provider, automatic: bool) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let ws = plan.workspace.clone()
+    let branch = ws.branch.clone()
+    let prune: Vec<str> = []
+    let found = false
+    for i in 0..ws.repos.len() {
+        let c = ws.repos[i].clone()
+        if std.sys.Fs.exists(c.path)? {
+            verify_checkout(c, branch)?
+            found = true
+            if !plan.force && !git_in(c.path, ["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"])?.is_empty() {
+                fail Fault { text: "uncommitted files in ${c.path}" }
+            }
+        } else if !holder(c.repo, branch)?.is_empty() && holder(c.repo, branch)? != c.path {
+            fail Fault { text: "another checkout now holds $branch" }
+        }
+        let tip = resolve_ref(c.repo, "refs/heads/$branch")?
+        if tip.is_empty() { continue }
+        ws.repos[i].tip = tip.clone()
+        if plan.force { continue }
+        let integrated = merged_into(c.repo, tip, c.repo, branch)? || (c.source != c.repo && std.sys.Fs.exists(c.source)? && merged_into(c.repo, tip, c.source, branch)?)
+        if integrated { prune.push(c.repo.clone()) }
+        else if automatic && git_in(c.repo, ["for-each-ref", "--count=1", "--contains", tip, "--format=%(refname)", "refs/remotes"])?.is_empty() {
+            fail Fault { text: "$branch has unpushed commits in ${c.repo}" }
+        }
+    }
+    if ws.provider == "command" && found {
+        if provider.name != ws.provider { fail Fault { text: "workspace provider changed, refusing removal" } }
+        let _ = provider_command(plan, provider, "remove", false)?
+    } else {
+        for c in ws.repos {
+            if !std.sys.Fs.exists(c.path)? { continue }
+            verify_checkout(c, branch)?
+            let args: Vec<str> = ["worktree", "remove"]
+            if plan.force { args.push("--force") }
+            args.push(c.path.clone())
+            let _ = git_in(c.repo, args)?
+        }
+    }
+    for c in ws.repos {
+        if std.sys.Fs.exists(c.path)? { fail Fault { text: "workspace removal left ${c.path}" } }
+        if holder(c.repo, branch)? == c.path { let _ = git_in(c.repo, ["worktree", "remove", "--force", c.path.clone()])? }
+        // Compare-and-delete the inspected tip, never a newer commit.
+        if prune.contains(c.repo) && holder(c.repo, branch)?.is_empty() && resolve_ref(c.repo, "refs/heads/$branch")? == c.tip {
+            let _ = git_in(c.repo, ["update-ref", "-d", "refs/heads/$branch", c.tip.clone()])?
+        }
+        if ws.repos.len() > 1 {
+            let dir = std.path.parent(c.path) ?? ""
+            while beneath(dir, ws.path) {
+                if (try std.sys.Fs.remove(dir)).is_err() { break }
+                dir = std.path.parent(dir) ?? ""
+            }
+        }
+    }
+    ws.state = "removed"
+    ws.reason = ""
+    plan.workspace = ws
+}
+
+priv fn rename_workspace(mut plan: WorkPlan) needs { std.sys.Host } fails { Fault } {
+    let ws = plan.workspace.clone()
+    if ws.branch != plan.name || ws.explicit { return }
+    for c in ws.repos {
+        if !c.made { return }
+        verify_checkout(c, ws.branch)?
+        if !git_in(c.repo, ["for-each-ref", "--format=%(upstream)", "refs/heads/${ws.branch}"])?.is_empty() { return }
+        if !resolve_ref(c.repo, "refs/heads/${plan.target}")?.is_empty() { fail Fault { text: "branch ${plan.target} exists in ${c.repo}" } }
+    }
+    let renamed: Vec<str> = []
+    for c in ws.repos {
+        let _ = git_in(c.path, ["branch", "-m", ws.branch.clone(), plan.target.clone()]) catch {
+            Fault { text } => {
+                for path in renamed { let _ = try git_in(path, ["branch", "-m", plan.target.clone(), ws.branch.clone()]) }
+                fail Fault { text }
+            }
+        }
+        renamed.push(c.path.clone())
+    }
+    plan.workspace.branch = plan.target.clone()
+}
+
+pub fn run_workspace(home: str, job: Job) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let plan = std.json.decode<WorkPlan>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid workspace plan" } }
+    let p = project_for(home, plan.project, "")?
+    if p.info.root != plan.workspace.root { fail Fault { text: "project root changed" } }
+    let settings = provider(p)?
+    match job.op {
+        "create" | "restore" => {
+            let made: Vec<Checkout> = []
+            make_workspace(mut plan, settings, job.op == "restore", mut made) catch {
+                Fault { text } => {
+                    rollback(made, plan.workspace.branch)
+                    fail Fault { text }
+                }
+                std.sys.IoError { kind, path } => {
+                    rollback(made, plan.workspace.branch)
+                    fail std.sys.IoError { kind, path }
+                }
+            }
+        }
+        "remove" | "archive" => remove_workspace(mut plan, settings, job.op == "archive")?
+        "rename" => rename_workspace(mut plan)?
+        _ => fail Fault { text: "unsupported work ${job.op}" }
+    }
+    result(std.json.encode(plan.workspace))
+}
+
+pub fn finish_workspace(mut f: Fleet, mut job: Job) fails { Fault } {
+    let a = f.agent(job.agent)?
+    if a.barrier != job.id { fail Fault { text: "different job owns this workspace" } }
+    a.barrier = ""
+    if job.error.is_empty() {
+        a.checkout = std.json.decode<Workspace>(job.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid checkout" } }
+        a.dir = a.checkout.path.clone()
+        a.branch = a.checkout.branch.clone()
+        if job.op == "restore" { a.archived = false; a.archived_at = 0; a.stopped = false; a.stop_reason = "" }
+    } else {
+        a.checkout.reason = job.error.clone()
+        if job.op == "create" {
+            a.checkout.state = "failed"
+            a.archived = true
+            a.archived_at = f.now
+            for m in f.open_messages() {
+                if m.to == a.id { f.finish(m, .Failed, job.error, true) }
+            }
+        } else if job.op == "rename" {
+            let prior = std.json.decode<WorkPlan>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid rename" } }
+            a.name = prior.name.clone()
+        } else if job.op != "restore" { a.checkout.state = "kept" }
+    }
+    job.output = ""
+    f.put_agent(a)
+}
+
+pub fn workspace_remove(mut f: Fleet, project: str, actor: str, words: [str]) -> Response fails { Fault } {
+    let args = parse_args(words, ["--json", "--force"])?
+    if args.rest.len() != 2 || args.rest[0] != "rm" { fail Fault { text: "workspace rm THREAD [--force]" } }
+    if actor != HUMAN { fail Fault { text: "only the human may remove a workspace" } }
+    let a = f.find_thread(project, args.rest[1])?
+    if !a.archived || a.checkout.state != "kept" || !a.barrier.is_empty() { fail Fault { text: "choose an archived Thread with a kept workspace" } }
+    if f.using_workspace(a) { fail Fault { text: "workspace still in use" } }
+    a.barrier = f.workspace_job(a, "remove", args.has("--force"), "")
+    f.put_agent(a)
+    Response { output: if args.has("--json") { "{\"removed\":true}" } else { "removed ${a.dir}" }, work: [a.barrier.clone()] }
+}

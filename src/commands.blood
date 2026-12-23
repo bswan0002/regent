@@ -366,7 +366,8 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             }
             return result(if args.has("--json") { std.json.encode(public_agent(a, actor)) } else { "" })
         }
-        "rename" | "archive" | "unarchive" | "rm" | "stop" | "budget" => return tree_command(mut f, project, actor, cmd, w)?
+        "workspace" => return workspace_remove(mut f, project, actor, w)?
+        "rename" | "archive" | "unarchive" | "rm" | "stop" | "budget" => return tree_command(home, mut f, project, actor, cmd, w)?
         "up" => ()
         _ => fail Fault { text: "unknown command $cmd" }
     }

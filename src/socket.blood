@@ -22,6 +22,8 @@ pub struct Call {
 @derive(std.Json)
 pub struct Response {
     pub again: bool = false
+    pub work: Vec<str> = []
+    pub format: str = ""
     pub code: u8 = 0
     pub output: str = ""
     pub error: str = ""
@@ -124,6 +126,16 @@ pub fn exchange(home: str, call: Call) -> Response needs { std.sys.Host } fails 
 }
 
 pub fn rpc(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let deadline = now_ms() + 620_000
+    loop {
+        let r = contact(home, call)?
+        if r.work.is_empty() { return r }
+        if now_ms() > deadline { return problem("work still pending, check show") }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+priv fn contact(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let started = false
     for i in 0..150 {
         let response = exchange(home, call) catch {
