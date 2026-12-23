@@ -91,6 +91,8 @@ pub struct Agent {
     pub attached_cause: Principal = Principal {}
     pub attached_by: str = ""
     pub idle_wake: str = "channel"
+    pub hook_prompt: str = ""
+    pub clearing: bool = false
     pub waiter: u64 = 0
     pub lease: str = ""
     pub endpoint: str = ""

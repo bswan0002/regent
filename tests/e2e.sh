@@ -419,6 +419,8 @@ test_custom_adapter() {
   is "answer" "$($R wait "$id")" "by hand"
 }
 
+test_plugin() { python3 "$here/plugin.py" || fail "Claude plugin"; }
+
 test_attach() {
   $R new bot > /dev/null
   $R send bot first --wait > /dev/null

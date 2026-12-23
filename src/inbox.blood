@@ -213,7 +213,25 @@ pub fn has_open_children(id: str, open: [Message]) -> bool {
     false
 }
 
+/// Esc in an attached TUI stops this turn. Keep a served Request open for
+/// an explicit answer, never treat the person's next prompt as its Reply.
+pub fn Fleet.end_attached_turn(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if !a.attached || (!a.busy && !a.begun) { return }
+    if a.begun && !a.turn.is_empty() { return f.end_turn(id, true, "", true)? }
+    f.record_turn(a, "interrupted", "")
+    a.turn_origin = ""
+    a.busy = false
+    a.begun = false
+    a.activity = ""
+    f.put_agent(a)
+}
+
 pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
+    f.end_turn(id, ok, text, false)?
+}
+
+priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: bool) fails { Fault } {
     let a = f.agent(id)?
     if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
     if ok {
@@ -235,7 +253,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
         a.turn = [mid.clone() for mid in a.turn if mid != action.id]
     }
     a.pending = [p.clone() for p in a.pending if p.op != "steer" && p.op != "allow" && p.op != "session" && p.op != "deny"]
-    f.record_turn(a, if ok { "done" } else { "failed" }, text)
+    f.record_turn(a, if interrupted { "interrupted" } else if ok { "done" } else { "failed" }, text)
     if ok && a.turn.is_empty() && a.busy && a.turn_origin != "human" { f.hand_back(a, text)? }
     if !a.turn.is_empty() {
         a.backup = .None

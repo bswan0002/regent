@@ -916,3 +916,30 @@ test "context after compaction only names work still open at delivery" {
     assert next.pending[0].text.contains("the task") && !next.pending[0].text.contains("Outstanding")
     assert next.pending[0].text.contains("<regent-context>") && next.pending[0].text.contains("second complete")
 }
+
+test "Esc in an attached turn leaves a served Request open and frees the next delivery" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let first = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == first
+    let second = ask(mut f, HUMAN, "a", false)?
+    let b = f.agent("a")?
+    b.begun = true
+    b.busy = true
+    f.put_agent(b)
+    f.end_attached_turn("a")?
+    f.end_attached_turn("a")?
+    assert state_of(f, first)? is .Waiting
+    assert !f.messages.contains("$first.r")
+    assert ids(f.claim("a")?) == second
+    let raced = f.agent("a")?
+    raced.busy = true
+    raced.turn_origin = "human"
+    f.put_agent(raced)
+    f.end_attached_turn("a")?
+    assert state_of(f, second)? is .Running
+    assert !f.agent("a")?.busy
+}

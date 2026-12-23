@@ -385,6 +385,11 @@ def check_warm(harness):
             (roles / "first.toml").write_text("instructions = 'ROLE_FIRST_FIXTURE'\n")
             extra += ["--role", "first"]
         r("new", "pilot", "-H", harness, "--permission-mode", "manual", *extra)
+        if "--band" in sys.argv:
+            assert harness == "claude" and "--rex" in sys.argv
+            import harness_pty
+            harness_pty.band(project, env, r)
+            return
         if "--role-first" in sys.argv:
             harness_pty.type_first(REGENT, harness, project, env, r)
             assert r("send", "pilot", "PARITY_ALPHA", "--wait") == "ack ALPHA"
@@ -398,6 +403,32 @@ def check_warm(harness):
         def expect(mid, key):
             got = r("wait", mid, "--timeout", "25")
             assert got == "ack " + key, (key, got[:500])
+        if "--esc" in sys.argv:
+            assert harness == "claude"
+            import harness_pty
+            harness_pty.prepare(harness, project, env)
+            ui = harness_pty.NativeUI(REGENT, project, env, r, harness)
+            try:
+                ui.wait(lambda: show()["waiter"])
+                interrupted = ask("SLOW")
+                ui.wait(lambda: slow.is_set() and show()["begun"])
+                urgent = ask("URGENT")
+                ui.write(b"\x1b")
+                ui.wait(lambda: json.loads(r("show", interrupted))["state"] == "Waiting", seconds=10)
+                release.set()
+                try:
+                    ui.wait(lambda: json.loads(r("show", urgent))["state"] == "Done", seconds=9)
+                except Exception:
+                    print("interrupted", {k:show()[k] for k in ("busy","waiter","turn","turn_origin","begun","attached")}, json.loads(r("show",urgent))["state"], flush=True)
+                    raise
+                expect(urgent, "URGENT")
+                assert json.loads(r("show", interrupted))["state"] == "Waiting"
+                r("cancel", interrupted)
+                print("claude Esc leaves the interrupted request open and wakes the next", flush=True)
+            finally:
+                release.set()
+                ui.close()
+            return
         alpha = ask("ALPHA")
         expect(alpha, "ALPHA")
         if "--receipts" in sys.argv:

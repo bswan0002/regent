@@ -1,0 +1,13 @@
+{
+  "name": "regent",
+  "owner": {
+    "name": "regent"
+  },
+  "plugins": [
+    {
+      "name": "regent",
+      "source": "./plugins/regent",
+      "description": "Regent tools, incoming messages and live children for Claude Code. Inactive outside a Regent attach."
+    }
+  ]
+}

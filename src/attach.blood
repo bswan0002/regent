@@ -72,7 +72,7 @@ priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys
     let cli = std.sys.Process.self_path()?
     let a = details.agent.clone()
     let l = tui_launch(a, guide(a, cli))
-    if a.harness == "claude" { claude_adapter(cli, a.idle_wake == "hook", mut l.args) }
+    if a.harness == "claude" { claude_adapter(a.idle_wake == "hook", mut l.args)? }
     if a.harness == "pi" {
         let path = "${assets()?}/adapters/pi.ts"
         l.args.push("--extension")
@@ -94,6 +94,7 @@ priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys
     }
     env.push("REGENT_CLI=$cli")
     env.push("REGENT_ATTACHED=1")
+    if a.harness == "claude" { env.push("REGENT_CLAUDE_WAKE=${a.idle_wake}") }
     if a.harness == "opencode" { env.push("OPENCODE_PASSWORD=${a.credential}") }
     cmd.env = .Some(move env)
     let call = ticket.clone()
@@ -249,10 +250,39 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         let j = std.json.Cursor.new(c.input)
         (j.str_or("session_id", "")?, j.str_or("prompt", "")?, j.str_or("last_assistant_message", "")?, j.str_or("error", "")?)
     } catch { std.json.Bad { .. } => fail Fault { text: "invalid hook input" } }
-    if !session.is_empty() {
-        if a.harness != "pi" { a.session = session }
-        a.born = true
+    if a.harness == "claude" {
+        let event = c.words[1].clone()
+        let fields = std.json.Cursor.new(c.input)
+        let prompt_id = fields.str_or("prompt_id", "") catch { std.json.Bad { .. } => "" }
+        let source = fields.str_or("source", "") catch { std.json.Bad { .. } => "" }
+        let reason = fields.str_or("reason", "") catch { std.json.Bad { .. } => "" }
+        // A nested Claude inherits the launch environment. Only /clear moves
+        // the lease to another session, after the old session ends for it.
+        if session != a.session {
+            if !a.clearing || event != "SessionStart" || source != "clear" || !claude_id(session) { return result("") }
+            a.session = session.clone()
+            a.tip = FileTip {}
+        }
+        if event == "SessionStart" { a.clearing = false; a.hook_prompt = "" }
+        if event == "UserPromptSubmit" {
+            if !prompt_id.is_empty() && prompt_id == a.hook_prompt { return result("") }
+            if a.busy {
+                f.end_attached_turn(a.id)?
+                a = f.agent(actor)?
+            }
+            a.hook_prompt = prompt_id.clone()
+        }
+        if event == "Stop" || event == "StopFailure" || event == "Interrupt" {
+            if !prompt_id.is_empty() && !a.hook_prompt.is_empty() && prompt_id != a.hook_prompt { return result("") }
+        }
+        if event == "SessionEnd" || event == "Interrupt" {
+            a.clearing = event == "SessionEnd" && reason == "clear"
+            f.put_agent(a)
+            f.end_attached_turn(actor)?
+            return result("")
+        }
     }
+    if !session.is_empty() { a.born = true }
     match c.words[1] {
         "SessionStart" => {
             let why = std.json.Cursor.new(c.input).str_or("source", "") catch { std.json.Bad { .. } => "" }
@@ -277,7 +307,6 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         }
         "UserPromptSubmit" => {
             a.busy = true
-            a.waiter = 0
             let automatic = prompt.trim().starts_with("<task-notification")
             let envelope = automatic || prompt.starts_with("<channel ") || prompt.starts_with("[regent")
             a.begun = false
@@ -313,9 +342,17 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 }
             }
         }
-        "Interrupt" => a.busy = false
+        "Interrupt" => {
+            f.end_attached_turn(actor)?
+            return result("")
+        }
+        "PermissionRequest" => {
+            let tool = std.json.Cursor.new(c.input).str_or("tool_name", "") catch { std.json.Bad { .. } => "" }
+            a.activity = "Waiting for permission in Claude $tool"
+        }
         "Stop" | "StopFailure" => {
             let ok = c.words[1] == "Stop"
+            a.activity = ""
             if a.harness == "claude" {
                 let tasks = try {
                     let root = std.json.Cursor.new(c.input)
@@ -371,6 +408,8 @@ pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } 
     a.viewer = 0
     a.viewer_at = 0
     a.attached = false
+    a.clearing = false
+    a.hook_prompt = ""
     a.lease = ""
     a.waiter = 0
     a.yield_until = 0
@@ -411,23 +450,20 @@ priv fn next_delivery(home: str) -> Option<Delivery> needs { std.sys.Host } fail
     if r.code != 0 || r.output.is_empty() { return .None }
     .Some(std.json.decode<Delivery>(r.output) catch { std.json.Bad { .. } => return .None })
 }
-/// Claude Code options that load the adapter for one session and touch no settings of the user's.
-priv fn claude_adapter(cli: str, wake: bool, mut args: Vec<str>) {
-    let hooks: Vec<str> = []
-    for event in ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "SubagentStart", "SubagentStop"] {
-        let run = std.json.encode("'${cli.replace("'", "'\\''")}' _hook $event")
-        let waiter = if wake && (event == "Stop" || event == "SessionStart") {
-            let cmd = std.json.encode("'${cli.replace("'", "'\\''")}' _rewake")
-            ",{\"type\":\"command\",\"command\":$cmd,\"asyncRewake\":true,\"timeout\":86400,\"rewakeMessage\":\"Messages from Regent\",\"rewakeSummary\":\"Regent\"}"
-        } else { "" }
-        hooks.push("\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":$run,\"timeout\":10}$waiter]}]")
+/// Claude accepts channels only from an installed, approved marketplace.
+/// With hook delivery the same plugin can be loaded for this session alone.
+priv fn claude_adapter(wake: bool, mut args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    if !wake {
+        args.push("--channels")
+        args.push("plugin:regent@regent")
+        return
     }
+    args.push("--plugin-dir")
+    args.push("${assets()?}/plugins/regent")
+    let run = j("\"$$REGENT_CLI\" _rewake")
+    let waiter = "{\"type\":\"command\",\"command\":$run,\"asyncRewake\":true,\"timeout\":86400,\"rewakeMessage\":\"Messages from Regent\",\"rewakeSummary\":\"Regent\"}"
     args.push("--settings")
-    args.push("{\"hooks\":{${std.text.join(hooks, ",")}}}")
-    args.push("--mcp-config={\"mcpServers\":{\"regent\":{\"command\":${std.json.encode(cli)},\"args\":[\"_channel\"]}}}")
-    if wake { return }
-    args.push("--dangerously-load-development-channels")
-    args.push("server:regent")
+    args.push("{\"hooks\":{\"SessionStart\":[{\"hooks\":[$waiter]}],\"Stop\":[{\"hooks\":[$waiter]}],\"UserPromptSubmit\":[{\"hooks\":[$waiter]}],\"StopFailure\":[{\"hooks\":[$waiter]}]}}")
 }
 
 /// A stdio MCP server. Only an attached Claude channel also takes deliveries.
@@ -508,4 +544,14 @@ pub fn rewake(home: str) -> u8 needs { std.sys.Host } fails { std.sys.IoError, s
         }
         std.sys.Clock.sleep(std.time.millis(300))
     }
+}
+
+priv fn claude_id(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..36 {
+        let c = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 { if c != 45 { return false } }
+        else if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+    }
+    true
 }

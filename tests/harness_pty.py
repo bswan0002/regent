@@ -162,3 +162,50 @@ def type_first(regent, harness, project, env, r):
         assert r.provider.roles[0] == 1, (harness, r.provider.roles)
     finally:
         ui.close()
+
+def band(project, env, r):
+    """Press the same Button a click would, on a private Rex foreground server."""
+    prepare("claude", project, env)
+    assert Path(env["REGENT_REX"]).parent.name.startswith("regent-rex-")
+    command = [env["REGENT_REX"], "-S", env["REX_SERVER"], "--autostart=false"]
+    screen = ""
+
+    def show(name):
+        return json.loads(r("show", name))
+
+    def rex(verb, *args):
+        return subprocess.check_output([*command, verb, "-s", block, "-b", block, *args], env=env,
+                                       cwd=project, text=True, timeout=5)
+
+    def wait(fn, seconds=15):
+        nonlocal screen
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            screen = rex("capture", "--trim")
+            if fn():
+                return
+            time.sleep(.2)
+        raise AssertionError(screen[-1800:])
+
+    r("attach", "pilot", "--idle-wake", "hook", "--no-focus")
+    try:
+        block = show("pilot")["block"]
+        assert block.startswith("block:")
+        wait(lambda: show("pilot")["waiter"])
+        r("new", "scout", "--parent", "pilot")
+        wait(lambda: "scout claude" in screen)
+        r("daemon", "restart")
+        r("new", "second", "--parent", "pilot")
+        wait(lambda: "second claude" in screen)
+        assert screen.index("scout claude") < screen.index("second claude")
+        rex("send-key", "ctrl+x", "tab")
+        time.sleep(.25)
+        rex("send-key", "enter")
+        wait(lambda: show("scout")["attached"] and "● scout" in screen and "attached" in screen)
+        assert show("scout")["block"] != block
+        r("archive", "second")
+        wait(lambda: "second claude" not in screen)
+        print("claude child band, live update, restart, row press, attached marker and archive", flush=True)
+    finally:
+        for name in ["scout", "pilot"]:
+            r("detach", name, "--force", check=False)
