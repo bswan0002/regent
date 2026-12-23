@@ -286,10 +286,10 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 
 The `[launch]` table passes extra settings to the harness. A create that changes the role's harness passes them to the new one as they are, so keep a flag that only one harness takes in a role you don't switch:
 
-| Key    | Default | What it sets                                                                                                                                                                         |
-| ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `args` | none    | Extra command-line flags. Regent refuses a flag it sets itself, and a positional argument                                                                                            |
-| `env`  | none    | Extra environment variables, over the daemon's. A `PATH` goes before the daemon's, which is your login shell's, instead of replacing it. Names that start with `REGENT_` are refused |
+| Key    | Default | What it sets                                                                                                                                                                                                                                                                          |
+| ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `args` | none    | Extra command-line flags. Regent refuses a flag it sets itself, and a positional argument                                                                                                                                                                                             |
+| `env`  | none    | Extra environment variables, over the daemon's. A `PATH` goes before the daemon's, which is your login shell's, instead of replacing it. An attached TUI takes color settings such as `NO_COLOR` from its pane, unless you set them here. Names that start with `REGENT_` are refused |
 
 A Thread reads `env` and `instructions` from its role as you last saved it, so an edit reaches the role's existing Threads: `env` at their next launch, headless or attached, and `instructions` the next time Regent sends them. On OpenCode, that is before each Message Regent delivers. On Codex, it is each time the harness process starts, and after a compaction if you edited them since the process started. A Thread keeps the `args` it was created with.
 

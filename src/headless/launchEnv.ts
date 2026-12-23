@@ -20,15 +20,14 @@
  * Deviation: t3code owns its terminals, so it never has a pane to reconcile. Rex opens an attached
  * TUI's pane, and its environment is Rex's, whose PATH puts `/usr/bin` before Homebrew's. The
  * wrapper takes the Thread's environment from the daemon (`AttachLaunchEnv`), and the pane adds
- * only its terminal's kind and its own pane variables (`paneEnv`), never PATH. This reverses
- * #220, which put the pane's PATH first so that a PATH typed in a terminal would win: in a
- * layout's pane nothing was typed.
+ * only what `tuiPaneEnv` picks, never PATH. This reverses #220, which put the pane's PATH first so
+ * that a PATH typed in a terminal would win: in a layout's pane nothing was typed.
  *
  * A role's variables go over the daemon's and the pane's, so a role that names a `REX_*`
  * variable (the user's explicit choice) still wins, and under regent's, which a role cannot name
  * (`../harness/roleLaunch.ts`).
  */
-import { mergePathEntries, scrubbedEnv } from "../env.ts";
+import { mergePathEntries, PANE_DECIDED_VARIABLES, scrubbedEnv } from "../env.ts";
 import { entryFile, LAYOUT, REGENT_ROOT } from "../regentFiles.ts";
 
 /**
@@ -77,18 +76,21 @@ export const launchEnv = (input: {
   readonly headless: boolean;
   /** The Thread's environment, from the daemon (`threadEnv`). */
   readonly thread: Readonly<Record<string, string>>;
-  /** For an attached TUI: the variables of the pane it runs in (`paneEnv`). */
+  /** For an attached TUI: the variables of the pane it runs in (`tuiPaneEnv`). */
   readonly pane?: Readonly<Record<string, string>>;
   /** The variables the role's `[launch] env` names, already in `thread`: the pane's do not win. */
   readonly roleNames?: ReadonlyArray<string>;
 }): Record<string, string> => {
-  const pane: Record<string, string> = {};
-  for (const [name, value] of Object.entries(input.pane ?? {})) {
-    if (name !== "PATH" && !(input.roleNames ?? []).includes(name)) pane[name] = value;
+  const env: Record<string, string> = { ...input.thread };
+  if (input.pane !== undefined) {
+    const roleNames = new Set(input.roleNames);
+    for (const name of PANE_DECIDED_VARIABLES) if (!roleNames.has(name)) delete env[name];
+    for (const [name, value] of Object.entries(input.pane)) {
+      if (name !== "PATH" && !roleNames.has(name)) env[name] = value;
+    }
   }
   return {
-    ...input.thread,
-    ...pane,
+    ...env,
     REGENT_THREAD: input.threadId,
     ...(input.headless ? { REGENT_HEADLESS: "1" } : {}),
     REGENT_SOCKET: input.socketPath,

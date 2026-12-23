@@ -43,14 +43,35 @@ const start = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv)
 const run = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv) =>
   Effect.scoped(Effect.flatMap(start(argv, cwd, env), (started) => started.exited));
 
-/** Sets this process's PATH, the in-process daemon's, from its current value; returns that. */
-const setPath = (next: (before: string | undefined) => string | undefined) => {
-  const before = process.env["PATH"];
-  const value = next(before);
-  if (value === undefined) delete process.env["PATH"];
-  else process.env["PATH"] = value;
-  return before;
+/** Sets or, for undefined, removes a variable of this process, the in-process daemon's. */
+const putEnv = (name: string, value: string | undefined) => {
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
 };
+
+/** Sets a daemon variable from its current value until the scope closes; returns the new value. */
+const setEnv = (name: string, next: (before: string | undefined) => string) => {
+  const before = process.env[name];
+  const value = next(before);
+  return Effect.acquireRelease(
+    Effect.sync(() => putEnv(name, value)),
+    () => Effect.sync(() => putEnv(name, before)),
+  ).pipe(Effect.as(value));
+};
+
+/** Attaches the Thread, the fixture's `opens`th attach, and runs its TUI in `pane` to its exit. */
+const attachIn = Effect.fn("attachIn")(function* (
+  world: Effect.Success<ReturnType<typeof setupAttach>>["world"],
+  threadId: string,
+  opens: number,
+  pane: NodeJS.ProcessEnv,
+) {
+  yield* world.verbs.human.attach({ thread: { ref: threadId } });
+  yield* world.layout.opened(opens);
+  const { request } = world.layout.opens[opens - 1]!;
+  expect(yield* run(request.command, request.cwd, pane)).toBe(3);
+  yield* world.drain();
+});
 
 const inheritedNodeOptions = process.env.NODE_OPTIONS ?? "";
 
@@ -130,15 +151,12 @@ describe("the attached-run wrapper", () => {
           { mode: 0o755 },
         );
         // The in-process daemon's PATH has the harness, as the user's daemon has theirs.
-        const daemonPath = `${bin}${NodePath.delimiter}${yield* Effect.acquireRelease(
-          Effect.sync(() => setPath((path) => `${bin}${NodePath.delimiter}${path ?? ""}`)),
-          (before) => Effect.sync(() => setPath(() => before)),
-        )}`;
+        const daemonPath = yield* setEnv(
+          "PATH",
+          (path) => `${bin}${NodePath.delimiter}${path ?? ""}`,
+        );
         const role = (path: string) => `[roles.general.launch]\nenv = { PATH = "${path}" }\n`;
-        const {
-          idleThread,
-          world: { layout, verbs, configDir, drain },
-        } = yield* setupAttach({
+        const { idleThread, world } = yield* setupAttach({
           tui: (spec) => ({ command: "regent-fake-tui", args: [spec.sessionRef] }),
           projectToml: role("/role/bin"),
         });
@@ -146,11 +164,7 @@ describe("the attached-run wrapper", () => {
         // Rex's PATH, as a pane `session.new_layer` opens has: /usr/bin before the daemon's tools.
         const pane = { ...process.env, PATH: "/usr/bin:/bin", REGENT_THREAD: "", REGENT_TOKEN: "" };
         const attach = Effect.fn("attach")(function* (opens: number) {
-          yield* verbs.human.attach({ thread: { ref: thread.id } });
-          yield* layout.opened(opens);
-          const { request } = layout.opens[opens - 1]!;
-          expect(yield* run(request.command, request.cwd, pane)).toBe(3);
-          yield* drain();
+          yield* attachIn(world, thread.id, opens, pane);
           return NodeFS.readFileSync(recordFile, "utf8").split("\n");
         });
 
@@ -160,13 +174,48 @@ describe("the attached-run wrapper", () => {
         expect(path).toBe(mergePathEntries("/role/bin", daemonPath));
 
         // An edit to the role reaches the Thread at its next launch, not its creation-time copy.
-        const projectFile = NodePath.join(configDir, "projects", "alpha.toml");
+        const projectFile = NodePath.join(world.configDir, "projects", "alpha.toml");
         NodeFS.writeFileSync(
           projectFile,
           NodeFS.readFileSync(projectFile, "utf8").replace(role("/role/bin"), role("/edited/bin")),
         );
         expect((yield* attach(2))[2]).toBe(mergePathEntries("/edited/bin", daemonPath));
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes the TUI's color controls from its pane, absence included, not the daemon", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const envFile = NodePath.join(dir, "tui-env.json");
+      // The in-process daemon's, as one an agent's shell started has.
+      yield* setEnv("NO_COLOR", () => "daemon");
+      const { idleThread, world } = yield* setupAttach({
+        tui: () => ({
+          command: process.execPath,
+          args: [
+            "-e",
+            `require("node:fs").writeFileSync(${JSON.stringify(envFile)}, JSON.stringify(process.env)); process.exit(3);`,
+          ],
+        }),
+      });
+      const { thread } = yield* idleThread;
+      const colorPane: NodeJS.ProcessEnv = {
+        ...process.env,
+        REGENT_THREAD: "",
+        REGENT_TOKEN: "",
+      };
+      delete colorPane["NO_COLOR"];
+      const attach = Effect.fn("attach")(function* (opens: number, pane: NodeJS.ProcessEnv) {
+        yield* attachIn(world, thread.id, opens, pane);
+        return JSON.parse(NodeFS.readFileSync(envFile, "utf8"));
+      });
+
+      expect(yield* attach(1, colorPane)).not.toHaveProperty("NO_COLOR");
+      expect(yield* attach(2, { ...colorPane, NO_COLOR: "pane" })).toHaveProperty(
+        "NO_COLOR",
+        "pane",
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("sends this terminal's Rex block as the origin, and --rex-block overrides it", () =>

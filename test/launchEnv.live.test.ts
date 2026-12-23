@@ -15,12 +15,14 @@ import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { resolveLaunchCommand } from "../src/harness/executable.ts";
 import {
+  CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
   LIVE,
   type LiveFixture,
   makeLiveFixture,
   piDefaultModel,
   POLL,
+  rex,
   SCENARIO_TIMEOUT,
 } from "./liveFixture.ts";
 
@@ -28,16 +30,16 @@ import {
 const PANE_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /**
- * A layout that opens the TUI in a new tab of the project's Rex session, with the pane's PATH set
- * to `PANE_PATH`: the attach command starts with `/usr/bin/env`, so the PATH goes after it.
+ * A layout that opens the TUI in a new tab of the project's Rex session, with `args` for the
+ * `/usr/bin/env` the attach command starts with, to set or unset the pane's variables.
  */
-const LAYOUT = `#!/bin/sh
+const layoutWith = (args: ReadonlyArray<string>) => `#!/bin/sh
 set -eu
 request=$(cat)
 get() { printf '%s' "$request" | jq -r "$1"; }
 session=$(rex ls --json | jq -r --arg label "$(get .project.rexSession)" \\
   '.sessions[] | select(.label == $label) | .session_id')
-eval "set -- $(printf '%s' "$request" | jq -r '(.command[:1] + ["PATH=${PANE_PATH}"] + .command[1:]) | @sh')"
+eval "set -- $(printf '%s' "$request" | jq -r '(.command[:1] + ${JSON.stringify(args)} + .command[1:]) | @sh')"
 rex window new -s "$session" "$(get .thread.name)" -c "$(get .cwd)" --focus=false --json -- "$@" >/dev/null
 `;
 
@@ -65,7 +67,7 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
       await live.restartDaemonWithLoginPath([bin]);
 
       const layout = NodePath.join(live.configDir, "pane-path-layout.sh");
-      NodeFS.writeFileSync(layout, LAYOUT, { mode: 0o755 });
+      NodeFS.writeFileSync(layout, layoutWith([`PATH=${PANE_PATH}`]), { mode: 0o755 });
       live.appendProject(
         "env",
         `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n${live.piShimLaunchEnv("pane")}`,
@@ -124,6 +126,33 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
       const thread = await live.show(ref);
       expect(thread.lease, JSON.stringify(thread)).toMatchObject({ holder: "headless" });
       expect(live.piShimPids()).toContain(thread.lease.pid);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "an attached Claude is in color though the daemon has an agent shell's NO_COLOR",
+    async () => {
+      live.project("color", { harness: "claude", model: CLAUDE_MODEL });
+      const layout = NodePath.join(live.configDir, "no-color-layout.sh");
+      NodeFS.writeFileSync(layout, layoutWith(["-u", "NO_COLOR"]), { mode: 0o755 });
+      live.appendProject("color", `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n`);
+      await live.restartDaemonWith({ NO_COLOR: "1" });
+      await live.regent(
+        "create",
+        "--project",
+        "color",
+        "--role",
+        "pane",
+        "--name",
+        "color",
+        "--attach",
+      );
+      const { attach } = await live.attached("color:color");
+      // A foreground color of the 256 or the 16 million, as Claude's prompt draws.
+      await expect
+        .poll(() => rex("capture", "-s", attach.block, "-b", attach.block, "--format", "vt"), POLL)
+        .toMatch(/\u001b\[(?:[\d;:]*[;:])?38[;:][25][;:]/);
     },
     SCENARIO_TIMEOUT,
   );

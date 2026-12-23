@@ -53,7 +53,7 @@ import {
   type DaemonStartFailed,
 } from "../client/ensureDaemon.ts";
 import * as Verbs from "../client/Verbs.ts";
-import { paneEnv } from "../env.ts";
+import { tuiPaneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { newToken } from "../headless/launchToken.ts";
 import { ThreadPeek } from "../headless/operations.ts";
@@ -559,9 +559,9 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (
     headless: false,
     thread: claimed.env.env,
     roleNames: claimed.env.roleNames,
-    // This process's env is the pane the TUI runs in, so its terminal and pane variables are the
-    // TUI's own. Nothing else of it is: not its PATH, which in a layout's pane is Rex's (#497).
-    pane: paneEnv(process.env),
+    // This process's env is the pane the TUI runs in, so its terminal, color, and pane variables are
+    // the TUI's own. Nothing else of it is: not its PATH, which in a layout's pane is Rex's (#497).
+    pane: tuiPaneEnv(process.env),
   });
   /**
    * Reports, retrying a report that did not reach the daemon, on the same command id, and starting

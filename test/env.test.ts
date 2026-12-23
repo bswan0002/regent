@@ -121,11 +121,12 @@ describe("daemonEnv", () => {
 });
 
 describe("paneEnv", () => {
-  it("picks the terminal's kind, the pane variables, and every REX_*, never PATH (#497)", () => {
+  it("picks the terminal's kind, the pane variables, and every REX_*, never PATH (#497) or color controls", () => {
     expect(
       paneEnv({
         TERM: "xterm-256color",
         COLORTERM: "truecolor",
+        FORCE_COLOR: "3",
         REX_BLOCK: "block:own",
         REX_SERVER: "unix:///own",
         REX_BIN_DIR: "/rex/bin",
