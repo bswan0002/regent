@@ -12,7 +12,7 @@ pub struct Pause {
     pub active: bool = true
 }
 
-priv fn config_value(env: [str], name: str, otherwise: str) -> str needs { std.sys.Env } {
+pub fn config_value(env: [str], name: str, otherwise: str) -> str needs { std.sys.Env } {
     for pair in env {
         if pair.starts_with("$name=") {
             let value = pair[name.len() + 1..].clone()

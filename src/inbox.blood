@@ -71,7 +71,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     if d.to != HUMAN && d.due <= f.now {
         if d.from == HUMAN { f.spoken_to(d.to)? }
         let a = f.agent(d.to)?
-        if a.stopped || (costly(m) && (a.budget == 0 || (f.open_messages().any { o => o.to == d.to && o.held }))) {
+        if a.stopped || a.conflict || (costly(m) && (a.budget == 0 || (f.open_messages().any { o => o.to == d.to && o.held }))) {
             m.held = true
             m.delivery = "held"
         } else if !f.can_deliver(a, m) { m.delivery = "paused" }
@@ -122,7 +122,7 @@ pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
 
 pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     let a = f.agent(id)?
-    if !a.turn.is_empty() || a.busy || a.stopped || a.archived { return [] }
+    if !a.turn.is_empty() || a.busy || a.stopped || a.archived || a.conflict { return [] }
     let open = f.open_messages()
     if a.budget == 0 {
         for m in mut open {
@@ -159,7 +159,9 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     a.last = f.now
     f.put_agent(a)
     f.record_turn(a, "started", "")
+    let receipt = turn[0].next_receipt(a)
     for m in mut turn {
+        m.dispatched(receipt)
         m.state = .Running
         m.charged = m.charged || costly(m)
         m.delivery = "sent"
@@ -207,6 +209,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
     if ok {
         f.recovered(a)
+        a.consumed = true
         a.failed_resumes = 0
     }
     // A final can cross a steer in the host stream. A steer still in the
@@ -287,7 +290,14 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
             continue
         }
         let again = m.clone()
-        again.resumed = true
+        if again.verdict.is_empty() && a.native() { again.verdict = "unknown" }
+        if !again.verdict.is_empty() {
+            again.delivery = again.verdict.clone()
+            f.record(Entry { thread: id.clone(), event: "receipt", message: m.id.clone(), source: again.receipt.clone(), status: again.verdict.clone(), detail: again.native_id.clone() })
+        }
+        if again.verdict == "read" { a.consumed = true }
+        again.continuation = again.continuation || (again.verdict == "read" && again.usage.is_empty())
+        again.resumed = again.verdict != "unread" || again.continuation
         again.now = false
         if crashed { again.attempts += 1 }
         if again.attempts >= MAX_ATTEMPTS {
@@ -312,6 +322,7 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     a.activity = ""
     a.using_tool = false
     a.tools = []
+    a.pending = [p.clone() for p in a.pending if p.op != "prompt" && p.op != "steer" && p.op != "interrupt"]
     f.put_agent(a)
 }
 
@@ -416,12 +427,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 a.begun = true
                 f.put_agent(a)
             }
-            "read" => {
-                for mid in a.turn {
-                    let m = f.message(mid)?
-                    if m.read_at == 0 && (p.id.is_empty() || mid == p.id) { m.read_at = f.now; m.delivery = "read"; f.put_message(m) }
-                }
-            }
+            "read" | "unread" | "unknown" => f.evidence(a, p.id, p.op, p.text)?
             "user" => {
                 f.spoken_to(id)?
                 a = f.agent(id)?
@@ -431,7 +437,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "typed" | "typed-failed" => {
-                if p.op == "typed" { f.recovered(a); a.diagnostic = ""; a.trouble = "" }
+                if p.op == "typed" { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
                 else { f.turn_failure(a, p.data, p.text) }
                 a.busy = false
                 a.begun = false
@@ -481,13 +487,18 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 }
             }
             "gone" => {
-                if !p.text.is_empty() && !a.exit && !a.interrupt {
+                let missing = a.born && lost_error(a.harness, p.text)
+                if missing {
+                    a.lost = true
+                    f.put_agent(a)
+                } else if !p.text.is_empty() && !a.exit && !a.interrupt {
                     a.diagnostic = if p.text.contains("session") || p.text.contains("resume") { "session" } else { "adapter" }
                     a.trouble = clip(p.text, 480)
                     f.put_agent(a)
                 }
                 if !a.turn.is_empty() {
-                    if a.interrupt || a.exit { f.requeue(id, false)? }
+                    if a.interrupt || a.exit || missing { f.requeue(id, false)? }
+                    else if a.native() && !f.message(a.turn[0])?.prompt_hash.is_empty() { f.requeue(id, true)? }
                     else if !p.text.is_empty() { f.settle(id, false, p.text)? }
                     else { f.requeue(id, true)? }
                 }
@@ -560,19 +571,21 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
             // A steer delivered into an existing turn is free. If it misses
             // that turn, claim charges when it actually wakes this Thread.
             if costly(input) && a.budget == 0 { input.held = true; input.delivery = "held"; f.put_message(input); continue }
+            let receipt = input.next_receipt(a)
+            input.dispatched(receipt)
             input.delivery = "steered"
             input.state = .Running
             f.put_message(input)
             a.turn.push(m.id.clone())
             f.put_agent(a)
-            f.issue(id, "steer", m.id, f.prompt(a, [m.clone()])?, "")?
+            f.issue(id, "steer", m.id, f.prompt(a, [input.clone()])?, receipt)?
             return
         }
         return
     }
     let turn = f.claim(id)?
     if !turn.is_empty() {
-        f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, "")?
+        f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, turn[0].receipt)?
     } else if !a.attached && a.yield_until <= f.now && !a.busy && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || f.now - a.last >= a.idle_ms) {
         a.exit = true
         f.put_agent(a)
@@ -620,6 +633,11 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
     let count = 0u64
     if speech {
         a.stopped = false
+        if a.conflict {
+            a.conflict = false
+            a.lost = true
+        }
+        f.resolve_notice("lost/$id")
         a.stop_reason = ""
         a.failed_resumes = 0
     }
@@ -660,6 +678,38 @@ pub fn Fleet.release_due(mut f: Fleet) fails { Fault } {
             m.held = a.stopped || (costly(m) && a.budget == 0)
         }
         m.delivery = if m.held { "held" } else { "queued" }
+        f.put_message(m)
+    }
+}
+
+priv fn Message.next_receipt(m: Message, a: Agent) -> str {
+    let key = "${a.id}/${a.session}/${m.id}/${m.deliveries}"
+    let h = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))
+    "${h[0..8]}-${h[8..12]}-5${h[13..16]}-a${h[17..20]}-${h[20..32]}"
+}
+
+priv fn Message.dispatched(mut m: Message, receipt: str) {
+    m.deliveries += 1
+    m.prompt_hash = ""
+    m.checkpoint = FileTip {}
+    m.uncertain = m.verdict == "unknown"
+    m.receipt = receipt.clone()
+    m.read_at = 0
+    m.verdict = ""
+    m.native_id = ""
+}
+
+/// A matching observation may arrive more than once, including after a restart.
+/// Once proved read, a queued or cancelled event can no longer undo it.
+pub fn Fleet.evidence(mut f: Fleet, a: Agent, receipt: str, verdict: str, row: str) fails { Fault } {
+    if receipt.is_empty() { return }
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if m.receipt != receipt || m.verdict == "read" || m.verdict == verdict { continue }
+        m.verdict = verdict.clone()
+        m.native_id = row.clone()
+        m.delivery = verdict.clone()
+        if verdict == "read" { m.read_at = if f.now == 0 { 1 } else { f.now } }
         f.put_message(m)
     }
 }

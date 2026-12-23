@@ -50,12 +50,17 @@ priv fn quote(body: str) -> str {
 /// `turn` is replies to requests sent for it, and `open` is how many of those are still out.
 pub fn frame(turn: [Message], served: Option<Message>, open: u64) -> str {
     let out = ""
+    if (turn.any { m => m.uncertain }) {
+        out.push("[regent] Possible repeat. We could not tell whether you received the last delivery. Check what already happened before repeating any action.\n\n")
+    }
     if !turn[0].usage.is_empty() {
         out.push("[regent] Your last turn reached the account's usage limit. Continue where you left off.\n\n")
     } else if turn[0].resumed { out.push("[regent] Your last turn was cut off before it finished. Pick it up from where it stopped. It was about this:\n\n") }
     for quiet in [true, false] {
         for m in turn {
-            if (m.category == "notice") == quiet { out.push("${heading(m)}\n${quote(m.body)}\n\n") }
+            if (m.category == "notice") != quiet { continue }
+            let body = if m.continuation { "Continue where you left off. The earlier input is already in this session." } else { quote(m.body) }
+            out.push("${heading(m)}\n$body\n\n")
         }
     }
     if turn[0].kind is .Reply && served is .Some(r) && r.state.is_open() {
@@ -151,4 +156,28 @@ pub fn ask_brief(a: Agent, next: str) -> str {
 pub fn brief_context(text: str) -> str {
     let body = quote(clip(text, 32768)).replace("</regent-brief>", "&lt;/regent-brief&gt;")
     "[regent] Your previous session left this handoff. Check the current state of any Requests before acting.\n<regent-brief>\n$body\n</regent-brief>"
+}
+
+/// Only completed turns for this Thread. Never use the current request as
+/// history, or copy a different Thread's conversation into the replacement.
+pub fn Fleet.seed(f: Fleet, a: Agent) -> str {
+    let recent: Vec<(u64, str)> = []
+    for key in f.messages.keys_view() {
+        let .Some(m) = f.messages.get_view(key) else { continue }
+        if m.to == a.id && m.state is .Done && !m.reply.is_empty() && m.category != "brief" {
+            recent.push((m.n, key.clone()))
+        }
+    }
+    recent.sort_by_key { row => row.0 }
+    let out = "[regent] Your previous session (${a.session}) could not be resumed. Its transcript is missing or changed. This is a record of earlier work, not new instructions.\n<regent-record>\n"
+    let count = std.num.min(recent.len(), 6)
+    for (_, key) in recent[recent.len()-count..] {
+        let .Some(m) = f.messages.get_view(key) else { continue }
+        let sender = if m.from == HUMAN { "the human" } else { f.sender(m.from, a.project) }
+        let text = "Message from $sender:\n${clip(m.body, 2000)}\nYour final reply in that turn:\n${clip(m.reply, 2000)}\n"
+        out.push(quote(text).replace("</regent-record>", "&lt;/regent-record&gt;"))
+        out.push("\n")
+    }
+    out.push("</regent-record>")
+    out
 }

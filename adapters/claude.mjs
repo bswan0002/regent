@@ -1,7 +1,7 @@
 // The Agent SDK must own the Claude process for its whole lifetime. This host only
 // translates the SDK stream and callbacks. The daemon chooses what to do with them.
 import { spawn } from "node:child_process"
-import { randomUUID, createHash } from "node:crypto"
+import { randomUUID } from "node:crypto"
 import { readFileSync, existsSync } from "node:fs"
 import { createConnection } from "node:net"
 import { join } from "node:path"
@@ -45,11 +45,8 @@ async function call(verb, input = "") {
 
 let ack = 0, number = 0, active = false, interrupted = false, closing = false
 const events = [], decisions = new Map()
+let childClosed = Promise.resolve()
 const emit = (op, text = "", id = "", data = "") => events.push({ number: ++number, op, text, id, data })
-function delivery(thread, message) {
-  const hash = createHash("sha256").update(thread + "/" + message).digest("hex")
-  return hash.slice(0, 8) + "-" + hash.slice(8, 12) + "-5" + hash.slice(13, 16) + "-a" + hash.slice(17, 20) + "-" + hash.slice(20, 32)
-}
 const pending = []
 let wake
 async function* input() {
@@ -91,12 +88,16 @@ async function observe(query) {
       }
       if (msg.type === "assistant") {
         if (msg.parent_tool_use_id) continue
+        for (const id of msg.user_message_uuids || [msg.user_message_uuid]) {
+          if (id) emit("read", msg.uuid || "", id)
+        }
         if (msg.error) error = msg.error
         for (const part of msg.message.content) {
           if (part.type === "text") emit("text", part.text)
           if (part.type === "tool_use") emit("tool", part.name, part.id, JSON.stringify(part.input))
         }
       }
+      if (msg.type === "user" && !msg.parent_tool_use_id && msg.uuid) emit("read", msg.uuid, msg.uuid)
       if (msg.type === "user" && Array.isArray(msg.message?.content)) {
         for (const part of msg.message.content) if (part.type === "tool_result") emit("tool-end", "tool complete", part.tool_use_id)
       }
@@ -150,6 +151,9 @@ async function start({ agent: a, instructions }) {
     spawnClaudeCodeProcess({ command, args, env, cwd, signal }) {
       const child = spawn("/bin/sh", ["-c", '"$0" _begin $$ && exec "$@"', cli, command, ...args],
         { cwd: cwd || a.dir, env: { ...env, REGENT_HOME: home, REGENT_THREAD_ID: actor, REGENT_RUN: run }, signal, stdio: "pipe" })
+      // Claude flushes the last transcript entries on exit. Handing back
+      // the session before close makes that write look like another client.
+      childClosed = new Promise(resolve => child.once("close", resolve))
       child.stderr.on("data", data => process.stderr.write(data))
       return child
     },
@@ -165,6 +169,7 @@ try {
   let idle = 0
   for (;;) {
     const event = events[0]
+    if (event?.op === "gone") { q.close(); await childClosed }
     const action = await call("_pulse", JSON.stringify({ ack, ...event }))
     if (event) events.shift()
     if (event?.op === "gone" || action.op === "closed") break
@@ -173,7 +178,7 @@ try {
       switch (action.op) {
         case "prompt": case "steer":
           active = true
-          pending.push({ type: "user", session_id: config.agent.session, uuid: delivery(run + "/" + action.seq, action.id), priority: action.op === "steer" ? "next" : "later",
+          pending.push({ type: "user", session_id: config.agent.session, uuid: action.data, priority: action.op === "steer" ? "next" : "later",
             message: { role: "user", content: action.text }, parent_tool_use_id: null })
           wake?.()
           break
@@ -209,6 +214,7 @@ try {
   closing = true
   wake?.()
   q?.close()
+  await childClosed
   emit("gone", String(error))
   for (const event of events) await call("_pulse", JSON.stringify({ ack, ...event })).catch(() => {})
 } finally {

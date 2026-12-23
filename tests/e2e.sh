@@ -203,6 +203,7 @@ test_service() { python3 "$here/service.py" service || fail service; }
 test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
 test_versions() { python3 "$here/service.py" versions || fail versions; }
 test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
+test_receipts() { python3 "$here/receipts.py" || fail receipts; }
 test_swap() { python3 "$here/swap.py" || fail swap; }
 test_accounts() { python3 "$here/accounts.py" || fail accounts; }
 test_identity() { python3 "$here/identity.py" || fail identity; }

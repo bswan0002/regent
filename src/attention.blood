@@ -123,6 +123,9 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
             items.push(Alert { key: "workspace/$id", kind: "workspace", thread: id.clone(), summary: a.checkout.reason.clone(), how: "inspect ${a.dir}, then workspace rm $id or unarchive $id" })
         }
         if a.archived { continue }
+        if a.conflict {
+            items.push(Alert { key: "held/$id", kind: "session-held", thread: id.clone(), summary: "${a.name} is paused because its session file changed", how: "check for another writer, then send $id a message to open a fresh session" })
+        }
         for p in a.approvals {
             items.push(Alert { key: "approval/${p.id}", kind: "approval", thread: id.clone(), action: p.id.clone(), summary: "${p.tool}: ${p.detail}", how: "approve ${p.id} or deny ${p.id} [reason]" })
         }

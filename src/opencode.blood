@@ -13,6 +13,7 @@ priv struct OpenCode {
     approvals: Map<str, str> = Map.new()
     owners: Map<str, str> = Map.new()
     tools: Map<str, str> = Map.new()
+    inputs: Map<str, str> = Map.new()
     family: Vec<str> = []
 }
 
@@ -82,7 +83,7 @@ priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool need
         "prompt" | "steer" => {
             let delivery = if x.running && a.op == "prompt" { "queue" } else { "steer" }
             if !x.running || delivery == "queue" { x.sent = true }
-            let _ = x.local.call("POST", "${x.path}/prompt", "{\"text\":${j(a.text)},\"delivery\":\"$delivery\",\"metadata\":{\"regent\":${j(a.id)}}}")?
+            let _ = x.local.call("POST", "${x.path}/prompt", "{\"text\":${j(a.text)},\"delivery\":\"$delivery\",\"metadata\":{\"regent\":${j("regent:${a.data}")}}}")?
         }
         "interrupt" => {
             if !x.running && x.sent { return true }
@@ -145,6 +146,17 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
     }
     if session != x.session { return }
     match event {
+        "session.inbox.enqueued" => {
+            let key = open_ref(data.field("item")?)?
+            if !key.is_empty() { x.inputs.insert(data.str_or("inboxID", "")?, key) }
+        }
+        "session.inbox.delivered" | "session.inbox.cancelled" => {
+            let row = data.str_or("inboxID", "")?
+            if x.inputs.lookup(row) is .Some(key) {
+                link.send(if event.ends_with(".delivered") { "read" } else { "unread" }, key, row, "")?
+                let _ = x.inputs.remove(row)
+            }
+        }
         "session.execution.started" => {
             x.running = true
             x.typed = !x.sent

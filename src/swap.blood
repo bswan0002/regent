@@ -7,6 +7,9 @@ pub struct Driver {
     pub harness: str
     pub session: str
     pub born: bool
+    pub transcript: str = ""
+    pub tip: FileTip = FileTip {}
+    pub consumed: bool = false
     pub model: str
     pub effort: str
     pub permission: str
@@ -22,6 +25,7 @@ pub fn Agent.native(a: Agent) -> bool { a.harness != "exec" && a.harness != "non
 pub fn Agent.driver(a: Agent) -> Driver {
     Driver {
         harness: a.harness.clone(), session: a.session.clone(), born: a.born,
+        tip: a.tip.clone(), transcript: a.transcript.clone(), consumed: a.consumed,
         model: a.model.clone(), effort: a.effort.clone(), permission: a.permission.clone(),
         account: a.account.clone(), args: a.args.clone(), command: a.command.clone(), grants: a.grants.clone(),
         role_args: a.role_args
@@ -32,6 +36,11 @@ pub fn Agent.switch_to(mut a: Agent, d: Driver) {
     a.harness = d.harness.clone()
     a.session = d.session.clone()
     a.born = d.born
+    a.tip = d.tip.clone()
+    a.transcript = d.transcript.clone()
+    a.consumed = d.consumed
+    a.lost = false
+    a.conflict = false
     a.model = d.model.clone()
     a.effort = d.effort.clone()
     a.permission = d.permission.clone()

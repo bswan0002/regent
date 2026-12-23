@@ -103,7 +103,7 @@ priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> 
         }
         "prompt" | "steer" => {
             if x.starting { return true }
-            let items = "\"input\":[{\"type\":\"text\",\"text\":${j(a.text)},\"text_elements\":[]}],\"clientUserMessageId\":${j("regent-${a.id}-${a.seq}")}"
+            let items = "\"input\":[{\"type\":\"text\",\"text\":${j(a.text)},\"text_elements\":[]}],\"clientUserMessageId\":${j("regent:${a.data}")}"
             if a.op == "steer" && !x.turn.is_empty() {
                 x.request(fd, "turn/steer", "{$thread,\"expectedTurnId\":${j(x.turn)},$items}")?
             } else if !x.turn.is_empty() {
@@ -172,7 +172,7 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             } else if kind == "userMessage" {
                 if method == "item/started" {
                     let client = item.str_or("clientId", "")?
-                    if client.starts_with("regent-") { let _ = link.send("read", client, "", "")? }
+                    if client.starts_with("regent:") { let _ = link.send("read", client[7..], item.str_or("id", "")?, "")? }
                 }
             } else if kind != "agentMessage" && kind != "reasoning" && kind != "plan" {
                 let event = if method == "item/started" { "tool" } else { "tool-end" }

@@ -187,9 +187,12 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         if a.shared() {
             if a.endpoint.is_empty() || a.exit { return result("") }
         } else if !a.run.is_empty() { return result("") }
+        if !f.native_ready(home, a.id)? { fail Fault { text: "session changed. Verify the other writer has stopped and send a message to resume" } }
+        a = f.agent(a.id)?
         let extra = refresh_role(home, mut a)?
         if !a.shared() {
             a.account = account_key(a, extra)
+            a.transcript = transcript(a, extra)
             f.put_agent(a)
         }
         let launch = a.clone()
@@ -232,7 +235,8 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         }
         let turn = f.claim(a.id)?
         if turn.is_empty() { return result("") }
-        let d = Delivery { id: turn[0].id.clone(), prompt: f.prompt(a, turn)? }
+        let d = Delivery { id: turn[0].receipt.clone(), prompt: f.prompt(a, turn)? }
+        f.checkpoint(a.id, d.id, d.prompt)?
         return result(std.json.encode(d))
     }
     if c.words.len() != 2 { fail Fault { text: "expected an event" } }
@@ -252,7 +256,10 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             if ours && !a.turn.is_empty() {
                 let m = f.message(a.turn[0])?
                 m.from = f.sender(m.from, a.project)
-                if prompt.contains(heading(m)) { a.begun = true }
+                if prompt.contains(heading(m)) || (!m.receipt.is_empty() && prompt.contains(m.receipt)) {
+                    a.begun = true
+                    f.evidence(a, m.receipt, "read", "")?
+                }
             } else {
                 f.spoken_to(a.id)?
                 let fresh = f.agent(a.id)?
@@ -273,7 +280,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         "Interrupt" => a.busy = false
         "Stop" | "StopFailure" => {
             let ok = c.words[1] == "Stop"
-            if ok { f.recovered(a); a.diagnostic = ""; a.trouble = "" }
+            if ok { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
             else { f.turn_failure(a, error, said) }
             if !ok && (error == "rate_limit" || (a.harness == "pi" && pi_limit(error))) && (a.begun || a.turn.is_empty()) {
                 f.put_agent(a)
@@ -293,7 +300,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
     result("")
 }
 
-pub fn Fleet.detach(mut f: Fleet, id: str) fails { Fault } {
+pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } {
     let old = f.agent(id)?
     if !old.attached {
         old.yield_until = 0
@@ -305,7 +312,7 @@ pub fn Fleet.detach(mut f: Fleet, id: str) fails { Fault } {
         return
     }
     let shared = old.shared()
-    if !shared { f.requeue(id, false)? }
+    if !shared { f.recover_file(id)?; f.requeue(id, false)? }
     let a = f.agent(id)?
     if !shared {
         a.pid = 0

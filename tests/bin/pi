@@ -32,6 +32,15 @@ for line in sys.stdin:
     if op == "prompt":
         prompt = call["message"]
         user = dict(role="user", content=[dict(type="text", text=prompt)])
+        for mode in ("unread", "ambiguous", "read"):
+            marker = root / ("exit-" + mode)
+            if marker.exists():
+                marker.unlink()
+                if mode == "read":
+                    record(type="message", id=call["id"], message=user)
+                if mode == "ambiguous":
+                    record(type="message", id="other", message=dict(role="user", content="unrelated"))
+                sys.exit(1)
         record(type="message", id=call["id"], message=user)
         emit(type="message_start", message=user)
         text = "pi heard " + prompt

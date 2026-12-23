@@ -40,6 +40,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
             }
             if lost {
                 if harness_runs(f.agent(id)?)? { continue }
+                f.recover_file(id)?
                 f.requeue(id, true)?
                 f.retire(id)?
             }
@@ -88,6 +89,10 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
                 }
             }
         }
+        let .Some(ready) = f.agents.get_view(id) else { continue }
+        if ready.run.is_empty() && !ready.attached && (!ready.lease.is_empty() || (f.pending.any { mid => f.messages.get_view(mid) is .Some(m) && m.to == id && m.due <= f.now })) {
+            if !f.native_ready(home, id)? { continue }
+        }
         f.advance(id)?
         let a = f.agent(id)?
         if a.run.is_empty() && !a.pending.is_empty() && !a.attached {
@@ -104,6 +109,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
                 }
             }
             a.account = account_key(a, extra)
+            a.transcript = transcript(a, extra)
             a.run = new_session("claude")?
             a.started = f.now
             f.put_agent(a)
@@ -190,6 +196,8 @@ pub fn from_host(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails
         return result(std.json.encode(HostConfig { agent: a, instructions }))
     }
     let p = std.json.decode<Pulse>(c.input) catch { std.json.Bad { .. } => fail Fault { text: "bad host event" } }
+    if (p.op == "gone" || p.op == "interrupted") && p.number > a.received { f.recover_file(a.id)? }
     let next = f.pulse(a.id, p)?
+    if next.op == "prompt" || next.op == "steer" { f.checkpoint(a.id, next.data, next.text)? }
     result(std.json.encode(next))
 }

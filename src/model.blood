@@ -111,6 +111,12 @@ pub struct Agent {
     /// The harness's session id, and whether the harness has made that session yet.
     pub session: str = ""
     pub born: bool = false
+    pub transcript: str = ""
+    pub tip: FileTip = FileTip {}
+    pub superseded: Vec<str> = []
+    pub lost: bool = false
+    pub conflict: bool = false
+    pub consumed: bool = false
     /// Archive the agent when its inbox is empty: a one-off command from `regent run`.
     pub once: bool = false
     pub deadline: u64 = 0
@@ -192,6 +198,16 @@ pub struct Message {
     pub charged: bool = false
     pub initial: str = ""
     pub delivery: str = ""
+    /// A native input carries the same receipt for all Messages in one prompt.
+    /// A retry always has a new one, including a retry within the same host.
+    pub receipt: str = ""
+    pub deliveries: u64 = 0
+    pub verdict: str = ""
+    pub uncertain: bool = false
+    pub continuation: bool = false
+    pub checkpoint: FileTip = FileTip {}
+    pub prompt_hash: str = ""
+    pub native_id: str = ""
     pub answered_by: str = ""
     pub ended_by: str = ""
     pub usage: str = ""

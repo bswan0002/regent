@@ -438,6 +438,9 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if a.harness != old.harness || !args.after.is_empty() {
                 a.session = session_ref(home, a)?
                 a.born = false
+                a.transcript = ""
+                a.consumed = false
+                a.tip = FileTip {}
                 f.swap(mut a, old, args.has("--brief"))?
             } else if live {
                 if (a.harness == "pi" || a.harness == "codex") && (a.model != old.model || (a.harness == "codex" && a.permission != old.permission)) { a.restart = true }

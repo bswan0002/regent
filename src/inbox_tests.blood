@@ -724,3 +724,62 @@ test "a stop or a failed brief leaves the old driver in place" {
         assert after.harness == "pi" && after.target is .None && f.open_messages().is_empty()
     }
 }
+
+test "receipts distinguish a retry, a steer and different messages in one native input" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    f.put_agent(a)
+    f.now = 7
+    let first = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "same" })?
+    let second = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "same" })?
+    f.advance("a")?
+    let receipt = f.message(first)?.receipt
+    assert receipt.len() == 36 && f.message(second)?.receipt == receipt
+    let other = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "same", steer: true })?
+    f.advance("a")?
+    assert f.message(other)?.receipt != receipt
+    f.pulse("a", Pulse { ack: 2, number: 1, op: "read", id: receipt.clone(), text: "row" })?
+    f.pulse("a", Pulse { ack: 2, number: 2, op: "unread", id: receipt.clone() })?
+    assert f.message(second)?.verdict == "read" && f.message(first)?.native_id == "row"
+    assert f.message(other)?.read_at == 0
+    f.requeue("a", true)?
+    f.advance("a")?
+    assert f.message(first)?.receipt != receipt
+    f.evidence(f.agent("a")?, receipt, "read", "")?
+    assert f.message(first)?.read_at == 0
+    assert f.agent("a")?.pending[0].text.contains("Possible repeat")
+}
+
+test "pi skill matching checks the tail and the skill name" {
+    assert pi_echo("plain", "plain")
+    let loaded = "<skill name=\"map\" location=\"here\">\nfind it\n</skill>\n\nthere"
+    assert pi_echo("/skill:map there", loaded)
+    assert !pi_echo("/skill:map find it", loaded)
+    assert !pi_echo("/skill:other there", loaded)
+    assert !pi_echo("/skill:map", loaded)
+}
+
+test "Claude merges, queued attachments, partial writes and channel input have distinct witnesses" {
+    let a = Agent { name: "one", harness: "claude", dir: "/" }
+    let m = Message { id: "m", n: 1, receipt: "send", to: "one", from: HUMAN, kind: .Request, body: "hi" }
+    for line in [
+        "{\"type\":\"user\",\"uuid\":\"send\"}",
+        "{\"type\":\"user\",\"mergedSendUuids\":[\"earlier\",\"send\"]}",
+        "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"source_uuid\":\"send\"}}",
+        "{\"type\":\"user\",\"uuid\":\"send\",\"unfinished\":"
+    ] {
+        let (verdict, _) = proof_after(a, m, line)
+        assert verdict == "read"
+    }
+    let (unread, _) = proof_after(a, m, "{\"type\":\"queue-operation\",\"uuid\":\"send\"}")
+    assert unread == "unread"
+    a.attached = true
+    let (read, _) = proof_after(a, m, "{\"type\":\"user\",\"message\":{\"content\":\"<channel id=\\\"send\\\">\"}}")
+    assert read == "read"
+}
+
+test "Claude transcript key respects escaped cwd and UTF-16 units" {
+    assert project_key("/a.b-c/d") == "-a-b-c-d"
+    assert project_key("/🌊") == "---"
+}

@@ -37,6 +37,9 @@ def script(messages):
         trace.append("PARENT_NOTICE")
     prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|SHELL|CATALOG|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
     key = prompts[-1] if prompts else "auxiliary"
+    if key == "PARITY_URGENT" and data.rfind("Continue where you left off") > data.rfind(key):
+        assert "PARITY_SLOW" in data
+        key = "PARITY_SLOW"
     if key == "PARITY_DELEGATE" and data.rfind("[regent reply to") > data.rfind(key):
         key = "PARITY_FINISHED"
     elif not prompts and "DELEGATED_FIXTURE" in data:
@@ -344,6 +347,10 @@ def check_warm(harness):
         extra = ["--model", "loop/claude-sonnet-4-6"] if harness == "pi" else []
         if harness == "opencode":
             extra = ["--model", "loop/fixture"]
+        if "--resume" in sys.argv:
+            cfg = Path(env["REGENT_CONFIG_DIR"])
+            cfg.mkdir(exist_ok=True)
+            (cfg / "config.toml").write_text("headless_idle_timeout_seconds=2\n")
         if "--limits" in sys.argv:
             cfg = Path(env["REGENT_CONFIG_DIR"])
             cfg.mkdir(exist_ok=True)
@@ -356,10 +363,29 @@ def check_warm(harness):
         def expect(mid, key):
             got = r("wait", mid, "--timeout", "25")
             assert got == "ack " + key, (key, got[:500])
-        expect(ask("ALPHA"), "ALPHA")
+        alpha = ask("ALPHA")
+        expect(alpha, "ALPHA")
+        if "--receipts" in sys.argv:
+            proof = json.loads(r("requests", alpha, "--json"))[0]
+            assert proof["verdict"] == "read" and proof["read_at"] > 0, (harness, proof["verdict"])
+            print(harness, "native read receipt", flush=True)
+            return
         before = show()
         assert before["pid"] and before["host"] and before["born"]
         print(harness, "started", flush=True)
+        if "--resume" in sys.argv:
+            until(lambda: not show()["host"], seconds=20)
+            mid = ask("OMEGA")
+            if show()["conflict"]:
+                tip = show()["tip"]
+                current = Path(show()["transcript"]).stat()
+                raise AssertionError(("incorrect external writer hold", tip, current.st_size, current.st_mtime_ns))
+            expect(mid, "OMEGA")
+            after = show()
+            assert before["session"] == after["session"] and before["host"] != after["host"], harness
+            assert not after["superseded"]
+            print(harness, "cold resume on the same native session", flush=True)
+            return
         if "--swap" in sys.argv:
             assert harness == "claude"
             for n, target in enumerate(("pi", "codex", "opencode", "claude"), 1):

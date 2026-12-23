@@ -5,6 +5,7 @@ namespace regent
 priv struct Pi {
     turn: Turn = Turn {}
     ready: bool = false
+    waiting: Vec<Action> = []
     running: bool = false
     interrupted: bool = false
     probe: bool = false
@@ -27,7 +28,8 @@ priv fn Pi.action(mut pi: Pi, action: Action) -> bool fails { Fault } {
                 pi.running = true
                 pi.interrupted = false
             }
-            pi.write("{\"id\":\"${action.id}\",\"type\":\"prompt\",\"message\":${std.json.encode(action.text)},\"streamingBehavior\":\"$how\"}")
+            pi.waiting.push(action.clone())
+            pi.write("{\"id\":\"${action.data}\",\"type\":\"prompt\",\"message\":${std.json.encode(action.text)},\"streamingBehavior\":\"$how\"}")
         }
         "interrupt" => {
             pi.interrupted = true
@@ -69,6 +71,7 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
         let failed = !pi.turn.error.is_empty()
         let op = if pi.interrupted { "interrupted" } else if failed && pi_limit(pi.turn.error) { "limit" } else if failed { "failed" } else { "final" }
         link.send(op, "", if failed { pi.turn.error.clone() } else { pi.turn.text.clone() }, "")?
+        pi.waiting = []
         pi.running = false
         pi.interrupted = false
         pi.probe = false
@@ -78,6 +81,16 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
         "agent_settled" | "compaction_end" => {
             pi.interrupted = pi.interrupted || c.bool_or("aborted", false)?
             pi.probe = pi.running
+        }
+        "message_start" => {
+            let message = c.field("message")?
+            if message.str_or("role", "")? != "user" { return }
+            let text = native_text(message)?
+            let found = [a.data.clone() for a in pi.waiting if pi_echo(a.text, text)]
+            if found.len() != 1 { return }
+            let uid = if message.opt_field("timestamp")? is .Some(t) { "pi:${raw_json(t)?}" } else { "" }
+            link.send("read", found[0], uid, "")?
+            pi.waiting = [a.clone() for a in pi.waiting if a.data != found[0]]
         }
         "message_end" => {
             let message = c.field("message")?
