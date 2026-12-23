@@ -210,13 +210,22 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if args.has("--json") && !args.has("--wait") { return result(std.json.encode(f.message(id)?)) }
             return result(id)
         }
-        "show" | "log" | "peek" => {
+        "history" | "peek" => {
+            let args = parse_args(w, ["--json", "--before=", "--since=", "--limit="])?
+            let a = f.find_thread(project, one(args, "thread")?)?
+            return history_request(args, a.id)?
+        }
+        "show" | "log" => {
             let args = parse_args(w, ["--json", "-f"])?
             let ref = one(args, "id")?
-            if f.messages.contains(ref) { return result(std.json.encode_pretty(f.message(ref)?)) }
+            if f.messages.contains(ref) {
+                let m = f.message(ref)?
+                if cmd == "log" && m.category == "wait" { return result(tail("$home/logs/${m.to}.log")?) }
+                return result(std.json.encode_pretty(m))
+            }
             let a = f.find_thread(project, ref)?
             if cmd == "show" {
-                return result(show_thread(f, a, actor))
+                return Response { format: "turns/${a.id}", output: show_thread(f, a, actor) }
             }
             return result(tail("$home/logs/${a.id}.log")?)
         }
@@ -312,7 +321,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                     m.summary = summary_of(text)
                     f.put_message(m)
                 }
-                return result(m.summary)
+                return result(if args.has("--json") { "{\"id\":${j(m.id)},\"summary\":${j(m.summary)}}" } else { m.summary.clone() })
             }
             if !m.state.is_open() || (m.to != actor && !(actor == HUMAN && m.question)) {
                 fail Fault { text: "no pending question for ${f.label(actor)}" }

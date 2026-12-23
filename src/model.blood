@@ -178,6 +178,9 @@ pub struct Message {
     pub steer: bool = false
     pub question: bool = false
     pub category: str = "request"
+    pub log: str = ""
+    pub command: Vec<str> = []
+    pub status: str = ""
     pub charged: bool = false
     pub delivery: str = ""
     pub read_at: u64 = 0

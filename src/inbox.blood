@@ -64,7 +64,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     let m = Message {
         id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(),
         parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
-        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question,
+        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait",
         category: if d.question { "question" } else { d.category.clone() }
     }
     m.delivery = if d.due > f.now { "delayed" } else { "queued" }
@@ -143,6 +143,7 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     a.interrupt_sent = false
     a.last = f.now
     f.put_agent(a)
+    f.record_turn(a, "started", "")
     for m in mut turn {
         m.state = .Running
         m.charged = m.charged || costly(m)
@@ -187,6 +188,7 @@ pub fn has_open_children(id: str, open: [Message]) -> bool {
 
 pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
     let a = f.agent(id)?
+    f.record_turn(a, if ok { "done" } else { "failed" }, text)
     if !a.turn.is_empty() {
         let served = context(f.message(a.turn[0])?)
         if !served.is_empty() {
@@ -230,8 +232,14 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
 
 pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     let a = f.agent(id)?
+    if !a.turn.is_empty() { f.record_turn(a, if crashed { "crashed" } else { "interrupted" }, "") }
     for m in f.open_messages() {
         if m.to != id || !(m.state is .Running) { continue }
+        if a.once {
+            // A command can have side effects. Its missing result is not permission to run it twice.
+            f.finish(m, .Failed, if crashed { "wait host exited without reporting status" } else { "wait interrupted" }, true)
+            continue
+        }
         let again = m.clone()
         again.resumed = true
         again.now = false
@@ -382,6 +390,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "activity" | "tool" | "text" | "tool-end" => {
+                f.record(Entry { thread: id.clone(), event: p.op.clone(), message: a.turn.get_cloned(0) ?? "", text: p.text.clone(), detail: p.data.clone(), source: p.id.clone() })
                 if p.op == "tool" && !a.tools.contains(p.id) { a.tools.push(p.id.clone()) }
                 if p.op == "tool-end" { a.tools = [key.clone() for key in a.tools if key != p.id] }
                 a.using_tool = !a.tools.is_empty()
@@ -408,10 +417,14 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "interrupted" => f.requeue(id, false)?
             "final" | "failed" => {
                 if a.interrupt { f.requeue(id, false)? }
-                else if a.once && p.text.len() > 4096 {
-                    let at = p.text.floor_char_boundary(p.text.len() - 4096)
-                    f.settle(id, p.op == "final", "…${p.text[at..]}")?
-                } else { f.settle(id, p.op == "final", p.text)? }
+                else {
+                    if a.once && !a.turn.is_empty() {
+                        let m = f.message(a.turn[0])?
+                        m.status = p.data.clone()
+                        f.put_message(m)
+                    }
+                    f.settle(id, p.op == "final", p.text)?
+                }
             }
             "gone" => {
                 if !a.turn.is_empty() {

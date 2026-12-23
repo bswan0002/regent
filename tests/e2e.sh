@@ -197,6 +197,16 @@ test_tui() {
   python3 "$here/terminal.py" || fail "terminal client"
 }
 
+test_service() { python3 "$here/service.py" service || fail service; }
+test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
+test_versions() { python3 "$here/service.py" versions || fail versions; }
+test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
+test_history() { python3 "$here/history.py" history || fail history; }
+test_summaries() { python3 "$here/history.py" summaries || fail summaries; }
+test_streaming() { python3 "$here/history.py" streaming || fail streaming; }
+test_watch() { python3 "$here/history.py" watch || fail watch; }
+test_wait_lifecycle() { python3 "$here/waits.py" || fail "wait lifecycle"; }
+
 test_daemon() {
   before=$("$R" daemon status --json) || { fail "start: $before"; return; }
   has version "$before" '"protocol":1'
@@ -208,9 +218,13 @@ test_daemon() {
   "$R" daemon stop || fail stop
 }
 
+daemon_socket_ready() {
+  if [ -s "$REGENT_HOME/endpoint" ]; then test -S "$(cat "$REGENT_HOME/endpoint")"; else test -S "$REGENT_HOME/api.sock"; fi
+}
+
 test_daemon_crash() {
   "$R" _daemon & daemon_pid=$!
-  until_ok 5 test -S "$REGENT_HOME/api.sock" || return
+  until_ok 5 daemon_socket_ready || return
   $R new manual -H none || { fail new; return; }
   id=$($R send manual task --ask) || { fail send; return; }
   kill -9 "$daemon_pid"; wait "$daemon_pid" 2> /dev/null

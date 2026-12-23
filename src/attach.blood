@@ -295,6 +295,7 @@ pub fn begin_tui(mut f: Fleet, c: Call) -> Response fails { Fault } {
         fail Fault { text: "expired attach lease" }
     }
     a.viewer = std.num.parse_u64(c.words[1]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid pid" } }
+    if a.viewer < 2 { fail Fault { text: "invalid pid" } }
     a.viewer_at = f.now
     if !a.shared() {
         a.pid = a.viewer

@@ -3,7 +3,7 @@ namespace regent
 pub fn main() -> u8 needs { std.sys.Host } {
     let words = std.os.args()
     try {
-        provide { terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
+        provide { std.tasks.PoolTasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
     } catch {
         Fault { text } => {
             std.sys.Stdio.eprintln("regent: $text")
@@ -27,13 +27,15 @@ pub fn main() -> u8 needs { std.sys.Host } {
 
 priv fn asks_help(w: str) -> bool { w == "help" || w == "--help" || w == "-h" }
 
-priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let pipe = std.sys.ignore_sigpipe_scoped()?
+    defer std.sys.SigpipeGuard.restore(move pipe)
     if words.is_empty() || asks_help(words[0]) || (words.len() == 2 && asks_help(words[1])) {
         say(HELP.trim())?
         return 0
     }
     if words[0] == "--version" {
-        say("regent $VERSION")?
+        say("regent $VERSION (${current_build()})")?
         return 0
     }
     let store = if words[0] == "attach" { parse_args(words[1..], ATTACH_OPTIONS)?.get("--store") ?? "" } else { "" }

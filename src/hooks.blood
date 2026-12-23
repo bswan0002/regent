@@ -128,7 +128,7 @@ pub fn Fleet.hook_actor(f: Fleet, c: Call) -> Principal fails { Fault } {
 }
 
 pub fn guard_hook(cmd: str, words: [str]) fails { Fault } {
-    if !(["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "archive", "_seize", "attach", "detach", "requests", "_wait", "hooks", "peek", "log", "budget", "cancel", "pr", "summarize"].any { s => s == cmd }) || (cmd == "budget" && words.to_vec().contains("--reset")) {
+    if !(["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "archive", "_seize", "attach", "detach", "requests", "_wait", "hooks", "history", "peek", "log", "budget", "cancel", "pr", "summarize"].any { s => s == cmd }) || (cmd == "budget" && words.to_vec().contains("--reset")) {
         fail Fault { text: "a hook cannot use $cmd here" }
     }
 }

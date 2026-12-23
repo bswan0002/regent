@@ -14,7 +14,12 @@ if (process.env.REGENT_LAUNCH_PATH) {
 }
 const { REGENT_HOME: home, REGENT_CLI: cli, REGENT_THREAD_ID: actor, REGENT_RUN: run } = process.env
 if (!home || !cli || !actor || !run) throw new Error("missing launch identity")
-const endpoint = () => Buffer.byteLength(home) < 92 ? join(home, "api.sock") : readFileSync(join(home, "endpoint"), "utf8")
+function endpoint() {
+  if (Buffer.byteLength(home) < 80) return join(home, "api.sock")
+  const path = readFileSync(join(home, "endpoint"), "utf8")
+  if (!/^\/tmp\/regent-[0-9a-f-]{36}\/api\.sock$/.test(path)) throw new Error("invalid daemon endpoint")
+  return path
+}
 
 async function call(verb, input = "") {
   const frame = JSON.stringify({ protocol: 1, words: [verb], actor, run, pid: process.pid, input }) + "\n"

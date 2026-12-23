@@ -364,3 +364,23 @@ test "attention opens once, seen is not read and resolution retains history" {
     assert f.attention(true).len() == 4
     assert f.message(mail.action)?.read_at == f.now
 }
+
+test "a lost wait reports failure and cannot repeat a command" {
+    let f = world(["owner", "wait"])
+    let a = f.agent("wait")?
+    a.once = true
+    a.harness = "exec"
+    f.put_agent(a)
+    let root = ask(mut f, HUMAN, "owner", false)?
+    f.claim("owner")?
+    let job = ask(mut f, "owner", "wait", false)?
+    f.settle("owner", true, "waiting")?
+    f.claim("wait")?
+    f.requeue("wait", true)?
+    f.retire("wait")?
+    assert f.message(job)?.state is .Failed && f.agent("wait")?.archived
+    assert f.claim("wait")?.is_empty()
+    assert ids(f.claim("owner")?) == "$job.r"
+    f.settle("owner", true, "handled")?
+    assert f.message(root)?.reply == "handled"
+}

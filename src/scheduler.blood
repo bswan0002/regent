@@ -45,6 +45,14 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
         }
         if f.draining {
             let a = f.agent(id)?
+            if a.attached {
+                if !a.closing_tui {
+                    a.closing_tui = true
+                    a.detached_by = "daemon"
+                    f.put_agent(a)
+                }
+                continue
+            }
             if !a.run.is_empty() && !a.close_sent {
                 a.exit = true
                 f.put_agent(a)
@@ -154,7 +162,7 @@ pub fn from_host(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails
         f.put_agent(a)
         return result("")
     }
-    if a.host != 0 && c.pid != a.host { fail Fault { text: "different host holds session" } }
+    if c.pid < 2 || (a.host != 0 && c.pid != a.host) { fail Fault { text: "different host holds session" } }
     f.heartbeat.insert(a.id.clone(), f.now)
     if a.host == 0 {
         a.host = c.pid

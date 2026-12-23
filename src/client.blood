@@ -9,6 +9,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
         call.words = [name.clone(), "--json"]
         for arg in words[1..] { call.words.push(arg.clone()) }
     }
+    if name == "peek" { return peek(home, call)? }
     if name == "wait" { return wait_for(home, call, false)? }
     if name == "create" {
         let args = parse_args(words[1..], THREAD_OPTIONS)?
@@ -24,7 +25,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
         call.input = read_stdin()?
     }
     let json = call.words.contains("--json")
-    let watch = name == "peek" || ((name == "list" || name == "ls") && call.words.contains("--watch"))
+    let watch = (name == "log" && call.words.contains("-f")) || ((name == "list" || name == "ls") && call.words.contains("--watch"))
     let deadline = now_ms() + 15_000
     let previous: Option<str> = .None
     loop {

@@ -31,8 +31,9 @@ pub fn Fleet.validate_parent(f: Fleet, a: Agent, parent: str, actor: str) fails 
     if a.parent == parent && !a.archived && f.agents.contains(a.id) { return }
     let moving = f.subtree(a.id)
     if moving.contains(parent) { fail Fault { text: "a thread cannot move under itself or its descendants" } }
-    if actor == HUMAN { return }
-    if f.siblings(p.project, p.id).len() >= p.max_children { fail Fault { text: "${p.name} reached its child limit" } }
+    if actor == HUMAN || a.once { return }
+    let children = [key.clone() for key in f.siblings(p.project, p.id) if f.agents.get_view(key) is .Some(c) && !c.once]
+    if children.len() >= p.max_children { fail Fault { text: "${p.name} reached its child limit" } }
     let height = 1u64
     for key in moving {
         let cursor = key.clone()

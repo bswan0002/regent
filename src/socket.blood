@@ -34,31 +34,43 @@ pub fn problem(text: str) -> Response { Response { code: 2, error: text.clone() 
 
 /// Small enough for Darwin's sockaddr_un even with a long TMPDIR or a deep worktree.
 /// The locator lives in the private store. Only the daemon under the ownership lock replaces it.
+pub const SOCKET_LIMIT: u64 = 80
+
 pub fn socket_path(home: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    if home.len() < 92 { return "$home/api.sock" }
-    std.sys.Fs.read_text("$home/endpoint") catch {
+    if home.len() < SOCKET_LIMIT { return "$home/api.sock" }
+    let path = std.sys.Fs.read_text("$home/endpoint") catch {
         std.Malformed { .. } => fail std.sys.io(.Invalid, "$home/endpoint")
         _ => ?
     }
+    let dir = std.path.parent(path) ?? ""
+    if dir.len() != 48 || !dir.starts_with("/tmp/regent-") || path != "$dir/api.sock" {
+        fail std.sys.io(.Invalid, "$home/endpoint")
+    }
+    for i in 12..48 {
+        let c = dir.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-') { fail std.sys.io(.Invalid, "$home/endpoint") }
+    }
+    path
 }
 
 pub fn bind_api(home: str) -> std.os.Fd needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
-    if home.len() >= 92 && !std.sys.Fs.exists("$home/endpoint")? {
+    if home.len() >= SOCKET_LIMIT && !std.sys.Fs.exists("$home/endpoint")? {
         let dir = "/tmp/regent-${new_session("claude")?}"
         std.sys.Fs.create_dir_mode(dir, 0o700)?
         std.sys.Fs.write_durable("$home/endpoint", "$dir/api.sock", .Ordered)?
     }
     let path = socket_path(home)?
-    if home.len() >= 92 {
+    if home.len() >= SOCKET_LIMIT {
         let dir = std.path.parent(path) ?? ""
-        if !dir.starts_with("/tmp/regent-") || dir[12..].contains("/") || path != "$dir/api.sock" {
-            fail std.sys.io(.Invalid, "$home/endpoint")
-        }
         if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
-        let st = std.sys.Fs.stat(dir)?
+        let st = std.sys.Fs.lstat(dir)?
         if !(st.kind is .Dir) || (st.mode & 0o077) != 0 { fail std.sys.io(.Denied, dir) }
     }
-    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    if std.sys.Fs.exists(path)? {
+        let st = std.sys.Fs.lstat(path)?
+        if (st.mode & 0xf000) != 0xc000 { fail std.sys.io(.Invalid, "refusing to replace a non-socket at $path") }
+        std.sys.Fs.remove(path)?
+    }
     std.sys.Unix.listen(path, 128)?
 }
 
@@ -116,12 +128,12 @@ pub fn send_bytes(fd: std.os.Fd, b: std.bytes.Bytes, timeout: u64) needs { std.s
     }
 }
 
-pub fn exchange(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError } {
+pub fn exchange(home: str, call: Call, timeout: u64 = 65_000) -> Response needs { std.sys.Host } fails { std.sys.IoError } {
     let fd = std.sys.Unix.connect(socket_path(home)?)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Net.set_nonblocking(fd, true)?
     send_frame(fd, std.json.encode(call), 5_000)?
-    let data = get_frame(fd, 65_000)?
+    let data = get_frame(fd, timeout)?
     std.json.decode<Response>(data) catch { std.json.Bad { .. } => fail std.sys.io(.Invalid, "unexpected daemon reply") }
 }
 
@@ -135,6 +147,17 @@ pub fn rpc(home: str, call: Call) -> Response needs { std.sys.Host } fails { std
     }
 }
 
+priv fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
+    let gate = std.sys.Fs.open("$home/start.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move gate)
+    std.sys.Fs.lock(gate, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return false
+        _ => ?
+    }
+    start(home, ["_daemon"])?
+    true
+}
+
 priv fn contact(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let started = false
     for i in 0..150 {
@@ -142,9 +165,12 @@ priv fn contact(home: str, call: Call) -> Response needs { std.sys.Host } fails 
             std.sys.IoError { kind: .Denied, .. } => fail Fault { text: "access denied to the daemon socket under $home" }
             std.sys.IoError { kind, path } => {
                 if kind is .Invalid || kind is .TimedOut { fail Fault { text: "$kind: $path" } }
+                if i >= 14 && call.run.is_empty() {
+                    let detail = std.sys.Fs.read_text("$home/daemon.error") ?? ""
+                    if !detail.is_empty() { return problem("daemon startup failed: $detail") }
+                }
                 if !started {
-                    if call.run.is_empty() { start(home, ["_daemon"])? }
-                    started = true
+                    started = !call.run.is_empty() || autostart(home)?
                 }
                 std.sys.Clock.sleep(std.time.millis(if i < 10 { 10 } else { 50 }))
                 continue

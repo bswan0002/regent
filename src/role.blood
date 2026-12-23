@@ -207,6 +207,7 @@ test "layer role values and replace launch as a whole" {
 
 pub fn refresh_role(home: str, mut a: Agent) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
     let _ = directory(a.dir)?
+    if a.once { return [] }
     let p = project_for(home, a.project, a.dir)?
     let r = resolve_role(home, p, a.role)?
     if !a.custom_instructions { a.instructions = r.instructions.clone() }

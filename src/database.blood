@@ -9,11 +9,14 @@ pub struct Fleet {
     pub alerts: Map<str, Alert> = Map.new()
     pub opened: Map<str, str> = Map.new()
     pub events: Vec<Life> = []
+    pub changes: Vec<Entry> = []
     pub cause: Principal = Principal {}
     pub audited: u64 = 0
     pub jobs: Map<str, Job> = Map.new()
     pub active: Vec<str> = []
     pub draining: bool = false
+    pub drain_until: u64 = 0
+    pub stop_report: Service = Service {}
     pub heartbeat: Map<str,u64> = Map.new()
     pub serial: u64 = 0
     pub now: u64 = 0
@@ -27,6 +30,7 @@ pub fn Fleet.put_agent(mut f: Fleet, a: Agent) {
 }
 
 pub fn Fleet.put_message(mut f: Fleet, m: Message) {
+    f.record_mail(m)
     f.watch_message(m)
     if m.state.is_open() {
         if !f.pending.contains(m.id) { f.pending.push(m.id.clone()) }
@@ -43,20 +47,45 @@ pub fn Fleet.sequence(mut f: Fleet) -> u64 {
     f.serial
 }
 
+pub fn storage_version(mut db: bsqlite.Database) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let statement = db.prepare("PRAGMA user_version")?
+    let value = try {
+        if statement.step(mut db)? != .Row { fail bsqlite.Error.Corrupt }
+        let .Int(v) = statement.column(0)? else { fail bsqlite.Error.Corrupt }
+        v
+    }
+    match bsqlite.Statement.finish(move statement, mut db) {
+        .Closed => ()
+        .Failed(error) => fail error
+        .WrongOwner(still) => {
+            bsqlite.internal.release_statement(move still)
+            fail .Usage
+        }
+    }
+    let n = value?
+    if n < 0 { fail .Unsupported }
+    n.to_u64()
+}
+
 pub fn setup(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let current = storage_version(mut db)?
+    if current > STORAGE { fail .Unsupported }
+    if current == 0 { db.exec("PRAGMA user_version=$STORAGE")? }
     db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")?
     let _ = db.exec("CREATE TABLE IF NOT EXISTS state (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS history (thread TEXT NOT NULL, kind TEXT NOT NULL, v TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS thread_history ON history(thread);
              CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, v TEXT NOT NULL);")?
 }
 
-priv fn db_text(v: bsqlite.OwnedVal) -> str fails { bsqlite.Error } {
+pub fn db_text(v: bsqlite.OwnedVal) -> str fails { bsqlite.Error } {
     let .Text(bytes) = v else { fail .Corrupt }
     std.text.from_utf8(bytes) catch { _ => fail .Corrupt }
 }
 
-priv fn db_value(s: str) -> bsqlite.OwnedVal { .Text(std.bytes.of_str(s)) }
+pub fn db_value(s: str) -> bsqlite.OwnedVal { .Text(std.bytes.of_str(s)) }
 
-priv fn unpack<T: std.Json>(s: str) -> T fails { bsqlite.Error } {
+pub fn unpack<T: std.Json>(s: str) -> T fails { bsqlite.Error } {
     std.json.decode<T>(s) catch { std.json.Bad { .. } => fail .Corrupt }
 }
 
@@ -101,15 +130,19 @@ pub fn recalled(mut db: bsqlite.Database, id: str, proof: str) -> Option<Respons
 }
 
 pub fn commit(mut db: bsqlite.Database, mut f: Fleet, id: str, r: Response, proof: str = "") needs { std.sys.Fs } fails { bsqlite.Error } {
-    if f.dirty.is_empty() { return }
+    if f.dirty.is_empty() && f.changes.is_empty() { return }
     db.exec("BEGIN IMMEDIATE")?
     for key in f.dirty.keys_view() {
         let value = f.dirty.get(key) catch { _ => fail .Corrupt }
         db.exec_params("INSERT INTO state(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", [db_value(key), db_value(value)])?
     }
+    for event in f.changes {
+        db.exec_params("INSERT INTO history(thread,kind,v) VALUES(?,?,?)", [db_value(event.thread), db_value(event.event), db_value(std.json.encode(event))])?
+    }
     if !id.is_empty() {
         db.exec_params("INSERT INTO receipts(id,v) VALUES(?,?)", [db_value(id), db_value(std.json.encode(Receipt { proof: proof.clone(), response: r.clone() }))])?
     }
     db.exec("COMMIT")?
+    f.changes = []
     f.dirty = Map.new()
 }

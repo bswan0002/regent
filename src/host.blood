@@ -62,6 +62,7 @@ priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { s
     let cli = std.sys.Process.self_path()?
     let action = link.poll()?
     if action.op != "prompt" { return }
+    if a.once { return run_wait(mut link, a, action, cli)? }
     let launch = turn_launch(a, info.instructions)
     let cmd = recorded(cli, launch)
     std.sys.in_dir(mut cmd, a.dir)
@@ -157,4 +158,39 @@ priv fn take_lines(harness: str, chunk: [u8], mut line: std.bytes.Bytes, mut t: 
         if !text.is_empty() { say(text)? }
         line.clear()
     }
+}
+
+/// A wait owns a detached command in the caller's workspace. The log captures both
+/// streams in order while the host can still answer a stop, a timeout or a cancel.
+priv fn run_wait(mut link: Link, a: Agent, action: Action, cli: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let path = "${link.home}/logs/${a.id}.log"
+    let args: Vec<str> = ["--"]
+    for arg in a.command { args.push(arg.clone()) }
+    let cmd = recorded(cli, Launch { program: "/usr/bin/env", args })
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(link.home, a)
+    env.push("REGENT_CLI=$cli")
+    env.push("REGENT_MESSAGE=${action.id}")
+    cmd.env = .Some(move env)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: path.clone() }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true
+    })?
+    link.ack = action.seq
+    let outcome = try {
+        let running = true
+        while running && child.wait_within(100_000_000)? is .None {
+            let next = link.poll()?
+            if next.op == "close" || next.op == "interrupt" { link.ack = next.seq; running = false }
+        }
+        running
+    } catch {
+        std.sys.IoError { kind, path } => { std.sys.IoChild.abort(move child); fail std.sys.IoError { kind, path } }
+        Fault { text } => { std.sys.IoChild.abort(move child); fail Fault { text } }
+    }
+    if !outcome { std.sys.IoChild.abort(move child); return }
+    let status = std.sys.IoChild.wait(move child)?
+    let text = tail(path)?
+    let ok = status is .Code(0)
+    let answer = if ok { text.clone() } else { "exec ended [$status]\n$text".trim() }
+    let _ = link.send(if ok { "final" } else { "failed" }, action.id, answer, "$status")?
 }
