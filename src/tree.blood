@@ -151,6 +151,8 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
             for key in close {
                 let t = f.agent(key)?
                 t.closing_tui = true
+                t.detached_by = actor.clone()
+                t.detached_cause = f.cause.clone()
                 f.put_agent(t)
             }
             return Response { again: true }

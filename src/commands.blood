@@ -184,6 +184,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
     if !cmd.starts_with("_") && cmd != "doctor" && cmd != "init" && cmd != "detach" { let _ = read_settings(home)? }
     let project = if actor.starts_with("hook:") { f.agent(f.cause.owner)?.project } else if actor != HUMAN { f.agent(actor)?.project } else { scope_at(home, f, c.cwd)? }
     match cmd {
+        "pr" => return review_command(mut f, project, w)?
         "hooks" => return hooks_command(home, f, project, c)?
         "_seize" | "_opening" | "_leave" | "_watch_tui" | "_waiter" | "_deliver" | "_hook" | "detach" => return attach_event(mut f, c, actor, project)?
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
@@ -244,7 +245,8 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                     }
                 }
             }
-            if cmd == "_wait" || args.has("--json") { return result(std.json.encode(items)) }
+            if cmd == "_wait" { return result(std.json.encode(items)) }
+            if args.has("--json") { return result("[${std.text.join([request_json(m) for m in items], ",")}]") }
             return result(std.text.join(["${m.id} ${f.label(m.from)} → ${f.label(m.to)} ${m.state.label()} ${clip(m.body, 120)} ${m.batch}" for m in items], "\n"))
         }
         "approve" | "deny" => {
@@ -453,6 +455,7 @@ pub struct Status {
     pub permission: str
     pub open: u64
     pub budget: u64
+    pub pulls: Vec<Pull>
     pub approvals: Vec<Approval>
     pub activity: str
     pub model: str
@@ -489,7 +492,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
             project: a.project.clone(), serving: if on.is_empty() { waiting } else { on },
             mode: if a.attached { "attached" } else if f.now < a.yield_until { "attaching" } else { "headless" },
             role: a.role.clone(), depth, dir: a.dir.clone(), held, created: a.created, last: a.last,
-            effort: a.effort.clone(), permission: a.permission.clone(), open: count, approvals: a.approvals.clone(), budget: a.budget, activity: if a.blocked.is_empty() { a.activity.clone() } else { a.blocked.clone() }, model: a.model.clone()
+            effort: a.effort.clone(), permission: a.permission.clone(), open: count, pulls: f.badges(a), approvals: a.approvals.clone(), budget: a.budget, activity: if a.blocked.is_empty() { a.activity.clone() } else { a.blocked.clone() }, model: a.model.clone()
         })
     }
     let sorted: Vec<Status> = []
@@ -533,7 +536,7 @@ priv fn listing(f: Fleet, project: str, words: [str]) -> Response fails { Fault 
     }
     if args.has("--json") { return result(std.json.encode(all)) }
     let rows: Vec<str> = ["THREAD  PROJECT  HARNESS  MODE  STATE  REQUEST  INBOX  BUDGET"]
-    for a in all { rows.push("${a.name}  ${a.project}  ${a.harness}  ${a.mode}  ${a.state}  ${a.serving}  ${a.open}  ${a.budget}  ${a.activity}") }
+    for a in all { rows.push("${a.name}  ${a.project}  ${a.harness}  ${a.mode}  ${a.state}  ${a.serving}  ${a.open}  ${a.budget}  ${a.activity} ${std.text.join([badge(p) for p in a.pulls], " ")}") }
     result(std.text.join(rows, "\n"))
 }
 
@@ -552,7 +555,7 @@ priv struct HookSummary {
 }
 
 pub fn show_thread(f: Fleet, a: Agent, actor: str) -> str {
-    let raw = std.json.encode_pretty(public_agent(a, actor)).trim()
+    let raw = thread_json(f, a, actor)
     let hooks: Vec<HookSummary> = []
     let messages: Vec<Message> = []
     let waits: Vec<str> = []
@@ -576,4 +579,26 @@ pub fn show_thread(f: Fleet, a: Agent, actor: str) -> str {
         if messages.len() > 16 { messages = messages.slice(1, messages.len()) }
     }
     "${raw[0..raw.len()-1].trim()},\n  \"waits\": ${std.json.encode(waits)},\n  \"messages\": ${std.json.encode(messages)},\n  \"hooks\": ${std.json.encode(hooks)}\n}"
+}
+
+pub fn request_json(m: Message) -> str {
+    let text = std.json.encode(m)
+    // A Request's task kind and optional summary are distinct from the
+    // transport's Message kind and the prompt that is actually delivered.
+    let base = text.replace("\"kind\":\"Request\"", "\"kind\":${j(m.category)}")
+    if m.summary.is_empty() { base = base.replace("\"summary\":\"\"", "\"summary\":null") }
+    "${base[0..base.len()-1]},\"task\":${j(m.body)}}"
+}
+
+pub fn thread_json(f: Fleet, a: Agent, actor: str) -> str {
+    let raw = std.json.encode_pretty(public_agent(a, actor)).trim()
+    let attach = if a.attached { "{\"status\":\"running\",\"block\":${or_null(a.block)}}" } else { "null" }
+    let serving = f.serving(a.id) catch { Fault { .. } => "" }
+    let id = serving.clone()
+    if id.is_empty() {
+        for key in f.pending {
+            if f.messages.get_view(key) is .Some(m) && m.to == a.id && m.kind is .Request { id = key.clone(); break }
+        }
+    }
+    "${raw[0..raw.len()-1].trim()},\n  \"servedRequest\": ${or_null(id)},\n  \"attach\": $attach\n}"
 }

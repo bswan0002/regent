@@ -128,7 +128,7 @@ pub fn Fleet.hook_actor(f: Fleet, c: Call) -> Principal fails { Fault } {
 }
 
 pub fn guard_hook(cmd: str, words: [str]) fails { Fault } {
-    if !(["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "archive", "_seize", "detach", "requests", "_wait", "hooks", "peek", "log", "budget", "cancel", "pr"].any { s => s == cmd }) || (cmd == "budget" && words.to_vec().contains("--reset")) {
+    if !(["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "archive", "_seize", "detach", "requests", "_wait", "hooks", "peek", "log", "budget", "cancel", "pr", "summarize"].any { s => s == cmd }) || (cmd == "budget" && words.to_vec().contains("--reset")) {
         fail Fault { text: "a hook cannot use $cmd here" }
     }
 }
@@ -136,10 +136,10 @@ pub fn guard_hook(cmd: str, words: [str]) fails { Fault } {
 priv fn hook_payload(f: Fleet, plan: HookPlan) -> str fails { Fault } {
     let e = plan.life.clone()
     let a = f.agent(e.agent)?
-    let thread = std.json.encode(public_agent(a, ""))
-    let parent = if a.parent.is_empty() { "null" } else { std.json.encode(public_agent(f.agent(a.parent)?, "")) }
+    let thread = thread_json(f, a, "")
+    let parent = if a.parent.is_empty() { "null" } else { thread_json(f, f.agent(a.parent)?, "") }
     let extra = ""
-    if !e.request.is_empty() { extra.push(",\"request\":${std.json.encode(f.message(e.request)?)}") }
+    if !e.request.is_empty() { extra.push(",\"request\":${request_json(f.message(e.request)?)}") }
     if !e.attention.is_empty() && f.alerts.get_view(e.attention) is .Some(item) { extra.push(",\"attention\":${std.json.encode(item.to_owned())}") }
     if !e.extra.is_empty() {
         let key = if e.event == "post-pr-change" { "pullRequest" } else { "attach" }
@@ -162,10 +162,13 @@ priv fn preview_event(f: Fleet, a: Agent, event: str) -> Life fails { Fault } {
             if f.alerts.get_view(key) is .Some(item) && item.thread == a.id { life.attention = key.clone(); life.request = item.request.clone() }
         }
         if life.attention.is_empty() { fail Fault { text: "no attention item to show" } }
-    } else if event == "post-pr-change" { fail Fault { text: "no pull request change to show" } }
+    } else if event == "post-pr-change" {
+        if a.reviews.latest.is_empty() { fail Fault { text: "no pull request change to show" } }
+        life.extra = a.reviews.latest.clone()
+    }
     else if event.ends_with("attach") || event.ends_with("detach") {
         let subject = if event.contains("parent") && !a.parent.is_empty() { f.agent(a.parent)? } else { a.clone() }
-        life.extra = "{\"requestedBy\":${j(subject.attached_by)},\"origin\":${optional_block(subject.origin_block)},\"block\":${or_null(subject.block)}}"
+        life.extra = "{\"requestedBy\":${j(subject.attached_by)},\"origin\":${or_null(subject.origin_block)},\"block\":${or_null(subject.block)},\"detachedBy\":${or_null(subject.detached_by)}}"
     }
     life
 }
@@ -208,7 +211,7 @@ pub fn prepare_hook(home: str, f: Fleet, mut job: Job) needs { std.sys.Fs, std.s
     let plan = std.json.decode<HookPlan>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid hook plan" } }
     let a = f.agent(job.agent)?
     let p = project_for(home, a.project, a.dir)?
-    let input = hook_payload(f, plan)?
+    let input = hook_payload(f, plan)?.replace("\n", "")
     job.body = std.json.encode(HookInput { argv: plan.hook.argv.clone(), cwd: hook_cwd(a, p)?, input })
 }
 

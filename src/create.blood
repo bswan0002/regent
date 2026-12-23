@@ -258,7 +258,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     f.put_agent(a)
     let request = if wait || !task.is_empty() {
         f.post(Draft {
-            from: actor.clone(), to: id.clone(), body: task, batch: batch.clone(), recipients: .Some(recipients.clone()),
+            from: actor.clone(), to: id.clone(), body: task, category: if wait { "wait" } else { "create" }, batch: batch.clone(), recipients: .Some(recipients.clone()),
             join: args.has("--join") || (!batch.is_empty() && (args.get("--wake") ?? "all") == "all"),
             summary: summary_of(args.get("--summary") ?? ""), parent: origin
         })?

@@ -179,6 +179,8 @@ test_hook_failures() { python3 "$here/hooks.py" failures || fail "hook failures"
 test_hook_chain() { python3 "$here/hooks.py" chain || fail "hook chain"; }
 test_hook_modes() { python3 "$here/hooks.py" modes || fail "hook modes"; }
 
+test_pull_requests() { python3 "$here/pulls.py" || fail "pull request discovery"; }
+
 test_tui() {
   $R new pilot -H none || { fail new; return; }
   python3 "$here/terminal.py" || fail "terminal client"

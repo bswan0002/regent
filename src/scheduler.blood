@@ -4,6 +4,7 @@ namespace regent
 // after a crash cannot acquire another generation's session, even if the pid was reused.
 pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children: Vec<i32>) needs { std.sys.Host } fails { bsqlite.Error, std.sys.IoError, std.os.Errno, Fault } {
     f.release_due()?
+    f.poll_reviews()
     let launches: Vec<(str, Vec<str>)> = []
     for id in f.agents.keys_view().to_vec() {
         let .Some(old) = f.agents.get_view(id) else { continue }

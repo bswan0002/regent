@@ -38,7 +38,8 @@ priv fn Fleet.finish_job(mut f: Fleet, mut job: Job, response: Response) fails {
     job.ended = f.now
     job.error = response.error.clone()
     job.output = response.output.clone()
-    if job.op == "hook" { f.finish_hook(job) }
+    if job.op == "pr" { f.finish_review(mut job)? }
+    else if job.op == "hook" { f.finish_hook(job) }
     else { finish_workspace(mut f, mut job)? }
     job.body = ""
     job.run = ""
@@ -154,7 +155,13 @@ pub fn worker(home: str) needs { std.sys.Host } fails { Fault, std.sys.IoError, 
     let link = Link { home: home.clone(), call }
     let raw = link.call_daemon("_work", "")?
     let job = std.json.decode<Job>(raw) catch { std.json.Bad { .. } => fail Fault { text: "invalid job" } }
-    let r = try { if job.op == "hook" { run_hook(home, job)? } else { run_workspace(home, job)? } } catch {
+    let r = try {
+        match job.op {
+            "pr" => read_pulls(job)?
+            "hook" => run_hook(home, job)?
+            _ => run_workspace(home, job)?
+        }
+    } catch {
         Fault { text } => problem(text)
         std.sys.IoError { kind, path } => problem("$kind: $path")
     }

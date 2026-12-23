@@ -47,9 +47,9 @@ pub fn Fleet.watch_agent(mut f: Fleet, a: Agent) {
     if !before.archived && a.archived { f.events.push(Life { event: "post-archive", agent: a.id.clone(), cause: f.cause.clone() }) }
     if a.attached == before.attached { return }
     let name = if a.attached { "attach" } else { "detach" }
-    let cause = if a.attached { a.attached_cause.clone() } else { before.attached_cause.clone() }
+    let cause = if a.attached { a.attached_cause.clone() } else { before.detached_cause.clone() }
     let block = if a.attached { a.block.clone() } else { before.block.clone() }
-    let extra = "{\"requestedBy\":${j(a.attached_by)},\"origin\":${optional_block(a.origin_block)},\"block\":${or_null(block)}}"
+    let extra = "{\"requestedBy\":${j(a.attached_by)},\"origin\":${or_null(a.origin_block)},\"block\":${or_null(block)},\"detachedBy\":${or_null(a.detached_by)}}"
     f.events.push(Life { event: "post-$name", agent: a.id.clone(), cause: cause.clone(), extra: extra.clone() })
     for id in f.agents.keys_view() {
         if f.agents.get_view(id) is .Some(child) && !child.archived && child.parent == a.id && !child.once {
@@ -134,7 +134,7 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         let delay = if a.using_tool { cfg.tool_ms } else { cfg.silent_ms }
         if !a.turn.is_empty() && !a.attached && !a.stopped && a.approvals.is_empty() && elapsed(f.now, a.last, delay) {
             let activity = if a.using_tool { "tool" } else { "turn" }
-            items.push(Alert { key: "silent/$id", kind: "silent", thread: id.clone(), summary: "${a.name}'s $activity went quiet", how: "peek $id, attach $id or stop $id" })
+            items.push(Alert { key: "silent/$id", kind: "turn-silent", thread: id.clone(), request: f.serving(id) catch { Fault { .. } => "" }, summary: "${a.name}'s $activity went quiet", how: "peek $id, attach $id or stop $id" })
         }
     }
     for mid in f.pending {
@@ -151,7 +151,7 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
             if m.held && a.budget == 0 {
                 items.push(Alert { key: "budget/$id", kind: "budget", thread: id.clone(), summary: "${a.name} spent its wake budget", how: "budget $id --reset or speak to ${a.name}" })
             } else if m.kind is .Request && !m.question && a.turn.is_empty() && !a.busy && !a.once && !m.held && elapsed(f.now, start, cfg.request_ms) {
-                items.push(Alert { key: "request/$mid", kind: "request", thread: id, summary: label, request: mid.clone(), action: mid.clone(), how: "inspect requests $mid or cancel $mid" })
+                items.push(Alert { key: "request/$mid", kind: "request-stalled", thread: id, summary: label, request: mid.clone(), action: mid.clone(), how: "inspect requests $mid or cancel $mid" })
             }
         }
     }

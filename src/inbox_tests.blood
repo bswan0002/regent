@@ -333,7 +333,7 @@ test "attention opens once, seen is not read and resolution retains history" {
     f.now += 101
     f.inspect(cfg)
     let first = f.attention(false)[0].clone()
-    assert first.kind == "request" && first.request == id
+    assert first.kind == "request-stalled" && first.request == id
     f.see(first.id)?
     f.inspect(cfg)
     assert f.attention(true).len() == 1 && f.attention(false)[0].seen == f.now
@@ -342,7 +342,7 @@ test "attention opens once, seen is not read and resolution retains history" {
     assert f.attention(false).is_empty()
     f.now += 60
     f.inspect(cfg)
-    assert f.attention(false)[0].kind == "silent"
+    assert f.attention(false)[0].kind == "turn-silent"
     let a = f.agent("a")?
     a.using_tool = true
     f.put_agent(a)
@@ -350,7 +350,7 @@ test "attention opens once, seen is not read and resolution retains history" {
     assert f.attention(false).is_empty()
     f.now += 1000
     f.inspect(cfg)
-    assert f.attention(false)[0].kind == "silent"
+    assert f.attention(false)[0].kind == "turn-silent"
     f.settle("a", true, "done")?
     f.inspect(cfg)
     let mail = f.attention(false)[0].clone()

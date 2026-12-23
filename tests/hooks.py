@@ -108,6 +108,8 @@ overrides = "fixture"
         assert item["thread"]["run"] == "" and item["thread"]["lease"] == ""
     test = read("hooks", "test", "post-request-start", out["id"])
     assert test[0]["input"]["request"] == actual[-1]["request"]
+    assert actual[-1]["request"]["task"] == "please work" and actual[-1]["request"]["kind"] == "create"
+    assert actual[-1]["request"]["summary"] is None
     assert records() == actual
     run("next", out["id"])
     run("settle", out["id"], data="complete")

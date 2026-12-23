@@ -88,6 +88,8 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
                 fail Fault { text: "left the human's TUI open" }
             }
             a.closing_tui = true
+            a.detached_by = actor.clone()
+            a.detached_cause = f.cause.clone()
             f.put_agent(a)
             return result("detaching")
         }
@@ -99,6 +101,8 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
         if a.idle_wake != "hook" && a.idle_wake != "channel" { fail Fault { text: "use --idle-wake channel or hook" } }
         a.lease = new_session("claude")?
         a.attached_by = actor.clone()
+        a.detached_by = ""
+        a.detached_cause = Principal {}
         a.attached_cause = f.cause.clone()
         a.origin_block = c.origin.clone()
         a.yield_until = f.now + 35_000

@@ -36,6 +36,7 @@ pub struct Agent {
     pub custom_instructions: bool = false
     pub isolation: str = "shared"
     pub branch: str = ""
+    pub reviews: Reviews = Reviews {}
     pub checkout: Workspace = Workspace {}
     pub barrier: str = ""
     pub auto_attach: bool = false
@@ -66,6 +67,8 @@ pub struct Agent {
     pub using_tool: bool = false
     pub trouble: str = ""
     pub origin_block: str = ""
+    pub detached_by: str = ""
+    pub detached_cause: Principal = Principal {}
     pub attached_cause: Principal = Principal {}
     pub attached_by: str = ""
     pub idle_wake: str = "channel"
@@ -167,6 +170,7 @@ pub struct Message {
     pub held: bool = false
     pub steer: bool = false
     pub question: bool = false
+    pub category: str = "request"
     pub charged: bool = false
     pub delivery: str = ""
     pub read_at: u64 = 0
