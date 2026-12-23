@@ -124,6 +124,9 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         for p in a.approvals {
             items.push(Alert { key: "approval/${p.id}", kind: "approval", thread: id.clone(), action: p.id.clone(), summary: "${p.tool}: ${p.detail}", how: "approve ${p.id} or deny ${p.id} [reason]" })
         }
+        if !a.layout_failure.is_empty() {
+            items.push(Alert { key: "layout/$id", kind: "attach", thread: id.clone(), summary: a.layout_failure.clone(), how: "check attach $id --dry-run, then retry" })
+        }
         if !a.blocked.is_empty() {
             items.push(Alert { key: "directory/$id", kind: "directory", thread: id.clone(), summary: a.blocked.clone(), how: "restore ${a.dir}, or archive $id" })
         }

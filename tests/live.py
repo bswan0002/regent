@@ -208,7 +208,7 @@ def scratch(harness):
     trace.clear()
     release.clear()
     slow.clear()
-    with tempfile.TemporaryDirectory(prefix="rgt-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="rgt-", dir="/tmp") as name, contextlib.ExitStack() as stack:
         root = Path(name).resolve()
         project = root / "project"
         project.mkdir()
@@ -224,6 +224,11 @@ def scratch(harness):
                    ENABLE_TOOL_SEARCH="false", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
                    DISABLE_TELEMETRY="1", DO_NOT_TRACK="1", PI_SKIP_VERSION_CHECK="1",
                    OPENCODE_DISABLE_AUTOUPDATE="true", OPENCODE_DISABLE_MODELS_FETCH="true")
+        if "--rex" in sys.argv:
+            from rex_live import private_server, pinned_client
+            private, command, rx, isolated = stack.enter_context(private_server())
+            wrapper = pinned_client(private, command, isolated)
+            env.update(REGENT_REX=str(wrapper), REX_SERVER=isolated["REX_SERVER"], PATH=f"{private}:{path}")
         if "REGENT_CLAUDE_SDK" in os.environ:
             env["REGENT_CLAUDE_SDK"] = os.environ["REGENT_CLAUDE_SDK"]
         for key in ("TMPDIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "CLAUDE_CONFIG_DIR", "XDG_RUNTIME_DIR"):
@@ -361,9 +366,26 @@ def check_warm(harness):
         for field in ("host", "session", "pid"):
             assert before[field] == after[field], field
         print(harness, "interrupted, retried and continued with same host, pid and session", flush=True)
-        if "--attach" in sys.argv:
+        if "--attach" in sys.argv or "--rex" in sys.argv:
             import harness_pty
             harness_pty.exercise(REGENT, harness, project, env, r)
+        if "--rex" in sys.argv:
+            start = show()
+            flags = ["--idle-wake", "hook"] if harness == "claude" else []
+            r("attach", "pilot", "--no-focus", *flags)
+            try:
+                until(lambda: show()["attached"] and show()["block"].startswith("block:"))
+                if harness == "claude":
+                    until(lambda: show()["waiter"])
+                expect(ask("ALPHA"), "ALPHA")
+            finally:
+                r("detach", "pilot")
+            until(lambda: not show()["attached"])
+            assert show()["session"] == start["session"]
+            if harness in ("codex", "opencode"):
+                assert show()["pid"] == start["pid"] and show()["host"] == start["host"]
+            expect(ask("OMEGA"), "OMEGA")
+            print(harness, "received in private Rex pane and resumed", flush=True)
 
 
 if __name__ == "__main__":

@@ -86,6 +86,9 @@ async function observe(query) {
           if (part.type === "tool_use") emit("tool", part.name, part.id, JSON.stringify(part.input))
         }
       }
+      if (msg.type === "user" && Array.isArray(msg.message?.content)) {
+        for (const part of msg.message.content) if (part.type === "tool_result") emit("tool-end", "tool complete", part.tool_use_id)
+      }
       if (msg.type === "result") {
         const detail = msg.result || msg.errors?.join("\n") || ""
         emit(interrupted ? "interrupted" : msg.is_error || msg.subtype !== "success" ? "failed" : "final", detail)

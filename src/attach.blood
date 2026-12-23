@@ -3,8 +3,11 @@ namespace regent
 @derive(std.Json)
 pub struct Delivery { pub id: str, pub prompt: str }
 
+@derive(std.Json)
+priv struct Ticket { agent: Agent, env: Vec<str>, keys: Vec<str>, rex: str, endpoint: str }
+
 /// The wrapper owns the TUI process and only ever signals the pid returned by its own spawn.
-pub fn attach_here(home: str, c: Call) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+pub fn attach_here(home: str, c: Call) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
     let call = c.clone()
     call.words[0] = "_seize"
     let response = rpc(home, call)?
@@ -21,24 +24,53 @@ pub fn attach_here(home: str, c: Call) -> u8 needs { std.sys.Host } fails { std.
     call.run = ticket.lease.clone()
     call.id = ""
     call.words = ["_opening"]
-    for _ in 0..350 {
+    let leave = call.clone()
+    leave.words = ["_leave"]
+    defer exchange(home, leave) catch { std.sys.IoError { .. } => Response {} }
+    if !ticket.shared() && ticket.using_tool && !ticket.hurry {
+        if !wait_tool(home, call, ticket)? { return 1 }
+    }
+    for _ in 0..450 {
         let status = rpc(home, call)?
         if status.code != 0 { return report(status, false)? }
         if !status.output.is_empty() {
-            let a = std.json.decode<Agent>(status.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid launch record" } }
-            let leave = call.clone()
-            leave.words = ["_leave"]
-            defer exchange(home, leave) catch { std.sys.IoError { .. } => Response {} }
-            let extra = refresh_role(home, mut a)?
-            return open_tui(home, a, call, extra)?
+            let details = std.json.decode<Ticket>(status.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid launch record" } }
+            return open_tui(home, details, call)?
         }
         std.sys.Clock.sleep(std.time.millis(100))
     }
     fail Fault { text: "attach timed out" }
 }
 
-priv fn open_tui(home: str, a: Agent, ticket: Call, extra: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+/// Keep the terminal in raw mode only while a headless tool is finishing.
+priv fn wait_tool(home: str, c: Call, a: Agent) -> bool needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, Fault } {
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: false, probes: false, kitty: false, inline: 1 })
+    defer terminal.Host.close(move h)
+    if !h.is_tty() { return true }
+    let line = terminal.sanitize(a.activity.replace("\n", " "))
+    std.sys.Stdio.eprintln("Waiting for $line\r\nCtrl-C stops the tool now. Esc cancels attach.\r")
+    let buf: [u8; 64] = [0; 64]
+    for _ in 0..300 {
+        let n = h.read(h.now() + 100_000_000, mut buf)
+        if n < 0 { return false }
+        for key in buf[0..n.to_u64()] {
+            if key == 27 { return false }
+            if key == 3 {
+                let hurry = c.clone()
+                hurry.words = ["_hurry"]
+                return rpc(home, hurry)?.code == 0
+            }
+        }
+        let r = rpc(home, c)?
+        if r.code != 0 { return false }
+        if !r.output.is_empty() { break }
+    }
+    true
+}
+
+priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let cli = std.sys.Process.self_path()?
+    let a = details.agent.clone()
     let l = tui_launch(a, guide(a, cli))
     if a.harness == "claude" { claude_adapter(cli, a.idle_wake == "hook", mut l.args) }
     if a.harness == "pi" {
@@ -48,9 +80,14 @@ priv fn open_tui(home: str, a: Agent, ticket: Call, extra: [str]) -> u8 needs { 
     }
     let cmd = recorded(cli, l)
     std.sys.in_dir(mut cmd, a.dir)
-    let launch = a.clone()
-    launch.run = a.lease.clone()
-    let env = launch_env(home, launch, extra)
+    let env = details.env.clone()
+    for v in std.sys.Env.vars() {
+        if details.keys.contains(v.0) { continue }
+        if v.0.starts_with("REX_") || (["TERM", "TERM_PROGRAM", "COLORTERM", "NO_COLOR", "CLICOLOR", "FORCE_COLOR", "TERMINFO"].any { k => k == v.0 }) {
+            env = [pair.clone() for pair in env if !pair.starts_with("${v.0}=")]
+            env.push("${v.0}=${v.1}")
+        }
+    }
     env.push("REGENT_CLI=$cli")
     env.push("REGENT_ATTACHED=1")
     if a.harness == "opencode" { env.push("OPENCODE_PASSWORD=${a.credential}") }
@@ -60,7 +97,12 @@ priv fn open_tui(home: str, a: Agent, ticket: Call, extra: [str]) -> u8 needs { 
     let child = std.sys.spawn_io(cmd, here())?
     let pid = child.pid().to_u64()
     let since = 0u64
+    let check = now_ms() + 3000
     while open_still(mut child) {
+        if a.watch_block && !ticket.origin.is_empty() && now_ms() > check {
+            check = now_ms() + 3000
+            if closed_block(ticket.origin, a.dir, details.rex, details.endpoint) { call.words = ["_closed_block"] }
+        }
         let status = exchange(home, call) catch { std.sys.IoError { .. } => continue }
         if status.output == "detach" {
             if since == 0 { since = now_ms() }
@@ -77,14 +119,22 @@ priv fn open_still(mut child: std.sys.IoChild) -> bool {
     try { std.sys.IoChild.wait_within(mut child, 200_000_000)? is .None } catch { std.sys.IoError { .. } => false }
 }
 
-pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response needs { std.sys.Host } fails { Fault, std.os.Errno } {
+pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
     let cmd = c.words[0].clone()
     if cmd == "_seize" || cmd == "detach" {
-        let args = parse_args(c.words[1..], ["--now", "--here", "--force", "--json", "--idle-wake="])?
+        let args = parse_args(c.words[1..], ATTACH_OPTIONS)?
+        if args.has("--layout") { fail Fault { text: "--here and --layout cannot be combined" } }
         let a = f.find_thread(scope, one(args, "thread")?)?
         if cmd == "detach" {
-            if !a.attached { return result("headless") }
-            if actor != HUMAN && !args.has("--force") && (a.attached_by == HUMAN || a.user_at >= a.started) {
+            if !a.attached {
+                if a.yield_until > f.now || !a.layout_job.is_empty() {
+                    a.layout_job = ""
+                    f.put_agent(a)
+                    f.detach(a.id)?
+                }
+                return result("headless")
+            }
+            if actor != HUMAN && !args.has("--force") && (a.attached_by == HUMAN || a.user_at >= a.viewer_at) {
                 fail Fault { text: "left the human's TUI open" }
             }
             a.closing_tui = true
@@ -93,36 +143,67 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
             f.put_agent(a)
             return result("detaching")
         }
-        let own_hook = actor.starts_with("hook:") && f.cause.owner == a.id && f.cause.event == "pre-start"
+        let via = args.get("--via") ?? ""
+        if via != a.layout_job { fail Fault { text: "layout expired or already attaching" } }
+        let source = if via.is_empty() { f.cause.clone() } else { a.attached_cause.clone() }
+        let own_hook = source.by.starts_with("hook:") && source.owner == a.id && source.event == "pre-start"
         if !a.barrier.is_empty() || (f.preparing(a.id) && !own_hook) { return Response { again: true } }
         if a.harness == "exec" || a.harness == "none" || a.archived { fail Fault { text: "${a.name} has no TUI" } }
-        if a.attached || a.yield_until > f.now { fail Fault { text: "already attaching or attached" } }
+        if a.attached || (a.yield_until > f.now && !a.lease.is_empty()) { fail Fault { text: "already attaching or attached" } }
         a.idle_wake = args.get("--idle-wake") ?? a.idle_wake
         if a.idle_wake != "hook" && a.idle_wake != "channel" { fail Fault { text: "use --idle-wake channel or hook" } }
         a.lease = new_session("claude")?
-        a.attached_by = actor.clone()
+        if via.is_empty() {
+            a.attached_by = actor.clone()
+            a.origin_block = c.origin.clone()
+            a.watch_block = false
+        } else {
+            a.pane_job = via
+            a.pane_block = c.origin.clone()
+        }
         a.detached_by = ""
         a.detached_cause = Principal {}
-        a.attached_cause = f.cause.clone()
-        a.origin_block = c.origin.clone()
-        a.yield_until = f.now + 35_000
+        a.attached_cause = source
+        a.layout_failure = ""
+        a.viewer = c.pid
+        a.viewer_at = f.now
+        a.hurry = args.has("--now")
+        a.yield_until = f.now + 45_000
         f.put_agent(a)
         return result(std.json.encode(a))
     }
     let a = f.agent(actor)?
     if c.run.is_empty() || c.run != a.lease { fail Fault { text: "stale attach" } }
+    if cmd == "_hurry" {
+        if a.attached || a.yield_until < f.now { fail Fault { text: "expired attach" } }
+        a.hurry = true
+        f.put_agent(a)
+        return result("")
+    }
     if cmd == "_opening" {
+        if a.yield_until < f.now || a.closing_tui || a.attached { fail Fault { text: "expired attach" } }
+        f.heartbeat.insert("opening/${a.id}", f.now)
         if a.shared() {
             if a.endpoint.is_empty() || a.exit { return result("") }
         } else if !a.run.is_empty() { return result("") }
-        if a.yield_until < f.now { fail Fault { text: "expired attach" } }
-        return result(std.json.encode(a))
+        let extra = refresh_role(home, mut a)?
+        let launch = a.clone()
+        launch.run = a.lease.clone()
+        let env = launch_env(home, launch, extra)
+        return result(std.json.encode(Ticket { agent: a, env, rex: rex_program(), endpoint: std.sys.Env.var("REX_SERVER") ?? "", keys: [v.split("=")[0].clone() for v in extra] }))
     }
     if cmd == "_leave" {
         f.detach(a.id)?
         return result("")
     }
+    if cmd == "_closed_block" {
+        a.detached_by = "daemon"
+        a.closing_tui = true
+        f.put_agent(a)
+        return result("detach")
+    }
     if cmd == "_watch_tui" {
+        f.heartbeat.insert("viewer/${a.id}", f.now)
         if !a.shared() { f.heartbeat.insert(a.id.clone(), f.now) }
         return result(if a.closing_tui || a.exit { "detach" } else { "" })
     }
@@ -179,7 +260,17 @@ pub fn attach_event(mut f: Fleet, c: Call, actor: str, scope: str) -> Response n
 }
 
 pub fn Fleet.detach(mut f: Fleet, id: str) fails { Fault } {
-    let shared = f.agent(id)?.shared()
+    let old = f.agent(id)?
+    if !old.attached {
+        old.yield_until = 0
+        old.lease = ""
+        old.viewer = 0
+        old.viewer_at = 0
+        old.hurry = false
+        f.put_agent(old)
+        return
+    }
+    let shared = old.shared()
     if !shared { f.requeue(id, false)? }
     let a = f.agent(id)?
     if !shared {

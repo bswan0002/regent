@@ -34,11 +34,18 @@ export function query({ prompt, options }) {
       if (text.includes("sh: die")) { finish("model refused", true); continue }
       const code = text.split("\n").filter(line => line.startsWith("sh: ")).map(line => line.slice(4)).join("\n")
       if (!code) { finish("heard: " + text.replaceAll("\n", " ")); continue }
+      const tool = text.includes("test tool boundary")
+      if (tool) emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", id: "call", input: { command: "fixture command" } }] } })
       const child = spawn("/bin/sh", ["-c", code], { stdio: ["ignore", "pipe", "pipe"] })
       running = child
       let answer = ""
       for (const s of [child.stdout, child.stderr]) s.on("data", data => { answer += data })
-      child.on("exit", () => { if (running === child) { running = undefined; finish(answer.trim()) } })
+      child.on("exit", () => {
+        if (running !== child) return
+        if (tool) emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "call" }] } })
+        running = undefined
+        if (!tool) finish(answer.trim())
+      })
     }
   })()
   return {

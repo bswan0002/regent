@@ -9,7 +9,7 @@ root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX")
 root=$(cd "$root" && pwd -P)
 export REGENT_CLAUDE_SDK="$here/claude.mjs"
 export R PATH="$here/bin:$PATH"
-unset REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL
+unset REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
 export REGENT_DAEMON_IDLE_SECONDS=5
 failures=0
 
@@ -180,6 +180,17 @@ test_hook_chain() { python3 "$here/hooks.py" chain || fail "hook chain"; }
 test_hook_modes() { python3 "$here/hooks.py" modes || fail "hook modes"; }
 
 test_pull_requests() { python3 "$here/pulls.py" || fail "pull request discovery"; }
+
+test_block_watcher() { python3 "$here/layouts.py" watcher || fail watcher; }
+test_layouts() { python3 "$here/layouts.py" layouts || fail layouts; }
+test_pane_first() { python3 "$here/layouts.py" pane || fail pane; }
+test_layout_timeout() {
+  [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/layouts.py" timeout || fail "layout timeout"
+}
+
+test_rex() {
+  [ "${TEST_REX:-0}" != 1 ] || python3 "$here/rex_live.py" --layouts || fail "private Rex layouts"
+}
 
 test_tui() {
   $R new pilot -H none || { fail new; return; }
@@ -384,7 +395,7 @@ test_attach() {
   $R send bot first --wait > /dev/null
   $R new gate -- sh -c 'cat > /dev/null' > /dev/null
   # The message waits in the inbox until the TUI is up to take it.
-  $R attach bot > /dev/null 2>&1 & tui=$!
+  $R attach bot --here > /dev/null 2>&1 & tui=$!
   until_ok 10 agent_is bot attached
   is "answered from the TUI, not by what the person typed" "$($R send bot second --wait)" "from the TUI"
   wait $tui
@@ -397,7 +408,7 @@ test_attach_takes_over_a_turn() {
   $R new bot > /dev/null
   id=$($R send bot --ask "sh: touch $REGENT_HOME/started; exec sleep 60")
   until_ok 10 test -e "$REGENT_HOME/started"
-  $R attach bot --now > /dev/null 2>&1
+  $R attach bot --here --now > /dev/null 2>&1
   is "the TUI got the cut-off message" "$($R wait "$id" --timeout 20)" "from the TUI"
   has "and was told so" "$(cat "$REGENT_HOME/tui-push")" "cut off"
 }
@@ -440,8 +451,9 @@ test_attach_that_never_comes() {
   $R new bot > /dev/null
   id=$($R send bot --ask "sh: [ -e $REGENT_HOME/x ] || { touch $REGENT_HOME/x; exec sleep 60; }; echo done")
   until_ok 5 test -e "$REGENT_HOME/x"
-  $R _seize bot > /dev/null || { fail seize; return; }
-  lease=$(field bot lease)
+  ticket=$($R _seize bot) || { fail seize; return; }
+  lease=$(printf '%s' "$ticket" | python3 -c 'import json,sys; print(json.load(sys.stdin)["lease"])')
+  is "show withholds the attach token" "$(field bot lease)" ""
   until_ok 5 state_host_gone bot || return
   REGENT_THREAD_ID=$(field bot id) REGENT_RUN=$lease "$R" _leave || fail leave
   has "it goes on without" "$($R wait "$id" --timeout 15)" done

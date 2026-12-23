@@ -118,6 +118,7 @@ pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str)
         std.json.Bad { .. } => fail Fault { text: "expected a JSON array of targets" }
         _ => ?
     }
+    if args.has("--here") && all.len() != 1 { fail Fault { text: "--here opens a single Thread" } }
     let wake = args.get("--wake") ?? "all"
     if wake != "all" && wake != "each" { fail Fault { text: "use --wake all or each" } }
     let batch = if all.len() > 1 { "batch-${f.sequence()}" } else { "" }
@@ -136,8 +137,9 @@ pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str)
             _ => ?
         }
         if !item.id.is_empty() {
-            let job = f.agent(item.id)?.barrier
-            if !job.is_empty() { work.push(job) }
+            let pending = f.agent(item.id)?
+            if !pending.barrier.is_empty() { work.push(pending.barrier.clone()) }
+            if !pending.layout_job.is_empty() && !actor.starts_with("hook:") { work.push(pending.layout_job.clone()) }
         }
         out.push(item)
     }
@@ -226,7 +228,8 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     }
     if !role.model.is_empty() { model = role.model.clone() }
     if !role.effort.is_empty() { effort = role.effort.clone() }
-    let layout = if args.get("--layout") is .Some(l) { [l.clone()].to_vec() } else { role.layout.clone() }
+    let layout = role.layout.clone()
+    if args.has("--here") && (args.has("--layout") || args.has("--no-attach")) { fail Fault { text: "--here cannot use --layout or --no-attach" } }
     let a = Agent {
         id: id.clone(), name: name.clone(), parent: parent.clone(), project: project.clone(), role: role.name.clone(),
         harness, dir, model, effort, args: role.args.clone(), permission, layout,
@@ -253,7 +256,10 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
         if actor != HUMAN { fail Fault { text: "use a configured workspace provider" } }
         a.dir = workspace(make, a.dir, name)?
     }
+    if a.auto_attach && !args.has("--here") { let _ = request_layout(home, f, a, args, actor, c.origin, "")? }
     plan_workspace(mut f, mut a, p, args)?
+    if args.has("--here") { a.yield_until = f.now + 60_000 }
+    else if a.auto_attach { let _ = queue_layout(home, mut f, mut a, args, actor, c.origin)? }
     name = a.name.clone()
     f.put_agent(a)
     let request = if wait || !task.is_empty() {

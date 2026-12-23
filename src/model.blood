@@ -40,6 +40,12 @@ pub struct Agent {
     pub checkout: Workspace = Workspace {}
     pub barrier: str = ""
     pub auto_attach: bool = false
+    pub layout_job: str = ""
+    pub pane_job: str = ""
+    pub pane_block: str = ""
+    pub layout_failure: str = ""
+    pub hurry: bool = false
+    pub watch_block: bool = false
     pub blocked: str = ""
     pub layout: Vec<str> = []
     pub permission: str = "auto"
@@ -65,6 +71,7 @@ pub struct Agent {
     pub started: u64 = 0
     pub activity: str = ""
     pub using_tool: bool = false
+    pub tools: Vec<str> = []
     pub trouble: str = ""
     pub origin_block: str = ""
     pub detached_by: str = ""

@@ -145,7 +145,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
                 }
                 close.push(key.clone())
             }
-            if archiving && t.yield_until > f.now && !force { fail Fault { text: "${t.name} is attaching" } }
+            if archiving && (t.yield_until > f.now || !t.layout_job.is_empty()) && !force { fail Fault { text: "${t.name} is attaching" } }
         }
         if !close.is_empty() {
             for key in close {

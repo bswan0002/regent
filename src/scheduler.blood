@@ -8,12 +8,27 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
     let launches: Vec<(str, Vec<str>)> = []
     for id in f.agents.keys_view().to_vec() {
         let .Some(old) = f.agents.get_view(id) else { continue }
-        if f.preparing(id) && old.yield_until <= f.now && !old.attached { continue }
+        if !old.attached && old.yield_until != 0 {
+            let last = f.heartbeat.lookup("opening/$id") ?? old.viewer_at
+            let expired = old.yield_until <= f.now
+            let abandoned = old.viewer > 1 && f.now > last + 2000 && !(started_at(old.viewer)? is .Some(at) && at <= old.viewer_at + 2000)
+            if expired || abandoned {
+                f.detach(id)?
+                if expired {
+                    let lost = f.agent(id)?
+                    lost.layout_failure = "timed out opening the TUI"
+                    f.put_agent(lost)
+                }
+                continue
+            }
+        }
+        if f.preparing(id) && old.lease.is_empty() && !old.attached { continue }
         if (!old.barrier.is_empty() && old.run.is_empty()) || old.harness == "none" || (old.run.is_empty() && old.archived) { continue }
         let heard = f.heartbeat.lookup(id) ?? old.started
-        if old.attached && !old.shared() && f.now > heard + 5_000 {
-            if !harness_runs(f.agent(id)?)? { f.detach(id)? }
-            continue
+        let viewer = f.heartbeat.lookup("viewer/$id") ?? old.viewer_at
+        if old.attached && f.now > viewer + 5_000 {
+            let alive = old.viewer > 1 && started_at(old.viewer)? is .Some(at) && at <= old.viewer_at + 2000
+            if !alive { f.detach(id)?; continue }
         }
         if !old.run.is_empty() && f.now > heard + 5_000 {
             let lost = if old.host == 0 { true } else {

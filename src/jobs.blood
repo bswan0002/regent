@@ -38,7 +38,8 @@ priv fn Fleet.finish_job(mut f: Fleet, mut job: Job, response: Response) fails {
     job.ended = f.now
     job.error = response.error.clone()
     job.output = response.output.clone()
-    if job.op == "pr" { f.finish_review(mut job)? }
+    if job.op == "layout" { f.finish_layout(job)? }
+    else if job.op == "pr" { f.finish_review(mut job)? }
     else if job.op == "hook" { f.finish_hook(job) }
     else { finish_workspace(mut f, mut job)? }
     job.body = ""
@@ -98,11 +99,11 @@ pub fn schedule_jobs(home: str, mut db: bsqlite.Database, mut f: Fleet, mut chil
             continue
         }
         if f.draining { continue }
-        if job.op == "hook" {
+        if job.op == "hook" || job.op == "layout" {
             let a = f.agent(job.agent)?
             if !a.barrier.is_empty() { continue }
-            if (a.archived && job.principal.event == "pre-start") || a.checkout.state == "failed" {
-                f.finish_job(mut job, result(""))?
+            if (a.archived && (job.op == "layout" || job.principal.event == "pre-start")) || a.checkout.state == "failed" || (job.op == "layout" && a.layout_job != job.id) {
+                f.finish_job(mut job, if job.op == "layout" { problem("workspace unavailable") } else { result("") })?
                 continue
             }
         }
@@ -138,7 +139,21 @@ pub fn worker_call(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys
     let job = f.jobs.get(c.actor) catch { _ => fail Fault { text: "no pending work" } }
     if c.run.is_empty() || job.run != c.run || c.pid < 2 || (job.pid != 0 && job.pid != c.pid) { fail Fault { text: "work lease expired" } }
     if job.pid == 0 { job.pid = c.pid; f.put_job(job) }
+    if c.words[0] == "_pane" {
+        let a = f.agent(job.agent)?
+        if a.layout_job != job.id { fail Fault { text: "attach was cancelled" } }
+        return result(if a.pane_job == job.id { a.pane_block.clone() } else { "waiting" })
+    }
     if c.input.is_empty() {
+        if job.op == "layout" {
+            let a = f.agent(job.agent)?
+            let layout = std.json.decode<Layout>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid layout job" } }
+            if layout.cwd != a.dir {
+                layout.request = layout.request.replace("\"cwd\":${j(layout.cwd)}", "\"cwd\":${j(a.dir)}")
+                layout.cwd = a.dir.clone()
+                job.body = std.json.encode(layout)
+            }
+        }
         if job.op == "hook" { prepare_hook(home, f, mut job)? }
         return result(std.json.encode(job))
     }
@@ -157,6 +172,7 @@ pub fn worker(home: str) needs { std.sys.Host } fails { Fault, std.sys.IoError, 
     let job = std.json.decode<Job>(raw) catch { std.json.Bad { .. } => fail Fault { text: "invalid job" } }
     let r = try {
         match job.op {
+            "layout" => open_layout(home, job, link)?
             "pr" => read_pulls(job)?
             "hook" => run_hook(home, job)?
             _ => run_workspace(home, job)?

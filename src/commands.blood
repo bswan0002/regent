@@ -184,9 +184,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
     if !cmd.starts_with("_") && cmd != "doctor" && cmd != "init" && cmd != "detach" { let _ = read_settings(home)? }
     let project = if actor.starts_with("hook:") { f.agent(f.cause.owner)?.project } else if actor != HUMAN { f.agent(actor)?.project } else { scope_at(home, f, c.cwd)? }
     match cmd {
+        "attach" => return layout_command(home, mut f, c, actor, project)?
         "pr" => return review_command(mut f, project, w)?
         "hooks" => return hooks_command(home, f, project, c)?
-        "_seize" | "_opening" | "_leave" | "_watch_tui" | "_waiter" | "_deliver" | "_hook" | "detach" => return attach_event(mut f, c, actor, project)?
+        "_seize" | "_hurry" | "_opening" | "_leave" | "_closed_block" | "_watch_tui" | "_waiter" | "_deliver" | "_hook" | "detach" => return attach_event(home, mut f, c, actor, project)?
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
         "list" | "ls" => return listing(f, project, w)?
         "send" | "ask" => {

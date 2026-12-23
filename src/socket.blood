@@ -165,7 +165,9 @@ pub fn report(r: Response, json: bool) -> u8 needs { std.sys.Stdio } fails { std
 }
 
 pub fn request(words: [str]) -> Call needs { std.sys.Host } fails { std.os.Errno, std.sys.IoError } {
-    let hook = (std.sys.Env.var_non_empty("REGENT_HOOK_CREDENTIAL") ?? "").split(":")
+    let credential = std.sys.Env.var_non_empty("REGENT_HOOK_CREDENTIAL") ?? ""
+    let hook = credential.split(":")
+    if !credential.is_empty() && (hook.len() != 2 || hook[0].is_empty() || hook[1].is_empty()) { fail std.sys.io(.Denied, "invalid hook credential") }
     Call {
         words: words.to_vec()
         id: new_session("claude")?

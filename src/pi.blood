@@ -93,6 +93,7 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
             let detail = if c.opt_field("args")? is .Some(v) { std.sys.decode_utf8_lossy(v.raw()?.to_vec()) } else { "" }
             let _ = link.send("tool", c.str_or("toolCallId", "")?, c.str_or("toolName", "tool")?, detail)?
         }
+        "tool_execution_end" => { let _ = link.send("tool-end", c.str_or("toolCallId", "")?, "tool complete", "")? }
         "extension_ui_request" => {
             let id = c.str_or("id", "")?
             let method = c.str_or("method", "")?

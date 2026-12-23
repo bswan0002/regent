@@ -36,7 +36,8 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std
         say("regent $VERSION")?
         return 0
     }
-    let home = open_home()?
+    let store = if words[0] == "attach" { parse_args(words[1..], ATTACH_OPTIONS)?.get("--store") ?? "" } else { "" }
+    let home = open_home(store)?
 
     match words[0] {
         "_daemon" => daemon(home)?
@@ -51,7 +52,10 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std
             return report(invoke(home, words[1], read_stdin()?)?, false)?
         }
         "_rewake" => return rewake(home)?
-        "attach" => return attach_here(home, request(words)?)?
+        "attach" => {
+            if words.to_vec().contains("--here") && !words.to_vec().contains("--dry-run") { return attach_here(home, request(words)?)? }
+            return client(home, words)?
+        }
         "tui" => return fleet_tui(home, words)?
         "daemon" => return daemon_command(home, words)?
         _ => return client(home, words)?

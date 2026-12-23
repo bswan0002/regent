@@ -221,6 +221,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     if (a.harness == "exec" || a.restart) && !a.run.is_empty() { a.exit = true }
     a.activity = ""
     a.using_tool = false
+    a.tools = []
     a.trouble = if ok { "" } else { clip(text, 480) }
     a.last = f.now
     f.put_agent(a)
@@ -255,6 +256,8 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     a.interrupt_sent = false
     a.approvals = []
     a.activity = ""
+    a.using_tool = false
+    a.tools = []
     f.put_agent(a)
 }
 
@@ -378,9 +381,13 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 a.activity = ""
                 f.put_agent(a)
             }
-            "activity" | "tool" | "text" => {
-                a.using_tool = p.op == "tool"
-                a.activity = clip(p.text, 240)
+            "activity" | "tool" | "text" | "tool-end" => {
+                if p.op == "tool" && !a.tools.contains(p.id) { a.tools.push(p.id.clone()) }
+                if p.op == "tool-end" { a.tools = [key.clone() for key in a.tools if key != p.id] }
+                a.using_tool = !a.tools.is_empty()
+                if !a.using_tool || p.op == "tool" {
+                    a.activity = clip(if p.op == "tool" { "${p.text} ${p.data}" } else { p.text.clone() }, 240)
+                }
                 f.put_agent(a)
             }
             "approval" => {
@@ -449,11 +456,16 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
         a.pending = []
         f.put_agent(a)
     }
-    if !a.run.is_empty() && (a.exit || a.stopped || a.archived || (a.yield_until > f.now && !a.shared())) {
-        if !a.close_sent { f.issue(id, "close", "", "", "")? }
+    let handoff = a.yield_until > f.now && !a.shared()
+    if !a.run.is_empty() && (a.exit || a.stopped || a.archived || (handoff && (a.hurry || a.turn.is_empty() || !a.using_tool || f.now + 15_000 >= a.yield_until))) {
+        if !a.close_sent {
+            a.exit = true
+            f.put_agent(a)
+            f.issue(id, "close", "", "", "")?
+        }
         return
     }
-    if a.stopped || a.archived || (!a.shared() && (a.attached || a.yield_until > f.now)) { return }
+    if a.stopped || a.archived || (!a.shared() && (a.attached || a.yield_until > f.now || !a.layout_job.is_empty())) { return }
     if a.shared() && f.now < a.yield_until && a.run.is_empty() && a.pending.is_empty() { f.issue(id, "connect", "", "", "")?; return }
     if !a.turn.is_empty() {
         if a.interrupt {
@@ -504,6 +516,7 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
     if archive {
         a.archived = true
         a.archived_at = f.now
+        a.layout_job = ""
         a.yield_until = 0
         a.lease = ""
     }
