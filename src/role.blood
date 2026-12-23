@@ -12,6 +12,16 @@ pub struct Role {
     pub args: Vec<str> = []
     pub workspace: str = ""
     pub instructions: str = ""
+    pub permission: str = ""
+    pub isolation: str = "shared"
+    pub parent: str = "creator"
+    pub reply: str = "parent"
+    pub attach: bool = false
+    pub layout: Vec<str> = []
+    pub launch_env: Vec<str> = []
+    pub sources: Vec<str> = []
+    pub hooks: Vec<str> = []
+    pub error: str = ""
 }
 
 pub fn parse_role(name: str, text: str) -> Role fails { Fault } {
@@ -61,28 +71,160 @@ pub fn role_dirs(home: str, dir: str) -> Vec<str> needs { std.sys.Fs } fails { s
     }
 }
 
-pub fn load_role(home: str, dir: str, name: str) -> Role needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+priv fn markdown_role(home: str, dir: str, name: str) -> Role needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
     if valid_name(name) {
         for d in role_dirs(home, dir)? {
             let path = "$d/$name.md"
             if std.sys.Fs.exists(path)? {
                 let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail Fault { text: "$path is not UTF-8" }, _ => ? }
-                return parse_role(name, text)?
+                let role = parse_role(name, text)?
+                role.sources.push("markdown=$path")
+                return role
             }
         }
     }
     fail Fault { text: "no role named $name" }
 }
 
-pub fn load_roles(home: str, dir: str) -> Vec<Role> needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
-    let out: Vec<Role> = []
-    for d in role_dirs(home, dir)? {
-        for e in std.sys.Fs.list(d)? {
-            if e.hidden || !e.name.ends_with(".md") { continue }
-            let stem: view str = e.name[0..e.name.len() - 3]
-            if !(out.any { r => r.name == stem }) { out.push(load_role(home, dir, stem.to_owned())?) }
+priv fn overlay(mut r: Role, t: Table) fails { Fault } {
+    t.check("description harness model effort permission_mode isolation attach layout instructions parent reply launch hooks")?
+    r.description = t.string("description", r.description)?
+    r.harness = t.choice("harness", DRIVERS, r.harness)?
+    r.model = t.string("model", r.model)?
+    r.effort = t.string("effort", r.effort)?
+    r.permission = t.choice("permission_mode", MODES, r.permission)?
+    r.isolation = t.choice("isolation", "shared isolated", r.isolation)?
+    r.attach = t.flag("attach", r.attach)?
+    r.instructions = t.string("instructions", r.instructions)?
+    r.parent = t.choice("parent", "creator none", r.parent)?
+    if t.has("layout") { r.layout = t.argv("layout")? }
+    if t.has("reply") {
+        let replies = t.strings("reply")?
+        for item in replies {
+            if item != "creator" && item != "human" && item != "parent" { fail Fault { text: "${t.origin}.reply: invalid recipient $item" } }
+        }
+        r.reply = std.text.join(replies, ",")
+    }
+    if t.has("launch") {
+        let launch = t.sub("launch")?
+        launch.check("args env")?
+        r.args = launch.strings("args")?
+        r.launch_env = []
+        let env = launch.sub("env")?
+        for key in env.keys() {
+            if key.starts_with("REGENT_") || key.contains("=") || key.is_empty() || key.contains("\u{0}") {
+                fail Fault { text: "${env.origin}: invalid or reserved environment name $key" }
+            }
+            r.launch_env.push("$key=${env.string(key, "")?}")
         }
     }
-    out.sort_by { a, b => std.Ord.cmp(a.name, b.name) }
+    for event in t.sub("hooks")?.keys() { if !r.hooks.contains(event) { r.hooks.push(event.clone()) } }
+    for key in t.keys() {
+        r.sources = [s.clone() for s in r.sources if !s.starts_with("$key=")]
+        r.sources.push("$key=${t.origin}")
+    }
+}
+
+pub fn validate_launch(driver: str, args: [str]) fails { Fault } {
+    let reserved = match driver {
+        "pi" => "--continue -c --export --fork --list-models --mode --model --provider --no-extensions -ne --no-session --print -p --resume -r --session --session-id"
+        "codex" => "--listen --stdio --remote --ws-auth --ws-token-file --ws-token-sha256 --ws-shared-secret-file --ws-issuer --ws-audience --ws-max-clock-skew-seconds -C --cd -m --model --print-startup-config --startup-sign-out --startup-client-info"
+        "opencode" => "--hostname --port --cors --service --stdio --standalone --server --session -s --continue -c --prompt -p --auto --wizard --completions"
+        "claude" => "--session-id --resume -r --continue -c --fork-session --resume-session-at --no-session-persistence --from-pr --remote --teleport --model --effort --permission-mode --dangerously-skip-permissions --allow-dangerously-skip-permissions --permission-prompt-tool --setting-sources --settings --system-prompt --system-prompt-file --channels --dangerously-load-development-channels --print -p --output-format --input-format --include-partial-messages --replay-user-messages --sdk-url --bare --worktree -w --tmux"
+        _ => return
+    }
+    let controlled = "--help -h --version -v -V $reserved".split(" ")
+    let seen: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i].clone()
+        let flag = a.split("=")[0].clone()
+        if !flag.starts_with("-") || flag == "-" || flag == "--" || flag.contains(" ") { fail Fault { text: "launch.args: unexpected positional argument $a" } }
+        if controlled.contains(flag) { fail Fault { text: "launch.args: Regent sets $flag on $driver" } }
+        if driver == "claude" {
+            if !flag.starts_with("--") { fail Fault { text: "launch.args: use a long option for $flag" } }
+            if seen.contains(flag) && flag != "--add-dir" && flag != "--plugin-dir" { fail Fault { text: "launch.args: repeated $flag" } }
+        }
+        seen.push(flag)
+        i += 1
+        if !a.contains("=") && i < args.len() && !args[i].starts_with("-") { i += 1 }
+    }
+}
+
+pub fn role_table(home: str, name: str) -> Table needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+    if !valid_name(name) { fail Fault { text: "invalid role name $name" } }
+    read_table("${config_dir(home)}/roles/$name.toml")?
+}
+
+pub fn resolve_role(home: str, p: Project, name: str) -> Role needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let global = role_table(home, name)?
+    let local = p.file.sub("roles")?
+    let present = std.sys.Fs.exists(global.origin)?
+    if !present && !local.has(name) && name != "general" { return markdown_role(home, p.info.root, name)? }
+    let r = Role { name: name.clone() }
+    if present { overlay(mut r, global)? }
+    else if name == "general" { r.sources.push("isolation=built-in") }
+    if local.has(name) { overlay(mut r, local.sub(name)?)? }
+    if !r.harness.is_empty() {
+        validate_launch(r.harness, r.args) catch { Fault { text } => fail Fault { text: "role $name (${global.origin}, ${p.file.origin}): $text" } }
+    }
+    r
+}
+
+pub fn load_roles(home: str, p: Project) -> Vec<Role> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let names: Vec<str> = ["general"]
+    for name in entries_in("${config_dir(home)}/roles", ".toml")? { if !names.contains(name) { names.push(name.clone()) } }
+    for name in p.file.sub("roles")?.keys() { if !names.contains(name) { names.push(name.clone()) } }
+    for d in role_dirs(home, p.info.root)? {
+        for name in entries_in(d, ".md")? { if !names.contains(name) { names.push(name.clone()) } }
+    }
+    names.sort_by { a, b => std.Ord.cmp(a, b) }
+    let out: Vec<Role> = []
+    for name in names {
+        let r = resolve_role(home, p, name) catch {
+            Fault { text } => Role { name: name.clone(), error: text }
+            _ => ?
+        }
+        // Environment values can contain secrets. List the field's source only.
+        r.launch_env = []
+        out.push(r)
+    }
     out
+}
+
+test "layer role values and replace launch as a whole" {
+    let r = Role { name: "review" }
+    overlay(mut r, parse_file("global", "harness='pi'\nmodel='a'\n[launch.env]\nEXAMPLE='1'")?)?
+    overlay(mut r, parse_file("project", "model='b'\n[launch]\nargs=['--flag']")?)?
+    assert r.harness == "pi" && r.model == "b" && r.launch_env.is_empty()
+    assert r.sources.contains("model=project") && !r.sources.contains("model=global")
+    assert (try validate_launch("codex", ["--listen=stdio"])).is_err()
+    assert (try validate_launch("claude", ["--resume", "a"])).is_err()
+    assert (try validate_launch("pi", ["--mode=rpc"])).is_err()
+    assert (try validate_launch("opencode", ["--port", "992"])).is_err()
+    assert (try validate_launch("claude", ["--add-dir", "a", "--add-dir", "b"])).is_ok()
+}
+
+pub fn refresh_role(home: str, mut a: Agent) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
+    let _ = directory(a.dir)?
+    let p = project_for(home, a.project, a.dir)?
+    let r = resolve_role(home, p, a.role)?
+    if !a.custom_instructions { a.instructions = r.instructions.clone() }
+    r.launch_env.clone()
+}
+
+pub fn launch_env(home: str, a: Agent, extras: [str]) -> Vec<str> needs { std.sys.Env } {
+    let env = child_env(home, a)
+    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+    for kv in extras {
+        let key = kv.split("=")[0].clone()
+        env = [pair.clone() for pair in env if !pair.starts_with("$key=")]
+        if key == "PATH" {
+            let full = "$kv:${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}"
+            env.push(full.clone())
+            if a.harness == "claude" { env.push("REGENT_LAUNCH_$full") }
+        }
+        else { env.push(kv.clone()) }
+    }
+    env
 }

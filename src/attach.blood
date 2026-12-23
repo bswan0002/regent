@@ -22,14 +22,15 @@ pub fn attach_here(home: str, c: Call) -> u8 needs { std.sys.Host } fails { std.
             let leave = call.clone()
             leave.words = ["_leave"]
             defer exchange(home, leave) catch { std.sys.IoError { .. } => Response {} }
-            return open_tui(home, a, call)?
+            let extra = refresh_role(home, mut a)?
+            return open_tui(home, a, call, extra)?
         }
         std.sys.Clock.sleep(std.time.millis(100))
     }
     fail Fault { text: "attach timed out" }
 }
 
-priv fn open_tui(home: str, a: Agent, ticket: Call) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+priv fn open_tui(home: str, a: Agent, ticket: Call, extra: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let cli = std.sys.Process.self_path()?
     let l = tui_launch(a, guide(a, cli))
     if a.harness == "claude" { claude_adapter(cli, a.idle_wake == "hook", mut l.args) }
@@ -42,7 +43,7 @@ priv fn open_tui(home: str, a: Agent, ticket: Call) -> u8 needs { std.sys.Host }
     std.sys.in_dir(mut cmd, a.dir)
     let launch = a.clone()
     launch.run = a.lease.clone()
-    let env = child_env(home, launch)
+    let env = launch_env(home, launch, extra)
     env.push("REGENT_CLI=$cli")
     env.push("REGENT_ATTACHED=1")
     if a.harness == "opencode" { env.push("OPENCODE_PASSWORD=${a.credential}") }

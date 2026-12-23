@@ -154,12 +154,19 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     if wait && (args.after.is_empty() || !args.rest.is_empty()) { fail Fault { text: "expected -- COMMAND" } }
     if args.has("--no-parent") && args.has("--parent") { fail Fault { text: "choose --parent or --no-parent" } }
     if args.has("--attach") && args.has("--no-attach") { fail Fault { text: "choose --attach or --no-attach" } }
-    let parent = if args.has("--no-parent") { "" } else if args.get("--parent") is .Some(p) {
-        f.find_thread(scope, p)?.id
-    } else if actor == HUMAN { "" } else { actor.clone() }
+    let cfg = read_settings(home)?
+    let explicit = args.get("--parent") ?? ""
+    let parent = if explicit.is_empty() { "" } else { f.find_thread(scope, explicit)?.id }
     let project = if !parent.is_empty() { f.agent(parent)?.project } else { args.get("--project") ?? scope }
-    let dir = if !parent.is_empty() { f.agent(parent)?.dir } else { c.cwd.clone() }
-    let role = if args.get("--role") is .Some(r) && r != "general" { load_role(home, dir, r)? } else { Role { name: "general" } }
+    if args.has("--project") && args.get("--project") != .Some(project.clone()) { fail Fault { text: "--project disagrees with the parent" } }
+    let p = project_for(home, project, if parent.is_empty() { c.cwd.clone() } else { f.agent(parent)?.dir })?
+    let role = resolve_role(home, p, args.get("--role") ?? p.file.string("default_role", "general")?)?
+    if explicit.is_empty() && actor != HUMAN && !args.has("--no-parent") && role.parent == "creator" && scope == project { parent = actor.clone() }
+    let dir = if parent.is_empty() { p.info.root.clone() } else { f.agent(parent)?.dir }
+    let _ = directory(dir)?
+    let isolation = args.get("--isolation") ?? role.isolation
+    if isolation != "shared" && isolation != "isolated" { fail Fault { text: "use --isolation shared or isolated" } }
+    if isolation == "shared" && args.has("--branch") { fail Fault { text: "--branch needs isolated work" } }
     let name = if cmd == "new" { one(args, "name")? } else { args.get("--name") ?? "" }
     let i = 0u64
     while name.is_empty() {
@@ -171,30 +178,49 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     validate_name(name)?
     if (try f.find_thread(project, name)).is_ok() { fail Fault { text: "$name already exists" } }
     let id = "thread-${f.agents.len() + 1}"
+    let inherit = actor != HUMAN && actor == parent && !wait
+    let harness = p.defaults.string("harness", "claude")?
+    let permission = p.defaults.string("permission_mode", "auto")?
+    if inherit {
+        let creator = f.agent(actor)?
+        if creator.harness != "exec" { harness = creator.harness.clone() }
+        permission = creator.permission.clone()
+    }
+    if !role.harness.is_empty() { harness = role.harness.clone() }
+    if !role.permission.is_empty() { permission = role.permission.clone() }
+    if args.get("--harness") is .Some(h) { harness = h }
+    let model = p.defaults.string("model", "")?
+    let effort = p.defaults.string("effort", "")?
+    if inherit && f.agent(actor)?.harness == harness {
+        let creator = f.agent(actor)?
+        if !creator.model.is_empty() { model = creator.model.clone() }
+        if !creator.effort.is_empty() { effort = creator.effort.clone() }
+    }
+    if !role.model.is_empty() { model = role.model.clone() }
+    if !role.effort.is_empty() { effort = role.effort.clone() }
+    let layout = if args.get("--layout") is .Some(l) { [l.clone()].to_vec() } else { role.layout.clone() }
     let a = Agent {
         id: id.clone(), name: name.clone(), parent: parent.clone(), project: project.clone(), role: role.name.clone(),
-        harness: if role.harness.is_empty() { "claude" } else { role.harness.clone() },
-        dir, model: role.model.clone(), effort: role.effort.clone(), args: role.args.clone(),
+        harness, dir, model, effort, args: role.args.clone(), permission, layout,
         instructions: role.instructions.clone(), creator: actor.clone(), once: wait,
-        created: f.now, permission: args.get("--permission-mode") ?? "auto"
-    }
-    if !parent.is_empty() && parent == actor && !wait {
-        let p = f.agent(parent)?
-        if role.harness.is_empty() && p.harness != "exec" { a.harness = p.harness.clone() }
-        if role.model.is_empty() { a.model = p.model.clone() }
-        if role.effort.is_empty() { a.effort = p.effort.clone() }
-        if !args.has("--permission-mode") { a.permission = p.permission.clone() }
+        isolation, auto_attach: !args.has("--no-attach") && (args.has("--attach") || args.has("--here") || role.attach),
+        created: f.now, budget: cfg.budget, limit: cfg.budget, idle_ms: cfg.idle_ms,
+        max_children: p.file.count("max_live_children", cfg.children)?, max_depth: p.file.count("max_child_depth", cfg.depth)?
     }
     if wait { a.deadline = f.now + duration(args.get("--timeout") ?? "2h")? }
     a.order = f.siblings(a.project, a.parent).len()
     f.validate_parent(a, a.parent, actor)?
     apply(mut a, args)?
+    validate_launch(a.harness, a.args)?
     let task = if cmd == "create" && !args.rest.is_empty() { body(args.rest, "")? } else { "" }
-    let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? "parent" }, parent, actor)?
+    let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? role.reply }, parent, actor)?
     let origin = sent_for(f, c)?
     let make = args.get("--workspace") ?? role.workspace
     a.session = session_ref(home, a)?
-    if !make.is_empty() { a.dir = workspace(make, a.dir, name)? }
+    if !make.is_empty() {
+        if actor != HUMAN { fail Fault { text: "use a configured workspace provider" } }
+        a.dir = workspace(make, a.dir, name)?
+    }
     f.put_agent(a)
     let request = if wait || !task.is_empty() {
         f.post(Draft {

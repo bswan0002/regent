@@ -33,6 +33,12 @@ pub struct Agent {
     pub parent: str = ""
     pub project: str = ""
     pub role: str = ""
+    pub custom_instructions: bool = false
+    pub isolation: str = "shared"
+    pub branch: str = ""
+    pub auto_attach: bool = false
+    pub blocked: str = ""
+    pub layout: Vec<str> = []
     pub permission: str = "auto"
     pub archived: bool = false
     pub stopped: bool = false

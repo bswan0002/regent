@@ -7,6 +7,11 @@ import { createConnection } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 
+// Node version managers may have prepended their own bin directory.
+if (process.env.REGENT_LAUNCH_PATH) {
+  process.env.PATH = process.env.REGENT_LAUNCH_PATH
+  delete process.env.REGENT_LAUNCH_PATH
+}
 const { REGENT_HOME: home, REGENT_CLI: cli, REGENT_THREAD_ID: actor, REGENT_RUN: run } = process.env
 if (!home || !cli || !actor || !run) throw new Error("missing launch identity")
 const endpoint = () => Buffer.byteLength(home) < 92 ? join(home, "api.sock") : readFileSync(join(home, "endpoint"), "utf8")

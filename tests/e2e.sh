@@ -155,6 +155,10 @@ test_agent_tools() {
   echo '{}' | "$R" _tool threads 2>/dev/null && fail "unidentified client used agent tools"
 }
 
+test_config() {
+  python3 "$here/config.py" || fail "configuration"
+}
+
 test_tui() {
   $R new pilot -H none || { fail new; return; }
   python3 "$here/terminal.py" || fail "terminal client"

@@ -8,7 +8,7 @@ pub fn open_home() -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoEr
         .Some(dir) => dir
         .None => {
             let .Some(user) = std.sys.Env.var_non_empty("HOME") else { fail Fault { text: "neither REGENT_HOME nor HOME is set" } }
-            std.path.join(user, ".regent")
+            std.path.join(user, ".regent-blood")
         }
     }
     if !home.starts_with("/") { fail Fault { text: "REGENT_HOME must be an absolute path: $home" } }

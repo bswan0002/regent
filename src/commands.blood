@@ -94,7 +94,7 @@ pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoEr
         a.limit = std.num.parse_u64(limit) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid budget" } }
         a.budget = a.limit
     }
-    if args.get("--instructions") is .Some(i) { a.instructions = i }
+    if args.get("--instructions") is .Some(i) { a.instructions = i; a.custom_instructions = true }
     if args.get("--permission-mode") is .Some(permission) { a.permission = permission }
     if !(["manual", "default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"].any { p => p == a.permission }) {
         fail Fault { text: "unknown permission mode ${a.permission}" }
@@ -175,7 +175,9 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
     let cmd = c.words[0].clone()
     let w = c.words.slice(1, c.words.len())
     let actor = f.actor(c)?
-    let project = if actor == HUMAN { "" } else { f.agent(actor)?.project }
+    if cmd == "project" { return projects(home, mut f, c.cwd, actor, w)? }
+    if !cmd.starts_with("_") && cmd != "doctor" && cmd != "init" && cmd != "detach" { let _ = read_settings(home)? }
+    let project = if actor != HUMAN { f.agent(actor)?.project } else { scope_at(home, f, c.cwd)? }
     match cmd {
         "_seize" | "_opening" | "_leave" | "_watch_tui" | "_waiter" | "_deliver" | "_hook" | "detach" => return attach_event(mut f, c, actor, project)?
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
@@ -320,9 +322,17 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             f.settle(a.id, !args.has("--failed"), c.input.trim())?
         }
         "roles" => {
-            let roles = load_roles(home, c.cwd)?
+            let args = parse_args(w, ["--json", "--project="])?
+            if !args.rest.is_empty() { fail Fault { text: "use roles [--project NAME]" } }
+            let p = project_for(home, args.get("--project") ?? project, c.cwd)?
+            let roles = load_roles(home, p)?
             if w.contains("--json") { return result(std.json.encode(roles)) }
-            return result(std.text.join(["${r.name}: ${r.description}" for r in roles], "\n"))
+            let lines: Vec<str> = []
+            for r in roles {
+                let desc = if r.error.is_empty() { "${r.description}  ${std.text.join(r.sources, ", ")}" } else { "disabled: ${r.error}" }
+                lines.push("${r.name}: $desc")
+            }
+            return result(std.text.join(lines, "\n"))
         }
         "set" => {
             let args = parse_args(w, THREAD_OPTIONS)?
@@ -432,7 +442,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
             if m.held { held += 1 }
         }
         let state = if a.archived { "archived" } else if a.attached { "attached" }
-            else if a.stopped { "stopped" } else if !a.turn.is_empty() { "running" }
+            else if a.stopped { "stopped" } else if !a.blocked.is_empty() { "blocked" } else if !a.turn.is_empty() { "running" }
             else if !waiting.is_empty() { "waiting" } else if count > 0 { "queued" } else { "idle" }
         let on = f.serving(id)?
         let depth = 0u64
@@ -447,7 +457,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
             project: a.project.clone(), serving: if on.is_empty() { waiting } else { on },
             mode: if a.attached { "attached" } else if f.now < a.yield_until { "attaching" } else { "headless" },
             role: a.role.clone(), depth, dir: a.dir.clone(), held, created: a.created, last: a.last,
-            effort: a.effort.clone(), permission: a.permission.clone(), open: count, approvals: a.approvals.clone(), budget: a.budget, activity: a.activity.clone(), model: a.model.clone()
+            effort: a.effort.clone(), permission: a.permission.clone(), open: count, approvals: a.approvals.clone(), budget: a.budget, activity: if a.blocked.is_empty() { a.activity.clone() } else { a.blocked.clone() }, model: a.model.clone()
         })
     }
     let sorted: Vec<Status> = []

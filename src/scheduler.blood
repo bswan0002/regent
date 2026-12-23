@@ -4,7 +4,7 @@ namespace regent
 // after a crash cannot acquire another generation's session, even if the pid was reused.
 pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children: Vec<i32>) needs { std.sys.Host } fails { bsqlite.Error, std.sys.IoError, std.os.Errno, Fault } {
     f.release_due()?
-    let launches: Vec<str> = []
+    let launches: Vec<(str, Vec<str>)> = []
     for id in f.agents.keys_view().to_vec() {
         let .Some(old) = f.agents.get_view(id) else { continue }
         if old.harness == "none" || (old.run.is_empty() && old.archived) { continue }
@@ -28,26 +28,54 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
         }
         if f.draining {
             let a = f.agent(id)?
-            if !a.run.is_empty() && !a.exit {
+            if !a.run.is_empty() && !a.close_sent {
                 a.exit = true
                 f.put_agent(a)
                 f.issue(id, "close", "", "", "")?
             }
             continue
         }
+        let .Some(current) = f.agents.get_view(id) else { continue }
+        if current.run.is_empty() && !current.attached && !current.stopped {
+            // A missing checkout may be on a temporarily unmounted volume.
+            // Do not create a replacement or spend an attempt on a launch.
+            let queued = f.pending.any { mid => f.messages.get_view(mid) is .Some(m) && m.to == id }
+            if queued || !current.blocked.is_empty() {
+                let problem = try { let _ = directory(current.dir)?; "" } catch { Fault { text } => text }
+                let pause = !problem.is_empty() && !(current.once && current.deadline <= f.now)
+                if problem != current.blocked {
+                    let held = f.agent(id)?
+                    held.blocked = problem.clone()
+                    f.put_agent(held)
+                }
+                if pause { continue }
+            }
+        }
         f.advance(id)?
         let a = f.agent(id)?
         if a.run.is_empty() && !a.pending.is_empty() && !a.attached {
+            let extra = refresh_role(home, mut a) catch {
+                Fault { text } => {
+                    f.settle(id, false, text)?
+                    f.retire(id)?
+                    continue
+                }
+                std.sys.IoError { kind, path } => {
+                    f.settle(id, false, "$kind: $path")?
+                    f.retire(id)?
+                    continue
+                }
+            }
             a.run = new_session("claude")?
             a.started = f.now
             f.put_agent(a)
-            launches.push(id.clone())
+            launches.push((id.clone(), extra))
         }
     }
     commit(mut db, mut f, "", Response {})?
-    for id in launches {
+    for (id, extra) in launches {
         let a = f.agent(id)?
-        let spawned = try launch_host(home, a)
+        let spawned = try launch_host(home, a, extra)
         match spawned {
             .Ok(pid) => {
                 children.push(pid.to_i32())
@@ -70,12 +98,12 @@ pub fn assets() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails 
     std.path.parent(dir) ?? "."
 }
 
-priv fn launch_host(home: str, a: Agent) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
+priv fn launch_host(home: str, a: Agent, extra: [str]) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
     let cli = std.sys.Process.self_path()?
     let cmd = if a.harness == "claude" { captured(["node", "${assets()?}/adapters/claude.mjs"]) }
         else { captured([cli.clone(), "_host"]) }
     std.sys.in_dir(mut cmd, a.dir)
-    let env = child_env(home, a)
+    let env = launch_env(home, a, extra)
     env.push("REGENT_CLI=$cli")
     if std.sys.Env.var_non_empty("REGENT_CLAUDE_SDK") is .Some(path) { env.push("REGENT_CLAUDE_SDK=$path") }
     cmd.env = .Some(move env)

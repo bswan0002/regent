@@ -1,0 +1,208 @@
+namespace regent
+
+@derive(std.Json)
+pub struct Declaration {
+    pub name: str
+    pub file: str
+    pub root: str = ""
+    pub repos: Vec<str> = []
+    pub error: str = ""
+}
+
+pub struct Project {
+    pub info: Declaration
+    pub file: Table
+    pub defaults: Table
+}
+
+pub fn project_path(home: str, name: str) -> str needs { std.sys.Env } fails { Fault } {
+    if !valid_name(name) { fail Fault { text: "invalid project name $name" } }
+    "${config_dir(home)}/projects/$name.toml"
+}
+
+pub fn directory(dir: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let full = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => fail Fault { text: "no directory $dir" } }
+    let stat = std.sys.Fs.stat(full) catch { std.sys.IoError { .. } => fail Fault { text: "no directory $dir" } }
+    if !(stat.kind is .Dir) { fail Fault { text: "not a directory: $dir" } }
+    full
+}
+
+priv fn project_root(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+    let expanded = expand_path(path)?
+    if !expanded.starts_with("/") { fail Fault { text: "root must be absolute or start with ~/" } }
+    let root = directory(expanded)?
+    let user = std.sys.Env.var_non_empty("HOME") ?? "/"
+    let home = std.sys.Fs.resolve(user) catch { std.sys.IoError { .. } => user.clone() }
+    if root == "/" || root == home { fail Fault { text: "refusing $root as a project root" } }
+    root
+}
+
+pub const MODES: str = "auto manual acceptEdits plan dontAsk bypassPermissions"
+pub const DRIVERS: str = "claude pi codex opencode"
+
+priv fn declaration(t: Table, name: str) -> Project needs { std.sys.Fs, std.sys.Env } fails { Fault } {
+    t.check("root repos rex_session layout default_role max_child_depth max_live_children workspace_provider defaults workspace roles hooks")?
+    let root = project_root(t.string("root", "")?) catch { Fault { text } => fail Fault { text: "${t.origin}.root: $text" } }
+    let paths: Vec<str> = if t.has("repos") { t.strings("repos")? } else { ["." ] }
+    if paths.is_empty() { fail Fault { text: "${t.origin}.repos: expected at least one repository" } }
+    let repos: Vec<str> = []
+    for item in paths {
+        let path = expand_path(item)?
+        let full = directory(if path.starts_with("/") { path } else { std.path.join(root, path) }) catch {
+            Fault { text } => fail Fault { text: "${t.origin}.repos: $text" }
+        }
+        if repos.contains(full) { fail Fault { text: "${t.origin}.repos: repeated $full" } }
+        repos.push(full)
+    }
+    let d = t.sub("defaults")?
+    d.check("harness model effort permission_mode")?
+    let _ = d.choice("harness", DRIVERS, "claude")?
+    let _ = d.choice("permission_mode", MODES, "auto")?
+    let _ = d.string("model", "")?
+    let _ = d.string("effort", "")?
+    let _ = t.count("max_child_depth", 4)?
+    let _ = t.count("max_live_children", 8)?
+    let _ = t.string("rex_session", "")?
+    let _ = t.string("default_role", "general")?
+    let _ = t.argv("layout")?
+    let _ = t.choice("workspace_provider", "git-worktree shared command", "git-worktree")?
+    t.sub("workspace")?.check("preset create remove restore base")?
+    let _ = t.sub("roles")?
+    Project { info: Declaration { name: name.clone(), file: t.origin.clone(), root, repos }, file: t.clone(), defaults: d }
+}
+
+pub fn project_for(home: str, name: str, cwd: str) -> Project needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
+    if name.is_empty() {
+        return Project {
+            info: Declaration { name: "", file: "", root: cwd.clone(), repos: [cwd.clone()] },
+            file: Table { origin: "projectless" }, defaults: Table { origin: "defaults" }
+        }
+    }
+    let path = project_path(home, name)?
+    if !std.sys.Fs.exists(path)? { fail Fault { text: "no project $name at $path" } }
+    declaration(read_table(path)?, name)?
+}
+
+priv fn declarations(home: str) -> Vec<Declaration> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let dir = "${config_dir(home)}/projects"
+    let all: Vec<Declaration> = []
+    for name in entries_in(dir, ".toml")? {
+        let file = "$dir/$name.toml"
+        let p = project_for(home, name, "") catch {
+            Fault { text } => {
+                let hint = try read_table(file)
+                let root = if hint is .Ok(t) { t.value.get_str("root") ?? "" } else { "" }
+                all.push(Declaration { name: name.clone(), file, root, error: text })
+                continue
+            }
+            _ => ?
+        }
+        all.push(p.info.clone())
+    }
+    all
+}
+
+pub fn beneath(path: str, root: str) -> bool { !root.is_empty() && (path == root || path.starts_with("$root/")) }
+
+/// A nested project or an isolated checkout beats a wider, enclosing project.
+pub fn scope_at(home: str, f: Fleet, cwd: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let best = ""
+    let size = 0u64
+    for p in declarations(home)? {
+        let paths = p.repos.clone()
+        paths.push(p.root.clone())
+        for path in paths {
+            if path.len() > size && beneath(cwd, path) { best = p.name.clone(); size = path.len() }
+        }
+    }
+    for key in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(key) else { continue }
+        if !a.archived && !a.project.is_empty() && a.dir.len() > size && beneath(cwd, a.dir) {
+            best = a.project.clone()
+            size = a.dir.len()
+        }
+    }
+    best
+}
+
+pub fn default_root(cwd: str) -> str needs { std.sys.Process } {
+    let out = std.sys.Process.run_status(captured(["git", "-C", cwd.clone(), "worktree", "list", "--porcelain", "-z"])) catch { std.sys.IoError { .. } => return cwd.clone() }
+    if out.status is .Code(0) && out.stdout.starts_with("worktree ") {
+        let first = out.stdout.split("\u{0}")[0].clone()
+        return first[9..].clone()
+    }
+    cwd.clone()
+}
+
+priv fn add_project(home: str, cwd: str, w: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let args = parse_args(w, ["--json", "--name=", "--harness=", "--model=", "--permission-mode="])?
+    if args.rest.len() > 1 { fail Fault { text: "choose one project directory" } }
+    let path = if args.rest.is_empty() { default_root(cwd) } else { expand_path(args.rest[0])? }
+    let root = project_root(if path.starts_with("/") { path.clone() } else { std.path.join(cwd, path) })?
+    let parts = root.split("/")
+    let name = args.get("--name") ?? parts[parts.len() - 1].clone()
+    let file = project_path(home, name)?
+    for p in declarations(home)? {
+        if p.name == name || p.root == root { fail Fault { text: "already declared by ${p.file}" } }
+    }
+    let text = "root = ${toml.format_toml_string(root)}\n"
+    let defaults = ""
+    for k in ["harness", "model", "permission-mode"] {
+        if args.get("--$k") is .Some(v) { defaults.push("${k.replace("-", "_")} = ${toml.format_toml_string(v)}\n") }
+    }
+    if !defaults.is_empty() { text.push("\n[defaults]\n$defaults") }
+    let p = declaration(parse_file(file, text)?, name)?
+    std.sys.Fs.make_dir_all("${config_dir(home)}/projects")?
+    let fd = std.sys.Fs.open(file, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+    result(if args.has("--json") { std.json.encode(p.info) } else { file })
+}
+
+pub fn projects(home: str, mut f: Fleet, cwd: str, actor: str, words: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if words.is_empty() { fail Fault { text: "use project add, list, rename or rm" } }
+    let cmd = words[0].clone()
+    if actor != HUMAN && cmd != "list" { fail Fault { text: "only the human can edit project files" } }
+    if cmd == "add" { return add_project(home, cwd, words[1..])? }
+    let args = parse_args(words[1..], ["--json"])?
+    let json = args.has("--json")
+    if cmd == "list" && args.rest.is_empty() {
+        let all = declarations(home)?
+        if json { return result(std.json.encode(all)) }
+        let rows: Vec<str> = []
+        for p in all {
+            let state = if p.error.is_empty() { if p.repos.len() == 1 { "" } else { " (${p.repos.len()} repos)" } } else { " disabled: ${p.error}" }
+            rows.push("${p.name}  ${p.root}$state")
+        }
+        return result(std.text.join(rows, "\n"))
+    }
+    if (cmd != "rm" && cmd != "rename") || args.rest.len() != (if cmd == "rm" { 1 } else { 2 }) { fail Fault { text: "use project rename OLD NEW or project rm NAME" } }
+    let old = args.rest[0].clone()
+    let file = project_path(home, old)?
+    let remove = cmd == "rm"
+    let name = if remove { "" } else { args.rest[1].clone() }
+    let target = if remove { "$file.removed" } else { project_path(home, name)? }
+    let ids: Vec<str> = []
+    for id in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(id) else { continue }
+        if a.project != old { continue }
+        if remove && !a.archived { fail Fault { text: "archive ${a.name} first" } }
+        if !remove && !a.archived && (try f.find_thread(name, a.name)).is_ok() { fail Fault { text: "${a.name} exists in $name" } }
+        ids.push(id.clone())
+    }
+    if std.sys.Fs.exists(file)? {
+        if std.sys.Fs.exists(target)? { fail Fault { text: "$target already exists" } }
+        std.sys.Fs.rename(file, target)?
+    } else {
+        if remove || ids.is_empty() { fail Fault { text: "no project $old" } }
+        let _ = project_for(home, name, cwd)?
+    }
+    if !remove {
+        for id in ids {
+            let a = f.agent(id)?
+            a.project = name.clone()
+            f.put_agent(a)
+        }
+    }
+    result(if json { "{\"file\":${j(target)},\"threads\":${ids.len()}}" } else { target })
+}

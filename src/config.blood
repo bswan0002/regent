@@ -1,0 +1,154 @@
+namespace regent
+
+/// Configuration is read at the operation that needs it. Each table remembers
+/// its location, so disabling one project or role need not disable its peers.
+pub struct Table {
+    pub origin: str
+    pub value: toml.Value = .Table { entries: [] }
+}
+
+pub fn config_dir(home: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var_non_empty("REGENT_CONFIG_DIR") is .Some(path) { return path }
+    if std.sys.Env.var_non_empty("REGENT_HOME") is .Some(_) { return "$home/config" }
+    let base = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? home}/.config"
+    "$base/regent-blood"
+}
+
+pub fn expand_path(path: str) -> str needs { std.sys.Env } fails { Fault } {
+    if !path.starts_with("~/") { return path.clone() }
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail Fault { text: "HOME is not set for $path" } }
+    std.path.join(home, path[2..].clone())
+}
+
+pub fn parse_file(path: str, text: str) -> Table fails { Fault } {
+    let value = toml.parse(text) catch {
+        toml.Error { line, col, msg, .. } => fail Fault { text: "$path:$line:$col: $msg" }
+    }
+    Table { origin: path.clone(), value }
+}
+
+pub fn read_table(path: str) -> Table needs { std.sys.Fs } fails { Fault } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return Table { origin: path.clone() }
+        std.sys.IoError { kind, .. } => fail Fault { text: "$path: $kind" }
+        std.Malformed { .. } => fail Fault { text: "$path: not UTF-8" }
+    }
+    parse_file(path, text)?
+}
+
+pub fn Table.keys(t: Table) -> Vec<str> {
+    if t.value is .Table { entries } { return [e.key.clone() for e in entries] }
+    []
+}
+
+pub fn Table.check(t: Table, keys: str) fails { Fault } {
+    let known = keys.split(" ")
+    for k in t.keys() {
+        if !known.contains(k) { fail Fault { text: "${t.origin}: unknown key $k" } }
+    }
+}
+
+pub fn Table.has(t: Table, key: str) -> bool { t.value.get(key) is .Some(_) }
+
+pub fn Table.sub(t: Table, key: str) -> Table fails { Fault } {
+    let origin = "${t.origin}.$key"
+    let .Some(value) = t.value.get(key) else { return Table { origin } }
+    if !(value is .Table { .. }) { fail Fault { text: "$origin: expected a table" } }
+    Table { origin, value }
+}
+
+pub fn Table.string(t: Table, key: str, fallback: str) -> str fails { Fault } {
+    if !t.has(key) { return fallback.clone() }
+    if t.value.get_str(key) is .Some(s) && !s.contains("\u{0}") { return s }
+    fail Fault { text: "${t.origin}.$key: expected a string" }
+}
+
+pub fn Table.choice(t: Table, key: str, choices: str, fallback: str) -> str fails { Fault } {
+    if !t.has(key) { return fallback.clone() }
+    let s = t.string(key, "")?
+    if choices.split(" ").contains(s) { return s }
+    fail Fault { text: "${t.origin}.$key: choose from $choices" }
+}
+
+pub fn Table.flag(t: Table, key: str, fallback: bool) -> bool fails { Fault } {
+    if !t.has(key) { return fallback }
+    if t.value.get_bool(key) is .Some(b) { return b }
+    fail Fault { text: "${t.origin}.$key: expected a boolean" }
+}
+
+pub fn Table.count(t: Table, key: str, fallback: u64) -> u64 fails { Fault } {
+    if !t.has(key) { return fallback }
+    if t.value.get_int(key) is .Some(n) && n >= 0 && n <= 2147483647 { return n.to_u64() }
+    fail Fault { text: "${t.origin}.$key: expected a nonnegative integer" }
+}
+
+pub fn Table.strings(t: Table, key: str) -> Vec<str> fails { Fault } {
+    if !t.has(key) { return [] }
+    let problem = Fault { text: "${t.origin}.$key: expected an array of strings" }
+    let .Some(items) = t.value.get_array(key) else { fail problem }
+    let out: Vec<str> = []
+    for item in items {
+        let .Str { v } = item else { fail problem }
+        if v.contains("\u{0}") { fail problem }
+        out.push(v.clone())
+    }
+    out
+}
+
+pub fn Table.argv(t: Table, key: str) -> Vec<str> fails { Fault } {
+    if !t.has(key) { return [] }
+    let v = if t.value.get_str(key) is .Some(_) { [t.string(key, "")?] } else { t.strings(key)? }
+    if v.is_empty() || v[0].trim().is_empty() { fail Fault { text: "${t.origin}.$key: missing command" } }
+    v
+}
+
+pub struct Settings {
+    pub source: Table
+    pub budget: u64 = 20
+    pub idle_ms: u64 = 120000
+    pub depth: u64 = 4
+    pub children: u64 = 8
+    pub question_ms: u64 = 600000
+    pub request_ms: u64 = 1800000
+    pub silent_ms: u64 = 300000
+    pub tool_ms: u64 = 1800000
+    pub resume: bool = true
+    pub fallback_ms: u64 = 1800000
+}
+
+pub fn read_settings(home: str) -> Settings needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+    let t = read_table("${config_dir(home)}/config.toml")?
+    t.check("wake_budget headless_idle_timeout_seconds max_child_depth max_live_children question_attention_after_seconds request_attention_after_seconds turn_silent_after_seconds turn_silent_tool_after_seconds resume_after_usage_limit usage_limit_fallback_seconds tui layouts hooks")?
+    let tui = t.sub("tui")?
+    tui.check("open click hints chat_enter chat_leave editor colors")?
+    let _ = tui.choice("open", "chat attach", "chat")?
+    let _ = tui.choice("click", "chat attach select", "chat")?
+    let _ = tui.flag("hints", true)?
+    let _ = tui.argv("chat_enter")?
+    let _ = tui.argv("chat_leave")?
+    let _ = tui.string("editor", "")?
+    tui.sub("colors")?.check("accent human agent speaker heading code link list info muted selection hover")?
+    let layouts = t.sub("layouts")?
+    for name in layouts.keys() { let _ = layouts.argv(name)? }
+    Settings {
+        budget: t.count("wake_budget", 20)?, idle_ms: t.count("headless_idle_timeout_seconds", 120)? * 1000,
+        depth: t.count("max_child_depth", 4)?, children: t.count("max_live_children", 8)?,
+        question_ms: t.count("question_attention_after_seconds", 600)? * 1000,
+        request_ms: t.count("request_attention_after_seconds", 1800)? * 1000,
+        silent_ms: t.count("turn_silent_after_seconds", 300)? * 1000, tool_ms: t.count("turn_silent_tool_after_seconds", 1800)? * 1000,
+        resume: t.flag("resume_after_usage_limit", true)?, fallback_ms: t.count("usage_limit_fallback_seconds", 1800)? * 1000,
+        source: t
+    }
+}
+
+pub fn entries_in(dir: str, suffix: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(dir)? { return [] }
+    let names: Vec<str> = []
+    for e in std.sys.Fs.list(dir)? {
+        if !e.hidden && e.name.ends_with(suffix) && e.name.len() > suffix.len() {
+            names.push(e.name[0..e.name.len() - suffix.len()].clone())
+        }
+    }
+    names.sort_by { a, b => std.Ord.cmp(a, b) }
+    names
+}
