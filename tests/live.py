@@ -30,7 +30,7 @@ def script(messages):
     data = json.dumps(messages)
     if "Created your child quiet-child." in data and "PARITY_URGENT" in data:
         trace.append("PARENT_NOTICE")
-    prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|SHELL|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
+    prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|SHELL|CATALOG|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
     key = prompts[-1] if prompts else "auxiliary"
     if key == "PARITY_DELEGATE" and data.rfind("[regent reply to") > data.rfind(key):
         key = "PARITY_FINISHED"
@@ -87,7 +87,13 @@ class Model(http.server.BaseHTTPRequestHandler):
                 return "shell", dict(command=cmd)
             print("shell tools", names[:20], flush=True)
             return None
-        if answer == "ack TOOLS":
+        if answer == "ack CATALOG":
+            plan = self.server.plan
+            target, args = "regent_" + plan["name"], plan["args"]
+            if getattr(self.server, target, False):
+                plan["seen"].append(str(req.get("messages", req.get("input"))[-1:]))
+                return None
+        elif answer == "ack TOOLS":
             target = "regent_send"
             args = dict(to="human", body="TOOL_RECEIPT", client_request_id="fixture-001")
         elif answer == "ack DELEGATE":
@@ -165,7 +171,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         chunks = [(dict(role="assistant", content=text), None), ({}, "stop")]
         if tool:
             name, args = tool
-            call = dict(id="call_1", index=0, type="function", function=dict(name=name, arguments=json.dumps(args)))
+            call = dict(id="call_" + index, index=0, type="function", function=dict(name=name, arguments=json.dumps(args)))
             chunks = [(dict(role="assistant", tool_calls=[call]), None), ({}, "tool_calls")]
         for delta, reason in chunks:
             event = dict(**meta, object="chat.completion.chunk", usage=usage,
@@ -184,7 +190,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         tool = self.send_tool(req, answer)
         if tool:
             name, args = tool
-            call = dict(id="fc_1", type="function_call", call_id="call_1", name=name, arguments=json.dumps(args))
+            call = dict(id="fc_" + index, type="function_call", call_id="call_" + index, name=name, arguments=json.dumps(args))
             if hasattr(self, "namespace"):
                 call["namespace"] = self.namespace
             self.sse([
@@ -211,7 +217,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         if tool:
             name, args = tool
             answer = None
-            block = dict(type="tool_use", id="toolu_0123X", name=name, input=args)
+            block = dict(type="tool_use", id=f"toolu_{next(seq):06}", name=name, input=args)
         usage = dict(input_tokens=120, output_tokens=10, cache_creation_input_tokens=0, cache_read_input_tokens=0)
         message = dict(id=f"msg_{next(seq)}", type="message", role="assistant", content=[block], usage=usage,
                        model=req["model"], stop_reason="end_turn" if answer else "tool_use", stop_sequence=None)
@@ -311,6 +317,7 @@ trust_level = "trusted"
                     raise AssertionError(f"{words}: {result.returncode}, {result.stderr[:300]} {result.stdout[:300]}")
                 return result.stdout.strip()
 
+            cli.provider = server
             version = subprocess.run([harness, "--version"], cwd=project, env=env, capture_output=True, text=True, timeout=12)
             print(harness, version.stdout.strip(), flush=True)
             try:
@@ -348,6 +355,10 @@ def check_warm(harness):
         before = show()
         assert before["pid"] and before["host"] and before["born"]
         print(harness, "started", flush=True)
+        if "--catalog" in sys.argv:
+            from catalog import exercise
+            exercise(r, ask, show, until, harness)
+            return
         if "--limits" in sys.argv:
             mid = ask("LIMIT")
             try:
