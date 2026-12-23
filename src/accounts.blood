@@ -22,15 +22,15 @@ pub fn config_value(env: [str], name: str, otherwise: str) -> str needs { std.sy
     std.sys.Env.var_non_empty(name) ?? otherwise
 }
 
-priv fn profile(home: str, dir: str) -> str needs { std.sys.Fs } {
+priv fn profile(home: str, cwd: str, dir: str) -> str needs { std.sys.Fs } {
     let full = if dir.starts_with("/") { dir.clone() }
         else if dir == "~" { home.clone() }
         else if dir.starts_with("~/") { std.path.join(home, dir[2..].clone()) }
-        else { std.path.join(home, dir) }
+        else { std.path.join(cwd, dir) }
     std.sys.Fs.resolve(full) ?? full
 }
 
-pub fn account_key(a: Agent, env: [str]) -> str needs { std.sys.Env, std.sys.Fs } {
+pub fn profile_dir(a: Agent, env: [str]) -> str needs { std.sys.Env, std.sys.Fs } {
     if a.once || a.harness == "exec" || a.harness == "none" { return "" }
     let home = config_value(env, "HOME", a.dir)
     let dir = match a.harness {
@@ -47,7 +47,12 @@ pub fn account_key(a: Agent, env: [str]) -> str needs { std.sys.Env, std.sys.Fs 
         }
         _ => return ""
     }
-    let path = profile(home, dir)
+    profile(home, a.dir, dir)
+}
+
+pub fn account_key(a: Agent, env: [str]) -> str needs { std.sys.Env, std.sys.Fs } {
+    let path = profile_dir(a, env)
+    if path.is_empty() { return "" }
     let provider = if a.harness == "pi" { ":${a.model[0..(a.model.find("/") ?? 0)]}" } else { "" }
     "${a.harness}:$path$provider"
 }

@@ -45,7 +45,7 @@ async function call(verb, input = "") {
 
 let ack = 0, number = 0, active = false, interrupted = false, closing = false
 const events = [], decisions = new Map(), wakeups = new Set()
-let childClosed = Promise.resolve()
+let childClosed = Promise.resolve(), effortPinned = false
 const emit = (op, text = "", id = "", data = "") => events.push({ number: ++number, op, text, id, data })
 const pending = []
 let wake
@@ -152,6 +152,9 @@ async function start({ agent: a, instructions }) {
   const { query } = await import(process.env.REGENT_CLAUDE_SDK || "@anthropic-ai/claude-agent-sdk")
   const path = process.env.PATH.split(":").map(dir => join(dir, "claude")).find(file => existsSync(file))
   if (!path) throw new Error("claude is missing from PATH")
+  const env = { CLAUDE_CODE_ARTIFACT: "1", ...process.env }
+  if (a.effort) delete env.CLAUDE_CODE_EFFORT_LEVEL
+  effortPinned = !!env.CLAUDE_CODE_EFFORT_LEVEL
   const q = query({ prompt: input(), options: {
     cwd: a.dir, pathToClaudeCodeExecutable: path,
     ...(a.born ? { resume: a.session } : { sessionId: a.session }),
@@ -160,7 +163,7 @@ async function start({ agent: a, instructions }) {
     allowDangerouslySkipPermissions: a.permission === "bypassPermissions",
     systemPrompt: { type: "preset", preset: "claude_code", append: instructions },
     settingSources: ["user", "project", "local"], canUseTool,
-    env: { CLAUDE_CODE_ARTIFACT: "1", ...process.env },
+    env,
     hooks: {
       SubagentStart: [{ hooks: [async input => { emit("subagent-start", "", input.agent_id); return {} }] }],
       SubagentStop: [{ hooks: [async input => { emit("subagent-end", "", input.agent_id); return {} }] }],
@@ -211,9 +214,16 @@ try {
           break
         case "settings": {
           const settings = JSON.parse(action.data)
-          if (settings.model) await q.setModel(settings.model)
-          if (settings.permission) await q.setPermissionMode(settings.permission === "manual" ? "default" : settings.permission)
-          if (settings.effort) await q.applyFlagSettings({ effortLevel: settings.effort })
+          try {
+            if (settings.model_changed) await q.setModel(settings.model)
+            if (settings.permission_changed) await q.setPermissionMode(settings.permission === "manual" ? "default" : settings.permission)
+            if (settings.effort_changed) {
+              if (effortPinned) throw new Error("CLAUDE_CODE_EFFORT_LEVEL takes effect at launch")
+              await q.applyFlagSettings({ effortLevel: settings.effort })
+            }
+          } catch (error) {
+            emit("deferred", String(error))
+          }
           break
         }
         case "interrupt":

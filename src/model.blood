@@ -107,6 +107,7 @@ pub struct Agent {
     pub command: Vec<str> = []
     pub model: str = ""
     pub effort: str = ""
+    pub effort_cleared: bool = false
     /// Extra arguments for the harness's own command line.
     pub args: Vec<str> = []
     pub instructions: str = ""

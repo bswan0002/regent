@@ -88,8 +88,9 @@ pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoEr
     a.dir = dir_of(args, a.dir)?
     if args.get("--harness") is .Some(h) { a.harness = h }
     if args.get("--model") is .Some(m) { a.model = m }
-    if args.get("--effort") is .Some(e) { a.effort = e }
-    if args.has("--clear-effort") { a.effort = "" }
+    if args.get("--effort") is .Some(e) { a.effort = e; a.effort_cleared = false }
+    if args.has("--clear-effort") && args.has("--effort") { fail Fault { text: "choose an effort or --clear-effort" } }
+    if args.has("--clear-effort") { a.effort = ""; a.effort_cleared = true }
     if args.get("--wake-budget") is .Some(limit) {
         a.limit = std.num.parse_u64(limit) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid budget" } }
         a.budget = a.limit
@@ -422,6 +423,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if args.get("--harness") is .Some(h) && h != a.harness {
                 a.model = ""
                 a.effort = ""
+                a.effort_cleared = false
                 a.args = []
                 a.command = []
                 a.role_args = false
@@ -433,7 +435,8 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 let extra = refresh_role(home, mut a)?
                 a.account = account_key(a, extra)
             }
-            let settings = a.model != old.model || a.effort != old.effort || a.permission != old.permission
+            let changed_effort = a.effort != old.effort || a.effort_cleared != old.effort_cleared
+            let settings = a.model != old.model || changed_effort || a.permission != old.permission
             let live = !a.run.is_empty() && !a.exit
             if a.harness != old.harness || !args.after.is_empty() {
                 a.session = session_ref(home, a)?
@@ -443,13 +446,17 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 a.tip = FileTip {}
                 f.swap(mut a, old, args.has("--brief"))?
             } else if live {
-                if (a.harness == "pi" || a.harness == "codex") && (a.model != old.model || (a.harness == "codex" && a.permission != old.permission)) { a.restart = true }
-                if old.dir != a.dir || old.args != a.args || old.instructions != a.instructions || (old.effort != a.effort && a.effort.is_empty()) { a.restart = true }
-                if a.restart && a.turn.is_empty() { a.exit = true }
+                if (a.harness == "pi" || a.harness == "codex") && (a.model != old.model || a.permission != old.permission) { a.restart = true }
+                if old.dir != a.dir || old.args != a.args || old.instructions != a.instructions { a.restart = true }
+                if (a.harness == "claude" || a.harness == "codex") && old.effort != a.effort && a.effort.is_empty() { a.restart = true }
+                if a.restart && a.turn.is_empty() && !a.attached && !a.busy { a.exit = true }
             }
             f.put_agent(a)
-            if settings && live && !a.exit && a.target is .None && a.harness != "exec" {
-                let values = LiveSettings { model: a.model.clone(), effort: a.effort.clone(), permission: a.permission.clone() }
+            if settings && live && !a.exit && !a.restart && a.target is .None && a.harness != "exec" {
+                let values = LiveSettings {
+                    model: a.model.clone(), effort: a.effort.clone(), permission: a.permission.clone(),
+                    model_changed: a.model != old.model, effort_changed: changed_effort, permission_changed: a.permission != old.permission
+                }
                 f.issue(a.id, "settings", "", a.effort, std.json.encode(values))?
             }
             return result(if args.has("--json") { std.json.encode(public_agent(a, actor)) } else { "" })
@@ -483,7 +490,14 @@ pub fn summary_of(text: str) -> str {
 }
 
 @derive(std.Json)
-pub struct LiveSettings { pub model: str, pub effort: str, pub permission: str }
+pub struct LiveSettings {
+    pub model: str
+    pub effort: str
+    pub permission: str
+    pub model_changed: bool
+    pub effort_changed: bool
+    pub permission_changed: bool
+}
 
 pub const THREAD_OPTIONS: [str; 32] = [
     "-r|--role=", "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-w|--workspace=", "-i|--instructions=", "-a|--arg=",

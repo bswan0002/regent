@@ -28,6 +28,8 @@ release = threading.Event()
 
 def script(messages):
     data = json.dumps(messages)
+    if "<regent-record>" in data and "ack ALPHA" in data:
+        trace.append("SEEDED")
     if "PARITY_HUMAN" in data:
         trace.append("HUMAN")
     if "PARITY_LEFTOVER" in data:
@@ -141,6 +143,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             import compression.zstd
             raw = compression.zstd.decompress(raw)
         request = json.loads(raw or "{}")
+        if "--settings" in sys.argv and "PARITY_" in str(request) and "count_tokens" not in self.path:
+            self.server.settings.append({k: request[k] for k in
+                                         ("model", "effort", "output_config", "reasoning", "reasoning_effort", "thinking") if k in request})
         try:
             if "count_tokens" in self.path:
                 self.respond(dict(input_tokens=100))
@@ -288,6 +293,7 @@ def scratch(harness):
         for key in ("TMPDIR", "CODEX_HOME", "PI_CODING_AGENT_DIR", "CLAUDE_CONFIG_DIR", "XDG_RUNTIME_DIR"):
             Path(env[key]).mkdir(mode=0o700)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
+            server.settings = []
             server.project = project
             server.harness = harness
             url = "http://127.0.0.1:" + str(server.server_port)
@@ -296,6 +302,8 @@ def scratch(harness):
                 env["LOOP_API_KEY"] = "scratch-only"
                 provider = dict(env=["LOOP_API_KEY"], package="@opencode/ai/providers/openai-compatible",
                                 settings=dict(baseURL=url + "/v1"), models=dict(fixture=dict(modelID="fixture")))
+                if "--settings" in sys.argv:
+                    provider["models"]["alternative"] = dict(modelID="alternative")
                 env["OPENCODE_CONFIG_CONTENT"] = json.dumps(dict(model="loop/fixture", providers=dict(loop=provider)))
             if harness == "codex" or "--swap" in sys.argv:
                 env["LOOP_API_KEY"] = "scratch-only"
@@ -318,6 +326,13 @@ trust_level = "trusted"
                 config = dict(providers={"loop": dict(api="anthropic-messages", baseUrl=url,
                     apiKey="scratch-only", models=[dict(id="claude-sonnet-4-6", name="Scripted", reasoning=False,
                     contextWindow=120000, maxTokens=2048)])})
+                if "--settings" in sys.argv:
+                    models = config["providers"]["loop"]["models"]
+                    models[0]["reasoning"] = True
+                    models[0]["maxTokens"] = 32000
+                    models.append(dict(models[0], id="claude-opus-4-6"))
+                    (project / ".pi").mkdir()
+                    (project / ".pi/settings.json").write_text(json.dumps({"defaultThinkingLevel": "high"}))
                 (root / "pi/models.json").write_text(json.dumps(config))
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
@@ -377,8 +392,52 @@ def check_warm(harness):
         before = show()
         assert before["pid"] and before["host"] and before["born"]
         print(harness, "started", flush=True)
+        if "--settings" in sys.argv:
+            model = {"pi": "loop/claude-opus-4-6", "codex": "gpt-5.3-codex",
+                     "claude": "claude-sonnet-4-6", "opencode": "loop/alternative"}[harness]
+            def update(key, restart, *args):
+                current = show()
+                r("set", "pilot", *args)
+                until(lambda: not show()["pending"])
+                expect(ask(key), key)
+                state = show()
+                entry = r.provider.settings[-1]
+                print(harness, key, "restart", state["host"] != current["host"], entry, flush=True)
+                assert (current["host"] != state["host"]) == restart, (key, state["trouble"])
+                assert state["session"] == before["session"] and not state["superseded"]
+                return entry
+            low = update("OMEGA", False, "--effort", "low")
+            if harness == "codex":
+                assert low["reasoning"]["effort"] == "low"
+            chosen = update("ALPHA", harness in ("pi", "codex"), "--model", model, "--permission-mode", "plan")
+            assert chosen["model"] == model.split("/")[-1], chosen
+            cleared = update("OMEGA", harness in ("claude", "codex"), "--clear-effort")
+            assert show()["effort"] == "" and show()["permission"] == "plan"
+            if harness == "pi":
+                assert cleared["thinking"]["budget_tokens"] > low["thinking"]["budget_tokens"]
+            elif harness == "claude":
+                assert low["output_config"]["effort"] == "low" and cleared["output_config"]["effort"] != "low"
+            elif harness == "opencode":
+                assert low["reasoning_effort"] == "low" and "reasoning_effort" not in cleared
+            else:
+                assert cleared.get("reasoning", {}).get("effort") != "low"
+            invalid = subprocess.run([str(REGENT), "set", "pilot", "--clear-effort", "--effort", "low"],
+                                     cwd=project, env=env, capture_output=True, text=True, timeout=5)
+            assert invalid.returncode and "choose an effort" in invalid.stderr
+            return
         if "--resume" in sys.argv:
             until(lambda: not show()["host"], seconds=20)
+            if "--missing" in sys.argv:
+                assert harness in ("pi", "claude")
+                transcript = Path(show()["transcript"]).resolve()
+                assert Path(env["HOME"]) in transcript.parents and transcript.suffix == ".jsonl"
+                transcript.rename(transcript.with_suffix(".old"))
+                expect(ask("OMEGA"), "OMEGA")
+                after = show()
+                assert after["session"] != before["session"] and after["superseded"] == [before["session"]]
+                assert "SEEDED" in trace, trace
+                print(harness, "replaced an unavailable session with prior turn context", flush=True)
+                return
             if "--queued" in sys.argv:
                 assert harness == "codex"
                 from native_queue import queued

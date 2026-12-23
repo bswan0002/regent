@@ -4,6 +4,8 @@ namespace regent
 // separate so a large prompt cannot starve tool results or interruption.
 priv struct Pi {
     turn: Turn = Turn {}
+    agent: Agent
+    model: str = ""
     ready: bool = false
     waiting: Vec<Action> = []
     running: bool = false
@@ -20,7 +22,7 @@ priv fn Pi.write(mut pi: Pi, line: str) {
     pi.queue.push_byte('\n')
 }
 
-priv fn Pi.action(mut pi: Pi, action: Action) -> bool fails { Fault } {
+priv fn Pi.action(mut pi: Pi, action: Action) -> bool needs { std.sys.Fs, std.sys.Env } fails { Fault } {
     match action.op {
         "close" => return false
         "prompt" | "steer" => {
@@ -39,9 +41,8 @@ priv fn Pi.action(mut pi: Pi, action: Action) -> bool fails { Fault } {
             pi.write("{\"id\":\"abort\",\"type\":\"abort\"}")
         }
         "settings" => {
-            if !action.text.is_empty() {
-                pi.write("{\"id\":\"effort\",\"type\":\"set_thinking_level\",\"level\":${std.json.encode(action.text)}}")
-            }
+            let level = if action.text.is_empty() { pi.default_thinking() } else { action.text.clone() }
+            pi.write("{\"id\":\"effort\",\"type\":\"set_thinking_level\",\"level\":${j(level)}}")
         }
         "" => ()
         _ => fail Fault { text: "pi: unknown action ${action.op}" }
@@ -57,14 +58,21 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
         if !c.bool_or("success", false)? {
             if cmd == "clear_queue" { return }
             let error = c.str_or("error", "pi rejected $cmd")?
-            if cmd == "set_thinking_level" { link.send("activity", "", error, "")?; return }
+            if cmd == "set_thinking_level" { link.send("deferred", "", error, "")?; return }
             fail Fault { text: error }
         }
         if cmd == "abort" && pi.interrupted { pi.probe = true }
         if cmd != "get_state" { return }
         let data = c.field("data")?
         let file = data.str_or("sessionFile", "")?
+        if data.opt_field("model")? is .Some(current) && current.kind()? is .Object {
+            pi.model = "${current.str_or("provider", "")?}/${current.str_or("id", "")?}"
+        }
         if !pi.ready {
+            if pi.agent.effort_cleared {
+                let level = pi.default_thinking()
+                pi.write("{\"id\":\"effort\",\"type\":\"set_thinking_level\",\"level\":${j(level)}}")
+            }
             link.send("session", "", file, "")?
             pi.ready = true
             return
@@ -150,7 +158,7 @@ pub fn drive_pi(mut link: Link, info: HostConfig) needs { std.sys.Host } fails {
         stdin: .Pipe, stdout: .Capture, stderr: .File { path: errors.clone() }, own_group: true, reset_sigpipe: true
     })?
     defer std.sys.IoChild.abort(move child)
-    let pi = Pi {}
+    let pi = Pi { agent: a.clone(), model: a.model.clone() }
     pi.write("{\"type\":\"get_state\",\"id\":\"ready\"}")
     let buf = std.bytes.Bytes.new()
     let line = std.bytes.Bytes.new()
@@ -199,4 +207,28 @@ pub fn drive_pi(mut link: Link, info: HostConfig) needs { std.sys.Host } fails {
             poll_at = now_ms() + (if pi.running { 40 } else { 160 })
         }
     }
+}
+
+priv fn thinking_setting(path: str, model: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) catch { std.sys.IoError { .. } => return "" }
+    let text = bytes.to_str() catch { std.Malformed { .. } => return "" }
+    try {
+        let data = std.json.Cursor.new(text)
+        if model.is_empty() { data.str_or("defaultThinkingLevel", "")? }
+        else if data.opt_field("modelThinkingLevels")? is .Some(levels) { levels.str_or(model, "")? }
+        else { "" }
+    } catch { std.json.Bad { .. } => "" }
+}
+
+priv fn Pi.default_thinking(pi: Pi) -> str needs { std.sys.Fs, std.sys.Env } {
+    let a = pi.agent.clone()
+    let profile = profile_dir(a, [])
+    for key in [pi.model.clone(), ""] {
+        for path in ["${a.dir}/.pi/settings.json", "$profile/settings.json"] {
+            if profile.is_empty() && path == "/settings.json" { continue }
+            let level = thinking_setting(path, key)
+            if !level.is_empty() { return level }
+        }
+    }
+    "medium"
 }

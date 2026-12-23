@@ -267,7 +267,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     a.interrupt = false
     a.interrupt_sent = false
     a.approvals = []
-    if (a.harness == "exec" || a.restart) && !a.run.is_empty() { a.exit = true }
+    if (a.harness == "exec" || a.restart) && !a.run.is_empty() && !a.attached { a.exit = true }
     a.activity = ""
     a.using_tool = false
     a.tools = []
@@ -453,6 +453,12 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 a.begun = true
                 f.put_agent(a)
             }
+            "deferred" => {
+                a.restart = true
+                if a.turn.is_empty() && !a.attached && !a.busy { a.exit = true }
+                f.put_agent(a)
+                f.record(Entry { event: "settings", thread: id.clone(), text: clip(p.text, 400), status: "restart when idle" })
+            }
             "dropped" => f.dropped(a, p.id)?
             "reclaimed" => {
                 let report = std.json.decode<Receipts>(p.data) catch { std.json.Bad { .. } => fail Fault { text: "invalid native evidence" } }
@@ -587,6 +593,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
         a.pending = []
         f.put_agent(a)
     }
+    if a.restart && !a.run.is_empty() && !a.attached && !a.busy && a.turn.is_empty() { a.exit = true }
     let handoff = a.yield_until > f.now && !a.shared()
     if !a.run.is_empty() && (a.exit || a.stopped || a.archived || (handoff && (a.hurry || a.turn.is_empty() || !a.using_tool || f.now + 15_000 >= a.yield_until))) {
         if !a.close_sent {

@@ -41,8 +41,9 @@ pub fn open_model(model: str, effort: str) -> str fails { Fault } {
     "{\"providerID\":${j(model[0..at])},\"id\":${j(model[at + 1..])}${member("variant", effort)}}"
 }
 
-priv fn OpenCode.configure(x: OpenCode, model: str, effort: str, permission: str) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
-    let name = open_model(model, effort)?
+priv fn OpenCode.configure(x: OpenCode, model: str, effort: str, permission: str, reset: bool) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let selection = if model.is_empty() && (!effort.is_empty() || reset) { x.existing_model(true)? } else { model.clone() }
+    let name = open_model(selection, effort)?
     if !name.is_empty() { x.local.call("POST", "${x.path}/model", "{\"model\":$name}")? }
     let _ = x.local.call("PATCH", x.path, "{\"permissions\":${open_rules(permission)}}")?
 }
@@ -51,9 +52,10 @@ priv fn OpenCode.open(x: OpenCode, info: HostConfig, home: str) needs { std.sys.
     let a = info.agent.clone()
     if a.born {
         x.local.call("GET", x.path, "")?
-        x.configure(a.model, a.effort, a.permission)?
+        x.configure(a.model, a.effort, a.permission, a.effort_cleared)?
     } else {
-        let name = open_model(a.model, a.effort)?
+        let selection = if a.model.is_empty() && !a.effort.is_empty() { x.existing_model(false)? } else { a.model.clone() }
+        let name = open_model(selection, a.effort)?
         let model = if name.is_empty() { "" } else { ",\"model\":$name" }
         let _ = x.local.call("POST", "/api/session", "{\"id\":${j(a.session)},\"location\":{\"directory\":${j(a.dir)}},\"title\":${j("regent ${a.name}")},\"permissions\":${open_rules(a.permission)}$model}")?
     }
@@ -82,7 +84,10 @@ priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool need
         }
         "settings" => {
             let s = std.json.decode<LiveSettings>(a.data) catch { std.json.Bad { .. } => fail Fault { text: "bad OpenCode settings" } }
-            x.configure(s.model, s.effort, s.permission)?
+            x.configure(s.model, s.effort, s.permission, s.effort_changed) catch {
+                Fault { text } => { let _ = link.send("deferred", "", text, "")? }
+                std.sys.IoError { kind, path } => { let _ = link.send("deferred", "", "$kind: $path", "")? }
+            }
         }
         "prompt" | "steer" => {
             let delivery = if x.running && a.op == "prompt" { "queue" } else { "steer" }
@@ -350,4 +355,28 @@ priv fn OpenCode.read_queue(x: OpenCode, refs: [str]) -> Receipts needs { std.sy
         query = "cursor=${query_arg(next.as_str()?)}"
     }
     fail Fault { text: "OpenCode message pagination did not terminate" }
+}
+
+priv fn open_selection(raw: str, existing: bool) -> str fails { std.json.Bad } {
+    let value = std.json.Cursor.new(raw).field("data")?
+    if existing {
+        let .Some(model) = value.opt_field("model")? else { return "" }
+        if !(model.kind()? is .Object) { return "" }
+        let provider = model.str_or("providerID", "")?
+        let id = model.str_or("id", "")?
+        return if id.is_empty() || provider.is_empty() { "" } else { "$provider/$id" }
+    }
+    let provider = value.str_or("providerID", "")?
+    let id = value.str_or("modelID", "")?
+    if id.is_empty() || provider.is_empty() { "" } else { "$provider/$id" }
+}
+
+priv fn OpenCode.existing_model(x: OpenCode, resume: bool) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    for existing in [true, false] {
+        if existing && !resume { continue }
+        let response = x.local.call("GET", if existing { x.path.clone() } else { "/api/model/default" }, "")?
+        let name = open_selection(response, existing) catch { std.json.Bad { .. } => "" }
+        if !name.is_empty() { return name }
+    }
+    fail Fault { text: "OpenCode needs a model to set the effort" }
 }
