@@ -2,14 +2,9 @@
 
 Written 2026-12-22 for the question: should Regent move to this? It compares this branch with `main` at 83eeed60, the Node Regent.
 
-## Recommendation
+## Decision
 
-**Continue, and do not adopt yet.** The two halves of the experiment deserve different answers.
-
-- **The design is worth keeping in any language.** Agents as inboxes, one reply rule, and the kernel's locks in place of a daemon cover delegation, review and hand-over with 2,300 lines instead of 85,000.
-- **Blood did the job, and is too young to depend on.** It is at 0.0.19, promises no compatibility before 1.0, and has one maintainer project behind it.
-
-Next step: install it beside the Node Regent, which it cannot touch, and give it one real workflow, such as two reviewers for each pull request, for two weeks. Adopt it if nothing is lost and the Fleet TUI is not missed. If the design wins and Blood does not hold, 2,300 lines port in days. Stop if both lose.
+Ben decided on 2026-12-22 to go on in Blood, to every feature that `main` has, with a daemon. The numbers below are for the version without a daemon on this branch. [Pull request 964](https://github.com/bswan0002/regent/pull/964) has the architecture to build and what is known about it.
 
 ## What works
 
@@ -87,4 +82,4 @@ What hurt:
 
 ## Is it ready for production
 
-No. It has run for hours, not weeks. Review found 21 correctness problems in the first version, among them two harnesses in one session and lost wake-ups, after its own tests had passed. Those are fixed and each has a test, except the ones listed in the pull request. Expect more of that kind. What limits the harm: the store is plain files, nothing is deleted from it, and it shares nothing with the Node Regent.
+No. It has run for hours, not weeks. Review found 21 correctness problems in the first version, among them two harnesses in one session and lost wake-ups, after its own tests had passed. Those are fixed or documented. Most have a test; the installer was only tried by hand. Nobody has reviewed the fixes. Expect more of that kind. What limits the harm: the store is plain files, nothing is deleted from it, and it shares nothing with the Node Regent.
