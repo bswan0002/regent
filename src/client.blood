@@ -46,6 +46,17 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
             if json { call.words.push("--json") }
             return wait_for(home, call, true)?
         }
+        if name == "_hook" && r.format.starts_with("notices ") {
+            // Only collect quiet notices after the hook has its context. If this
+            // call or its output pipe is lost they are still in the inbox.
+            say(r.output)?
+            call.words = r.format.split(" ")
+            call.words[0] = "_noted"
+            call.input = ""
+            call.id = new_session("claude")?
+            let _ = rpc(home, call)?
+            return 0
+        }
         if !watch { return report(r, json)? }
         if previous is .None || (previous ?? "") != r.output {
             say(r.output)?

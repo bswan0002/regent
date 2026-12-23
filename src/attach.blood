@@ -212,6 +212,13 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         return result(if a.closing_tui || a.exit { "detach" } else { "" })
     }
     if !a.attached { fail Fault { text: "not attached" } }
+    if cmd == "_noted" {
+        for id in c.words[1..] {
+            let m = f.message(id)?
+            if m.category == "notice" && m.to == a.id { f.collect(id, a.id)? }
+        }
+        return result("")
+    }
     if cmd == "_waiter" {
         if a.idle_wake != "hook" { fail Fault { text: "not a hook session" } }
         a.waiter = c.pid
@@ -243,9 +250,24 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             let ours = prompt.starts_with("<channel ") || prompt.starts_with("[regent") || prompt.starts_with("<task-notification")
             if ours && !a.turn.is_empty() {
                 let m = f.message(a.turn[0])?
-                m.from = f.label(m.from)
+                m.from = f.sender(m.from, a.project)
                 if prompt.contains(heading(m)) { a.begun = true }
-            } else { a.user_at = f.now }
+            } else {
+                f.spoken_to(a.id)?
+                let fresh = f.agent(a.id)?
+                a.budget = fresh.budget
+                a.stopped = false
+                a.stop_reason = ""
+                a.failed_resumes = 0
+                a.user_at = f.now
+                f.put_agent(a)
+                let notices = [m.clone() for m in f.open_messages() if m.to == a.id && m.category == "notice" && m.state is .Queued]
+                if !notices.is_empty() {
+                    let extra = j(f.prompt(a, notices)?)
+                    let ids = std.text.join([m.id.clone() for m in notices], " ")
+                    return Response { format: "notices $ids", output: "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":$extra}}" }
+                }
+            }
         }
         "Interrupt" => a.busy = false
         "Stop" | "StopFailure" => {

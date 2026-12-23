@@ -273,6 +273,12 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
             summary: summary_of(args.get("--summary") ?? ""), parent: origin
         })?
     } else { "" }
+    if !wait && !parent.is_empty() && parent != actor && f.agents.contains(actor) {
+        let notice = f.child_notice(a, if request.is_empty() { "" } else { f.message(request)?.body }, request, recipients)
+        let _ = f.post(Draft {
+            from: actor.clone(), to: parent.clone(), body: notice, category: "notice", kind: .Note, parent: .Some("")
+        })?
+    }
     let log = if wait { "$home/logs/$id.log" } else { "" }
     if wait {
         let m = f.message(request)?

@@ -187,7 +187,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "attach" => return layout_command(home, mut f, c, actor, project)?
         "pr" => return review_command(mut f, project, w)?
         "hooks" => return hooks_command(home, f, project, c)?
-        "_seize" | "_hurry" | "_opening" | "_leave" | "_closed_block" | "_watch_tui" | "_waiter" | "_deliver" | "_hook" | "detach" => return attach_event(home, mut f, c, actor, project)?
+        "_seize" | "_hurry" | "_opening" | "_leave" | "_closed_block" | "_watch_tui" | "_waiter" | "_deliver" | "_noted" | "_hook" | "detach" => return attach_event(home, mut f, c, actor, project)?
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
         "list" | "ls" => return listing(f, project, w)?
         "send" | "ask" => {
@@ -200,7 +200,12 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let text = if cmd == "ask" { body(args.rest, c.input)? } else { body(words_of(args), c.input)? }
             let mode = args.get("--mode") ?? "queue"
             if mode != "queue" && mode != "interrupt" && mode != "steer" { fail Fault { text: "bad mode $mode" } }
-            let due = if args.get("--after") is .Some(d) { f.now + duration(d)? } else { 0u64 }
+            let due = if args.get("--after") is .Some(d) {
+                if !(d.ends_with("s") || d.ends_with("m") || d.ends_with("h") || d.ends_with("d")) { fail Fault { text: "use a delay such as 30s, 10m, 1h30m or 1d" } }
+                f.now + duration(d)?
+            } else { 0u64 }
+            if actor == dest && actor != HUMAN && due == 0 { fail Fault { text: "use --after to send a reminder to yourself" } }
+            if args.has("--note") && (cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")) { fail Fault { text: "a note cannot request a reply" } }
             let wants = cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")
             let id = f.post(Draft {
                 from: actor.clone(), to: dest, body: text, kind: if wants { .Request } else { .Note },
@@ -262,6 +267,8 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "approve" | "deny" => {
             let args = parse_args(w, ["--json", "--session"])?
             if args.rest.is_empty() { fail Fault { text: "expected approval id" } }
+            if cmd == "deny" && args.has("--session") { fail Fault { text: "--session applies to approve" } }
+            if cmd == "approve" && (!args.after.is_empty() || args.rest.len() > 1) { fail Fault { text: "expected one approval id" } }
             let op = if cmd == "deny" { "deny" } else if args.has("--session") { "session" } else { "allow" }
             f.decide(args.rest[0], op, std.text.join(words_of(args), " "), actor)?
             return result(if args.has("--json") { "{\"ok\":true}" } else { op })
@@ -323,11 +330,13 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 }
                 return result(if args.has("--json") { "{\"id\":${j(m.id)},\"summary\":${j(m.summary)}}" } else { m.summary.clone() })
             }
-            if !m.state.is_open() || (m.to != actor && !(actor == HUMAN && m.question)) {
+            if m.question && m.from == actor { fail Fault { text: "a thread cannot answer its own question" } }
+            if !m.state.is_open() || (m.to != actor && !m.question) {
                 fail Fault { text: "no pending question for ${f.label(actor)}" }
             }
+            m.answered_by = actor.clone()
             f.finish(m, .Done, text, true)
-            return result("answered ${m.id}")
+            return result(if args.has("--json") { std.json.encode(f.message(m.id)?) } else { "answered ${m.id}" })
         }
         "fail" => {
             let args = parse_args(w, ["--json"])?
@@ -335,6 +344,9 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if id.is_empty() { fail Fault { text: "not serving a request" } }
             let m = f.message(id)?
             if !(m.kind is .Request) || m.to != actor || !m.state.is_open() || m.question { fail Fault { text: "not serving an open request" } }
+            let open = [r.id.clone() for r in f.open_messages() if r.from == actor && r.kind is .Request && r.parent == id]
+            if !open.is_empty() { fail Fault { text: "wait for or cancel ${std.text.join(open, ", ")} first" } }
+            m.ended_by = actor.clone()
             f.finish(m, .Failed, body(args.rest, c.input)?, true)
             return result("failed $id")
         }
@@ -347,18 +359,32 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             for mid in ids {
                 let m = f.message(mid)?
                 if m.kind is .Reply { fail Fault { text: "a reply cannot be cancelled separately" } }
-                if actor != HUMAN && m.from != actor { fail Fault { text: "only the sender can cancel ${m.id}" } }
-                f.cancel_for(mid, actor, args.get("--reason") ?? "")?
+                let created = f.agents.get_view(m.to) is .Some(t) && t.creator == actor
+                if actor != HUMAN && m.from != actor && !m.recipients.contains(actor) && !created {
+                    fail Fault { text: "only the requester, a recipient or the responder's creator can cancel ${m.id}" }
+                }
+                if !m.state.is_open() {
+                    if ids.len() == 1 { return result(if args.has("--json") { std.json.encode(m) } else { "already ${m.state.label()} ${m.id}\n${m.reply}" }) }
+                    continue
+                }
+                let reason = args.get("--reason") ?? ""
+                f.cancel_for(mid, actor, reason)?
+                if m.category == "create" {
+                    let subtree = f.subtree(m.to)
+                    subtree.reverse()
+                    for child in subtree { f.halt(child, actor, "cancelled $mid. $reason", false)? }
+                }
             }
             return result(if args.has("--json") { std.json.encode(ids) } else { "cancelled $id" })
         }
         "next" | "settle" => {
-            let args = parse_args(w, ["--failed"])?
+            let args = parse_args(w, ["--failed", "--prompt", "--json"])?
             let a = f.find_thread(project, one(args, "name")?)?
             if a.harness != "none" { fail Fault { text: "only for manual agents" } }
             if cmd == "next" {
                 let turn = f.claim(a.id)?
                 if turn.is_empty() { return result("") }
+                if args.has("--prompt") { return result(f.prompt(a, turn)?) }
                 return result(std.json.encode(turn))
             }
             if a.turn.is_empty() { fail Fault { text: "no turn" } }

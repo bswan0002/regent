@@ -35,6 +35,15 @@ if [ -n "$headless" ]; then
   exit 0
 fi
 
+if [ -e "$REGENT_HOME/test-archive" ]; then
+  : > "$seen"
+  if [ -e "$REGENT_HOME/typed" ]; then
+    printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | "$REGENT_CLI" _hook UserPromptSubmit
+    printf '{"session_id":"%s","last_assistant_message":"done"}' "$session" | "$REGENT_CLI" _hook Stop
+  fi
+  : > "$REGENT_HOME/ready-$REGENT_AGENT"
+  exec sleep 30
+fi
 if [ -e "$REGENT_HOME/test-block-watcher" ]; then
   : > "$seen"
   printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | "$REGENT_CLI" _hook UserPromptSubmit

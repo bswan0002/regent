@@ -27,12 +27,12 @@ export default function (pi) {
     });
   }
   if (!process.env.REGENT_ATTACHED) return;
-  let waiting, said = "";
+  let waiting, said = "", error = "";
   // Runs regent and resolves to its output.
   const regent = (args, input = "") => {
     const child = spawn(cli, args, { stdio: ["pipe", "pipe", "ignore"] });
     let out = "";
-    child.stdout.on("data", (chunk) => (out += chunk));
+    child.stdout.setEncoding("utf8").on("data", (chunk) => (out += chunk));
     child.stdin.on("error", () => {});
     child.stdin.end(input);
     const done = new Promise((resolve) => {
@@ -64,15 +64,20 @@ export default function (pi) {
     waiting = undefined;
   });
   pi.on("before_agent_start", async (event, ctx) => {
-    said = "";
-    await report("UserPromptSubmit", ctx, { prompt: event.prompt });
+    said = error = "";
+    const context = await report("UserPromptSubmit", ctx, { prompt: event.prompt });
+    if (context.trim()) {
+      const content = JSON.parse(context).hookSpecificOutput?.additionalContext;
+      if (content) return { message: { customType: "regent", content, display: true } };
+    }
   });
   pi.on("message_end", (event) => {
     if (event.message.role !== "assistant") return;
+    error = event.message.errorMessage || "";
     const text = event.message.content.filter((part) => part.type === "text").map((part) => part.text);
     if (text.length > 0) said = text.join("\n\n");
   });
   pi.on("agent_settled", async (event, ctx) => {
-    await report(event.aborted ? "Interrupt" : "Stop", ctx, { last_assistant_message: said });
+    await report(event.aborted ? "Interrupt" : error ? "StopFailure" : "Stop", ctx, { last_assistant_message: said, error });
   });
 }

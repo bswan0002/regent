@@ -53,6 +53,7 @@ pub struct Agent {
     pub stopped: bool = false
     pub order: u64 = 0
     pub stop_reason: str = ""
+    pub briefing: str = ""
     pub archived_at: u64 = 0
     pub max_depth: u64 = 8
     pub max_children: u64 = 32
@@ -183,7 +184,10 @@ pub struct Message {
     pub command: Vec<str> = []
     pub status: str = ""
     pub charged: bool = false
+    pub initial: str = ""
     pub delivery: str = ""
+    pub answered_by: str = ""
+    pub ended_by: str = ""
     pub usage: str = ""
     pub read_at: u64 = 0
     pub exempt: bool = false

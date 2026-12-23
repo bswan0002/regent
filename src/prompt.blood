@@ -30,6 +30,8 @@ The shell commands below work as this Thread too. Quote text and use stdin for l
 
 /// The line above a message's text. An attached TUI's prompt is known by it.
 pub fn heading(m: Message) -> str {
+    if m.category == "notice" { return "[regent child notice from ${m.from}]" }
+    if m.due > 0 && m.from == m.to { return "[regent ${m.id}] You sent yourself this message earlier, to read now." }
     if m.question { return "[regent question ${m.id} from ${m.from}, answer with regent_answer]" }
     match m.kind {
         .Request => "[regent ${m.id} from ${m.from}]"
@@ -51,7 +53,11 @@ pub fn frame(turn: [Message], served: Option<Message>, open: u64) -> str {
     if !turn[0].usage.is_empty() {
         out.push("[regent] Your last turn reached the account's usage limit. Continue where you left off.\n\n")
     } else if turn[0].resumed { out.push("[regent] Your last turn was cut off before it finished. Pick it up from where it stopped. It was about this:\n\n") }
-    for m in turn { out.push("${heading(m)}\n${quote(m.body)}\n\n") }
+    for quiet in [true, false] {
+        for m in turn {
+            if (m.category == "notice") == quiet { out.push("${heading(m)}\n${quote(m.body)}\n\n") }
+        }
+    }
     if turn[0].kind is .Reply && served is .Some(r) && r.state.is_open() {
         if open > 0 {
             out.push("[regent] You are serving ${r.id} from ${r.from}. $open more to come, and each wakes you.")
@@ -71,8 +77,13 @@ pub fn Fleet.prompt(f: Fleet, a: Agent, turn: [Message]) -> str fails { Fault } 
         if m.parent == id && !(m.kind is .Note) && !(m.state is .Running && m.to == a.id) { open += 1 }
     }
     let display = turn.to_vec()
-    for m in mut display { m.from = f.label(m.from) }
-    frame(display, served, open)
+    for m in mut display {
+        if m.from == a.id { m.to = a.name.clone() }
+        m.from = f.sender(m.from, a.project)
+    }
+    let framed = frame(display, served, open)
+    if a.briefing.is_empty() || turn[0].delivery == "steered" { return framed }
+    "${a.briefing}\n\n$framed"
 }
 
 // These schemas are shared by the stdio MCP server and pi's native extension.
@@ -104,4 +115,31 @@ pub fn tool_catalog(short: bool) -> str {
 
 priv fn schema(name: str, description: str, properties: str, required: [str]) -> str {
     "{\"name\":${j(name)},\"description\":${j(description)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$properties},\"required\":${std.json.encode(required.to_vec())}}}"
+}
+
+
+pub fn Fleet.sender(f: Fleet, id: str, project: str) -> str {
+    let .Some(a) = f.agents.get_view(id) else { return id.clone() }
+    if a.project == project { a.name.clone() } else { "${a.project}:${a.name}" }
+}
+
+pub fn Fleet.child_notice(f: Fleet, child: Agent, task: str, request: str, recipients: [str]) -> str {
+    let destinations = [f.sender(id, child.project) for id in recipients]
+    let out = "Created your child ${child.name}."
+    if request.is_empty() { return out }
+    let reply = if destinations.is_empty() { "No Reply is due." } else { "The Reply goes to ${std.text.join(destinations, ", ")}." }
+    out.push(" Request $request. $reply\n$task")
+    out
+}
+
+
+pub fn Fleet.stop_summary(f: Fleet, a: Agent, by: str, why: str) -> str {
+    let label = f.sender(by, a.project)
+    let text = "[regent] $label stopped you. ${quote(why)}"
+    for m in f.open_messages() {
+        if m.kind is .Request && (m.to == a.id || m.from == a.id) {
+            text.push("\nCancelled ${m.id} from ${f.sender(m.from, a.project)} to ${f.sender(m.to, a.project)}. Do not resume that Request.")
+        }
+    }
+    text
 }

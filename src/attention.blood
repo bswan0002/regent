@@ -151,7 +151,8 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         let id = if m.to == HUMAN { m.from.clone() } else { m.to.clone() }
         let start = if m.due > m.created { m.due } else { m.created }
         let label = if m.summary.is_empty() { clip(m.body, 200) } else { m.summary.clone() }
-        if m.question && (m.to == HUMAN || m.held || elapsed(f.now, start, cfg.question_ms)) {
+        let gated = f.agents.get_view(m.to) is .Some(parent) && !parent.approvals.is_empty()
+        if m.question && (m.to == HUMAN || m.held || gated || elapsed(f.now, start, cfg.question_ms)) {
             items.push(Alert { key: "question/$mid", kind: "question", thread: m.from.clone(), summary: label, action: mid.clone(), request: mid.clone(), how: "answer $mid TEXT" })
         } else if m.to == HUMAN && m.state is .Queued {
             items.push(Alert { key: "mail/$mid", kind: "message", thread: id, summary: label, action: mid.clone(), how: if m.kind is .Request { "answer $mid TEXT" } else { "open inbox" } })

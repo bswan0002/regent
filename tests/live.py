@@ -28,6 +28,8 @@ release = threading.Event()
 
 def script(messages):
     data = json.dumps(messages)
+    if "Created your child quiet-child." in data and "PARITY_URGENT" in data:
+        trace.append("PARENT_NOTICE")
     prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
     key = prompts[-1] if prompts else "auxiliary"
     if key == "PARITY_DELEGATE" and data.rfind("[regent reply to") > data.rfind(key):
@@ -280,8 +282,9 @@ trust_level = "trusted"
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
 
-            def cli(*words, check=True):
-                result = subprocess.run([str(REGENT), *words], cwd=project, env=env, capture_output=True, text=True, timeout=35)
+            def cli(*words, check=True, actor=None):
+                variables = dict(env, REGENT_AGENT=actor) if actor else env
+                result = subprocess.run([str(REGENT), *words], cwd=project, env=variables, capture_output=True, text=True, timeout=35)
                 if check and result.returncode:
                     raise AssertionError(f"{words}: {result.returncode}, {result.stderr[:300]} {result.stdout[:300]}")
                 return result.stdout.strip()
@@ -400,7 +403,9 @@ def check_warm(harness):
         print(harness, "interrupted, retried and continued with same host, pid and session", flush=True)
         if "--attach" in sys.argv or "--rex" in sys.argv:
             import harness_pty
-            harness_pty.exercise(REGENT, harness, project, env, r)
+            def quiet():
+                assert "PARENT_NOTICE" in trace, trace
+            harness_pty.exercise(REGENT, harness, project, env, r, quiet)
         if "--rex" in sys.argv:
             start = show()
             flags = ["--idle-wake", "hook"] if harness == "claude" else []

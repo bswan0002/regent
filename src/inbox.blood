@@ -64,10 +64,10 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     let m = Message {
         id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(),
         parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
-        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait",
+        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait" || d.category == "notice",
         category: if d.question { "question" } else { d.category.clone() }
     }
-    m.delivery = if d.due > f.now { "delayed" } else { "queued" }
+    m.delivery = if d.due > f.now { "delayed" } else if d.category == "notice" { "quiet" } else { "queued" }
     if d.to != HUMAN && d.due <= f.now {
         if d.from == HUMAN { f.spoken_to(d.to)? }
         let a = f.agent(d.to)?
@@ -81,6 +81,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
             m.delivery = "interrupt"
         } else if d.steer && !a.turn.is_empty() { m.delivery = "steer" }
     }
+    m.initial = m.delivery.clone()
     f.put_message(m)
     m.id.clone()
 }
@@ -101,7 +102,7 @@ pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
     let first: Option<u64> = .None
     for i in 0..open.len() {
         let m = open[i]
-        if m.to == id && m.state is .Queued && m.due <= now && !is_held(m, open) {
+        if m.to == id && m.category != "notice" && m.state is .Queued && m.due <= now && !is_held(m, open) {
             if first is .None || (m.now && !(open[first ?? 0].now)) { first = .Some(i) }
         }
     }
@@ -138,7 +139,13 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     if turn.is_empty() { return turn }
     if turn[0].kind is .Note && a.harness != "exec" {
         for m in open {
-            if m.to == id && m.kind is .Note && m.state is .Queued && !m.held && m.due <= f.now && m.id != turn[0].id && m.now == turn[0].now { turn.push(m.clone()) }
+            if m.to == id && m.kind is .Note && m.category != "notice" && m.state is .Queued && !m.held && m.due <= f.now && m.id != turn[0].id && m.resumed == turn[0].resumed { turn.push(m.clone()) }
+        }
+    }
+    if a.harness != "exec" {
+        // The first item owns the turn. Notices ride along and survive requeue.
+        for m in open {
+            if m.to == id && m.category == "notice" && m.state is .Queued && !m.held { turn.push(m.clone()) }
         }
     }
     if (turn.any { m => costly(m) }) { a.budget -= 1 }
@@ -168,6 +175,7 @@ pub fn Fleet.finish(mut f: Fleet, m: Message, state: State, text: str, notify: b
     if !notify || !(m.kind is .Request) { return }
     for i in 0..m.recipients.len() {
         let to = m.recipients[i].clone()
+        if state is .Cancelled && to == done.ended_by && (m.parent.is_empty() || !(f.messages.get_view(m.parent) is .Some(parent) && parent.state is .Waiting)) { continue }
         if to != HUMAN {
             let .Some(target) = f.agents.get_view(to) else { continue }
             if target.archived { continue }
@@ -175,7 +183,7 @@ pub fn Fleet.finish(mut f: Fleet, m: Message, state: State, text: str, notify: b
         let id = if i == 0 { "${m.id}.r" } else { "${m.id}.r$i" }
         let n = f.sequence()
         f.put_message(Message {
-            id, n, kind: .Reply, to: to.clone(), from: m.to.clone(), body: text.clone(),
+            id, n, kind: .Reply, to: to.clone(), from: if m.answered_by.is_empty() { m.to.clone() } else { m.answered_by.clone() }, body: text.clone(),
             parent: if to == m.from { m.parent.clone() } else { "" },
             re: m.id.clone(), outcome: state, join: m.join, batch: m.batch.clone(), created: f.now
         })
@@ -196,8 +204,23 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
         f.lift(a.account, true)
         a.failed_resumes = 0
     }
+    // A final can cross a steer in the host stream. A steer still in the
+    // outbox was never acknowledged and must wake the next turn instead.
+    for action in a.pending {
+        if action.op != "steer" || !a.turn.contains(action.id) { continue }
+        let waiting = f.message(action.id)?
+        if waiting.state is .Running {
+            waiting.state = .Queued
+            waiting.steer = false
+            waiting.delivery = "queued"
+            f.put_message(waiting)
+        }
+        a.turn = [mid.clone() for mid in a.turn if mid != action.id]
+    }
+    a.pending = [p.clone() for p in a.pending if p.op != "steer" && p.op != "allow" && p.op != "session" && p.op != "deny"]
     f.record_turn(a, if ok { "done" } else { "failed" }, text)
     if !a.turn.is_empty() {
+        a.briefing = ""
         let served = context(f.message(a.turn[0])?)
         if !served.is_empty() {
             let r = f.message(served)?
@@ -281,7 +304,7 @@ pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fau
     let m = f.message(id)?
     if !m.state.is_open() { return }
     let parent_waits = !m.parent.is_empty() && f.message(m.parent)?.state is .Waiting
-    let notify = m.from != by || parent_waits
+    let notify = m.from != by || parent_waits || m.recipients.any { r => r != by }
     let doomed: Vec<str> = [id.clone()]
     let at: u64 = 0
     while at < doomed.len() {
@@ -293,6 +316,7 @@ pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fau
     }
     for mid in doomed {
         let target = f.message(mid)?
+        target.ended_by = by.clone()
         if !target.state.is_open() { continue }
         f.finish(target, .Cancelled, if reason.is_empty() { "cancelled by $by" } else { "cancelled by $by: $reason" }, mid == id && notify)
         if target.to != HUMAN && f.agents.contains(target.to) {
@@ -460,6 +484,8 @@ pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails
         let a = f.agent(id)?
         for p in a.approvals.clone() {
             if p.id != key { continue }
+            a.last = f.now
+            f.record(Entry { thread: id.clone(), event: "approval", source: by.clone(), message: key.clone(), status: op.clone(), text: reason.clone(), detail: p.tool.clone() })
             a.approvals = [v.clone() for v in a.approvals if v.id != key]
             if op == "session" { a.grants.push("${p.tool}\n${p.detail}") }
             f.put_agent(a)
@@ -508,11 +534,9 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
             }
             if !m.steer || !(m.kind is .Note) || a.harness == "exec" { continue }
             let input = m.clone()
-            if costly(input) {
-                if a.budget == 0 { input.held = true; input.delivery = "held"; f.put_message(input); continue }
-                input.charged = true
-                a.budget -= 1
-            }
+            // A steer delivered into an existing turn is free. If it misses
+            // that turn, claim charges when it actually wakes this Thread.
+            if costly(input) && a.budget == 0 { input.held = true; input.delivery = "held"; f.put_message(input); continue }
             input.delivery = "steered"
             input.state = .Running
             f.put_message(input)
@@ -539,6 +563,7 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
     let a = f.agent(id)?
     a.stopped = true
     a.stop_reason = reason.clone()
+    if !archive { a.briefing = f.stop_summary(a, by, reason) }
     if archive {
         a.archived = true
         a.archived_at = f.now
@@ -549,7 +574,7 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
     if !a.run.is_empty() || a.busy { a.exit = true }
     f.put_agent(a)
     for m in f.open_messages() {
-        let outgoing = m.from == id && (m.kind is .Request || m.due > f.now)
+        let outgoing = m.from == id && (m.kind is .Request || (m.due > f.now && m.to != id))
         if m.to != id && !outgoing { continue }
         if !(m.kind is .Request) && m.state is .Queued && !archive && !outgoing { continue }
         if m.kind is .Request { f.cancel_for(m.id, by, reason)? }

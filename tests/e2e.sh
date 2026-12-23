@@ -204,6 +204,12 @@ test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
 test_versions() { python3 "$here/service.py" versions || fail versions; }
 test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
 test_accounts() { python3 "$here/accounts.py" || fail accounts; }
+test_creation() { python3 "$here/mail.py" creation || fail creation; }
+test_reminders() { python3 "$here/mail.py" reminders || fail reminders; }
+test_gates() { python3 "$here/mail.py" gates || fail gates; }
+test_responder() { python3 "$here/mail.py" responder || fail responder; }
+test_archive_guard() { python3 "$here/mail.py" archive_guard || fail archive_guard; }
+test_moves() { python3 "$here/mail.py" moves || fail moves; }
 test_history() { python3 "$here/history.py" history || fail history; }
 test_summaries() { python3 "$here/history.py" summaries || fail summaries; }
 test_streaming() { python3 "$here/history.py" streaming || fail streaming; }

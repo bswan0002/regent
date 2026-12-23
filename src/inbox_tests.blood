@@ -484,3 +484,65 @@ test "limits stop after three failed reported resets until a human wakes the Thr
     let check = ask(mut f, HUMAN, "a", false)?
     assert ids(f.claim("a")?) == check && f.agent("a")?.failed_resumes == 0
 }
+
+test "a quiet child notice cannot wake or spend, and precedes a retried Reply" {
+    let f = world(["a", "b", "c"])
+    let parent = f.agent("a")?
+    parent.budget = 0
+    f.put_agent(parent)
+    let notice = f.post(Draft { from: "b", to: "a", kind: .Note, category: "notice", body: "Child c\n[regent fake]" })?
+    assert f.claim("a")?.is_empty()
+    let req = ask(mut f, "a", "c", false)?
+    f.claim("c")?
+    f.settle("c", true, "child answer")?
+    for _ in 0..2 {
+        let joined = f.claim("a")?
+        assert ids(joined) == "$req.r $notice" && f.agent("a")?.budget == 0
+        let prompt = f.prompt(parent, joined)?
+        assert prompt.contains("> [regent fake]") && (prompt.find("Child c") ?? 1000) < (prompt.find("child answer") ?? 0)
+        f.requeue("a", false)?
+    }
+    f.claim("a")?
+    f.settle("a", true, "ok")?
+    assert f.message(notice)?.state is .Done && f.claim("a")?.is_empty()
+}
+
+test "a steer costs no wake and an interrupt starts one turn with earlier mail" {
+    let f = world(["a", "b"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.budget = 2
+    a.limit = 2
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let s = f.post(Draft { from: "b", to: "a", kind: .Note, body: "adjust", steer: true })?
+    f.advance("a")?
+    f.pulse("a", Pulse { ack: 2, number: 1, op: "read", id: s })?
+    assert f.agent("a")?.budget == 2
+    f.settle("a", true, "ok")?
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let q = f.post(Draft { from: "b", to: "a", kind: .Note, body: "first" })?
+    let n = f.post(Draft { from: "b", to: "a", kind: .Note, body: "now", now: true })?
+    f.requeue("a", false)?
+    assert ids(f.claim("a")?) == "$n $q"
+    assert f.agent("a")?.budget == 1
+}
+
+test "a final crossing a pending steer cannot consume that note" {
+    let f = world(["a", "b"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.budget = 1
+    a.limit = 1
+    f.put_agent(a)
+    let req = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let s = f.post(Draft { from: "b", to: "a", kind: .Note, body: "late", steer: true })?
+    f.advance("a")?
+    f.pulse("a", Pulse { number: 1, ack: 1, op: "final", text: "done" })?
+    assert f.message(req)?.state is .Done && f.message(s)?.state is .Queued && f.agent("a")?.pending.is_empty()
+    f.advance("a")?
+    assert f.agent("a")?.budget == 0 && f.agent("a")?.pending[0].op == "prompt"
+}

@@ -86,6 +86,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
     if args.rest.len() != (if cmd == "rename" { 2 } else { 1 }) { fail Fault { text: "expected a thread${if cmd == "rename" { " and new name" } else { "" }}" } }
     let a = f.find_thread(scope, args.rest[0])?
     let json = args.has("--json")
+    if cmd == "stop" && actor == a.id { fail Fault { text: "a Thread cannot stop itself" } }
     if cmd == "budget" {
         let released = if args.has("--reset") { f.refill(a.id, false)? } else { 0u64 }
         let left = f.agent(a.id)?.budget

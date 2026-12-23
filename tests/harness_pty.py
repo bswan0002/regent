@@ -63,7 +63,11 @@ class NativeUI:
                 self.child.wait(timeout=10)
 
 
-def exercise(regent, harness, project, env, r):
+def exercise(regent, harness, project, env, r, seen_notice):
+    def leave_notice():
+        r("new", "visitor", "-H", "none")
+        r("create", "--name", "quiet-child", "--parent", "pilot", "-H", "none", actor="visitor")
+
     def pilot():
         return json.loads(r("show", "pilot"))
     before = pilot()["session"]
@@ -84,6 +88,7 @@ def exercise(regent, harness, project, env, r):
             ui.wait(lambda: json.loads(r("show", mid))["state"] == "Done", seconds=10)
             assert r("wait", mid, "--timeout", "3") == "ack ALPHA"
             time.sleep(.8)
+            leave_notice()
             ui.write(b"PARITY_URGENT")
             time.sleep(.2)
             ui.write(b"\r")
@@ -93,6 +98,8 @@ def exercise(regent, harness, project, env, r):
             finish = time.monotonic() + 1.2
             while time.monotonic() < finish:
                 ui.pump()
+            if harness == "pi":
+                leave_notice()
             for byte in b"PARITY_URGENT":
                 os.write(ui.master, bytes([byte]))
                 time.sleep(.06)
@@ -106,6 +113,9 @@ def exercise(regent, harness, project, env, r):
             if not pilot()["user_at"]:
                 os.write(ui.master, b"\r")
             ui.wait(lambda: pilot()["user_at"] > start["user_at"] and not pilot()["busy"], seconds=10)
+        if harness in ("pi", "claude"):
+            seen_notice()
+            assert next(m for m in pilot()["messages"] if m["category"] == "notice")["state"] == "Done"
         r("daemon", "restart")
         mid = r("send", "pilot", "PARITY_ALPHA", "--ask")
         ui.wait(lambda: json.loads(r("show", mid))["state"] in ("Done", "Failed"))
