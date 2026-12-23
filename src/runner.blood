@@ -83,7 +83,8 @@ pub fn tail(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
 
 /// What Claude Code and pi set for the processes they start. A harness that saw them would think
 /// itself part of that session. Settings, such as CLAUDE_CODE_USE_BEDROCK, are not among them.
-priv const NESTED: [str; 22] = [
+priv const NESTED: [str; 25] = [
+    "PI_SESSION_FILE", "PI_SESSION_ID", "OPENCODE_TERMINAL"
     "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "CODEX_MANAGED_BY_NPM"
     "PI_CODING_AGENT_SESSION_ID", "OPENCODE_PASSWORD", "OPENCODE_SERVER_PASSWORD", "OPENCODE_SESSION_ID"
     "CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDE_AGENT_SDK_VERSION", "PI_CODING_AGENT"

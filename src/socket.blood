@@ -13,6 +13,8 @@ pub struct Call {
     pub cwd: str = ""
     pub actor: str = "human"
     pub run: str = ""
+    pub shell: str = ""
+    pub proof: str = ""
     pub message: str = ""
     pub input: str = ""
     pub origin: str = ""
@@ -193,14 +195,38 @@ pub fn report(r: Response, json: bool) -> u8 needs { std.sys.Stdio } fails { std
 pub fn request(words: [str]) -> Call needs { std.sys.Host } fails { std.os.Errno, std.sys.IoError } {
     let credential = std.sys.Env.var_non_empty("REGENT_HOOK_CREDENTIAL") ?? ""
     let hook = credential.split(":")
+    let thread = std.sys.Env.var_non_empty("REGENT_THREAD_ID") ?? ""
+    let agent = std.sys.Env.var_non_empty("REGENT_AGENT") ?? ""
+    let run = std.sys.Env.var_non_empty("REGENT_RUN") ?? ""
+    if !credential.is_empty() && (!thread.is_empty() || !run.is_empty() || !agent.is_empty()) { fail std.sys.io(.Denied, "mixed hook and Thread credentials") }
     if !credential.is_empty() && (hook.len() != 2 || hook[0].is_empty() || hook[1].is_empty()) { fail std.sys.io(.Denied, "invalid hook credential") }
+    let internal = words[0].starts_with("_") || words[0] == "tools"
+    let shell = ""
+    let proof = ""
+    if !internal && (!thread.is_empty() || !run.is_empty()) {
+        for (driver, key, mark) in [
+            ("pi", "PI_SESSION_FILE", "PI_SESSION_ID")
+            ("codex", "CODEX_THREAD_ID", "CODEX_SESSION_ID")
+            ("claude", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")
+            ("opencode", "REGENT_OPENCODE_SESSION", "OPENCODE_TERMINAL")
+        ] {
+            let value = std.sys.Env.var_non_empty(key) ?? ""
+            if value.is_empty() && std.sys.Env.var_non_empty(mark) is .None { continue }
+            if !shell.is_empty() { shell = UNKNOWN; proof = ""; break }
+            shell = driver.clone()
+            proof = value
+        }
+        if shell.is_empty() { shell = "shell" }
+    }
+    let partial = !internal && (thread.is_empty() != run.is_empty())
     Call {
         words: words.to_vec()
+        shell, proof
         id: new_session("claude")?
         cwd: std.sys.Fs.resolve(".")?
-        actor: if hook.len() == 2 { "hook:${hook[0]}" } else { std.sys.Env.var_non_empty("REGENT_THREAD_ID") ?? (std.sys.Env.var_non_empty("REGENT_AGENT") ?? HUMAN) }
-        run: if hook.len() == 2 { hook[1].clone() } else { std.sys.Env.var_non_empty("REGENT_RUN") ?? "" }
-        message: std.sys.Env.var_non_empty("REGENT_MESSAGE") ?? ""
+        actor: if hook.len() == 2 { "hook:${hook[0]}" } else if partial { UNKNOWN } else if !thread.is_empty() { thread } else if !agent.is_empty() { agent } else { HUMAN }
+        run: if hook.len() == 2 { hook[1].clone() } else if partial { "" } else { run }
+        message: if partial { "" } else { std.sys.Env.var_non_empty("REGENT_MESSAGE") ?? "" }
         origin: std.sys.Env.var_non_empty("REX_BLOCK") ?? ""
         pid: std.sys.Process.pid().to_u64()
     }

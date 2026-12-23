@@ -45,7 +45,7 @@ export function query({ prompt, options }) {
       if (!code) { finish("heard: " + text.replaceAll("\n", " ")); continue }
       const tool = text.includes("test tool boundary")
       if (tool) emit({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash", id: "call", input: { command: "fixture command" } }] } })
-      const child = spawn("/bin/sh", ["-c", code], { stdio: ["ignore", "pipe", "pipe"] })
+      const child = spawn("/bin/sh", ["-c", code], { env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, stdio: ["ignore", "pipe", "pipe"] })
       running = child
       let answer = ""
       for (const s of [child.stdout, child.stderr]) s.on("data", data => { answer += data })

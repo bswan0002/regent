@@ -182,6 +182,7 @@ priv fn display_creation(r: CreateResult) -> Response {
 priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
     let cmd = c.words[0].clone()
     let wait = cmd == "run"
+    let speaker = if f.cause.by == UNKNOWN { UNKNOWN } else { actor.clone() }
     if wait && (args.after.is_empty() || !args.rest.is_empty()) { fail Fault { text: "expected -- COMMAND" } }
     if args.has("--no-parent") && args.has("--parent") { fail Fault { text: "choose --parent or --no-parent" } }
     if args.has("--attach") && args.has("--no-attach") { fail Fault { text: "choose --attach or --no-attach" } }
@@ -236,7 +237,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let a = Agent {
         id: id.clone(), name: name.clone(), parent: parent.clone(), project: project.clone(), role: role.name.clone(),
         harness, dir, model, effort, args: role.args.clone(), permission, layout,
-        instructions: role.instructions.clone(), creator: actor.clone(), once: wait,
+        instructions: role.instructions.clone(), creator: speaker.clone(), once: wait,
         isolation, auto_attach: !args.has("--no-attach") && (args.has("--attach") || args.has("--here") || role.attach),
         created: f.now, budget: cfg.budget, limit: cfg.budget, idle_ms: cfg.idle_ms,
         max_children: p.file.count("max_live_children", cfg.children)?, max_depth: p.file.count("max_child_depth", cfg.depth)?
@@ -268,7 +269,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     f.put_agent(a)
     let request = if wait || !task.is_empty() {
         f.post(Draft {
-            from: actor.clone(), to: id.clone(), body: task, category: if wait { "wait" } else { "create" }, batch: batch.clone(), recipients: .Some(recipients.clone()),
+            from: speaker.clone(), to: id.clone(), body: task, category: if wait { "wait" } else { "create" }, batch: batch.clone(), recipients: .Some(recipients.clone()),
             join: args.has("--join") || (!batch.is_empty() && (args.get("--wake") ?? "all") == "all"),
             summary: summary_of(args.get("--summary") ?? ""), parent: origin
         })?

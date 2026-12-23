@@ -204,6 +204,7 @@ test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
 test_versions() { python3 "$here/service.py" versions || fail versions; }
 test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
 test_accounts() { python3 "$here/accounts.py" || fail accounts; }
+test_identity() { python3 "$here/identity.py" || fail identity; }
 test_creation() { python3 "$here/mail.py" creation || fail creation; }
 test_reminders() { python3 "$here/mail.py" reminders || fail reminders; }
 test_gates() { python3 "$here/mail.py" gates || fail gates; }

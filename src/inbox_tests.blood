@@ -636,3 +636,22 @@ test "a stuck adapter and a missing native session each have one remedy" {
     assert f.opened.contains("failure/a")
     assert f.attention(false).any { alert => alert.kind == "session" }
 }
+
+test "a native shell must show its session and launch together" {
+    let f = world(["a"])
+    for driver in ["pi", "codex", "claude", "opencode"] {
+        let a = f.agent("a")?
+        a.harness = driver.clone()
+        a.session = "original"
+        a.run = "alive"
+        f.put_agent(a)
+        let call = Call { actor: "a", run: "alive", shell: driver.clone(), proof: "original" }
+        assert f.actor(call)? == "a"
+        call.proof = "other"
+        assert (try f.actor(call)).is_err()
+        call.proof = ""
+        assert f.actor(call)? == UNKNOWN
+        call.run = "expired"
+        assert (try f.actor(call)).is_err()
+    }
+}

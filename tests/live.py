@@ -30,7 +30,7 @@ def script(messages):
     data = json.dumps(messages)
     if "Created your child quiet-child." in data and "PARITY_URGENT" in data:
         trace.append("PARENT_NOTICE")
-    prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
+    prompts = re.findall(r"PARITY_(?:ALPHA|LIMIT|SHELL|TOOLS|DELEGATE|GATE|STEER|BLOCK|SLOW|URGENT|OMEGA)", data)
     key = prompts[-1] if prompts else "auxiliary"
     if key == "PARITY_DELEGATE" and data.rfind("[regent reply to") > data.rfind(key):
         key = "PARITY_FINISHED"
@@ -65,6 +65,28 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.wfile.flush()
 
     def send_tool(self, req, answer):
+        if answer == "ack SHELL":
+            if getattr(self.server, "shell_called", False):
+                # Restrict diagnostics to this fixture's command output.
+                results = req.get("input", req.get("messages"))
+                if "access denied to the daemon socket" in str(results[-1:]):
+                    trace.append("SHELL_DENIED")
+                return None
+            self.server.shell_called = True
+            names = [t.get("name") or t.get("function", {}).get("name") for t in req.get("tools", [])]
+            home = self.server.project.parent / "state"
+            cmd = (f'test "$REGENT_HOME" = "{home}" && "{REGENT}" send human SHELL_RECEIPT '
+                   '|| echo SHELL_TRACE_failed')
+            if "exec_command" in names:
+                return "exec_command", dict(cmd=cmd, login=False)
+            if "Bash" in names:
+                return "Bash", dict(command=cmd, description="Test a scratch Regent shell")
+            if "bash" in names:
+                return "bash", dict(command=cmd, description="Test a scratch Regent shell")
+            if "shell" in names:
+                return "shell", dict(command=cmd)
+            print("shell tools", names[:20], flush=True)
+            return None
         if answer == "ack TOOLS":
             target = "regent_send"
             args = dict(to="human", body="TOOL_RECEIPT", client_request_id="fixture-001")
@@ -339,6 +361,26 @@ def check_warm(harness):
             assert show()["session"] == before["session"]
             print(harness, "usage limit and continuation through restart", flush=True)
             return
+        if "--shell" in sys.argv:
+            mid = ask("SHELL")
+            def answered():
+                a = show()
+                for item in a["approvals"]:
+                    assert "SHELL_RECEIPT" in item["detail"], item["tool"]
+                    r("approve", item["id"])
+                return not a["turn"] and not a["busy"]
+            until(answered)
+            expect(mid, "SHELL")
+            messages = json.loads(r("_inbox", "--json"))["messages"]
+            hits = [m["from"] for m in messages if m["body"] == "SHELL_RECEIPT"]
+            if harness == "codex" and "SHELL_DENIED" in trace:
+                assert not hits
+                print(harness, "workspace-write shell denied at socket as expected", flush=True)
+            else:
+                assert hits == [before["id"]], (harness, hits)
+                print(harness, "native shell sent one message as its Thread", flush=True)
+            if "--tools" not in sys.argv:
+                return
         if "--tools" in sys.argv:
             mid = ask("TOOLS")
             if harness == "codex":

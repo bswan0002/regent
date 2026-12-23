@@ -59,7 +59,7 @@ priv fn OpenCode.open(x: OpenCode, info: HostConfig, home: str) needs { std.sys.
     x.local.call("PUT", "/api/experimental/session/${a.session}/instructions/entries/regent", "{\"value\":${j(info.instructions)}}")?
     let cli = std.sys.Process.self_path()?
     let _ = x.local.call("PUT", "${x.path}/environment",
-        "{\"variables\":{\"REGENT_THREAD_ID\":${j(a.id)},\"REGENT_HOME\":${j(home)},\"REGENT_RUN\":${j(a.run)},\"REGENT_CLI\":${j(cli)},\"OPENCODE_CONFIG_CONTENT\":\"{}\"}}")?
+        "{\"variables\":{\"REGENT_THREAD_ID\":${j(a.id)},\"REGENT_HOME\":${j(home)},\"REGENT_RUN\":${j(a.run)},\"REGENT_CLI\":${j(cli)},\"REGENT_OPENCODE_SESSION\":${j(a.session)},\"OPENCODE_CONFIG_CONTENT\":\"{}\"}}")?
 }
 
 priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool needs { std.sys.Host } fails { Fault, std.sys.IoError } {

@@ -2,6 +2,7 @@ namespace regent
 
 /// The mailbox of whoever types at a shell. It is an agent with no harness: nothing runs for it.
 pub const HUMAN: str = "human"
+pub const UNKNOWN: str = "unidentified agent"
 
 /// How many times a turn is restarted after its runner died, before its message fails.
 pub const MAX_ATTEMPTS: u64 = 3

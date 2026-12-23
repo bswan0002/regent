@@ -161,13 +161,18 @@ pub fn Fleet.find_thread(f: Fleet, project: str, ref: str) -> Agent fails { Faul
 
 pub fn Fleet.actor(f: Fleet, c: Call) -> str fails { Fault } {
     if c.actor.starts_with("hook:") { return f.hook_actor(c)?.by }
-    if c.actor == HUMAN {
+    if c.actor == HUMAN || c.actor == UNKNOWN {
         if !c.run.is_empty() { fail Fault { text: "launch token without a thread" } }
-        return HUMAN
+        return c.actor.clone()
     }
     let a = f.find_thread("", c.actor)?
     if (c.run.is_empty() && a.harness != "none") || a.archived || (!c.run.is_empty() && c.run != a.run && c.run != a.lease) {
         fail Fault { text: "expired launch for ${a.name}" }
+    }
+    if !c.message.is_empty() && f.message(c.message)?.to != a.id { fail Fault { text: "wrong delivery for ${a.name}" } }
+    if !c.shell.is_empty() && a.harness != "exec" {
+        if c.proof.is_empty() || c.shell == UNKNOWN { return UNKNOWN }
+        if c.shell != a.harness || c.proof != a.session { fail Fault { text: "wrong harness session for ${a.name}" } }
     }
     a.id.clone()
 }
@@ -175,7 +180,9 @@ pub fn Fleet.actor(f: Fleet, c: Call) -> str fails { Fault } {
 pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let cmd = c.words[0].clone()
     let w = c.words.slice(1, c.words.len())
-    let actor = f.actor(c)?
+    let speaker = f.actor(c)?
+    let actor = if speaker == UNKNOWN { HUMAN } else { speaker.clone() }
+    f.cause.by = speaker.clone()
     if actor.starts_with("hook:") {
         f.cause = f.hook_actor(c)?
         guard_hook(cmd, w)?
@@ -208,9 +215,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if args.has("--note") && (cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")) { fail Fault { text: "a note cannot request a reply" } }
             let wants = cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")
             let id = f.post(Draft {
-                from: actor.clone(), to: dest, body: text, kind: if wants { .Request } else { .Note },
+                from: speaker.clone(), to: dest, body: text, kind: if wants { .Request } else { .Note },
                 now: mode == "interrupt" || args.has("--now"), steer: mode == "steer", due,
-                question: cmd == "ask", join: args.has("--join"), parent: sent_for(f, c)?
+                question: cmd == "ask", join: args.has("--join"), parent: if speaker == UNKNOWN { .Some("") } else { sent_for(f, c)? },
+                recipients: if speaker == UNKNOWN { .Some([HUMAN].to_vec()) } else { .None }
             })?
             if args.has("--json") && !args.has("--wait") { return result(std.json.encode(f.message(id)?)) }
             return result(id)
@@ -270,7 +278,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if cmd == "deny" && args.has("--session") { fail Fault { text: "--session applies to approve" } }
             if cmd == "approve" && (!args.after.is_empty() || args.rest.len() > 1) { fail Fault { text: "expected one approval id" } }
             let op = if cmd == "deny" { "deny" } else if args.has("--session") { "session" } else { "allow" }
-            f.decide(args.rest[0], op, std.text.join(words_of(args), " "), actor)?
+            f.decide(args.rest[0], op, std.text.join(words_of(args), " "), speaker)?
             return result(if args.has("--json") { "{\"ok\":true}" } else { op })
         }
         "seen" | "read" => {
@@ -334,7 +342,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if !m.state.is_open() || (m.to != actor && !m.question) {
                 fail Fault { text: "no pending question for ${f.label(actor)}" }
             }
-            m.answered_by = actor.clone()
+            m.answered_by = speaker.clone()
             f.finish(m, .Done, text, true)
             return result(if args.has("--json") { std.json.encode(f.message(m.id)?) } else { "answered ${m.id}" })
         }

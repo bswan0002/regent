@@ -108,7 +108,7 @@ priv fn operate(home: str, service: Service, mut db: bsqlite.Database, mut f: Fl
         }
         // A retry after reconnect may have a different pid or launch token. Check
         // authorization on this launch and bind the receipt to its sender and payload.
-        let data = std.json.encode([c.actor.clone(), c.cwd.clone(), c.message.clone(), c.origin.clone(), std.json.encode(c.words), c.input.clone()].to_vec())
+        let data = std.json.encode([c.actor.clone(), c.shell.clone(), c.proof.clone(), c.cwd.clone(), c.message.clone(), c.origin.clone(), std.json.encode(c.words), c.input.clone()].to_vec())
         proof = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(data)), .UrlNoPad)
         if recalled(mut db, c.id, proof)? is .Some(previous) { return completed(f, previous) }
     }
