@@ -82,7 +82,14 @@ pub fn validate_name(name: str) fails { Fault } {
 }
 
 pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
-    let args = parse_args(w, ["--json", "--reset", "--force", "--if-idle", "--parent=", "--no-parent", "--reason="])?
+    let args = match cmd {
+        "budget" => parse_args(w, ["--json", "--reset"])?
+        "unarchive" => parse_args(w, ["--json", "--parent=", "--no-parent"])?
+        "stop" => parse_args(w, ["--json", "--reason="])?
+        "rename" => parse_args(w, ["--json"])?
+        _ => parse_args(w, ["--json", "--force", "--if-idle"])?
+    }
+    if !args.after.is_empty() { fail Fault { text: "unexpected arguments after --" } }
     if args.rest.len() != (if cmd == "rename" { 2 } else { 1 }) { fail Fault { text: "expected a thread${if cmd == "rename" { " and new name" } else { "" }}" } }
     let a = f.find_thread(scope, args.rest[0])?
     let json = args.has("--json")

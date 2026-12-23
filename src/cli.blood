@@ -1,0 +1,243 @@
+namespace regent
+
+pub const COMMANDS: str = "init doctor upgrade uninstall daemon project roles hooks workspace new create run list show history log peek send ask inbox requests wait answer summarize fail cancel approve deny seen read next settle set rename archive unarchive stop budget pr attach detach tui up"
+
+pub fn builtin(s: str) -> bool {
+    COMMANDS.split(" ").contains(s) || s == "help" || s == "ls" || s == "rm" || s == "reply" || s == "tool-create"
+}
+
+/// Keep the child in the terminal's process group. Terminal signals go
+/// straight to it. Watch Term before spawn to cover a signal sent to just us.
+pub fn extension(words: [str]) -> Option<u8> needs { std.sys.Host, std.sys.Signals } fails { std.sys.IoError, Fault } {
+    if words.is_empty() || words[0].is_empty() || words[0].starts_with("-") || words[0].starts_with("_") || builtin(words[0]) { return .None }
+    let name = words[0].clone()
+    let path = if name.contains("/") { "" } else { executable("regent-$name", std.sys.Env.var("PATH") ?? "") }
+    if path.is_empty() { fail Fault { text: "unknown command $name. Run regent --help." } }
+    let watcher = std.sys.Signals.open([.Term, .Int, .Hup, .Quit])?
+    defer std.sys.SignalWatcher.close(move watcher) catch { std.sys.IoError { .. } => () }
+    let cmd = std.sys.command(path)
+    for word in words[1..] { std.sys.arg(mut cmd, word) }
+    let child = std.sys.spawn_io(cmd, here())?
+    let pid = child.pid().to_u64()
+    while (std.sys.IoChild.wait_within(mut child, 20_000_000) ?? .Some(.Unknown)) is .None {
+        if (std.sys.Signals.try_recv(watcher) ?? .None) is .Some(.Term) {
+            std.sys.Process.kill(pid, 15) catch { std.os.Errno { .. } => () }
+        }
+    }
+    match std.sys.IoChild.wait(move child)? {
+        .Code(n) => .Some(n)
+        .Signal(n) => .Some(128 + n)
+        _ => .Some(1)
+    }
+}
+
+pub const HELP: str = """
+Regent runs coding agents as durable Threads. Attach to a native session or open the Fleet.
+
+  regent init                  Declare this project and check its tools
+  regent create "a task"       Start a Thread with a Request
+  regent send NAME "a note"    Send a Message. Use --ask for a Request.
+  regent tui                   Inspect Threads, attention and chat
+
+Setup    init doctor daemon upgrade uninstall project roles hooks workspace
+Threads  new create set rename list show log history peek attach detach tui
+         stop archive unarchive pr budget up
+Mail     send ask answer summarize fail cancel requests wait run inbox
+         approve deny read seen next settle
+
+Use regent COMMAND --help for arguments. A built-in wins over regent-<name>
+on PATH. Custom commands receive the remaining arguments and the terminal.
+
+The daemon stores state in $$REGENT_HOME (default ~/.regent-blood). Config is
+under $$REGENT_CONFIG_DIR (default ~/.config/regent-blood, or $$REGENT_HOME/config
+when REGENT_HOME is set). A Thread accepts a name, project:name, :name or id.
+"""
+
+priv const GLOBAL: str = "-h, --help    -v, --version    --wizard    --completions SHELL    --log-level LEVEL"
+priv const DRIVER_HELP: str = "-H, --harness claude|pi|codex|opencode|none  -m, --model MODEL\n  -e, --effort LEVEL  --permission-mode MODE  -a, --arg ARG  -i, --instructions TEXT\n  --parent THREAD | --no-parent  --wake-budget N"
+priv const CREATE_HELP: str = "-r, --role NAME  --project NAME  --attach | --no-attach | --here  --layout NAME  --rex-block ID\n  --branch BRANCH  --isolation shared|isolated  -w, --workspace COMMAND  -d, --dir DIR"
+
+pub fn usage(cmd: str) -> str {
+    match cmd {
+        "init" => "[DIR] [-y|--yes] [--no-plugin] [--name NAME] [--harness DRIVER] [--model MODEL] [--permission-mode MODE]\n  Keep any existing project at this root. Check the setup after adding a new one."
+        "doctor" => "[--fix]\n  Report tools, adapters and trust. --fix checks stuck native deliveries and leaves TUIs open."
+        "upgrade" => "[REF] [--repo URL] [--keep N] [--no-restart]\n  Build a branch, tag or commit, or return to an installed commit."
+        "uninstall" => "--yes\n  Remove idle managed builds. State and config are retained."
+        "daemon" => "status | stop | restart [--downgrade]\n  Restart preserves live hosts. Stop closes them."
+        "project" => "list | add [DIR] [--name NAME] [--harness DRIVER] [--model MODEL] [--permission-mode MODE]\n  regent project rename OLD NEW | rm NAME"
+        "roles" => "[--project NAME]\n  List resolved roles with settings and sources."
+        "hooks" => "[--project NAME] | test EVENT THREAD\n  Show matching hooks and preview their input without running them."
+        "workspace" => "rm THREAD [--force]\n  Remove a kept, unused workspace after archiving its Thread."
+        "new" => "NAME [OPTIONS] [-- COMMAND ARG...]\n  $DRIVER_HELP\n  $CREATE_HELP"
+        "create" => "[TASK|-]... [--name NAME] [--reply TARGET] [--targets FILE|-] [--wake all|each] [--summary TEXT]\n  Create one Thread per task. Use - for stdin.\n  $DRIVER_HELP\n  $CREATE_HELP"
+        "run" => "[-d DIR] [--join] [--timeout DURATION] -- COMMAND ARG...\n  The command's exit and output arrive as a Reply."
+        "list" | "ls" => "[--project NAME | --all] [--descendants-of THREAD] [--archived] [--watch]\n  Show Threads in tree order. Watch prints each changed snapshot."
+        "show" => "THREAD|ID\n  Show a Thread and its recent turns, or one Message."
+        "log" => "THREAD [-f]\n  Follow the Thread log with -f."
+        "history" => "THREAD [--limit N] [--since CURSOR | --before CURSOR]\n  Page through recorded events."
+        "peek" => "THREAD [--once] [--limit N] [--since CURSOR]\n  Follow a Thread across daemon restarts."
+        "send" => "THREAD TEXT|- [--note | --ask | --wait | --join] [--mode queue|steer|interrupt] [--now] [--after DURATION]\n  Default is a note. Use -- to quote text beginning with a dash."
+        "ask" => "TEXT|-\n  Ask the parent, or the human at the root."
+        "inbox" => "[--all]\n  Read mail and show open attention. Include resolved items with --all."
+        "requests" => "[REQUEST|BATCH] [--mine] [--all]\n  List open Requests or inspect a batch."
+        "wait" => "REQUEST|BATCH... [--any] [--timeout DURATION]\n  Print each ending as it arrives. Timeout exits 2. Durations include 30s, 5m and 1h30m."
+        "answer" | "reply" => "REQUEST TEXT|-\n  Answer a question by id or finish a Request you serve."
+        "summarize" => "REQUEST TEXT|-\n  Supply a short description once."
+        "fail" => "REASON|-\n  End the Request being served, after resolving any children."
+        "cancel" => "REQUEST|BATCH [--reason TEXT]\n  Cancel a Request and work started for it."
+        "approve" => "APPROVAL [--session]\n  Allow the proposed tool call once or for this session."
+        "deny" => "APPROVAL [REASON]\n  Decline the proposed tool call."
+        "seen" => "ATTENTION...\n  Mark these attention items seen."
+        "read" => "MESSAGE...\n  Collect these notes or Replies."
+        "next" => "THREAD [--prompt]\n  Claim the next turn for a manual adapter."
+        "settle" => "THREAD [--failed]\n  Finish a manual turn with the text on stdin."
+        "set" => "THREAD [OPTIONS] [--clear-effort] [--brief] [-d DIR] [--before THREAD | --after THREAD] [-- COMMAND ARG...]\n  Change driver settings or move the Thread in the tree.\n  $DRIVER_HELP"
+        "rename" => "THREAD NAME"
+        "archive" | "rm" => "THREAD [--if-idle] [--force]"
+        "unarchive" => "THREAD [--parent THREAD | --no-parent]"
+        "stop" => "THREAD [--reason TEXT]\n  Stop work until the human speaks to this Thread."
+        "budget" => "THREAD [--reset]\n  Inspect the wake budget or release held mail."
+        "pr" => "link THREAD URL | unlink THREAD | refresh [THREAD]"
+        "attach" => "THREAD [--here | --layout NAME] [--dry-run] [--rex-block ID] [--focus | --no-focus]\n  [--now] [--idle-wake auto|channel|hook]\n  Open a pane or use this terminal with --here."
+        "detach" => "THREAD [--force]\n  Return a native TUI to headless work."
+        "tui" => "[--project NAME | --all] [--archived]\n  Open Fleet. Use --json to print one snapshot instead."
+        "up" => "\n  Start the daemon and resume pending work."
+        _ => ""
+    }
+}
+
+pub fn help_for(name: str) -> str fails { Fault } {
+    if name.is_empty() || name == "help" { return "${HELP.trim()}\n\n$GLOBAL" }
+    let spec = usage(name)
+    if spec.is_empty() { fail Fault { text: "unknown command $name" } }
+    "regent $name $spec\n\n--json    Print machine-readable output. Watch and wait print one JSON value per line.\n$GLOBAL"
+}
+
+pub struct Invocation {
+    pub args: Vec<str> = []
+    pub wizard: bool = false
+    pub help: bool = false
+    pub version: bool = false
+    pub shell: str = ""
+    pub level: str = "info"
+}
+
+priv const VALUE_FLAGS: str = "-r --role -H --harness -m --model -e --effort -d --dir -w --workspace -i --instructions -a --arg --name --parent --reply --summary --permission-mode --wake --before --after --wake-budget --targets --project --branch --isolation --layout --rex-block --timeout --idle-wake --via --store --mode --reason --descendants-of --since --limit --repo --keep --completions --log-level"
+
+pub fn option_given(words: [str], key: str) -> bool {
+    let skip = false
+    for word in words {
+        if skip { skip = false; continue }
+        if word == "--" { return false }
+        if word == key { return true }
+        if word.starts_with("-") { skip = word == "--arg" || word == "-a" }
+    }
+    false
+}
+
+pub fn invocation(words: [str]) -> Invocation fails { Fault } {
+    let out = Invocation {}
+    let i = 0u64
+    let skip = false
+    while i < words.len() {
+        let w = words[i].clone()
+        i += 1
+        if skip { out.args.push(w); skip = false; continue }
+        if w == "--" {
+            out.args.push("--")
+            for arg in words[i..] { out.args.push(arg.clone()) }
+            break
+        }
+        if w == "-v" || w == "--version" { out.version = true; continue }
+        if w == "--help" || w == "-h" || (out.args.is_empty() && w == "help") { out.help = true; continue }
+        if w == "--wizard" { out.wizard = true; continue }
+        let key = w.split("=")[0].clone()
+        if key == "--completions" || key == "--log-level" {
+            let value = if w.len() > key.len() { w[key.len()+1..].clone() } else {
+                if i == words.len() { fail Fault { text: "$key needs a value" } }
+                i += 1
+                words[i-1].clone()
+            }
+            if key == "--completions" {
+                if !"bash zsh fish powershell sh pwsh".split(" ").contains(value) { fail Fault { text: "choose bash, zsh, fish, sh, powershell or pwsh" } }
+                out.shell = value
+            } else {
+                if !"all trace debug info warn warning error fatal none".split(" ").contains(value) { fail Fault { text: "unknown log level $value" } }
+                out.level = value
+            }
+            continue
+        }
+        skip = w.starts_with("-") && VALUE_FLAGS.split(" ").contains(w)
+        out.args.push(w)
+    }
+    out
+}
+
+pub fn completions(shell: str) -> str {
+    match shell {
+        "bash" => "complete -W '$COMMANDS --help --version --wizard' regent"
+        "sh" => "regent_commands='$COMMANDS'\nif command -v complete >/dev/null 2>&1; then complete -W \"$$regent_commands\" regent; fi"
+        "zsh" => "#compdef regent\n_regent() { local -a cmds; cmds=($COMMANDS); _describe command cmds; }\ncompdef _regent regent"
+        "fish" => "complete -c regent -f -n '__fish_use_subcommand' -a '$COMMANDS'"
+        _ => "Register-ArgumentCompleter -Native -CommandName regent -ScriptBlock { param($$wordToComplete) '$COMMANDS'.Split(' ') | Where-Object { $$_ -like \"$$wordToComplete*\" } }"
+    }
+}
+
+pub fn wizard(mut args: Vec<str>) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, Fault } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { fail Fault { text: "--wizard needs a terminal" } }
+    if args.is_empty() {
+        say(HELP.trim())?
+        args.push(ask_line("Command")?)
+    }
+    if !builtin(args[0]) { fail Fault { text: "choose a built-in command" } }
+    if args[0] == "init" { return true }
+    say(help_for(args[0])?)?
+    if args.len() == 1 {
+        let fields = match args[0] {
+            "send" => "Thread|Message"
+            "new" => "Thread name"
+            "create" => "Task"
+            "answer" | "reply" => "Question or Request id|Answer"
+            "ask" => "Question"
+            "summarize" => "Request id|Summary"
+            "wait" | "cancel" => "Request or batch"
+            "approve" | "deny" => "Approval id"
+            "rename" => "Thread|New name"
+            "daemon" => "Action"
+            "show" | "log" | "history" | "peek" | "budget" | "set" | "stop" | "archive" | "unarchive" | "attach" | "detach" => "Thread"
+            _ => ""
+        }
+        if !fields.is_empty() {
+            for field in fields.split("|") {
+                let answer = ask_line(field)?
+                if answer.is_empty() { return false }
+                args.push(answer)
+            }
+        }
+    }
+    // Each entry is one argv element. Never interpret shell substitutions.
+    loop {
+        let next = ask_line("Argument or --flag=value (blank to review)")?
+        if next.is_empty() { break }
+        args.push(next)
+    }
+    say("regent ${std.json.encode(args)}")?
+    let answer = std.text.lower(ask_line("Run this command?", "y/N")?)
+    answer == "yes" || answer == "y"
+}
+
+pub fn cli_failure(words: [str], text: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    if option_given(words, "--json") {
+        say("{\"error\":${j(text)}}") catch { std.sys.IoError { .. } => () }
+    } else { std.sys.Stdio.eprintln("regent: $text") }
+    code
+}
+
+test "global flags stop at command data and are not option values" {
+    let i = invocation(["--log-level=debug", "create", "--arg", "--version", "job", "--", "--help", "--json"])?
+    assert !i.version && !i.help && i.level == "debug"
+    assert i.args == ["create", "--arg", "--version", "job", "--", "--help", "--json"]
+    assert !option_given(i.args, "--json")
+    assert !option_given(["new", "--arg", "--json"], "--json")
+    for command in COMMANDS.split(" ") { assert help_for(command)?.starts_with("regent $command") }
+}

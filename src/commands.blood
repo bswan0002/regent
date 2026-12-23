@@ -1,57 +1,15 @@
 namespace regent
 
-pub const HELP: str = """
-regent: named agents that message each other. Each one is a coding harness, or any command,
-with an inbox. It runs when something is in the inbox, and nothing runs in between.
-
-Agents
-  new NAME [-r ROLE] [-H HARNESS] [-m MODEL] [-e EFFORT] [-d DIR] [-w COMMAND]
-           [-i TEXT] [-a ARG]... [-- COMMAND...]
-                       make an agent. HARNESS is claude (the default), pi, codex or opencode.
-                       With -- COMMAND, each message is that command's stdin and its output
-                       is the answer. -w runs a shell command that makes a workspace and
-                       prints its path. -i gives instructions, -a an argument for the harness.
-  set NAME ...         change any of those but the role and the workspace
-  ls [--json]          every agent and what it is doing
-  log NAME [-f]        what its turns did
-  attach NAME [--now]  open its session in the harness's own TUI, here
-  rm NAME [--force]    put it away; its messages and log are kept
-  roles                the roles that -r takes: DIR/.regent/roles/*.md, ~/.regent/roles/*.md
-
-Messages
-  send NAME [TEXT|-]   ask for something; prints the message's id. The answer is a message too.
-      --wait           block, and print the answer
-      --join           with others like it, answer in one turn once all have ended
-      --now            interrupt what it is doing
-      --note           no answer wanted
-  run [-d DIR] [--join] -- COMMAND...
-                       run a command in the background; its output is the answer
-  wait ID... [--any] [--timeout SECONDS]
-                       block until these have ended, and print the answers
-  reply ID [TEXT|-]    answer a message yourself, before or instead of your turn's final text
-  cancel ID|NAME       end a message, and all that was sent for it
-  show ID|NAME         everything known about it, as JSON
-  inbox                what was sent to you: read answers are cleared, requests stay
-
-Keeping it going
-  up                   start whatever should be running, after a crash or a reboot
-
-Running an agent yourself, made with `new NAME -H none`
-  next NAME            take its next message as JSON, or print nothing
-  settle NAME [--failed]
-                       end the turn; stdin is the final text
-
-State is in $$REGENT_HOME (~/.regent): JSON files, and events.jsonl to follow with tail -f.
-"""
-
 /// Who is at the command line: the agent whose harness ran it, or the human.
 pub fn caller() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("REGENT_AGENT") ?? HUMAN }
 
 pub fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
 
 /// What follows the name or id. Text that starts with a dash goes after `--`.
-priv fn words_of(a: Args) -> Vec<str> {
-    let out = a.rest.slice(1, a.rest.len())
+pub fn words_of(a: Args) -> Vec<str> { text_words(a, false) }
+
+pub fn text_words(a: Args, all: bool) -> Vec<str> {
+    let out = if all || a.rest.is_empty() { a.rest.clone() } else { a.rest.slice(1, a.rest.len()) }
     for w in a.after { out.push(w.clone()) }
     out
 }
@@ -204,13 +162,14 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
         "list" | "ls" => return listing(f, project, w)?
         "send" | "ask" => {
-            let args = parse_args(w, ["--ask", "--wait", "--note", "--now", "--join", "--json", "--after=", "--mode="])?
-            if args.rest.is_empty() { fail Fault { text: "expected a recipient and text" } }
+            let args = parse_args(w, SEND_OPTIONS)?
+            if args.rest.is_empty() && cmd == "send" { fail Fault { text: "expected a recipient and text" } }
             let dest = if cmd == "ask" {
                 let parent = if actor == HUMAN { "" } else { f.agent(actor)?.parent }
                 if parent.is_empty() { HUMAN } else { parent }
             } else if args.rest[0] == HUMAN { HUMAN } else { f.find_thread(project, args.rest[0])?.id }
-            let text = if cmd == "ask" { body(args.rest, c.input)? } else { body(words_of(args), c.input)? }
+            let text = body(text_words(args, cmd == "ask"), c.input)?
+            if args.has("--now") && args.has("--mode") { fail Fault { text: "use --mode interrupt in place of --now" } }
             let mode = args.get("--mode") ?? "queue"
             if mode != "queue" && mode != "interrupt" && mode != "steer" { fail Fault { text: "bad mode $mode" } }
             let due = if args.get("--after") is .Some(d) {
@@ -250,6 +209,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         }
         "_wait" | "requests" => {
             let args = parse_args(w, ["--json", "--all", "--mine"])?
+            if args.rest.len() > 1 || !args.after.is_empty() { fail Fault { text: "expected at most one request or batch" } }
             let ref = args.rest.get_cloned(0) ?? ""
             let items: Vec<Message> = []
             if f.messages.contains(ref) {
@@ -299,6 +259,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "_inbox" | "inbox" => {
             let viewer = if actor.starts_with("hook:") { HUMAN } else { actor.clone() }
             let args = parse_args(w, ["--all", "--json"])?
+            if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "inbox takes no arguments" } }
             let mail: Vec<Message> = []
             for key in f.messages.keys_view() {
                 let .Some(m) = f.messages.get_view(key) else { continue }
@@ -361,7 +322,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let open = [r.id.clone() for r in f.open_messages() if r.from == actor && r.kind is .Request && r.parent == id]
             if !open.is_empty() { fail Fault { text: "wait for or cancel ${std.text.join(open, ", ")} first" } }
             m.ended_by = actor.clone()
-            f.finish(m, .Failed, body(args.rest, c.input)?, true)
+            f.finish(m, .Failed, body(text_words(args, true), c.input)?, true)
             return result("failed $id")
         }
         "cancel" => {
@@ -418,7 +379,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             return result(std.text.join(lines, "\n"))
         }
         "set" => {
-            let args = parse_args(w, THREAD_OPTIONS)?
+            let args = parse_args(w, [
+                "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-i|--instructions=", "-a|--arg=",
+                "--json", "--parent=", "--no-parent", "--permission-mode=", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget="
+            ])?
             let a = f.find_thread(project, one(args, "name")?)?
             if a.archived { fail Fault { text: "unarchive this thread first" } }
             if a.target is .Some(_) { fail Fault { text: "the outgoing harness is writing a brief" } }
@@ -468,7 +432,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         }
         "workspace" => return workspace_remove(mut f, project, actor, w)?
         "rename" | "archive" | "unarchive" | "rm" | "stop" | "budget" => return tree_command(home, mut f, project, actor, cmd, w)?
-        "up" => ()
+        "up" => {
+            let args = parse_args(w, ["--json"])?
+            if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "up takes no arguments" } }
+        }
         _ => fail Fault { text: "unknown command $cmd" }
     }
     result("")
@@ -504,6 +471,7 @@ pub struct LiveSettings {
     pub permission_changed: bool
 }
 
+pub const SEND_OPTIONS: [str; 8] = ["--ask", "--wait", "--note", "--now", "--join", "--json", "--after=", "--mode="]
 pub const THREAD_OPTIONS: [str; 32] = [
     "-r|--role=", "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-w|--workspace=", "-i|--instructions=", "-a|--arg=",
     "--name=", "--json", "--parent=", "--no-parent", "--reply=", "--summary=", "--permission-mode=", "--wake=", "--join", "--attach", "--no-attach", "--here", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget=", "--targets=", "--project=", "--branch=", "--isolation=", "--layout=", "--rex-block=", "--timeout="
@@ -612,6 +580,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
 
 priv fn listing(f: Fleet, project: str, words: [str]) -> Response fails { Fault } {
     let args = parse_args(words, ["--json", "--all", "--archived", "--watch", "--project=", "--descendants-of="])?
+    if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "list takes no arguments" } }
     if args.has("--all") && args.has("--project") { fail Fault { text: "choose --all or --project" } }
     let selected = args.get("--project") ?? project
     let root = if args.get("--descendants-of") is .Some(ref) { f.find_thread(project, ref)?.id } else { "" }

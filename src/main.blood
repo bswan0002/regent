@@ -5,27 +5,13 @@ pub fn main() -> u8 needs { std.sys.Host } {
     try {
         provide { std.tasks.PoolTasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
     } catch {
-        Fault { text } => {
-            std.sys.Stdio.eprintln("regent: $text")
-            2
-        }
+        Fault { text } => cli_failure(words, text, 2)
         std.sys.IoError { kind: .BrokenPipe, .. } => 0
-        std.sys.IoError { kind: .Denied, path } => {
-            std.sys.Stdio.eprintln("regent: permission denied: $path\nIf this runs in a sandbox, see \"Sandboxes\" in regent's README.md.")
-            1
-        }
-        std.sys.IoError { kind, path } => {
-            std.sys.Stdio.eprintln("regent: ${kind}: $path")
-            1
-        }
-        std.os.Errno { code } => {
-            std.sys.Stdio.eprintln("regent: system error $code")
-            1
-        }
+        std.sys.IoError { kind: .Denied, path } => cli_failure(words, "permission denied: $path\nIf this runs in a sandbox, see Sandboxes in README.md.", 1)
+        std.sys.IoError { kind, path } => cli_failure(words, "$kind: $path", 1)
+        std.os.Errno { code } => cli_failure(words, "system error $code", 1)
     }
 }
-
-priv fn asks_help(w: str) -> bool { w == "help" || w == "--help" || w == "-h" }
 
 priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
     if !words.is_empty() && words[0] != "uninstall" {
@@ -41,16 +27,31 @@ priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, term
     run_cli(words)?
 }
 
-priv fn run_cli(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let custom = provide { std.sys.Signals.Live } { extension(raw)? }
+    if custom is .Some(status) { return status }
     let pipe = std.sys.ignore_sigpipe_scoped()?
     defer std.sys.SigpipeGuard.restore(move pipe)
-    if words.is_empty() || asks_help(words[0]) || (words.len() == 2 && asks_help(words[1])) {
-        say(HELP.trim())?
+    let cli = invocation(raw)?
+    let words = cli.args.clone()
+    let json = option_given(words, "--json")
+    if cli.version {
+        let build = current_build()
+        say(if json { "{\"version\":${j(VERSION)},\"build\":${j(build)}}" } else { "regent $VERSION ($build)" })?
         return 0
     }
-    if words[0] == "--version" {
-        say("regent $VERSION (${current_build()})")?
+    if !cli.shell.is_empty() { say(completions(cli.shell))?; return 0 }
+    if cli.help || (words.is_empty() && !cli.wizard) {
+        let name = if !words.is_empty() && !words[0].starts_with("-") { words[0].clone() } else { "" }
+        let text = help_for(name)?
+        say(if json { "{\"help\":${j(text)}}" } else { text })?
         return 0
+    }
+    if cli.wizard && !wizard(mut words)? { return 0 }
+    if words.is_empty() || words[0].starts_with("-") { fail Fault { text: "expected a command. Run regent --help." } }
+    if !words[0].starts_with("_") && !builtin(words[0]) { fail Fault { text: "unknown command ${words[0]}" } }
+    if cli.level == "trace" || cli.level == "debug" || cli.level == "all" {
+        std.sys.Stdio.eprintln("regent ${current_build()}  ${words[0]}")
     }
     let store = if words[0] == "attach" { parse_args(words[1..], ATTACH_OPTIONS)?.get("--store") ?? "" } else { "" }
     if words[0] == "doctor" { return doctor(home_path()?, words)? }
@@ -76,7 +77,7 @@ priv fn run_cli(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termi
         }
         "_rewake" => return rewake(home)?
         "attach" => {
-            if words.to_vec().contains("--here") && !words.to_vec().contains("--dry-run") { return attach_here(home, request(words)?)? }
+            if option_given(words, "--here") && !option_given(words, "--dry-run") { return attach_here(home, request(words)?)? }
             return client(home, words)?
         }
         "upgrade" | "uninstall" => return upgrade(home, words)?

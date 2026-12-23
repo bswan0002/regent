@@ -5,7 +5,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
     let call = request(words)?
     let name = words[0].clone()
     let here = (name == "create" || name == "new") && parse_args(words[1..], THREAD_OPTIONS)?.has("--here")
-    if here && !call.words.contains("--json") {
+    if here && !option_given(call.words, "--json") {
         call.words = [name.clone(), "--json"]
         for arg in words[1..] { call.words.push(arg.clone()) }
     }
@@ -21,10 +21,18 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
                 }
             }
         } else if args.rest.len() == 1 && args.rest[0] == "-" { call.input = read_stdin()? }
-    } else if name == "settle" || name == "_hook" || (name != "run" && name != "new" && call.words.contains("-")) {
+    } else if name == "settle" || name == "_hook" {
         call.input = read_stdin()?
+    } else if call.words.contains("-") {
+        let args = match name {
+            "send" | "ask" => parse_args(words[1..], SEND_OPTIONS)?
+            "fail" | "answer" | "reply" | "summarize" => parse_args(words[1..], ["--json"])?
+            _ => Args {}
+        }
+        let parts = text_words(args, name == "fail" || name == "ask")
+        if parts.len() == 1 && parts[0] == "-" { call.input = read_stdin()? }
     }
-    let json = call.words.contains("--json")
+    let json = option_given(call.words, "--json")
     let watch = (name == "log" && call.words.contains("-f")) || ((name == "list" || name == "ls") && call.words.contains("--watch"))
     let deadline = now_ms() + 15_000
     let previous: Option<str> = .None
@@ -41,7 +49,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
             let id = try { std.json.Cursor.new(r.output).field("id")?.as_str()? } catch { std.json.Bad { .. } => fail Fault { text: "missing Thread id" } }
             return attach_here(home, request(["attach", id, "--here"])?)?
         }
-        if name == "send" && call.words.contains("--wait") {
+        if (name == "send" || name == "ask") && option_given(call.words, "--wait") {
             call.words = ["wait", r.output.clone()]
             if json { call.words.push("--json") }
             return wait_for(home, call, true)?
@@ -114,8 +122,7 @@ priv fn wait_for(home: str, c: Call, implicit: bool) -> u8 needs { std.sys.Host 
         }
         if remaining.is_empty() { return 0 }
         if deadline != 0 && now_ms() >= deadline {
-            std.sys.Stdio.eprintln("still open: ${std.text.join(remaining, ", ")}")
-            return 2
+            return report(problem("still open: ${std.text.join(remaining, ", ")}"), args.has("--json"))?
         }
         std.sys.Clock.sleep(std.time.millis(50))
     }

@@ -94,7 +94,18 @@ pub struct Creation {
 }
 
 pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
-    let args = parse_args(c.words[1..], THREAD_OPTIONS)?
+    let args = if c.words[0] == "run" {
+        parse_args(c.words[1..], ["--name=", "--json", "--parent=", "--no-parent", "--project=", "-d|--dir=", "--timeout=", "--join", "--summary="])?
+    } else {
+        parse_args(c.words[1..], THREAD_OPTIONS)?
+    }
+    if c.words[0] != "run" && args.has("--timeout") { fail Fault { text: "--timeout is for run" } }
+    if c.words[0] == "new" {
+        for flag in ["--targets", "--name", "--summary", "--join", "--wake", "--reply"] {
+            if args.has(flag) { fail Fault { text: "use create with $flag" } }
+        }
+    }
+    if args.has("--before") || args.has("--after") { fail Fault { text: "use set to order Threads" } }
     if c.words[0] == "tool-create" {
         let json = std.json.Cursor.new(c.input)
         args = target_args(args, json) catch {

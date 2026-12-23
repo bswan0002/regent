@@ -188,7 +188,12 @@ pub fn report(r: Response, json: bool) -> u8 needs { std.sys.Stdio } fails { std
         if json { say("{\"error\":${std.json.encode(r.error)}}")? }
         else { std.sys.Stdio.eprintln("regent: ${r.error}") }
     }
-    if !r.output.is_empty() { say(r.output)? }
+    if json && r.error.is_empty() {
+        if r.output.is_empty() { say("{\"ok\":true}")? }
+        else if (try raw_json(std.json.Cursor.new(r.output))) is .Err(_) {
+            say("{\"output\":${j(r.output)}}")?
+        } else { say(r.output)? }
+    } else if !r.output.is_empty() { say(r.output)? }
     r.code
 }
 
