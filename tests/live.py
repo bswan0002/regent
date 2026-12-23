@@ -77,6 +77,9 @@ class Model(http.server.BaseHTTPRequestHandler):
         for event in events:
             self.wfile.write(("event: " + event["type"] + "\ndata: " + json.dumps(event) + "\n\n").encode())
             self.wfile.flush()
+            if "--preview" in sys.argv and "ack ALPHA" in str(event.get("delta")):
+                slow.set()
+                release.wait(15)
 
     def send_tool(self, req, answer):
         if answer == "ack SHELL":
@@ -197,6 +200,10 @@ class Model(http.server.BaseHTTPRequestHandler):
             event = dict(**meta, object="chat.completion.chunk", usage=usage,
                          choices=[dict(index=0, delta=delta, finish_reason=reason)])
             self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+            if "--preview" in sys.argv and "ack ALPHA" in str(delta):
+                self.wfile.flush()
+                slow.set()
+                release.wait(15)
         self.wfile.write(b"data: [DONE]\n\n")
 
     def codex_response(self, req):
@@ -430,6 +437,17 @@ def check_warm(harness):
                 ui.close()
             return
         alpha = ask("ALPHA")
+        if "--preview" in sys.argv:
+            try:
+                until(slow.is_set)
+                until(lambda: json.loads(r("list", "--json"))[0]["preview"] == "ack ALPHA", 10)
+                assert not any(e["text"] == "ack ALPHA" for e in json.loads(r("history", "pilot", "--json"))["rows"])
+            finally:
+                release.set()
+            expect(alpha, "ALPHA")
+            assert not json.loads(r("list","--json"))[0]["preview"]
+            print(harness, "stream preview before provider completion, cleared on final", flush=True)
+            return
         expect(alpha, "ALPHA")
         if "--receipts" in sys.argv:
             proof = json.loads(r("requests", alpha, "--json"))[0]

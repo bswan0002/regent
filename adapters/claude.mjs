@@ -78,7 +78,7 @@ function canUseTool(tool, input, context) {
 }
 
 async function observe(query) {
-  let error, reset
+  let error, reset, preview = "", lastPreview = 0
   try {
     for await (const msg of query) {
       if (closing) break
@@ -96,6 +96,17 @@ async function observe(query) {
       }
       if (msg.type === "rate_limit_event" && msg.rate_limit_info?.status === "rejected") {
         reset = msg.rate_limit_info.resetsAt * 1000
+      }
+      if (msg.type === "stream_event" && !msg.parent_tool_use_id) {
+        const event = msg.event
+        if (event.type === "content_block_start") { preview = ""; lastPreview = 0 }
+        if (event.type === "content_block_delta" && event.delta.type === "text_delta" && preview.length < 32768) {
+          preview += event.delta.text
+          if (Date.now() - lastPreview >= 100) {
+            lastPreview = Date.now()
+            emit("preview", preview)
+          }
+        }
       }
       if (msg.type === "assistant") {
         if (msg.parent_tool_use_id) continue
@@ -156,7 +167,7 @@ async function start({ agent: a, instructions }) {
   if (a.effort) delete env.CLAUDE_CODE_EFFORT_LEVEL
   effortPinned = !!env.CLAUDE_CODE_EFFORT_LEVEL
   const q = query({ prompt: input(), options: {
-    cwd: a.dir, pathToClaudeCodeExecutable: path,
+    cwd: a.dir, pathToClaudeCodeExecutable: path, includePartialMessages: true,
     ...(a.born ? { resume: a.session } : { sessionId: a.session }),
     ...(a.model && { model: a.model }), ...(a.effort && { effort: a.effort }),
     ...launchArgs(a.args), permissionMode: a.permission === "manual" ? "default" : a.permission,

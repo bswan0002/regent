@@ -34,6 +34,7 @@ pub struct Runtime {
     pub viewer_build: str = ""
     pub hook_prompt: str = ""
     pub clearing: bool = false
+    pub preview: str = ""
 }
 
 /// A named inbox, and what runs when something is in it.

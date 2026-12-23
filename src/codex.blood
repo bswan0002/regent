@@ -14,6 +14,7 @@ priv struct Codex {
     own: bool = false
     attached: bool = false
     answer: str = ""
+    hidden: Vec<str> = []
     effort: str = ""
     model: str = ""
     approvals: Map<str, str> = Map.new()
@@ -179,17 +180,32 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             if p.opt_field("rateLimits")? is .Some(limits) { x.limits.update(limits)? }
         }
         "turn/started" => {
+            x.hidden = []
             x.turn = p.field("turn")?.str_or("id", "")?
             x.own = x.starting
             x.starting = false
             x.answer = ""
             let _ = link.send(if x.own { "begun" } else { "user" }, x.turn, "", "")?
         }
+        "item/agentMessage/delta" => {
+            let id = p.str_or("itemId", "")?
+            if !x.turn.is_empty() && p.str_or("turnId", "")? == x.turn && thread == x.thread && !id.is_empty() && !x.hidden.contains(id) {
+                link.stream(id, p.str_or("delta", "")?)?
+            }
+        }
         "item/started" | "item/completed" => {
             let item = p.field("item")?
             let kind = item.str_or("type", "")?
             if kind == "contextCompaction" {
                 if method == "item/completed" { link.send("compacted", "", "", "")? }
+                return
+            }
+            if kind == "agentMessage" && !display_codex(item) {
+                x.hidden.push(item.str_or("id", "")?)
+                if method == "item/completed" {
+                    x.answer = "Assistant message unavailable"
+                    let _ = link.send("text", "", x.answer.clone(), "")?
+                }
                 return
             }
             if kind == "agentMessage" && method == "item/completed" {

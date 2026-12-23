@@ -178,6 +178,12 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
             x.answer = ""
             let _ = link.send(if x.typed { "user" } else { "begun" }, "", "", "")?
         }
+        "session.text.delta" => {
+            let message = data.str_or("assistantMessageID", "")?
+            if x.running && !message.is_empty() && data.opt_field("ordinal")? is .Some(v) {
+                link.stream("$message:${v.as_u64()?}", data.str_or("delta", "")?)?
+            }
+        }
         "session.text.ended" => {
             let message = data.str_or("assistantMessageID", "")?
             if message != x.message {

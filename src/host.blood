@@ -7,6 +7,9 @@ pub struct Link {
     pub call: Call
     pub ack: u64 = 0
     pub number: u64 = 0
+    pub part: str = ""
+    pub preview: str = ""
+    pub previewed: u64 = 0
 }
 
 pub fn Link.call_daemon(link: Link, name: str, input: str) -> str needs { std.sys.Host } fails { Fault } {
@@ -29,6 +32,7 @@ pub fn Link.call_daemon(link: Link, name: str, input: str) -> str needs { std.sy
 
 pub fn Link.send(mut link: Link, op: str, id: str, text: str, data: str) -> Action needs { std.sys.Host } fails { Fault } {
     if !op.is_empty() { link.number += 1 }
+    if op == "text" || op == "begun" || op == "user" || op == "interrupted" || op == "final" || op == "failed" { link.part = ""; link.preview = ""; link.previewed = 0 }
     let p = Pulse { ack: link.ack, number: link.number, op: op.clone(), id: id.clone(), text: text.clone(), data: data.clone() }
     let raw = link.call_daemon("_pulse", std.json.encode(p))?
     std.json.decode<Action>(raw) catch { std.json.Bad { .. } => fail Fault { text: "invalid daemon action" } }

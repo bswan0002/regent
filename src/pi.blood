@@ -112,6 +112,11 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
             link.send("read", found[0], uid, "")?
             pi.waiting = [a.clone() for a in pi.waiting if a.data != found[0]]
         }
+        "message_update" => {
+            if c.opt_field("assistantMessageEvent")? is .Some(e) && e.str_or("type", "")? == "text_delta" {
+                link.stream("pi", e.str_or("delta", "")?)?
+            }
+        }
         "message_end" => {
             let message = c.field("message")?
             if message.str_or("role", "")? != "assistant" { return }
