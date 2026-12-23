@@ -209,15 +209,35 @@ const TERMINAL_KIND_VARIABLES: ReadonlyArray<string> = [
 ];
 
 /**
+ * The user's color controls for programs in a terminal. The daemon's may be an agent's shell's,
+ * which turns color off for output a model reads.
+ */
+const COLOR_VARIABLES: ReadonlyArray<string> = [
+  "NO_COLOR",
+  "FORCE_COLOR",
+  "CLICOLOR",
+  "CLICOLOR_FORCE",
+];
+
+/**
+ * What only the pane says about an attached TUI's terminal, by leaving a variable out as much as
+ * by setting it: `launchEnv` drops the daemon's value of each.
+ */
+export const PANE_DECIDED_VARIABLES: ReadonlyArray<string> = [
+  ...TERMINAL_KIND_VARIABLES,
+  ...COLOR_VARIABLES,
+];
+
+/**
  * The variables the pane this process runs in contributes to its launch (#497): the terminal's
- * kind (`TERM`, `COLORTERM`, ...), its pane variables, and every `REX_*`, the Rex server among
- * them. Never PATH, nor anything else: the rest of the launch's environment is the daemon's
- * (`../headless/launchEnv.ts`). Only a process in a pane regent opened may pass them on: the
- * attached-run wrapper, which a layout runs in a new Rex block, or in a pane of whatever terminal
- * a project's layout script uses.
+ * kind (`TERM`, `COLORTERM`, ...), its color controls (`NO_COLOR`, ...), its pane variables, and
+ * every `REX_*`, the Rex server among them. Never PATH, nor anything else: the rest of the
+ * launch's environment is the daemon's (`../headless/launchEnv.ts`). Only a process in a pane
+ * regent opened may pass them on: the attached-run wrapper, which a layout runs in a new Rex
+ * block, or in a pane of whatever terminal a project's layout script uses.
  */
 export const paneEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
-  const names = new Set([...TERMINAL_KIND_VARIABLES, ...TERMINAL_PANE_VARIABLES]);
+  const names = new Set([...PANE_DECIDED_VARIABLES, ...TERMINAL_PANE_VARIABLES]);
   const own: Record<string, string> = {};
   for (const [name, value] of Object.entries(env)) {
     if (value !== undefined && (names.has(name) || name.startsWith("REX_"))) own[name] = value;

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { paneEnv } from "../src/env.ts";
 import { launchEnv, threadEnv } from "../src/headless/launchEnv.ts";
 
 const base = { threadId: "t1", socketPath: "/s.sock", token: "tok" };
@@ -88,8 +89,60 @@ describe("launchEnv", () => {
 
   it("gives the same environment headless and attached, apart from the pane and the mode", () => {
     const headless = launchEnv({ ...base, headless: true, thread });
-    const attached = launchEnv({ ...base, headless: false, thread, roleNames, pane: {} });
+    const attached = launchEnv({
+      ...base,
+      headless: false,
+      thread,
+      roleNames,
+      pane: { TERM: DAEMON.TERM },
+    });
     const { REGENT_HEADLESS: _, ...rest } = headless;
     expect(attached).toEqual(rest);
+  });
+
+  describe("an attached TUI's color controls", () => {
+    /** A daemon an agent's shell started, which asked for no color, in a terminal that had some. */
+    const AGENT_SHELL = {
+      ...DAEMON,
+      COLORTERM: "truecolor",
+      NO_COLOR: "1",
+      FORCE_COLOR: "0",
+      CLICOLOR: "0",
+      CLICOLOR_FORCE: "0",
+      PAGER: "cat",
+    };
+    const attached = (daemon: NodeJS.ProcessEnv, role: Record<string, string>, pane: object) =>
+      launchEnv({
+        ...base,
+        headless: false,
+        thread: threadEnv(role, daemon),
+        roleNames: Object.keys(role),
+        pane: paneEnv({ TERM: "xterm-rex", ...pane }),
+      });
+
+    it("are not the daemon's when the pane has none, and the rest of its env is kept", () => {
+      const env = attached(AGENT_SHELL, {}, {});
+      for (const name of ["NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "COLORTERM"]) {
+        expect(env).not.toHaveProperty(name);
+      }
+      expect(env["PAGER"]).toBe("cat");
+    });
+
+    it("are the pane's when it has them, an empty one included", () => {
+      const pane = { NO_COLOR: "1", FORCE_COLOR: "", CLICOLOR: "1", CLICOLOR_FORCE: "1" };
+      expect(attached(DAEMON, {}, pane)).toMatchObject(pane);
+      expect(attached(AGENT_SHELL, {}, pane)).toMatchObject(pane);
+    });
+
+    it("are the role's when it names them, whatever the pane has", () => {
+      const role = { NO_COLOR: "1", FORCE_COLOR: "2" };
+      expect(attached(DAEMON, role, {})).toMatchObject(role);
+      expect(attached(DAEMON, role, { NO_COLOR: "", FORCE_COLOR: "3" })).toMatchObject(role);
+    });
+
+    it("stay the daemon's for a headless process, which has no pane", () => {
+      const env = launchEnv({ ...base, headless: true, thread: threadEnv({}, AGENT_SHELL) });
+      expect(env).toMatchObject({ NO_COLOR: "1", COLORTERM: "truecolor" });
+    });
   });
 });

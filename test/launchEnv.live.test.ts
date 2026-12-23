@@ -1,7 +1,8 @@
 /**
  * One launch environment per Thread (#497), with the real CLI, daemon, Rex, and pi: an attached
  * TUI in a layout's pane whose PATH has `/usr/bin` first runs the git the daemon's PATH finds
- * first, not the pane's. `launchEnv.test.ts` and `attachWrapper.test.ts` own the rules; this
+ * first, not the pane's, and an attached Claude's colors are its pane's to decide, not the
+ * daemon's. `launchEnv.test.ts` and `attachWrapper.test.ts` own the rules; this
  * holds them to a real Rex pane. Opt-in: `REGENT_LIVE=1 vp test run test/launchEnv.live.test.ts`.
  *
  * The daemon's PATH comes from its login shell (#480). The test gives the daemon a scripted login
@@ -15,12 +16,14 @@ import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import { resolveLaunchCommand } from "../src/harness/executable.ts";
 import {
+  CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
   LIVE,
   type LiveFixture,
   makeLiveFixture,
   piDefaultModel,
   POLL,
+  rex,
   SCENARIO_TIMEOUT,
 } from "./liveFixture.ts";
 
@@ -124,6 +127,21 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
       const thread = await live.show(ref);
       expect(thread.lease, JSON.stringify(thread)).toMatchObject({ holder: "headless" });
       expect(live.piShimPids()).toContain(thread.lease.pid);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "an attached Claude is in color though the daemon has an agent shell's NO_COLOR",
+    async () => {
+      live.project("color", { harness: "claude", model: CLAUDE_MODEL });
+      await live.restartDaemonWith({ NO_COLOR: "1" });
+      await live.regent("create", "--project", "color", "--name", "color", "--attach");
+      const { attach } = await live.attached("color:color");
+      // A foreground color of the 256 or the 16 million, as Claude's prompt draws.
+      await expect
+        .poll(() => rex("capture", "-s", attach.block, "-b", attach.block, "--format", "vt"), POLL)
+        .toMatch(/\u001b\[(?:[\d;:]*[;:])?38[;:][25][;:]/);
     },
     SCENARIO_TIMEOUT,
   );
