@@ -8,6 +8,7 @@ priv struct Codex {
     info: HostConfig
     endpoint: str
     thread: str = ""
+    ready: bool = false
     turn: str = ""
     starting: bool = false
     own: bool = false
@@ -138,6 +139,12 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
         let _ = x.pending.remove(id)
         if c.opt_field("error")? is .Some(error) {
             let reason = error.str_or("message", "unknown error")?
+            if op == "thread/name/set" {
+                x.ready = true
+                link.send("session", "", x.thread, x.endpoint)?
+                link.send("activity", "", "Codex could not name the session: $reason", "")?
+                return
+            }
             if op == "thread/backgroundTerminals/clean" || op == "account/rateLimits/read" { return }
             fail Fault { text: "Codex $op: $reason" }
         }
@@ -155,6 +162,11 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
         } else if op == "thread/start" || op == "thread/resume" {
             x.thread = c.field("result")?.field("thread")?.str_or("id", "")?
             if x.thread.is_empty() { fail Fault { text: "Codex gave no thread id" } }
+            // Naming a new thread persists its rollout. The remote TUI cannot
+            // resume an empty thread until that write has completed.
+            x.request(fd, "thread/name/set", "{\"threadId\":${j(x.thread)},\"name\":${j("regent ${x.info.agent.name}")}}")?
+        } else if op == "thread/name/set" {
+            x.ready = true
             let _ = link.send("session", "", x.thread, x.endpoint)?
         }
         return
@@ -176,6 +188,10 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
         "item/started" | "item/completed" => {
             let item = p.field("item")?
             let kind = item.str_or("type", "")?
+            if kind == "contextCompaction" {
+                if method == "item/completed" { link.send("compacted", "", "", "")? }
+                return
+            }
             if kind == "agentMessage" && method == "item/completed" {
                 let text = item.str_or("text", "")?
                 if !text.is_empty() {
@@ -298,7 +314,7 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
     let initialized = false
     let poll_at = 0u64
     loop {
-        if x.thread.is_empty() && now_ms() > deadline { fail Fault { text: "no Codex thread within 25 seconds: ${tail(errors)?}" } }
+        if !x.ready && now_ms() > deadline { fail Fault { text: "no Codex thread within 25 seconds: ${tail(errors)?}" } }
         for line in x.web.read(fd)? {
             x.event(fd, mut link, line) catch {
                 std.json.Bad { .. } => fail Fault { text: "malformed Codex event: ${clip(line, 256)}" }
@@ -316,7 +332,7 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
             x.refresh_until = 0
             x.turn = ""
         }
-        if !x.thread.is_empty() && now_ms() >= poll_at {
+        if x.ready && now_ms() >= poll_at {
             let a = link.poll()?
             if !x.action(fd, mut link, a)? { return }
             poll_at = now_ms() + (if x.turn.is_empty() && !x.starting { 120 } else { 40 })

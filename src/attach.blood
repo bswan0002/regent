@@ -196,6 +196,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         let extra = refresh_role(home, mut a)?
         if !a.shared() {
             a.account = account_key(a, extra)
+            a.launch_instructions = a.instructions.clone()
             a.transcript = transcript(a, extra)
             f.put_agent(a)
         }
@@ -253,6 +254,23 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         a.born = true
     }
     match c.words[1] {
+        "SessionStart" => {
+            let why = std.json.Cursor.new(c.input).str_or("source", "") catch { std.json.Bad { .. } => "" }
+            if why == "compact" || why == "clear" || why == "new" {
+                a.instructions = current_instructions(home, a)
+                if a.harness == "claude" {
+                    let env = refresh_role(home, mut a)?
+                    a.transcript = transcript(a, env)
+                }
+                f.record(Entry { thread: a.id.clone(), event: why.clone() })
+                f.put_agent(a)
+                let context = f.reminder(a, why, "")
+                if !context.is_empty() {
+                    return result("{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":${j(context)}}}")
+                }
+                return result("")
+            }
+        }
         "SubagentStart" | "SubagentStop" => {
             let key = std.json.Cursor.new(c.input).str_or("agent_id", "") catch { std.json.Bad { .. } => "" }
             a.background_event(if c.words[1] == "SubagentStart" { "subagent-start" } else { "subagent-end" }, key, "")?

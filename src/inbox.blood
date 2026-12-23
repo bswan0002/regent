@@ -159,6 +159,10 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     if (turn.any { m => costly(m) }) { a.budget -= 1 }
     a.turn = [m.id.clone() for m in turn]
     a.turn_origin = "regent"
+    if !a.context_due.is_empty() {
+        turn[0].reminder = a.context_due.clone()
+        a.context_due = ""
+    }
     a.interrupt = false
     a.interrupt_sent = false
     a.last = f.now
@@ -441,6 +445,11 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
         a.last = f.now
         f.put_agent(a)
         match p.op {
+            "compacted" => {
+                a.context_due = "compact"
+                f.put_agent(a)
+                f.record(Entry { thread: id.clone(), event: "compaction" })
+            }
             "session" => {
                 if !p.text.is_empty() { a.session = p.text.clone() }
                 a.born = true

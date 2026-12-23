@@ -143,6 +143,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             import compression.zstd
             raw = compression.zstd.decompress(raw)
         request = json.loads(raw or "{}")
+        if "--role-first" in sys.argv and "PARITY_" in str(request) and "count_tokens" not in self.path:
+            if request.get("tools") or "Regent Thread created by" in str(request):
+                self.server.roles.append(str(request).count("ROLE_FIRST_FIXTURE"))
         if "--settings" in sys.argv and "PARITY_" in str(request) and "count_tokens" not in self.path:
             self.server.settings.append({k: request[k] for k in
                                          ("model", "effort", "output_config", "reasoning", "reasoning_effort", "thinking") if k in request})
@@ -294,6 +297,7 @@ def scratch(harness):
             Path(env[key]).mkdir(mode=0o700)
         with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
             server.settings = []
+            server.roles = []
             server.project = project
             server.harness = harness
             url = "http://127.0.0.1:" + str(server.server_port)
@@ -374,7 +378,19 @@ def check_warm(harness):
             cfg = Path(env["REGENT_CONFIG_DIR"])
             cfg.mkdir(exist_ok=True)
             (cfg / "config.toml").write_text("usage_limit_fallback_seconds=3\n")
+        if "--role-first" in sys.argv:
+            import harness_pty
+            roles = Path(env["REGENT_CONFIG_DIR"]) / "roles"
+            roles.mkdir(parents=True, exist_ok=True)
+            (roles / "first.toml").write_text("instructions = 'ROLE_FIRST_FIXTURE'\n")
+            extra += ["--role", "first"]
         r("new", "pilot", "-H", harness, "--permission-mode", "manual", *extra)
+        if "--role-first" in sys.argv:
+            harness_pty.type_first(REGENT, harness, project, env, r)
+            assert r("send", "pilot", "PARITY_ALPHA", "--wait") == "ack ALPHA"
+            assert r.provider.roles[-1] == 1, (harness, r.provider.roles)
+            print(harness, "role present exactly once on the first typed and subsequent delivered turns", flush=True)
+            return
         def show():
             return json.loads(r("show", "pilot"))
         def ask(text, *args):

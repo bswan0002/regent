@@ -82,6 +82,9 @@ priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool need
                 }
             }
         }
+        "instructions" => {
+            let _ = x.local.call("PUT", "/api/experimental/session/${x.session}/instructions/entries/regent", "{\"value\":${j(a.text)}}")?
+        }
         "settings" => {
             let s = std.json.decode<LiveSettings>(a.data) catch { std.json.Bad { .. } => fail Fault { text: "bad OpenCode settings" } }
             x.configure(s.model, s.effort, s.permission, s.effort_changed) catch {
@@ -166,6 +169,7 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
                 let _ = x.inputs.remove(row)
             }
         }
+        "session.compaction.ended" => { let _ = link.send("compacted", "", "", "")? }
         "session.execution.started" => {
             x.running = true
             x.typed = !x.sent

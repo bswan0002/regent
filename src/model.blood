@@ -55,6 +55,8 @@ pub struct Agent {
     pub order: u64 = 0
     pub stop_reason: str = ""
     pub briefing: str = ""
+    pub context_due: str = ""
+    pub launch_instructions: str = ""
     pub backup: Option<Driver> = Option.None
     pub target: Option<Driver> = Option.None
     pub brief_id: str = ""
@@ -214,6 +216,7 @@ pub struct Message {
     pub continuation: bool = false
     pub checkpoint: FileTip = FileTip {}
     pub prompt_hash: str = ""
+    pub reminder: str = ""
     pub native_id: str = ""
     pub answered_by: str = ""
     pub ended_by: str = ""

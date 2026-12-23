@@ -97,6 +97,7 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
     }
     match event {
         "agent_settled" | "compaction_end" => {
+            if event == "compaction_end" && !c.bool_or("aborted", false)? { link.send("compacted", "", "", "")? }
             pi.interrupted = pi.interrupted || c.bool_or("aborted", false)?
             pi.probes = 0
             pi.probe = pi.running

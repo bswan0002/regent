@@ -55,7 +55,15 @@ export default function (pi) {
       else pi.sendUserMessage(JSON.parse(out).prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
     }
   };
-  pi.on("session_start", (_event, ctx) => {
+  const restore = async (ctx, source) => {
+    const raw = await report("SessionStart", ctx, { source });
+    if (!raw.trim()) return;
+    const content = JSON.parse(raw).hookSpecificOutput?.additionalContext;
+    if (content) pi.sendMessage({ customType: "regent-context", content, display: false }, { triggerTurn: false });
+  };
+  pi.on("session_compact", (_event, ctx) => restore(ctx, "compact"));
+  pi.on("session_start", (event, ctx) => {
+    if (event.reason === "new") void restore(ctx, "new");
     // Not awaited: pi finishes starting only when this handler returns.
     void deliver((waiting = {}), ctx);
   });

@@ -87,6 +87,10 @@ pub fn Fleet.prompt(f: Fleet, a: Agent, turn: [Message]) -> str fails { Fault } 
         m.from = f.sender(m.from, a.project)
     }
     let framed = frame(display, served, open)
+    if !turn[0].reminder.is_empty() {
+        let reminder = f.reminder(a, turn[0].reminder, turn[0].id)
+        if !reminder.is_empty() { framed = "$reminder\n\n$framed" }
+    }
     if a.briefing.is_empty() || turn[0].delivery == "steered" { return framed }
     "${a.briefing}\n\n$framed"
 }
@@ -180,4 +184,41 @@ pub fn Fleet.seed(f: Fleet, a: Agent) -> str {
     }
     out.push("</regent-record>")
     out
+}
+
+/// Rebuild from the current inbox at the last possible moment. In particular,
+/// a child that answered after compaction is no longer outstanding.
+pub fn Fleet.reminder(f: Fleet, a: Agent, why: str, skip: str) -> str {
+    let lines: Vec<str> = []
+    if !a.instructions.is_empty() && a.instructions != a.launch_instructions && a.harness != "opencode" {
+        lines.push("Current instructions for ${a.name}:\n${a.instructions}")
+    }
+    for m in f.open_messages() {
+        if m.id == skip || !(m.kind is .Request) { continue }
+        let route = ""
+        if m.to == a.id && !(m.state is .Queued) {
+            let source = f.sender(m.from, a.project)
+            let recipients = [f.sender(r, a.project) for r in m.recipients]
+            let who = if recipients.is_empty() { "No Reply is due." } else { "The Reply goes to ${std.text.join(recipients, ", ")}." }
+            route = "Serving ${m.id} from $source. $who"
+        } else if m.from == a.id {
+            let target = f.sender(m.to, a.project)
+            let batch = if m.batch.is_empty() { "" } else { " Batch ${m.batch} wakes ${if m.join { "once for all" } else { "on each Reply" }}." }
+            route = "Outstanding ${m.id} to $target.$batch"
+        } else { continue }
+        let task = quote(m.body)
+        if why == "compact" && task.len() > 4096 { task = "${clip(task,4096)} (full task in regent_request ${m.id})" }
+        lines.push("$route\n$task")
+    }
+    if lines.is_empty() { return "" }
+    let record = std.text.join(lines, "\n\n").replace("</regent-context>", "&lt;/regent-context&gt;")
+    """
+<regent-context>
+The conversation changed. Check this record before continuing work.
+
+$record
+
+Only the final answer to a Request goes back. A pending regent_wait holds your Reply. A background shell does not. Use regent_fail with a reason if you cannot do the task. Start children with regent_create and give each a self-contained task.
+</regent-context>
+""".trim()
 }

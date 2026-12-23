@@ -165,6 +165,11 @@ async function start({ agent: a, instructions }) {
     settingSources: ["user", "project", "local"], canUseTool,
     env,
     hooks: {
+      SessionStart: [{ hooks: [async input => {
+        if (!["compact", "clear"].includes(input.source)) return {}
+        const additionalContext = await call("_context", input.source)
+        return additionalContext ? { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } } : {}
+      }] }],
       SubagentStart: [{ hooks: [async input => { emit("subagent-start", "", input.agent_id); return {} }] }],
       SubagentStop: [{ hooks: [async input => { emit("subagent-end", "", input.agent_id); return {} }] }],
       Stop: [{ hooks: [async input => { emit("holds", "", "", JSON.stringify(input.background_tasks || [])); return {} }] }],

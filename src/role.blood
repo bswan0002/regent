@@ -234,3 +234,11 @@ pub fn launch_env(home: str, a: Agent, extras: [str]) -> Vec<str> needs { std.sy
     }
     env
 }
+
+pub fn current_instructions(home: str, a: Agent) -> str needs { std.sys.Fs, std.sys.Env } {
+    if a.custom_instructions || a.role.is_empty() { return a.instructions.clone() }
+    try {
+        let p = project_for(home, a.project, a.dir)?
+        resolve_role(home, p, a.role)?.instructions
+    } catch { std.sys.IoError { .. } | Fault { .. } => a.instructions.clone() }
+}

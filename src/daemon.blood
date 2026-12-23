@@ -131,8 +131,8 @@ priv fn operate(home: str, service: Service, mut db: bsqlite.Database, mut f: Fl
 
 priv fn command(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
     if c.words[0] == "_work" || c.words[0] == "_pane" { return worker_call(home, mut f, c)? }
-    if c.words[0] == "_hello" || c.words[0] == "_pulse" || c.words[0] == "_begin" {
-        return from_host(mut f, c)?
+    if c.words[0] == "_hello" || c.words[0] == "_pulse" || c.words[0] == "_begin" || c.words[0] == "_context" {
+        return from_host(home, mut f, c)?
     }
     execute(home, mut f, c)?
 }

@@ -20,6 +20,15 @@ export function query({ prompt, options }) {
       appendFileSync(home + "/turns-" + name, process.pid + "\n")
       writeFileSync(seen, "")
       emit({ type: "system", subtype: "init", session_id: session })
+      if (text.includes("compact fixture")) {
+        writeFileSync(home + "/compacting", "")
+        while (!closed && !existsSync(home + "/changed")) await new Promise(resolve => setTimeout(resolve, 30))
+        if (closed) break
+        const hook = options.hooks.SessionStart[0].hooks[0]
+        const output = await hook({ source: "compact" })
+        finish(output.hookSpecificOutput.additionalContext)
+        continue
+      }
       if (text.includes("background reviewer")) {
         const review = { agent_id: "review-1" }
         const task = { task_type: "local_agent" }

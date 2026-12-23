@@ -93,6 +93,18 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
         if ready.run.is_empty() && !ready.attached && (!ready.lease.is_empty() || (f.pending.any { mid => f.messages.get_view(mid) is .Some(m) && m.to == id && m.due <= f.now })) {
             if !f.native_ready(home, id)? { continue }
         }
+        let .Some(warm) = f.agents.get_view(id) else { continue }
+        if !warm.run.is_empty() && !warm.exit && !warm.role.is_empty() &&
+           (!warm.context_due.is_empty() || (warm.harness == "opencode" && f.now > (f.heartbeat.lookup("role/$id") ?? 0) + 1000)) {
+            let a = f.agent(id)?
+            f.heartbeat.insert("role/$id", f.now)
+            let current = current_instructions(home, a)
+            if current != a.instructions {
+                a.instructions = current
+                f.put_agent(a)
+                if a.harness == "opencode" { f.issue(id, "instructions", "", guide(a, std.sys.Process.self_path()?), "")? }
+            }
+        }
         f.advance(id)?
         let a = f.agent(id)?
         if a.run.is_empty() && !a.pending.is_empty() && !a.attached {
@@ -109,6 +121,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
                 }
             }
             a.account = account_key(a, extra)
+            a.launch_instructions = a.instructions.clone()
             a.transcript = transcript(a, extra)
             a.run = new_session("claude")?
             a.started = f.now
@@ -170,7 +183,7 @@ pub struct HostConfig {
     pub instructions: str
 }
 
-pub fn from_host(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+pub fn from_host(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     let a = f.agent(c.actor)?
     if c.words[0] == "_begin" && !a.lease.is_empty() && c.run == a.lease { return begin_tui(mut f, c)? }
     if c.run.is_empty() || c.run != a.run { fail Fault { text: "host lease expired" } }
@@ -188,6 +201,12 @@ pub fn from_host(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails
     if a.host == 0 {
         a.host = c.pid
         f.put_agent(a)
+    }
+    if c.words[0] == "_context" {
+        if a.harness != "claude" || (c.input != "compact" && c.input != "clear") { fail Fault { text: "unexpected context event" } }
+        a.instructions = current_instructions(home, a)
+        f.record(Entry { thread: a.id.clone(), event: c.input.clone() })
+        return result(j(f.reminder(a, c.input, "")))
     }
     if c.words[0] == "_hello" {
         a.pending = []

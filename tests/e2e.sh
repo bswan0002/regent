@@ -204,6 +204,7 @@ test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
 test_versions() { python3 "$here/service.py" versions || fail versions; }
 test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
 test_launch_environment() { python3 "$here/launch_environment.py" || fail launch_environment; }
+test_compact() { python3 "$here/compact.py" || fail compact; }
 test_background() { python3 "$here/background.py" || fail background; }
 test_receipts() { python3 "$here/receipts.py" || fail receipts; }
 test_swap() { python3 "$here/swap.py" || fail swap; }

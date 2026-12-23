@@ -71,13 +71,7 @@ def exercise(regent, harness, project, env, r, seen_notice):
     def pilot():
         return json.loads(r("show", "pilot"))
     before = pilot()["session"]
-    if harness == "claude":
-        config = Path(env["CLAUDE_CONFIG_DIR"]) / ".claude.json"
-        prefs = json.loads(config.read_text()) if config.exists() else {}
-        prefs.update(hasCompletedOnboarding=True, theme="dark", lastOnboardingVersion="2.1.356",
-                     customApiKeyResponses={"approved": ["scratch-only"]},
-                     projects={str(project): dict(hasTrustDialogAccepted=True)})
-        config.write_text(json.dumps(prefs))
+    prepare(harness, project, env)
     start = pilot()
     ui = NativeUI(regent, project, env, r, harness)
     try:
@@ -130,3 +124,41 @@ def exercise(regent, harness, project, env, r, seen_notice):
         assert start["host"] == pilot()["host"] and start["pid"] == pilot()["pid"]
     assert r("send", "pilot", "PARITY_OMEGA", "--wait") == "ack OMEGA"
     print(harness, "attached delivery and headless resume", flush=True)
+
+
+def prepare(harness, project, env):
+    if harness == "claude":
+        config = Path(env["CLAUDE_CONFIG_DIR"]) / ".claude.json"
+        prefs = json.loads(config.read_text()) if config.exists() else {}
+        prefs.update(hasCompletedOnboarding=True, theme="dark", lastOnboardingVersion="2.1.356",
+                     customApiKeyResponses={"approved": ["scratch-only"]},
+                     projects={str(project): dict(hasTrustDialogAccepted=True)})
+        config.write_text(json.dumps(prefs))
+
+
+def type_first(regent, harness, project, env, r):
+    prepare(harness, project, env)
+    ui = NativeUI(regent, project, env, r, harness)
+
+    def state():
+        return json.loads(r("show", "pilot"))
+
+    try:
+        ui.wait(lambda: state()["attached"])
+        ui.wait(lambda: len(ui.text) > 40)
+        deadline = time.monotonic() + 1.8
+        while time.monotonic() < deadline:
+            ui.pump()
+        if ui.child.poll() is not None:
+            raise AssertionError((ui.child.returncode, ui.text[-1000:], state()["trouble"]))
+        for byte in b"PARITY_URGENT":
+            os.write(ui.master, bytes([byte]))
+            time.sleep(.06)
+        deadline = time.monotonic() + .8
+        while time.monotonic() < deadline:
+            ui.pump()
+        os.write(ui.master, b"\r")
+        ui.wait(lambda: state()["user_at"] and not state()["busy"] and r.provider.roles, seconds=15)
+        assert r.provider.roles[0] == 1, (harness, r.provider.roles)
+    finally:
+        ui.close()

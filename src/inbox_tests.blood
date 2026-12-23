@@ -887,3 +887,32 @@ test "a human turn cannot answer a waiting Request and an empty final is no answ
     f.pulse("bot", Pulse { op: "final", number: 4, text: "result" })?
     assert f.message(mid)?.reply == "result"
 }
+
+test "context after compaction only names work still open at delivery" {
+    let f = world(["boss", "worker"])
+    let boss = f.agent("boss")?
+    boss.harness = "codex"
+    boss.instructions = "new instructions"
+    boss.launch_instructions = "old"
+    f.put_agent(boss)
+    let request = f.post(Draft { from: HUMAN, to: "boss", body: "the task", recipients: .Some([]) })?
+    f.claim("boss")?
+    let check = f.post(Draft { from: "boss", to: "worker", body: "one", join: true, batch: "b1" })?
+    let other = f.post(Draft { from: "boss", to: "worker", body: "two", join: true, batch: "b1" })?
+    f.pulse("boss", Pulse { op: "compacted", number: 1 })?
+    f.settle("boss", true, "")?
+    let before = f.reminder(boss, "compact", "")
+    assert before.contains("Serving $request") && before.contains("No Reply is due") && before.contains("Batch b1 wakes once")
+    assert before.contains("Outstanding $check") && before.contains("Outstanding $other")
+    f.claim("worker")?
+    f.settle("worker", true, "first complete")?
+    let after = f.reminder(boss, "compact", "")
+    assert after.contains("new instructions") && !after.contains("Outstanding $check") && after.contains("Outstanding $other")
+    f.claim("worker")?
+    f.settle("worker", true, "second complete")?
+    f.advance("boss")?
+    let next = f.agent("boss")?
+    assert next.context_due.is_empty()
+    assert next.pending[0].text.contains("the task") && !next.pending[0].text.contains("Outstanding")
+    assert next.pending[0].text.contains("<regent-context>") && next.pending[0].text.contains("second complete")
+}
