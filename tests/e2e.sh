@@ -10,7 +10,7 @@ root=$(cd "$root" && pwd -P)
 export REGENT_CLAUDE_SDK="$here/claude.mjs"
 # Resolve version-manager shims once, before changing HOME to each fixture.
 node=$(node -p process.execPath) || exit 1
-export R PATH="$here/bin:$(dirname "$node"):$PATH"
+export R SHELL="$here/bin/login-shell" PATH="$here/bin:$(dirname "$node"):$PATH"
 unset REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
 export REGENT_DAEMON_IDLE_SECONDS=5
 failures=0
@@ -203,6 +203,7 @@ test_service() { python3 "$here/service.py" service || fail service; }
 test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
 test_versions() { python3 "$here/service.py" versions || fail versions; }
 test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
+test_launch_environment() { python3 "$here/launch_environment.py" || fail launch_environment; }
 test_background() { python3 "$here/background.py" || fail background; }
 test_receipts() { python3 "$here/receipts.py" || fail receipts; }
 test_swap() { python3 "$here/swap.py" || fail swap; }

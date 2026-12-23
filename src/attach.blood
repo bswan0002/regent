@@ -80,10 +80,14 @@ priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys
     }
     let cmd = recorded(cli, l)
     std.sys.in_dir(mut cmd, a.dir)
-    let env = details.env.clone()
+    let env: Vec<str> = []
+    for pair in details.env {
+        let key = pair.split("=")[0].clone()
+        if !pane_key(key) || details.keys.contains(key) { env.push(pair.clone()) }
+    }
     for v in std.sys.Env.vars() {
         if details.keys.contains(v.0) { continue }
-        if v.0.starts_with("REX_") || (["TERM", "TERM_PROGRAM", "COLORTERM", "NO_COLOR", "CLICOLOR", "FORCE_COLOR", "TERMINFO"].any { k => k == v.0 }) {
+        if pane_key(v.0) {
             env = [pair.clone() for pair in env if !pair.starts_with("${v.0}=")]
             env.push("${v.0}=${v.1}")
         }

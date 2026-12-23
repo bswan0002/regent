@@ -28,7 +28,11 @@ pub fn daemon(home: str) needs { std.tasks.Tasks, std.sys.Host, std.sys.ProcSys,
     scope {
         let watcher = fork { emergency(path) }
         defer std.tasks.Task.cancel(move watcher)
-        let error = try { serve(home)?; "" } catch {
+        let patch = daemon_overlay(home)
+        let error = try {
+            provide { std.sys.Env.Overlay(move patch) } { serve(home)? }
+            ""
+        } catch {
             std.sys.IoError { kind, path } => "$kind: $path"
             std.os.Errno { code } => "system error $code"
             Fault { text } => text

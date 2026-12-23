@@ -220,13 +220,13 @@ pub fn refresh_role(home: str, mut a: Agent) -> Vec<str> needs { std.sys.Fs, std
 }
 
 pub fn launch_env(home: str, a: Agent, extras: [str]) -> Vec<str> needs { std.sys.Env } {
-    let env = child_env(home, a)
+    let env = [s.clone() for s in child_env(home, a) if !s.starts_with("REX_SERVER=") && !s.starts_with("CLAUDE_CODE_ARTIFACT=") && !s.starts_with("CLAUDE_CODE_BRIDGE_CHILD_ARTIFACT=")]
     env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
     for kv in extras {
         let key = kv.split("=")[0].clone()
         env = [pair.clone() for pair in env if !pair.starts_with("$key=")]
         if key == "PATH" {
-            let full = "$kv:${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}"
+            let full = "PATH=${search_path(kv[5..].clone(), std.sys.Env.var("PATH") ?? "/usr/bin:/bin")}"
             env.push(full.clone())
             if a.harness == "claude" { env.push("REGENT_LAUNCH_$full") }
         }
