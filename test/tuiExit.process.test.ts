@@ -15,6 +15,8 @@ import { waitOutsideDaemon } from "./realWait.ts";
 const SCRIPT = NodePath.join(import.meta.dirname, "fixtures", "full-screen-tui.ts");
 const ALTERNATE_ON = "\u001B[?1049h";
 const ALTERNATE_OFF = "\u001B[?1049l";
+const SYNC_ON = "\u001B[?2026h";
+const SYNC_OFF = "\u001B[?2026l";
 const KITTY_ON = "\u001B[>1u";
 const KITTY_OFF = "\u001B[<u";
 
@@ -66,24 +68,29 @@ const startKittyTui = (attempts = 5): Effect.Effect<TuiRun, never, Scope.Scope> 
 const type = (run: TuiRun, keys: string) => run.child.stdin.write(`${JSON.stringify(keys)}\n`);
 
 describe("regent tui's terminal", () => {
-  it.effect("repaints unchanged rows when a narrower terminal wraps the old frame", () =>
+  it.effect("repaints even unchanged rows in one synchronized frame on shrink", () =>
     Effect.gen(function* () {
-      const run = yield* startTui;
-      const connecting = "Connecting to the Daemon…";
+      const run = yield* startKittyTui();
       yield* waitOutsideDaemon(
-        "the TUI process fills its original 40 columns",
-        () => run.output.includes(MOUSE_ON) && run.output.includes(connecting),
+        "the TUI process finishes the first frame and keyboard setup",
+        () => run.output.includes(KITTY_ON) && run.output.includes(SYNC_OFF),
         { timeoutMs: 15_000 },
       );
       const start = run.output.length;
       run.child.stdin.write("columns 32\n");
       const resized = () => NodeUtil.stripVTControlCharacters(run.output.slice(start));
-      // Ink can render the old 40-cell rules on the narrower terminal before
-      // useWindowSize commits. They wrap, so skipping unchanged rows leaves
-      // rule fragments in place of the connection status or approval details.
-      yield* waitOutsideDaemon("the 32-column frame", () =>
-        /(?:^|[^─])─{32}\r?\n +◌ Connecting to the Daemon…/.test(resized()),
+      yield* waitOutsideDaemon(
+        "the 32-column frame",
+        () =>
+          /(?:^|[^─])─{32}\r?\n +◌ Connecting to the Daemon…/.test(resized()) &&
+          run.output.endsWith(SYNC_OFF),
       );
+      // A standalone erase exposes a blank pane. Even inside a synchronized
+      // update, painting the old width first exposes wrapped rows on unzoom.
+      const paint = run.output.slice(start);
+      expect(paint.startsWith(SYNC_ON)).toBe(true);
+      expect(paint.lastIndexOf(SYNC_ON)).toBe(0);
+      expect(paint.indexOf(SYNC_OFF)).toBe(paint.length - SYNC_OFF.length);
       type(run, "q");
       yield* waitOutsideDaemon("the resized TUI exits", () => run.closed, { timeoutMs: 15_000 });
     }).pipe(Effect.scoped),

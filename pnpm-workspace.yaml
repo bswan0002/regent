@@ -22,6 +22,7 @@ packageExtensions:
 
 patchedDependencies:
   "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
+  ink@8.0.0: patches/ink@8.0.0.patch
 
 peerDependencyRules:
   allowAny:

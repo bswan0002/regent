@@ -1779,6 +1779,8 @@ export const App = ({
     return framed(
       h(Chat, {
         key: visit.serial,
+        columns,
+        rows: screenRows,
         controls,
         visit,
         typedAhead: () => typedEarly.current === visit,
