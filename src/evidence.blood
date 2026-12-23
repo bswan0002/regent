@@ -104,7 +104,7 @@ pub fn transcript(a: Agent, env: [str]) -> str needs { std.sys.Env } {
     "$home/projects/$key/${a.session}.jsonl"
 }
 
-priv fn hash_text(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+pub fn hash_text(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
 
 /// Taken in the transaction that hands out an Action, even if its ack is lost.
 /// On retransmission we must keep the first boundary, before any native echo.
@@ -169,7 +169,7 @@ priv fn witness(a: Agent, m: Message, line: str) -> (str, str) fails { std.json.
         let message = row.field("message")?
         if message.str_or("role", "")? != "user" { return ("", "") }
         let text = native_text(message)?
-        if hash_text(text) == m.prompt_hash { return ("read", row.str_or("id", "")?) }
+        if hash_text(text) == m.prompt_hash || (text.starts_with("<skill ") && hash_text(authored_pi(text)) == m.prompt_hash) { return ("read", row.str_or("id", "")?) }
         return ("unknown", "")
     }
     ("", "")

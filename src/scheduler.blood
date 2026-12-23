@@ -123,6 +123,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
             a.account = account_key(a, extra)
             a.launch_instructions = a.instructions.clone()
             a.transcript = transcript(a, extra)
+            a.runtime.database = native_database(a, extra)
             a.run = new_session("claude")?
             a.runtime.host_build = std.sys.Process.self_path()?
             a.started = f.now

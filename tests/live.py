@@ -449,6 +449,19 @@ def check_warm(harness):
             print(harness, "stream preview before provider completion, cleared on final", flush=True)
             return
         expect(alpha, "ALPHA")
+        if "--native" in sys.argv:
+            def page():
+                return json.loads(r("history", "pilot", "--native", "--json"))
+            r("set", "pilot", "--instructions", "Read native transcript after idle exit")
+            until(lambda: not show()["host"])
+            state = page()
+            source = show()
+            paths = [source.get("transcript"), source.get("runtime",{}).get("database")]
+            sizes = [Path(p).stat().st_size if p and Path(p).exists() else None for p in paths]
+            print(harness, "native rows", [e["event"] for e in state["rows"]], state["warning"], sizes, flush=True)
+            assert not state["warning"] and any(e["text"] == "ack ALPHA" and e["event"] == "text" for e in state["rows"])
+            assert all("PARITY_ALPHA" not in e["text"] for e in state["rows"])
+            return
         if "--receipts" in sys.argv:
             proof = json.loads(r("requests", alpha, "--json"))[0]
             assert proof["verdict"] == "read" and proof["read_at"] > 0, (harness, proof["verdict"])

@@ -35,6 +35,7 @@ pub struct Runtime {
     pub hook_prompt: str = ""
     pub clearing: bool = false
     pub preview: str = ""
+    pub database: str = ""
 }
 
 /// A named inbox, and what runs when something is in it.

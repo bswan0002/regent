@@ -9,6 +9,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
         call.words = [name.clone(), "--json"]
         for arg in words[1..] { call.words.push(arg.clone()) }
     }
+    if name == "history" && option_given(call.words, "--native") { return native_cli(home, call)? }
     if name == "peek" { return peek(home, call)? }
     if name == "wait" { return wait_for(home, call, false)? }
     if name == "create" {

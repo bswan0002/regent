@@ -74,7 +74,7 @@ pub fn usage(cmd: str) -> str {
         "list" | "ls" => "[--project NAME | --all] [--descendants-of THREAD] [--archived] [--watch]\n  Show Threads in tree order. Watch prints each changed snapshot."
         "show" => "THREAD|ID\n  Show a Thread and its recent turns, or one Message."
         "log" => "THREAD [-f]\n  Follow the Thread log with -f."
-        "history" => "THREAD [--limit N] [--since CURSOR | --before CURSOR]\n  Page through recorded events."
+        "history" => "THREAD [--limit N] [--since CURSOR | --before CURSOR]\n  Page through recorded events. Use --native for the current native session."
         "peek" => "THREAD [--once] [--limit N] [--since CURSOR]\n  Follow a Thread across daemon restarts."
         "send" => "THREAD TEXT|- [--note | --ask | --wait | --join] [--mode queue|steer|interrupt] [--now] [--after DURATION]\n  Default is a note. Use -- to quote text beginning with a dash."
         "ask" => "TEXT|-\n  Ask the parent, or the human at the root."

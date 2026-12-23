@@ -1,0 +1,223 @@
+namespace regent
+
+// Only the reader opens native history, and only for the current session.
+// The daemon supplies the identity and paths it launched, never a host's
+// credentials or the rest of its environment.
+@derive(std.Json)
+pub struct NativeSource {
+    pub thread: str
+    pub harness: str
+    pub session: str
+    pub path: str
+    pub dir: str
+    pub born: bool
+    pub inputs: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct NativePage {
+    pub rows: Vec<Entry> = []
+    pub before: u64 = 0
+    pub parent: str = ""
+    pub warning: str = ""
+}
+
+pub fn native_database(a: Agent, env: [str]) -> str needs { std.sys.Env } {
+    let base = config_value(env, "HOME", a.dir)
+    let file = if a.harness == "codex" {
+        let profile = config_value(env, "CODEX_HOME", "$base/.codex")
+        "${config_value(env, "CODEX_SQLITE_HOME", profile)}/thread_history_1.sqlite"
+    } else if a.harness == "opencode" {
+        let name = config_value(env, "OPENCODE_DB", "opencode.db")
+        if name.starts_with("/") { name.clone() }
+        else { "${config_value(env, "XDG_DATA_HOME", "$base/.local/share")}/opencode/$name" }
+    } else { return "" }
+    if file.starts_with("/") { file } else { std.path.join(a.dir, file) }
+}
+
+pub fn native_source(f: Fleet, thread: Agent, actor: str) -> Response fails { Fault } {
+    if actor != HUMAN { fail Fault { text: "native history is for the human" } }
+    let spec = NativeSource {
+        thread: thread.id.clone(), harness: thread.harness.clone(), session: thread.session.clone(),
+        path: if thread.shared() { thread.runtime.database.clone() } else { thread.transcript.clone() },
+        dir: thread.dir.clone(), born: thread.born
+    }
+    for mid in f.messages.keys_view() {
+        let .Some(m) = f.messages.get_view(mid) else { continue }
+        if m.to != thread.id { continue }
+        if !m.native_id.is_empty() { spec.inputs.push(m.native_id.clone()) }
+        if !m.receipt.is_empty() { spec.inputs.push(m.receipt.clone()) }
+        if !m.prompt_hash.is_empty() { spec.inputs.push(m.prompt_hash.clone()) }
+    }
+    result(std.json.encode(spec))
+}
+
+pub fn native_request(home: str, c: Call, id: str) -> NativeSource needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let read = c.clone()
+    read.words = ["_native", id.clone()]
+    read.id = ""
+    let r = exchange(home, read, 1500)?
+    if r.code != 0 { fail Fault { text: r.error } }
+    std.json.decode<NativeSource>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "bad history source" } }
+}
+
+pub fn native_cli(home: str, c: Call) -> u8 needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let args = parse_args(c.words[1..], ["--native", "--json", "--before=", "--branch="])?
+    let id = one(args, "Thread")?
+    let cursor = std.num.parse_u64(args.get("--before") ?? "0") catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "expected a cursor" } }
+    if cursor > 9223372036854775807 { fail Fault { text: "invalid cursor" } }
+    let read = c.clone()
+    read.words = ["_native", id.clone()]
+    read.id = ""
+    let result = rpc(home, read)?
+    if result.code != 0 { return report(result, args.has("--json"))? }
+    let spec = std.json.decode<NativeSource>(result.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid history response" } }
+    let page = read_native(spec, cursor, args.get("--branch") ?? "")
+    if args.has("--json") { say(std.json.encode(page))? }
+    else {
+        for e in page.rows { say(entry_line(e))? }
+        if !page.warning.is_empty() { std.sys.Stdio.eprintln(page.warning) }
+    }
+    0
+}
+
+pub fn read_native(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } {
+    if s.path.is_empty() || s.session.is_empty() || !s.born { return NativePage {} }
+    if s.harness == "codex" { return codex_history(s, before) }
+    if snapshot(s.path).ino == 0 { return NativePage { warning: "Native history unavailable" } }
+    if s.harness == "opencode" {
+        return sql_history(s, before) catch { _ => NativePage { warning: "Native history unavailable" } }
+    }
+    file_history(s, before, parent) catch {
+        std.sys.IoError { .. } | Fault { .. } | std.json.Bad { .. } => NativePage { warning: "Native history unavailable" }
+    }
+}
+
+pub fn NativePage.append(mut p: NativePage, s: NativeSource, id: str, at: u64, kind: str, text: str) {
+    if text.trim().is_empty() { return }
+    if text.len() > 32768 { p.warning = "Native history shortened" }
+    p.rows.push(Entry { at, thread: s.thread.clone(), event: kind.clone(), text: clip(text, 32768), source: id.clone(), detail: s.session.clone(), status: "native" })
+}
+
+pub fn native_content(m: std.json.Cursor) -> str fails { std.json.Bad } {
+    let .Some(content) = m.opt_field("content")? else { return m.str_or("text", "")? }
+    if content.kind()? is .Str { return content.as_str()? }
+    let texts: Vec<str> = []
+    while content.next_elem()? is .Some(block) {
+        let k = block.str_or("type", "")?
+        if k == "text" || k == "input_text" || k == "output_text" || k == "Text" { texts.push(block.str_or("text", "")?) }
+    }
+    std.text.join(texts, "\n")
+}
+
+priv fn NativePage.from_file(mut p: NativePage, s: NativeSource, row: std.json.Cursor, key: str) fails { std.json.Bad } {
+    let kind = row.str_or("type", "")?
+    if kind == "progress" || kind == "session" || row.bool_or("isSidechain", false)? || row.bool_or("isMeta", false)? || row.bool_or("isCompactSummary", false)? || row.bool_or("isVisibleInTranscriptOnly", false)? { return }
+    let at = stamp(row.str_or("timestamp", "")?)
+    if kind == "compaction" || (kind == "system" && row.str_or("subtype", "")? == "compact_boundary") {
+        p.append(s, key, at, "compaction", "Context compacted")
+        return
+    }
+    let .Some(m) = row.opt_field("message")? else { return }
+    if !(m.kind()? is .Object) { return }
+    let role = m.str_or("role", "")?
+    if role == "user" {
+        if row.str_or("promptSource", "")? == "sdk" || s.inputs.contains(key) { return }
+        let prompt = native_content(m)?
+        if prompt.starts_with("<channel ") || prompt.starts_with("[regent:") || s.inputs.contains(hash_text(prompt)) { return }
+        if s.harness == "pi" {
+            let typed = authored_pi(prompt)
+            if s.inputs.contains(hash_text(typed)) { return }
+            let input = if m.opt_field("timestamp")? is .Some(t) && (try t.as_u64()) is .Ok(n) { "pi:$n" } else { key.clone() }
+            if !s.inputs.contains(input) { p.append(s, input, at, "user", typed) }
+        } else { p.append(s, key, at, "user", prompt) }
+    } else if role == "assistant" {
+        p.append(s, key, at, "text", native_content(m)?)
+        if m.opt_field("content")? is .Some(blocks) && blocks.kind()? is .Array {
+            while blocks.next_elem()? is .Some(block) {
+                let k = block.str_or("type", "")?
+                if k == "tool_use" || k == "toolCall" { p.append(s, block.str_or("id", key)?, at, "tool", block.str_or("name", "tool")?) }
+            }
+        }
+    }
+}
+
+/// Page backwards over full records only. Follow the active branch through
+/// parent ids, never drawing abandoned forks, side chains or tool result data.
+priv fn file_history(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Fault } {
+    let fd = std.sys.Fs.open(s.path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) || st.len == 0 || before > st.len { fail Fault { text: "transcript changed" } }
+    let pi = s.harness == "pi"
+    if pi {
+        let header = std.sys.decode_utf8_lossy(std.sys.Fs.read_exact_at(fd, 0, std.num.min(16384u64, st.len))?).split("\n")[0]
+        let row = std.json.Cursor.new(header)
+        let version = row.field("version")?.as_u64()?
+        if (version != 2 && version != 3) || row.str_or("id", "")?.is_empty() { fail Fault { text: "unknown session header" } }
+        let path = row.str_or("cwd", "")?
+        if row.str_or("type", "")? != "session" || path.is_empty() || (path != s.dir && std.sys.Fs.resolve(path)? != std.sys.Fs.resolve(s.dir)?) {
+            fail Fault { text: "different session" }
+        }
+    }
+    let end = if before == 0 { st.len } else { before }
+    let start = offset(end, 2097152)
+    let data = std.sys.decode_utf8_lossy(std.sys.Fs.read_exact_at(fd, start, end-start)?)
+    let page = NativePage { parent: parent.clone() }
+    let lines = data.split("\n")
+    let cursor = end
+    let i = lines.len()
+    let began = !parent.is_empty()
+    let bytes = 0u64
+    while i > 0 {
+        i -= 1
+        let line = lines[i]
+        if i == 0 && start != 0 {
+            page.before = if cursor == end { start } else { cursor }
+            if cursor == end { page.warning = "Large transcript entry skipped" }
+            break
+        }
+        cursor = offset(cursor, line.len())
+        let next = offset(cursor, 1)
+        if page.rows.len() >= 80 || bytes >= 1048576 { page.before = cursor+line.len(); break }
+        cursor = next
+        if line.trim().is_empty() || (i+1 == lines.len() && before == 0) { continue }
+        if line.len() > 262144 { page.warning = "Large transcript entry skipped"; continue }
+        let row = std.json.Cursor.new(line)
+        let key = row.str_or(if pi { "id" } else { "uuid" }, "") catch { std.json.Bad { .. } => { page.warning = "Partial native history"; continue } }
+        if key.is_empty() { continue }
+        if !pi {
+            if row.str_or("sessionId", "")? != s.session { fail Fault { text: "wrong session" } }
+            if row.bool_or("isSidechain", false)? || row.str_or("type", "")? == "progress" { continue }
+        } else if row.str_or("type", "")? == "session" { break }
+        if began && page.parent != key { continue }
+        began = true
+        let field = if pi { "parentId" } else { "parentUuid" }
+        page.parent = row.str_or(field, "") catch { std.json.Bad { .. } => "" }
+        let saved = page.rows.len()
+        page.from_file(s, row, key) catch { std.json.Bad { .. } => page.warning = "Partial native history" }
+        for n in saved..page.rows.len() { bytes += page.rows[n].text.len() }
+        if page.parent.is_empty() { break }
+    }
+    page.rows.reverse()
+    page
+}
+
+pub fn authored_pi(text: str) -> str {
+    if !text.starts_with("<skill ") { return text.clone() }
+    if !text.starts_with("<skill name=\"") { return "" }
+    let close = "\n</skill>"
+    let parts = text.split(close)
+    let start = text.find("\" location=\"") ?? 0
+    if parts.len() < 2 || start <= 13 { return "" }
+    let name = text[13..start].clone()
+    if name.contains("\"") || name.contains("\n") { return "" }
+    let args = parts[parts.len()-1].trim()
+    if args.is_empty() { "/skill:$name" } else { "/skill:$name $args" }
+}
+
+test "pi saved skill prompts never expose instructions or local paths" {
+    assert authored_pi("<skill name=\"inspect\" location=\"/private\">\nsecret\n</skill>\n\nmore\n</skill>\n\nnow") == "/skill:inspect now"
+    assert authored_pi("<skill name=\"read\" location=\"/hidden\">\nsecret") == ""
+    assert authored_pi("typed") == "typed"
+}

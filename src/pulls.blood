@@ -112,7 +112,7 @@ priv fn repository(path: str) -> Option<Remote> needs { std.sys.Host } fails { F
     best
 }
 
-priv fn stamp(value: str) -> u64 {
+pub fn stamp(value: str) -> u64 {
     let t = std.time.parse_rfc3339(value) catch { std.Malformed { .. } => return 0 }
     if t.ns > 0 { (t.ns / 1_000_000).to_u64() } else { 0 }
 }
