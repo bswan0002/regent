@@ -1,9 +1,6 @@
 /**
- * One client on one connection to a benchmark's Daemon, started by `run.py`. It prints JSON:
- * sequential reads (`thread list` of the seeded Threads) and writes (renames, each a durable
- * commit), as calls a second and latency percentiles. The client always runs on Node, so only the
- * Daemon differs between variants.
- *   node bench/bun-aot/load.ts <socket> <seconds>
+ * `node bench/bun-aot/load.ts <socket> <seconds>`: sequential reads, then renames, from one client.
+ * It always runs on Node, so only the Daemon differs between variants.
  */
 // @effect-diagnostics globalConsole:off -- Prints the measurements.
 // @effect-diagnostics globalTimers:off -- A benchmark's clock.

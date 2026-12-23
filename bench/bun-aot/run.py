@@ -1,11 +1,5 @@
-"""macOS: python3 bench/bun-aot/run.py <out.json> <name>=<installed package root> ...
-
-Compares installed regent packages: Node (`bin/regent.js`), plain Bun running the same JavaScript
-(`<name>=bun:<root>`, with $BUN and $REGENT_SQLITE_LIB), and compiled ones (`bin/regent`).
-Every variant gets its own temporary state, Daemon and fake pi. Each round measures every variant
-once, in a rotated order, so drift on a shared machine reaches all of them alike. README.md has
-the method. The raw samples go to <out.json>; report.py prints the tables.
-"""
+"""python3 bench/bun-aot/run.py <out.json> <name>=<installed package root> ...
+macOS only. `<name>=bun:<root>` runs a Node package's JavaScript on $BUN. README.md has the method."""
 import contextlib, ctypes, fcntl, json, os, pty, select, shutil, struct, subprocess as sp
 import sys, tempfile, termios, threading, time
 from pathlib import Path
@@ -85,6 +79,14 @@ class Variant:
     def stop(self):
         self.run("daemon", "stop")
 
+    def seed(self):
+        for i in range(THREADS):
+            self.run("create", "--project", "bench", "--harness", "pi", "--name", f"t{i}", "--json")
+
+    def remove(self):
+        with contextlib.suppress(Exception): self.stop()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
     @contextlib.contextmanager
     def terminal(self, *args):
         master, slave = pty.openpty()
@@ -99,18 +101,18 @@ class Variant:
             os.close(master); os.close(slave)
 
 
-def cli(v, s):
+def cli(v, record):
     for name, args in [("version", ["--version"]), ("list", ["list", "--json"]), ("show", ["show", "t1", "--json"])]:
         for _ in range(CLI_RUNS):
             _, wall, cpu, rss = v.run(*args)
-            s(f"cli_{name}_ms", wall); s(f"cli_{name}_cpu_ms", cpu)
-        s(f"cli_{name}_maxrss_MB", rss)
+            record(f"cli_{name}_ms", wall); record(f"cli_{name}_cpu_ms", cpu)
+        record(f"cli_{name}_maxrss_MB", rss)
     for i in range(CLI_RUNS):
         _, wall, cpu, _ = v.run("rename", "t1" if i % 2 == 0 else "t1x", "t1x" if i % 2 == 0 else "t1")
-        s("cli_rename_ms", wall); s("cli_rename_cpu_ms", cpu)
+        record("cli_rename_ms", wall); record("cli_rename_cpu_ms", cpu)
 
 
-def ready(v, s):
+def ready(v, record):
     """The Daemon's own start, to its first `daemon.json`-backed connection, polled each ms."""
     import socket
     path = str(v.dir / "daemon.sock")
@@ -127,16 +129,16 @@ def ready(v, s):
         if p.poll() is not None or time.perf_counter() - start > 20:
             raise RuntimeError(f"{v.name}: the Daemon did not start")
         time.sleep(.001)
-    s("daemon_ready_ms", (time.perf_counter() - start) * 1000)
-    s("daemon_ready_cpu_ms", usage(p.pid)[0])
+    record("daemon_ready_ms", (time.perf_counter() - start) * 1000)
+    record("daemon_ready_cpu_ms", usage(p.pid)[0])
     time.sleep(2)
-    s("daemon_idle_MB", usage(p.pid)[1])
+    record("daemon_idle_MB", usage(p.pid)[1])
     v.stop(); reaper.join(10)
     _, wall, _, _ = v.run("daemon", "status")
-    s("cli_cold_start_ms", wall)
+    record("cli_cold_start_ms", wall)
 
 
-def steady(v, s):
+def steady(v, record):
     pid = v.pid()
     cpu0, _ = usage(pid)
     load = json.loads(sp.check_output([NODE, HERE / "load.ts", v.dir / "daemon.sock", LOAD_SECONDS],
@@ -144,16 +146,16 @@ def steady(v, s):
     if load["threads"] != THREADS: raise RuntimeError("seed lost")
     cpu1, footprint = usage(pid)
     calls = load["list"]["calls"] + load["rename"]["calls"]
-    s("daemon_read_per_s", load["list"]["per_s"]); s("daemon_read_p50_ms", load["list"]["p50"])
-    s("daemon_read_p99_ms", load["list"]["p99"]); s("daemon_write_per_s", load["rename"]["per_s"])
-    s("daemon_write_p50_ms", load["rename"]["p50"]); s("daemon_write_p99_ms", load["rename"]["p99"])
-    s("daemon_loaded_MB", footprint)
+    record("daemon_read_per_s", load["list"]["per_s"]); record("daemon_read_p50_ms", load["list"]["p50"])
+    record("daemon_read_p99_ms", load["list"]["p99"]); record("daemon_write_per_s", load["rename"]["per_s"])
+    record("daemon_write_p50_ms", load["rename"]["p50"]); record("daemon_write_p99_ms", load["rename"]["p99"])
+    record("daemon_loaded_MB", footprint)
     time.sleep(1)
     before = usage(pid)[0]; time.sleep(3)
-    s("daemon_idle_cpu_pct", (usage(pid)[0] - before) / 30)
+    record("daemon_idle_cpu_pct", (usage(pid)[0] - before) / 30)
 
 
-def tui(v, s):
+def tui(v, record):
     start = time.monotonic()
     with v.terminal("tui") as (p, fd):
         seen = b""; first = None
@@ -167,14 +169,18 @@ def tui(v, s):
             if first and time.monotonic() - start > first + 1.5: break
         if not first: raise RuntimeError(f"{v.name} tui drew nothing: {seen[-800:]}")
         cpu, footprint = usage(p.pid)
-        s("tui_first_frame_ms", first * 1000); s("tui_cpu_ms", cpu); s("tui_MB", footprint)
-        for _ in range(60):  # Selection moves: a render each.
-            os.write(fd, b"j"); time.sleep(.015)
-            while select.select([fd], [], [], 0)[0]: os.read(fd, 65536)
-        s("tui_60_keys_cpu_ms", usage(p.pid)[0] - cpu)
+        record("tui_first_frame_ms", first * 1000); record("tui_cpu_ms", cpu); record("tui_MB", footprint)
+        # Slower than any variant renders, so none merges moves into fewer renders. The bytes drawn
+        # show that each did the same work.
+        drawn = 0
+        for i in range(60):
+            os.write(fd, b"j" if i % 40 < 20 else b"k")
+            while select.select([fd], [], [], .05)[0]: drawn += len(os.read(fd, 65536))
+        record("tui_60_keys_drawn_KB", drawn / 1000)
+        record("tui_60_keys_cpu_ms", usage(p.pid)[0] - cpu)
 
 
-def adapter(v, s):
+def adapter(v, record):
     env = dict(v.env, REGENT_TOKEN="x", REGENT_SOCKET=str(v.dir / "daemon.sock"),
                REGENT_THREAD="00000000-0000-4000-8000-000000000000")
     start = time.perf_counter()
@@ -190,9 +196,9 @@ def adapter(v, s):
                 if not select.select([p.stdout], [], [], 10)[0]: raise TimeoutError(method)
                 result = json.loads(p.stdout.readline())["result"]
         if not result["tools"]: raise RuntimeError("no tools")
-        s("adapter_ready_ms", (time.perf_counter() - start) * 1000)
+        record("adapter_ready_ms", (time.perf_counter() - start) * 1000)
         time.sleep(1)
-        s("adapter_MB", usage(p.pid)[1])
+        record("adapter_MB", usage(p.pid)[1])
     finally:
         p.terminate()
         try: p.wait(5)
@@ -210,8 +216,7 @@ def main():
             size = sum(p.stat().st_size for p in v.root.rglob("*") if p.is_file() and not p.is_symlink())
             samples["install_MB"] = [size / 1e6]
             # The first Daemon migrates its database, and `create` wants a shell, so neither is measured.
-            for i in range(THREADS):
-                v.run("create", "--project", "bench", "--harness", "pi", "--name", f"t{i}", "--json")
+            v.seed()
         for r in range(ROUNDS):
             for v in variants[r % len(variants):] + variants[:r % len(variants)]:
                 sink = lambda k, x: result["variants"][v.name].setdefault(k, []).append(x)
@@ -219,9 +224,7 @@ def main():
             result["load"].append(os.getloadavg())
             print(f"round {r + 1}/{ROUNDS} {time.time() - started:.0f}s load {os.getloadavg()[0]:.1f}", file=sys.stderr, flush=True)
     finally:
-        for v in variants:
-            with contextlib.suppress(Exception): v.stop()
-            shutil.rmtree(v.dir, ignore_errors=True)
+        for v in variants: v.remove()
     out.write_text(json.dumps(result))
 
 if __name__ == "__main__":

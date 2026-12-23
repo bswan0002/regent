@@ -19,7 +19,8 @@ LABELS = [
         ("daemon_write_p50_ms", "commit p50, ms"), ("daemon_write_p99_ms", "commit p99, ms"),
         ("daemon_idle_cpu_pct", "Daemon idle CPU, %"),
         ("tui_cpu_ms", "TUI CPU to 1.5 s after its first frame, ms"),
-        ("tui_60_keys_cpu_ms", "TUI CPU for 60 key presses, ms")]),
+        ("tui_60_keys_cpu_ms", "TUI CPU for 60 key presses, ms"),
+        ("tui_60_keys_drawn_KB", "the same, drawn, KB")]),
     ("Memory, physical footprint (MB)", [
         ("daemon_idle_MB", "Daemon, 2 s after start"), ("daemon_loaded_MB", "Daemon, after the load"),
         ("tui_MB", "TUI"), ("adapter_MB", "Codex Adapter"),

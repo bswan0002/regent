@@ -2,7 +2,7 @@
 # Runs the tests that drive a real CLI and Daemon against an installed compiled package: only these
 # files run the executable itself. The rest of the suite runs regent in the test's own process.
 # Usage: scripts/bun/test-compiled.sh [tarball] [vitest arguments...]
-#   (default tarball: the one `vp run build:bun` left in dist/bun)
+#   (default tarball: the one `vp run build:bun` left in dist/bun/aot)
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -10,7 +10,7 @@ if [[ ${1:-} == *.tgz ]]; then
   tarball=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
   shift
 else
-  tarball=$(ls "$repo"/dist/bun/regent-*.tgz | head -n 1)
+  tarball=$(ls "$repo"/dist/bun/aot/regent-*.tgz | head -n 1)
 fi
 
 prefix=$(mktemp -d)

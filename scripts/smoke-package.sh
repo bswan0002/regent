@@ -111,7 +111,9 @@ naming_ts=$(grep -rlE "(from|import|require) *[(]?['\"\`][^'\"\`]+\.tsx?['\"\`]"
 grep -q '^=== react@' "$package/BUNDLED-LICENSES.txt" || fail "missing React licence"
 if [ -n "$compiled" ]; then
   runtime=$package/bin/regent
-  [ "$(cd "$scratch/work" && "$node" "$package/bin/regent.js" --version)" = "$(regent --version)" ] ||
+  # Through a link, as a managed install's CLI on PATH is (docs/user/get-started/install.md).
+  ln -s "$package/bin/regent.js" "$scratch/linked"
+  [ "$(cd "$scratch/work" && PATH="$(dirname "$node"):$PATH" "$scratch/linked" --version)" = "$(regent --version)" ] ||
     fail "the installed bin/regent.js does not hand over to the executable"
 else
   runtime=$node

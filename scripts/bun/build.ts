@@ -1,13 +1,7 @@
 /**
- * Packs regent as one compiled executable (docs/research/bun-aot.md): the experimental
- * counterpart of `scripts/build-package.ts`, whose file layout and manifest it keeps, so
- * `scripts/smoke-package.sh` installs and checks both. The tarball is for the platform it was
- * built on, since `bun compile` does not cross-compile.
- *
- * `vp run build:bun [--version 1.2.3] [--variant aot|bytecode|jit] [--out dir]`
- * - aot (default): `bun compile`, machine code and no JIT.
- * - bytecode: `bun build --compile --bytecode`, JavaScriptCore bytecode, the interpreter, and the JIT.
- * - jit: `bun compile --no-aot`, the bundled source, parsed at each start.
+ * `vp run build:bun [--version 1.2.3] [--variant aot|bytecode|jit]`: packs regent as one compiled
+ * executable into dist/bun/<variant>, for this platform only (docs/research/bun-aot.md). It keeps
+ * the file layout of `scripts/build-package.ts`, so `scripts/smoke-package.sh` checks both.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A repo script, not part of the CLI; plain Node keeps it short.
 // @effect-diagnostics globalConsole:off -- Its only output is the tarball's path.
@@ -16,17 +10,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import packageJson from "../../package.json" with { type: "json" };
-import { isReleaseVersion, localVersion, readCommitBuild } from "../../src/buildIdentity.ts";
 import { ENTRIES, ENTRY_NAMES, NATIVE_BIN } from "../../src/regentFiles.ts";
-import { bundledLicences } from "../notices.ts";
+import { bundledLicences, copyAsIs, packageVersion } from "../packageParts.ts";
 
 /** `bun compile` is experimental, so a build names the exact Bun it was tested with. */
 const BUN = "1.5.0";
 const REPO = NodePath.resolve(import.meta.dirname, "../..");
-/** As build-package.ts's: the licences, Claude's marketplace, and the plugin it lists. */
-const AS_IS = ["LICENSE", "THIRD_PARTY_NOTICES.md", ".claude-plugin", "plugins"];
 const { platform, arch } = process;
-const PLUGIN_TESTS = NodePath.join(REPO, "plugins", "regent", "tests");
 const COMPILE: Readonly<Record<string, ReadonlyArray<string>>> = {
   aot: ["compile"],
   // Split, so a process loads only the modules it imports, as the other builds do.
@@ -38,24 +28,19 @@ const { values } = NodeUtil.parseArgs({
   options: {
     version: { type: "string" },
     variant: { type: "string", default: "aot" },
-    out: { type: "string", default: NodePath.join(REPO, "dist", "bun") },
   },
 });
 const compile = COMPILE[values.variant];
 if (compile === undefined) throw new Error(`--variant takes ${Object.keys(COMPILE).join(", ")}.`);
-const requested = values.version?.replace(/^v/, "");
-if (requested !== undefined && !isReleaseVersion(requested)) {
-  throw new Error(`--version ${values.version} is not a release's semver version, such as 1.2.3.`);
-}
-const version = requested ?? localVersion(readCommitBuild(REPO));
+const version = packageVersion(values.version);
 
 const bun = process.env["BUN"] ?? "bun";
 const found = NodeChildProcess.execFileSync(bun, ["--version"], { encoding: "utf8" }).trim();
 if (found !== BUN) throw new Error(`Building needs Bun ${BUN}, and ${bun} is ${found}.`);
 
-const OUT = NodePath.resolve(values.out);
+const OUT = NodePath.join(REPO, "dist", "bun", values.variant);
 const PACKAGE = NodePath.join(OUT, "package");
-NodeFS.rmSync(PACKAGE, { recursive: true, force: true });
+NodeFS.rmSync(OUT, { recursive: true, force: true });
 const inPackage = (...parts: ReadonlyArray<string>) => {
   const path = NodePath.join(PACKAGE, ...parts);
   NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
@@ -118,6 +103,7 @@ for (const name of ENTRY_NAMES) {
     name === "piExtension"
       ? `export { default } from "../../piExtension.js";\n`
       : [
+          `#!/usr/bin/env node`,
           `import { fileURLToPath } from "node:url";`,
           `const runtime = fileURLToPath(new URL("${up}/${NATIVE_BIN}", import.meta.url));`,
           `const args = [runtime, fileURLToPath(import.meta.url), ...process.argv.slice(2)];`,
@@ -125,14 +111,11 @@ for (const name of ENTRY_NAMES) {
           `process.execve(runtime, args, process.env);`,
           ``,
         ].join("\n"),
+    // A managed install's link on PATH names bin/regent.js.
+    { mode: 0o755 },
   );
 }
-for (const file of AS_IS) {
-  NodeFS.cpSync(NodePath.join(REPO, file), inPackage(file), {
-    recursive: true,
-    filter: (source) => source !== PLUGIN_TESTS,
-  });
-}
+copyAsIs(PACKAGE);
 NodeFS.writeFileSync(
   inPackage("BUNDLED-LICENSES.txt"),
   bundledLicences([...compiled, ...extended]),
@@ -156,9 +139,6 @@ NodeFS.writeFileSync(
   )}\n`,
 );
 
-for (const file of NodeFS.readdirSync(OUT)) {
-  if (file.endsWith(".tgz")) NodeFS.rmSync(NodePath.join(OUT, file));
-}
 NodeChildProcess.execFileSync("npm", ["pack", "--silent", "--pack-destination", OUT], {
   cwd: PACKAGE,
 });

@@ -195,8 +195,11 @@ jobs:
 
       - name: Build the tarballs
         run: |
-          vp run build:bun --out "$RUNNER_TEMP/local"
-          vp run build:bun --version 0.0.1 --out "$RUNNER_TEMP/release"
+          mkdir "$RUNNER_TEMP/local" "$RUNNER_TEMP/release"
+          vp run build:bun --version 0.0.1
+          mv dist/bun/aot/regent-*.tgz "$RUNNER_TEMP/release"
+          vp run build:bun
+          cp dist/bun/aot/regent-*.tgz "$RUNNER_TEMP/local"
 
       - name: Install, run, and upgrade it
         run: vp run smoke:package "$RUNNER_TEMP"/local/regent-*.tgz "$RUNNER_TEMP"/release/regent-0.0.1.tgz

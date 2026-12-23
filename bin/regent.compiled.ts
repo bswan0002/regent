@@ -1,9 +1,7 @@
 /**
- * The entry of the executable `scripts/bun/build.ts` compiles, in place of `bin/regent.ts`. One
- * executable holds every process regent runs from its own files. Regent starts each as
- * `<runtime> <entry file> ...arguments` (`src/regentFiles.ts`), and the plugin's launchers do the
- * same through `REGENT_NODE`. So an entry's file as the first argument picks that entry, and
- * anything else is the CLI's.
+ * The compiled executable's entry (`scripts/bun/build.ts`). Regent and the plugin's launchers start
+ * each process as `<runtime> <entry file> ...arguments`, so an entry's file as the first argument
+ * picks that entry, and anything else is the CLI's.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs before any Effect runtime loads.
 import * as NodeConsole from "node:console";

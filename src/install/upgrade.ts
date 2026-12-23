@@ -167,7 +167,7 @@ export const processRun =
 const packageBuild: Build = Effect.fn("upgrade.packageBuild")(function* (dir, run) {
   yield* run("vp", ["install", "--frozen-lockfile"], { cwd: dir });
   yield* run("vp", ["run", COMPILED ? "build:bun" : "build:package"], { cwd: dir });
-  const dist = NodePath.join(dir, "dist");
+  const dist = NodePath.join(dir, "dist", ...(COMPILED ? ["bun", "aot"] : []));
   const tarball = NodeFS.readdirSync(dist).find((file) => file.endsWith(".tgz"));
   if (tarball === undefined) {
     return yield* new UpgradeFailed({ reason: `the build left no tarball in ${dist}.` });
