@@ -80,7 +80,7 @@ priv fn Report.file(mut report: Report, key: str, path: str, needed: bool) needs
     }
 }
 
-priv fn version_text(text: str) -> str {
+pub fn version_text(text: str) -> str {
     for word in text.trim().replace("\n", " ").split(" ") {
         let s = if word.starts_with("v") { word[1..].clone() } else { word.clone() }
         if release_version(s) { return s }
@@ -294,7 +294,7 @@ pub fn health(home: str, fix: bool) -> Report needs { std.sys.Host } fails { std
     let needs_claude = required.contains("claude")
     let _ = report.binary(home, data, "git", if wt { "2.43.0" } else { "" }, wt)
     if wt || !executable("wt", data.search).is_empty() { let _ = report.binary(home, data, "wt", "", wt) }
-    let _ = report.binary(home, data, "rex", "0.1.0-preview.25", false)
+    let _ = report.binary(home, data, "rex", REX_MINIMUM, false)
     let _ = report.binary(home, data, "node", "20.0.0", needs_claude)
     for (driver, version) in [("claude", ""), ("pi", "0.84.4"), ("codex", "0.171.0"), ("opencode", "2.4.6")] {
         let needed = required.contains(driver)

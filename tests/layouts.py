@@ -130,6 +130,83 @@ def layouts():
     run("create", "--name", "local", "--here", "task", cwd=project)
     assert read("show", "demo:local")["user_at"]
     assert not read("show", "demo:local")["attached"]
+    project_paths(project, p)
+    old_rex()
+
+
+def project_paths(project, file):
+    """A project's or role's relative path starts at the project root, wherever the Thread works."""
+    script = project / "layouts/place.sh"
+    script.parent.mkdir()
+    script.write_text(layout.read_text())
+    script.chmod(0o700)
+    settings = file.read_text()
+    assert settings.startswith('layout="tab"')
+    elsewhere = home / "elsewhere"
+    elsewhere.mkdir()
+    run("new", "placed", "--dir", str(elsewhere), cwd=project)
+    for value, argv in (('"layouts/place.sh"', [str(script)]),
+                        ('["./layouts/place.sh","empty"]', [str(script), "empty"]),
+                        (f'"{layout}"', [str(layout)]),
+                        ('["place","empty"]', ["place", "empty"])):
+        file.write_text(settings.replace('layout="tab"', "layout=" + value))
+        plan = read("attach", "demo:placed", "--dry-run")
+        assert [os.path.normpath(plan["argv"][0]), *plan["argv"][1:]] == argv and plan["request"]["cwd"] == str(elsewhere), plan
+    file.write_text(settings)
+    (config / "roles/placer.toml").write_text('layout="layouts/place.sh"\n')
+    run("new", "by-role", "--role", "placer", "--dir", str(elsewhere), cwd=project)
+    assert read("attach", "demo:by-role", "--dry-run")["argv"] == [str(script)]
+    run("attach", "demo:by-role", "--no-focus")
+    until(lambda: read("show", "demo:by-role")["attached"])
+    assert run("send", "demo:by-role", "end", "--wait") == "from the TUI"
+    done("demo:by-role")
+    # A name from [layouts] still starts at the configuration directory.
+    assert read("attach", "demo:by-role", "--layout", "fixture", "--dry-run")["argv"] == [str(layout)]
+    run("new", "stray", "--role", "placer", "--dir", str(elsewhere))
+    assert "no project" in run("attach", "stray", "--dry-run", fail=True)
+
+
+def old_rex():
+    """No layout or TUI starts when Rex cannot say whether its pane is open."""
+    fake = binary.read_text()
+    calls = home / "rex-calls"
+
+    def versions(client, server):
+        binary.write_text(f"""#!/bin/sh
+echo "$*" >> '{calls}'
+case "$*" in
+  "--autostart=false version") echo 'rex {client}' ;;
+  "--autostart=false server status --json") {server} ;;
+  *) echo '{{}}' ;;
+esac
+""")
+
+    run("new", "guarded")
+    observed = home / "observed"
+    observed.unlink()
+    good = "echo '{\"rex_version\":\"1.0.1\"}'"
+    old = "echo '{\"rex_version\":\"0.1.0-preview.22\"}'"
+    for client, server, why in (("0.1.0-preview.24", good, "the rex CLI is 0.1.0-preview.24"),
+                                ("1.0.1", old, "the Rex server is 0.1.0-preview.22")):
+        versions(client, server)
+        for flags in ([], ["--layout", "fixture"], ["--here"]):
+            error = run("attach", "guarded", *flags, fail=True, env={"REX_BLOCK": "block:here"})
+            assert why in error and "Upgrade Rex" in error, (flags, error)
+        assert why in read("show", "guarded")["layout_failure"]
+        assert why in run("create", "--name", "unborn", "--here", "task", fail=True, env={"REX_BLOCK": "block:here"})
+        run("show", "unborn", fail=True)
+        assert not read("show", "guarded")["attached"] and not observed.exists()
+    assert {line.split(" ", 1)[1] for line in calls.read_text().splitlines()} == {"version", "server status --json"}
+    # Outside Rex nothing depends on it, and a server that cannot answer is not judged.
+    run("create", "--name", "outside", "--here", "task")
+    assert read("show", "outside")["user_at"]
+    versions("0.1.0-preview.25", "exit 1")
+    run("attach", "guarded", "--layout", "fixture", "--no-focus")
+    until(lambda: read("show", "guarded")["attached"])
+    assert not read("show", "guarded")["layout_failure"]
+    assert run("send", "guarded", "end", "--wait") == "from the TUI"
+    done("guarded")
+    binary.write_text(fake)
 
 
 def pane():

@@ -33,6 +33,8 @@ Not run here: `scripts/check.sh`, `blood test`, `tests/e2e.sh`, `tests/live.py`,
 | 18 | P7 | Read | Hooks are refused `rename` and `unarchive`, and allowed `cancel` on a wait. | The reverse of each | `guard_hook` in `src/hooks.blood:130` |
 | 19 | P8, P11 | Read | Only `doctor` checks the Rex version. | Also refuses an attach when Rex is too old (#755) | `src/doctor.blood:298` |
 
+Gaps 3 and 19 are fixed on this branch, with tests in `tests/layouts.py` and `src/rex.blood`. The table describes `eaf2e7f8`.
+
 Gaps 1, 2, 9, 13 and 14 matter most: they change what is allowed to run, or leave the user with no way forward.
 
 ## Open rows

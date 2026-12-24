@@ -5,6 +5,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
     let call = request(words)?
     let name = words[0].clone()
     let here = (name == "create" || name == "new") && parse_args(words[1..], THREAD_OPTIONS)?.has("--here")
+    if here { check_here(words)? }
     if here && !option_given(call.words, "--json") {
         call.words = [name.clone(), "--json"]
         for arg in words[1..] { call.words.push(arg.clone()) }

@@ -40,12 +40,11 @@ priv fn resolve_layout(home: str, a: Agent, p: Project, args: Args) -> Layout ne
         layout.source = "built in"
         ["tab"]
     }
-    let config = config_dir(home)
     let table = read_settings(home)?.source.sub("layouts")?
     let name = source[0].clone()
     if source.len() == 1 && table.has(name) {
         layout.source = "${layout.source} → ${table.origin}.$name"
-        layout.args = command_path(config, table, name)?
+        layout.args = command_path(config_dir(home), table, name)?
     } else if source.len() == 1 && (name == "tab" || name == "float") {
         layout.rex = rex_program()
     } else if explicit is .Some(_) || (source.len() == 1 && !name.contains("/") && !name.contains(".")) {
@@ -53,7 +52,12 @@ priv fn resolve_layout(home: str, a: Agent, p: Project, args: Args) -> Layout ne
     } else {
         layout.args = source.clone()
         let program = expand_path(name)?
-        layout.args[0] = if !program.starts_with("/") && (source.len() == 1 || program.contains("/")) { std.path.join(config, program) } else { program }
+        if !program.starts_with("/") && (source.len() == 1 || program.contains("/")) {
+            // Only [layouts] is relative to the configuration directory.
+            if p.info.name.is_empty() { fail Fault { text: "layout $name is relative, and ${a.name} has no project to find it in. Use an absolute path, ~/ or a name from [layouts]" } }
+            program = std.path.join(p.info.root, program)
+        }
+        layout.args[0] = program
     }
     layout.name = name
     layout
@@ -144,6 +148,7 @@ pub fn open_layout(home: str, job: Job, link: Link) -> Response needs { std.sys.
         focus_block(l, l.current)?
         return result("")
     }
+    check_rex(l)?
     let since = now_ms()
     if l.args.is_empty() { open_rex(l)? }
     else {
