@@ -1016,3 +1016,56 @@ test "multiple skills stay in order and disambiguate a path bearing the same nam
         }
     }
 }
+
+test "a dialog is denied once and leaves one item until the human sends a message" {
+    let f = world(["lead", "a"])
+    f.now = 5000
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    f.post(Draft { from: HUMAN, to: "a", body: "work", kind: .Request })?
+    f.advance("a")?
+    assert f.pulse("a", Pulse {})?.op == "prompt"
+    let asked = Pulse { ack: 1, number: 1, op: "dialog", id: "tool-1", text: "AskUserQuestion", data: "Which database? (sqlite / pg)" }
+    let answer = f.pulse("a", asked)?
+    assert answer.op == "deny" && answer.id == "tool-1" && answer.text.contains("in their inbox")
+    // The ack was lost, so the host sends the event again.
+    assert f.pulse("a", asked)?.seq == answer.seq && f.agent("a")?.pending.len() == 1
+    f.inspect(Settings { source: Table { origin: "test" } })
+    let items = [i.clone() for i in f.attention(false) if i.kind == "dialog"]
+    assert items.len() == 1 && items[0].summary.contains("Which database? (sqlite / pg)")
+    assert f.agent("a")?.approvals.is_empty()
+
+    let plan = Pulse { ack: answer.seq, number: 2, op: "dialog", id: "tool-2", text: "ExitPlanMode", data: "1. Do it." }
+    assert f.pulse("a", plan)?.text.contains("Stop here")
+    f.pulse("a", Pulse { ack: answer.seq + 1, number: 3, op: "dialog", text: "MCP elicitation", data: "github: Sign in" })?
+    assert f.agent("a")?.pending.is_empty()
+    let later = [i.clone() for i in f.attention(true) if i.kind == "dialog"]
+    assert later.len() == 1 && later[0].id == items[0].id && later[0].summary.contains("github: Sign in")
+
+    f.post(Draft { from: "lead", to: "a", body: "carry on" })?
+    f.post(Draft { from: HUMAN, to: "a", body: "tomorrow", due: 9000 })?
+    f.now = 10000
+    f.release_due()?
+    assert f.attention(false).any { i => i.kind == "dialog" }
+    f.post(Draft { from: HUMAN, to: "a", body: "sqlite" })?
+    assert !(f.attention(false).any { i => i.kind == "dialog" })
+
+    f.pulse("a", Pulse { ack: answer.seq + 1, number: 4, op: "dialog", text: "confirm", data: "Delete?" })?
+    assert f.attention(false).any { i => i.kind == "dialog" && i.summary.contains("confirm: Delete?") }
+    f.halt("a", HUMAN, "", true)?
+    assert !(f.attention(false).any { i => i.kind == "dialog" })
+}
+
+test "a child asks its parent, but its plan still reaches the human" {
+    let f = world(["lead", "a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.parent = "lead"
+    f.put_agent(a)
+    let answer = f.pulse("a", Pulse { number: 1, op: "dialog", id: "q", text: "AskUserQuestion", data: "Which?" })?
+    assert answer.op == "deny" && answer.text.contains("regent_ask") && f.attention(true).is_empty()
+    f.pulse("a", Pulse { ack: 1, number: 2, op: "dialog", id: "p", text: "ExitPlanMode", data: "1. Do it." })?
+    let items = f.attention(false)
+    assert items.len() == 1 && items[0].summary.contains("1. Do it.") && items[0].how.contains("--permission-mode")
+}

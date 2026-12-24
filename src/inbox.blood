@@ -75,7 +75,10 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     }
     m.delivery = if d.due > f.now { "delayed" } else if d.category == "notice" { "quiet" } else { "queued" }
     if d.to != HUMAN && d.due <= f.now {
-        if d.from == HUMAN { f.spoken_to(d.to)? }
+        if d.from == HUMAN {
+            f.spoken_to(d.to)?
+            f.resolve_notice("dialog/${d.to}")
+        }
         let a = f.agent(d.to)?
         if a.stopped || a.conflict || (costly(m) && (a.budget == 0 || (f.open_messages().any { o => o.to == d.to && o.held }))) {
             m.held = true
@@ -550,6 +553,17 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                     f.put_agent(a)
                 }
             }
+            // A request for a person that is no approval. `text` is the harness's own method and `data`
+            // is what it asked. With an `id` the harness still waits, and the denial says what to do.
+            "dialog" => {
+                let child = !a.parent.is_empty()
+                if !p.id.is_empty() { f.issue(id, "deny", p.id, dialog_answer(p.text, child), "")? }
+                if !a.archived && !(child && dialog_question(p.text)) {
+                    let (what, how) = dialog_notice(p.text, clip(p.data, 2000), id)
+                    f.record(Entry { thread: id.clone(), event: "activity", message: a.turn.get_cloned(0) ?? "", text: "${a.name} $what" })
+                    f.notice(Alert { key: "dialog/$id", kind: "dialog", thread: id.clone(), sticky: true, summary: "${a.name} $what", how })
+                }
+            }
             "withdraw" => {
                 a.approvals = [v.clone() for v in a.approvals if v.key != p.id]
                 f.put_agent(a)
@@ -698,7 +712,7 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
         a.brief_id = ""
         a.target = .None
     }
-    if archive { f.resolve_notice("swap/$id") }
+    if archive { f.resolve_notice("swap/$id"); f.resolve_notice("dialog/$id") }
     if !archive { a.briefing = f.stop_summary(a, by, reason) }
     if archive {
         f.resolve_notice("turn/$id")

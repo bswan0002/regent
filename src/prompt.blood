@@ -157,6 +157,33 @@ pub fn Fleet.stop_summary(f: Fleet, a: Agent, by: str, why: str) -> str {
     text
 }
 
+/// The harnesses' own ways to ask their user something. A child asks its parent instead.
+pub fn dialog_question(method: str) -> bool {
+    method == "AskUserQuestion" || method == "item/tool/requestUserInput" || method == "question"
+}
+
+pub fn dialog_answer(method: str, child: bool) -> str {
+    if dialog_question(method) {
+        if child { return "Use regent_ask. Nobody is at this terminal." }
+        return "Nobody is watching this Thread, so the human cannot answer now. Regent put your question in their inbox. If you can go on without the answer, do. Otherwise end your turn and say what you need. The answer comes as a message."
+    }
+    if method == "ExitPlanMode" { return "Regent put your plan in the human's inbox. Stop here. Their feedback or go-ahead comes as a message." }
+    "Nobody is watching this Thread, so Regent cancelled this request. The human can see it in their inbox."
+}
+
+/// What the human reads about it, and what they can do.
+pub fn dialog_notice(method: str, detail: str, id: str) -> (str, str) {
+    let about = if detail.is_empty() { "" } else { ": $detail" }
+    let how = "send $id TEXT"
+    if method == "ExitPlanMode" {
+        return ("proposed a plan and waits for your go-ahead$about", "$how. To let it carry out the plan, first set $id --permission-mode MODE")
+    }
+    let what = if dialog_question(method) { "asked you a question$about" }
+        else if method.contains("elicitation") { "had an MCP server ask for your input$about. Regent cancelled the request" }
+        else { "asked for a person ($method$about). Regent cancelled it because nobody is at its terminal" }
+    (what, how)
+}
+
 pub fn ask_brief(a: Agent, next: str) -> str {
     "This Thread (${a.name}) is moving to $next. Write a brief for its next session. Cover the goal, progress, decisions, remaining work and any open Requests. Include useful paths. Omit credentials. Do not start any work. Your final message is the brief."
 }
