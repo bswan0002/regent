@@ -231,28 +231,52 @@ priv fn Scan.keep(mut out: Scan, at: u64, line: [u8], marks: [str], cut: bool) {
     out.rows.push(FileRow { at, text: std.sys.decode_utf8_lossy(line.to_vec()) })
 }
 
-priv fn claude_witness(row: std.json.Cursor, receipt: str, attached: bool, live: bool) -> bool fails { std.json.Bad } {
+/// The text of a prompt that Claude took. A TUI that still runs has queued
+/// input in hand and will take it too.
+priv fn claude_input(row: std.json.Cursor, live: bool) -> str fails { std.json.Bad } {
+    let kind = row.str_or("type", "")?
+    if kind == "user" && row.opt_field("message")? is .Some(message) { return native_text(message)? }
+    if kind == "attachment" && row.opt_field("attachment")? is .Some(info) && info.str_or("type", "")? == "queued_command" { return info.str_or("prompt", "")? }
+    if live && kind == "queue-operation" && row.str_or("operation", "")? == "enqueue" { return row.str_or("content", "")? }
+    ""
+}
+
+/// Whether a row of Claude's session shows this input: read, unread or unknown.
+priv fn claude_witness(row: std.json.Cursor, m: Message, attached: bool, live: bool) -> str fails { std.json.Bad } {
     // Reads to the end first: a row cut short can still give up its first fields.
     row.raw()?
-    let kind = row.str_or("type", "")?
-    if kind == "user" {
-        if row.str_or("uuid", "")? == receipt { return true }
+    if row.str_or("type", "")? == "user" {
+        if row.str_or("uuid", "")? == m.receipt { return "read" }
         if row.opt_field("mergedSendUuids")? is .Some(batch) {
-            while batch.next_elem()? is .Some(item) { if item.as_str()? == receipt { return true } }
+            while batch.next_elem()? is .Some(item) { if item.as_str()? == m.receipt { return "read" } }
         }
-        if attached && row.opt_field("message")? is .Some(message) { return channel_names(native_text(message)?, receipt) }
     }
-    if kind == "attachment" && row.opt_field("attachment")? is .Some(info) && info.str_or("type", "")? == "queued_command" {
-        if info.str_or("source_uuid", "")? == receipt { return true }
-        if attached { return channel_names(info.str_or("prompt", "")?, receipt) }
-    }
-    // A TUI that still runs has this input in hand and will take it.
-    live && attached && kind == "queue-operation" && row.str_or("operation", "")? == "enqueue" && channel_names(row.str_or("content", "")?, receipt)
+    if row.opt_field("attachment")? is .Some(info) && info.kind()? is .Object && info.str_or("source_uuid", "")? == m.receipt { return "read" }
+    if !attached { return "unread" }
+    let text = claude_input(row, live)?
+    if channel_names(text, m.receipt) { return "read" }
+    hook_shows(text, m)
 }
 
 /// The wrapper names the delivery. A body can quote another one's id.
 priv fn channel_names(text: str, receipt: str) -> bool {
     text.starts_with("<channel ") && text[0..text.find(">") ?? text.len()].contains("id=\"$receipt\"")
+}
+
+priv const HOOK_NOTE: str = "Messages from Regent"
+
+/// A hook that wakes Claude can name no delivery, so its text has to match.
+/// Text that Claude changed can still be this input: never call it unread.
+priv fn hook_shows(text: str, m: Message) -> str {
+    let start = "\n<system-reminder>\n$HOOK_NOTE "
+    let end = "\n\n</system-reminder>"
+    if !text.starts_with("<task-notification>") || !text.contains(start) { return "unread" }
+    let at = (text.find(start) ?? 0) + start.len()
+    if !text.ends_with(end) || text.len() < at + end.len() { return "unknown" }
+    let prompt = text[at..text.len()-end.len()].clone()
+    // Claude escapes its own closing tag inside a prompt.
+    let plain = prompt.replace("&lt;/system-reminder>", "</system-reminder>")
+    if hash_text(prompt) == m.prompt_hash || hash_text(plain) == m.prompt_hash { "read" } else { "unknown" }
 }
 
 /// Claude names each input by the id Regent gave it, and nowhere before it takes it.
@@ -261,14 +285,14 @@ pub fn proof_after(a: Agent, m: Message, data: str, live: bool = false) -> (str,
     for line in data.lines() {
         if line.is_empty() { continue }
         let row = std.json.Cursor.new(line)
-        let read = claude_witness(row, m.receipt, a.attached, live) catch {
+        let shown = claude_witness(row, m, a.attached, live) catch {
             std.json.Bad { .. } => {
                 if !a.attached && line.contains(m.receipt) { return ("read", m.receipt.clone()) }
-                if !line.contains("\"type\":\"assistant\"") { state = "unknown" }
-                false
+                if line.contains("\"type\":\"assistant\"") { "unread" } else { "unknown" }
             }
         }
-        if read { return ("read", row.str_or("uuid", "") catch { std.json.Bad { .. } => "" }) }
+        if shown == "read" { return ("read", row.str_or("uuid", "") catch { std.json.Bad { .. } => "" }) }
+        if shown == "unknown" { state = shown }
     }
     (state, "")
 }
@@ -385,7 +409,7 @@ pub fn Fleet.recover_file(mut f: Fleet, id: str, live: bool = false) needs { std
     if a.harness == "claude" {
         for m in sent {
             if m.verdict == "read" && (live || a.attached) { continue }
-            let found = scan(a.transcript, m.checkpoint, true, [m.receipt.clone()]) catch { std.sys.IoError { .. } => .None }
+            let found = scan(a.transcript, m.checkpoint, true, [m.receipt.clone(), HOOK_NOTE.clone()]) catch { std.sys.IoError { .. } => .None }
             let .Some(s) = found else { continue }
             let (verdict, row) = proof_after(a, m, std.text.join([r.text.clone() for r in s.rows], "\n"), live)
             f.settle_file(a, m, if s.held || verdict == "read" { verdict } else { "unknown" }, row, live)?
@@ -416,7 +440,7 @@ pub fn lost_error(harness: str, text: str) -> bool {
     match harness {
         "pi" => s.contains("pi session is missing")
         "claude" => s.contains("no conversation found") || s.contains("session not found") || s.contains("no session found")
-        "opencode" => s.contains("404") && s.contains("/api/session/")
+        "opencode" => s.contains("sessionnotfounderror")
         "codex" => s.contains("no rollout found") || s.contains("thread not found") || s.contains("no such thread")
         _ => false
     }

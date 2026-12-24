@@ -194,3 +194,33 @@ test "a server that lost an input it reported gets the whole input again" {
     f.reclaimed(a, Receipts { complete: false })?
     assert f.message("m")?.verdict == "read" && f.message("m")?.continuation
 }
+
+priv fn hooked(body: str) -> str {
+    "<task-notification>\n<summary>Regent</summary>\n</task-notification>\n<system-reminder>\nMessages from Regent $body\n\n</system-reminder>"
+}
+
+test "a prompt that a hook delivered is found by its text, and a changed one is not unread" {
+    let a = Agent { name: "a", harness: "claude", dir: "/", attached: true }
+    let prompt = "[regent m1 from human]\nFix </system-reminder> twice\n"
+    let m = sent("x", prompt)
+    m.prompt_hash = hash_text(prompt)
+    for body in [prompt, prompt.replace("</", "&lt;/")] {
+        let row = "{\"type\":\"user\",\"uuid\":\"u\",\"message\":{\"content\":${std.json.encode(hooked(body))}}}"
+        assert proof_after(a, m, row) == ("read", "u")
+        let steer = "{\"type\":\"attachment\",\"uuid\":\"s\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":${std.json.encode(hooked(body))}}}"
+        assert proof_after(a, m, steer) == ("read", "s")
+        let queued = "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":${std.json.encode(hooked(body))}}"
+        assert proof_after(a, m, queued) == ("unread", "") && proof_after(a, m, queued, true) == ("read", "")
+    }
+    let changed = "{\"type\":\"user\",\"message\":{\"content\":${std.json.encode(hooked("[regent m1 from human]\nFix"))}}}"
+    assert proof_after(a, m, changed) == ("unknown", "")
+    let typed = "{\"type\":\"user\",\"message\":{\"content\":\"What are Messages from Regent [regent m1 from human]?\"}}"
+    assert proof_after(a, m, typed) == ("unread", "")
+}
+
+test "OpenCode loses a session only when it says the session is not there" {
+    let at = "OpenCode POST /api/session/ses_a404b/"
+    assert lost_error("opencode", "${at}prompt: 404 {\"_tag\":\"SessionNotFoundError\"}")
+    assert !lost_error("opencode", "${at}prompt: 500 {\"_tag\":\"UnknownError\"}")
+    assert !lost_error("opencode", "${at}permission/p: 404 {\"_tag\":\"PermissionNotFoundError\"}")
+}
