@@ -89,6 +89,7 @@ pub fn App.paste(mut app: App, text: str) {
     if app.menu.kind == "palette" { app.palette.query.insert(clean_input(text, false)); app.palette.search(); return }
     if !app.chat.id.is_empty() && app.menu.kind.is_empty() && app.chat.editable() && app.chat.drafts.active.receipt.is_empty() {
         app.chat.drafts.active.box.insert(clean_input(text, true))
+        app.chat.track("paste")
         return
     }
     if !app.compose.purpose.is_empty() && app.compose.receipt.is_empty() {

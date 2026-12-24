@@ -23,6 +23,10 @@ pub struct Chat {
     pub shown: u64 = 0
     pub paging: bool = false
     pub mouse: bool = true
+    pub human: bool = false
+    pub picker: Picker = Picker {}
+    pub slash: Slash = Slash {}
+    pub list: ChatList = ChatList {}
 }
 
 pub fn Composer.is_card(c: Composer) -> bool { c.purpose == "approval" }
@@ -75,6 +79,7 @@ priv fn Chat.cycle(mut chat: Chat) {
     chat.drafts.change(chat.targets[i])
     chat.decision = ""
     chat.review = 0
+    chat.track("other")
 }
 
 pub fn App.leave_chat(mut app: App) {
@@ -85,7 +90,7 @@ pub fn App.leave_chat(mut app: App) {
         app.shelf.push(d.clone())
     }
     app.visits.finish()
-    app.chat = Chat {}
+    app.chat = Chat { picker: Picker { round: app.chat.picker.round } }
     app.notice = ""
 }
 
@@ -107,7 +112,10 @@ pub fn App.open_thread(mut app: App, id: str, item: str, how: str) needs { std.s
     app.leave_chat()
     app.notice = warning
     app.begin_visit(t)
-    app.chat = Chat { id: id.clone(), drafts: Drafts { id: id.clone() } }
+    app.chat = Chat {
+        id: id.clone(), drafts: Drafts { id: id.clone() }, human: app.call.actor == HUMAN,
+        picker: Picker { round: app.chat.picker.round }
+    }
     for d in app.shelf { if d.id == id { app.chat.drafts = d.clone(); break } }
     app.shelf = [d.clone() for d in app.shelf if d.id != id]
     app.chat.sync(app.frame)
@@ -131,7 +139,7 @@ pub fn App.refresh_chat(mut app: App) needs { std.sys.Host } {
 pub fn App.present_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
     let words: Vec<str> = ["read"]
     let log = app.chat.log
-    for i in log.top..std.num.min(log.lines.len(),log.top+app.chat.shown) {
+    for i in log.top..std.num.min(log.lines.len(),log.top+app.chat.uncovered()) {
         let id = log.lines[i].receipt.clone()
         if id.is_empty() || words.contains(id) { continue }
         if (app.frame.alerts.any { a => a.kind == "message" && a.action == id && a.resolved == 0 && a.thread == app.chat.id }) {
@@ -184,6 +192,7 @@ priv fn App.send_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno 
     app.chat.targets = [t.clone() for t in app.chat.targets if t.alert != c.alert || c.alert.is_empty()]
     if !app.chat.targets.is_empty() { app.chat.drafts.change(app.chat.targets[0]) }
     app.chat.review = 0
+    app.chat.track("other")
 }
 
 priv fn App.retry_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
@@ -199,6 +208,7 @@ priv fn App.retry_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno
 
 pub fn App.chat_key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
     let ctrl = mods & terminal.MOD_CTRL != 0
+    if app.chat.pick_key(code,mods,repeat) || app.slash_key(code,mods,repeat)? { return }
     if ctrl && code == 'p' { app.palette_start(false); return }
     if ctrl && code == 't' && !repeat { app.chat.mouse = !app.chat.mouse; app.notice = ""; return }
     if ctrl && code == 'g' {
@@ -242,7 +252,12 @@ pub fn App.chat_key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std
         let failed = app.chat.drafts.failed.pop() catch { std.NotFound { .. } => return }
         failed.error = ""
         app.chat.drafts.active = failed
+        app.chat.track("other")
         return
     }
-    if c.receipt.is_empty() && !c.purpose.is_empty() { app.chat.drafts.active.box.edit(code,mods,true) }
+    if c.receipt.is_empty() && !c.purpose.is_empty() {
+        let before = c.box.current.text.clone()
+        app.chat.drafts.active.box.edit(code,mods,true)
+        app.chat.track(if app.chat.drafts.active.box.current.text == before { "other" } else { "typing" })
+    }
 }

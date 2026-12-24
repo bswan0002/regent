@@ -1,0 +1,290 @@
+namespace regent
+
+// The list "@" opens over Chat's composer. Skills and paths load apart, and
+// rows that come late never move the choice to another item. Only a row the
+// author accepts becomes a selection. Typed and pasted names stay text.
+
+const PICKER_ROWS: u64 = 10
+
+/// What the open list needs. An empty thread wants nothing. The round goes up
+/// with each "@", so an answer for an earlier one is recognizably late.
+pub struct SearchWant {
+    pub thread: str = ""
+    pub query: str = ""
+    pub round: u64 = 0
+}
+
+/// One source's answer, each item with its description.
+pub struct SearchFound {
+    pub thread: str = ""
+    pub query: str = ""
+    pub round: u64 = 0
+    pub items: Vec<(Mention,str)> = []
+    pub error: str = ""
+}
+
+pub struct Trigger {
+    pub at: u64
+    pub query: str
+}
+
+pub struct Picker {
+    pub open: bool = false
+    pub at: u64 = 0
+    pub round: u64 = 0
+    /// The directory last opened there, whose name may hold spaces.
+    pub opened: str = ""
+    /// The "@" it was closed for stays closed until that is gone.
+    pub closed: bool = false
+    pub closed_at: u64 = 0
+    pub paths: Option<SearchFound> = .None
+    pub skills: Option<SearchFound> = .None
+    pub choice: Option<Mention> = .None
+    pub choice_query: str = ""
+}
+
+/// The first `live` rows can be accepted. Skills always match the text as it
+/// is, paths only once their search has answered for it.
+pub struct PickRows {
+    pub items: Vec<(Mention,str)> = []
+    pub index: u64 = 0
+    pub live: u64 = 0
+}
+
+priv fn char_before(s: str, at: u64) -> std.text.Char { std.text.decode_char(s,s.floor_char_boundary(at-1)).c }
+
+/// The last "@" before the cursor that starts a word, with no space after it.
+pub fn TextPoint.trigger(p: TextPoint, held: u64, opened: str) -> Option<Trigger> {
+    if p.marked { return .None }
+    let left: view str = p.text[0..p.at]
+    let from = held + 1 + opened.len()
+    if !opened.is_empty() && from <= p.at && left[held..].starts_with("@$opened") && !(p.mentions.any { m => m.start == held }) {
+        let spaced = false
+        for c in left[from..].chars() { if std.text.is_whitespace(c) { spaced = true } }
+        if !spaced { return .Some(Trigger { at: held, query: left[held+1..].clone() }) }
+    }
+    let i = p.at
+    while i > 0 {
+        let c = char_before(p.text,i)
+        if std.text.is_whitespace(c) { return .None }
+        i = p.text.floor_char_boundary(i-1)
+        if c != '@' { continue }
+        if (i > 0 && !std.text.is_whitespace(char_before(p.text,i))) || (p.mentions.any { m => m.start <= i && i < m.end }) { return .None }
+        return .Some(Trigger { at: i, query: left[i+1..].clone() })
+    }
+    .None
+}
+
+priv fn begins_word(s: str, i: u64) -> bool {
+    if i == 0 { return true }
+    let c = s.byte(i)
+    let prior = s.byte(i-1)
+    let word = std.text.is_ascii_alpha(c) || std.text.is_ascii_digit(c)
+    !word || !(std.text.is_ascii_alpha(prior) || std.text.is_ascii_digit(prior)) || (std.text.is_ascii_upper(c) && !std.text.is_ascii_upper(prior))
+}
+
+/// 0 is best and 4 is no match. A name matches where it holds the query, or
+/// where every run of matched letters begins a word, as "db" in debug-build.
+priv fn name_rank(name: str, query: str) -> u64 {
+    if query.len() > name.len() { return 4 }
+    let hay = std.text.ascii_lower_str(name)
+    let want = std.text.ascii_lower_str(query)
+    if hay.starts_with(want) { return 0 }
+    let at = 0u64
+    let inside = false
+    while (try hay.find_from(want,at)) is .Ok(i) {
+        if begins_word(name,i) { return 1 }
+        inside = true
+        at = i+1
+        while at < hay.len() && !hay.is_char_boundary(at) { at += 1 }
+    }
+    if inside { return 2 }
+    // Places the letters so far can end at, one bit of the query at a time.
+    let ends: Vec<bool> = [false for _ in 0..hay.len()]
+    for q in 0..want.len() {
+        let next: Vec<bool> = []
+        let earlier = q == 0
+        for i in 0..hay.len() {
+            let run = q > 0 && i > 0 && ends[i-1]
+            next.push(hay.byte(i) == want.byte(q) && (run || (earlier && begins_word(name,i))))
+            if q > 0 && ends[i] { earlier = true }
+        }
+        ends = next
+    }
+    if (ends.any { end => end }) { 3 } else { 4 }
+}
+
+pub fn matching_skills(skills: [(Mention,str)], query: str) -> Vec<(Mention,str)> {
+    if query.is_empty() { return skills.to_vec() }
+    let ranks = [name_rank(s.0.target,query) for s in skills]
+    let found: Vec<(Mention,str)> = []
+    for rank in 0..4u64 {
+        for i in 0..skills.len() { if ranks[i] == rank { found.push(skills[i].clone()) } }
+    }
+    found
+}
+
+pub fn Picker.rows(p: Picker, query: str) -> PickRows {
+    let all: Vec<(Mention,str)> = if p.skills is .Some(s) { matching_skills(s.items,query) } else { [] }
+    let named = all.len()
+    let answered = false
+    if p.paths is .Some(f) {
+        answered = f.error.is_empty() && f.query == query
+        for item in f.items { all.push(item.clone()) }
+    }
+    let chosen = 0u64
+    if p.choice_query == query && p.choice is .Some(want) {
+        for i in 0..all.len() {
+            let m = all[i].0
+            if m.kind == want.kind && m.target == want.target && m.path == want.path { chosen = i; break }
+        }
+    }
+    let n = if query.is_empty() { all.len() } else { std.num.min(all.len(),PICKER_ROWS) }
+    let index = std.num.min(chosen,offset(n,1))
+    // Late skills can push the chosen row past the last one. It stays, in
+    // the last one's place.
+    if n > 0 && index != chosen { all[index] = all[chosen].clone() }
+    let items = all.slice(0,n)
+    PickRows { live: if answered { n } else { items.count { s => s.0.kind == "skill" } }, items, index }
+}
+
+/// Only a human's ordinary Message carries selections.
+priv fn Chat.lists(chat: Chat) -> bool {
+    let c = chat.drafts.active
+    (c.purpose == "message" || c.purpose == "reply") && c.receipt.is_empty()
+}
+
+priv fn Chat.trigger(chat: Chat) -> Option<Trigger> {
+    let p = chat.picker
+    if !p.open || !chat.human || !chat.lists() { return .None }
+    let found = chat.drafts.active.box.current.trigger(p.at,p.opened)
+    if found is .Some(t) && t.at == p.at { found } else { .None }
+}
+
+/// Keep the round, so that nothing asked before can answer what comes next.
+priv fn Picker.shut(mut p: Picker) {
+    p = Picker { round: p.round, closed: p.closed, closed_at: p.closed_at }
+}
+
+priv fn Picker.dismiss(mut p: Picker, at: u64) {
+    p.shut()
+    p.closed = true
+    p.closed_at = at
+}
+
+/// Follow every change of the draft or the cursor. Only typing opens the
+/// list: the cursor may pass an old "@", and a pasted one is text.
+pub fn Chat.track(mut chat: Chat, by: str) {
+    let text = chat.drafts.active.box.current
+    chat.slash.track(text.text)
+    let found: Option<Trigger> = if chat.human && chat.lists() { text.trigger(chat.picker.at,if chat.picker.open { chat.picker.opened } else { "" }) } else { .None }
+    let .Some(t) = found else { chat.picker = Picker { round: chat.picker.round }; return }
+    let p = chat.picker
+    if p.closed && p.closed_at == t.at { chat.picker.shut() }
+    else if p.open && p.at == t.at { return }
+    else if by == "paste" { chat.picker.dismiss(t.at) }
+    else if by == "typing" { chat.picker = Picker { open: true, at: t.at, round: p.round+1 } }
+    else { chat.picker = Picker { round: p.round } }
+}
+
+pub fn Chat.search_want(chat: Chat) -> SearchWant {
+    let .Some(t) = chat.trigger() else { return SearchWant {} }
+    SearchWant { thread: chat.id.clone(), query: t.query, round: chat.picker.round }
+}
+
+priv fn SearchFound.writable(r: SearchFound) -> SearchFound {
+    let kept = r.clone()
+    kept.items = [s.clone() for s in r.items if writable_name(s.0.target) && (s.0.path.is_empty() || writable_name(s.0.path))]
+    kept
+}
+
+pub fn Chat.paths_found(mut chat: Chat, r: SearchFound) {
+    if r.thread != chat.id || !(chat.trigger() is .Some(t) && t.query == r.query) { return }
+    let kept = r.writable()
+    if kept.items.len() > PICKER_ROWS { kept.items = kept.items.slice(0,PICKER_ROWS) }
+    chat.picker.paths = .Some(kept)
+}
+
+pub fn Chat.skills_found(mut chat: Chat, r: SearchFound) {
+    let .Some(t) = chat.trigger() else { return }
+    if r.thread != chat.id || r.round != chat.picker.round { return }
+    // These go above the paths, so hold on to the row an Enter would accept.
+    // Before a query or a move, nobody has asked for that row yet.
+    let v = chat.picker.rows(t.query)
+    let moved = chat.picker.choice.is_some() && chat.picker.choice_query == t.query
+    if (!t.query.is_empty() || moved) && v.index < v.live { chat.choose(t.query,v.items[v.index].0) }
+    chat.picker.skills = .Some(r.writable())
+}
+
+priv fn Chat.choose(mut chat: Chat, query: str, m: Mention) {
+    chat.picker.choice_query = query.clone()
+    chat.picker.choice = .Some(m.clone())
+}
+
+/// Replace what was typed with the selection, as one step to undo.
+priv fn Chat.accept(mut chat: Chat, at: u64, m: Mention) {
+    let p = chat.drafts.active.box.current
+    let name = "@${m.target}"
+    let rest: view str = p.text[p.at..]
+    let gap = if !rest.is_empty() && std.text.is_whitespace(std.text.decode_char(rest,0).c) { "" } else { " " }
+    let item = m.clone()
+    item.start = at
+    item.end = at+name.len()
+    chat.drafts.active.box.splice(at,p.at,"$name$gap",[item])
+    chat.track("other")
+}
+
+/// Whether the key was the list's.
+pub fn Chat.pick_key(mut chat: Chat, code: u32, mods: u8, repeat: bool) -> bool {
+    let .Some(t) = chat.trigger() else { return false }
+    if code == terminal.KEY_ESCAPE { chat.picker.dismiss(t.at); return true }
+    if mods != 0 { return false }
+    let enter = code == terminal.KEY_ENTER
+    let tab = code == terminal.KEY_TAB
+    let up = code == terminal.KEY_UP
+    if !enter && !tab && !up && code != terminal.KEY_DOWN { return false }
+    let v = chat.picker.rows(t.query)
+    if v.live == 0 {
+        // Never accept a row found for other text, nor send while the answer
+        // is on its way.
+        if enter && !repeat && chat.picker.paths is .Some(f) && f.query == t.query { chat.picker.dismiss(t.at) }
+        return true
+    }
+    if !enter && !tab {
+        let from = std.num.min(v.index,v.live-1)
+        chat.choose(t.query,v.items[(from+(if up { v.live-1 } else { 1u64 }))%v.live].0)
+        return true
+    }
+    if repeat || v.index >= v.live { return true }
+    let m = v.items[v.index].0.clone()
+    if tab && m.kind == "directory" {
+        // Still text, to go on searching inside it.
+        chat.picker.opened = m.target.clone()
+        chat.drafts.active.box.replace(t.at,chat.drafts.active.box.current.at,"@${m.target}")
+        chat.track("typing")
+    } else { chat.accept(t.at,m) }
+    true
+}
+
+/// Accept a row exactly as it was drawn, or nothing once the text moved on.
+pub fn Chat.pick_row(mut chat: Chat, query: str, m: Mention) {
+    let .Some(t) = chat.trigger() else { return }
+    let v = chat.picker.rows(t.query)
+    if t.query != query { return }
+    for i in 0..v.live {
+        let it = v.items[i].0
+        if it.kind == m.kind && it.target == m.target && it.path == m.path { chat.accept(t.at,m); return }
+    }
+}
+
+/// What to say with no row to show, and beside the rows of the other source.
+pub fn Picker.status(p: Picker) -> (str,str) {
+    let skills_failed = p.skills is .Some(s) && !s.error.is_empty()
+    let paths_failed = p.paths is .Some(f) && !f.error.is_empty()
+    let gap = if skills_failed { "Skills unavailable" }
+        else if paths_failed { "Could not search files. Keep typing to try again." }
+        else if p.skills.is_some() { "" } else { "Finding skills…" }
+    if p.paths.is_none() { return ("Searching…","") }
+    if skills_failed && paths_failed { return ("Could not search files or skills. Keep typing to try again.",gap) }
+    (if gap.is_empty() { "No matching files, directories or skills" } else { gap.clone() },gap)
+}

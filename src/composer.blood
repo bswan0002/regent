@@ -69,7 +69,28 @@ pub fn TextBox.goto(mut box: TextBox, at: u64, shift: bool) {
     box.current.marked = shift && box.current.at != box.current.anchor
 }
 
-pub fn TextBox.replace(mut box: TextBox, start: u64, end: u64, value: str) {
+pub fn TextBox.replace(mut box: TextBox, start: u64, end: u64, value: str) { box.splice(start,end,value,[]) }
+
+/// Text right against a selection reads as another name, as in "@notes.bak"
+/// or an email address. The selection is then text again, so that what is
+/// sent is never other than what is read. A skill's name can also go on
+/// after a colon. A path's ":12" is a line.
+priv fn joined(text: str, m: Mention) -> bool {
+    if m.start > 0 {
+        let c = std.text.decode_char(text,text.floor_char_boundary(m.start-1)).c
+        if c == '_' || c == '@' || c == '/' || std.text.is_alphanumeric(c) { return true }
+    }
+    if grapheme_step(text,text.floor_char_boundary(m.end-1)) > m.end { return true }
+    let i = m.end
+    while i < text.len() && (text.byte(i) == '.' || (m.kind == "skill" && text.byte(i) == ':')) { i += 1 }
+    if i >= text.len() { return false }
+    let c = std.text.decode_char(text,i).c
+    let latin = c < 0x250 || (c >= 0x1d00 && c < 0x1f00) || (c >= 0x2c60 && c < 0x2c80) || (c >= 0xa720 && c < 0xa800) || (c >= 0xff21 && c < 0xff5b)
+    c == '_' || c == '/' || c == '\\' || c == '-' || (std.text.is_alphanumeric(c) && (latin || !std.text.is_alphabetic(c)))
+}
+
+/// One step to undo, with the selections the new text itself holds.
+pub fn TextBox.splice(mut box: TextBox, start: u64, end: u64, value: str, added: [Mention]) {
     let p = box.current
     if start > end || end > p.text.len() || (start == end && value.is_empty()) { return }
     let text = "${p.text[0..start]}$value${p.text[end..]}"
@@ -79,7 +100,10 @@ pub fn TextBox.replace(mut box: TextBox, start: u64, end: u64, value: str) {
     if box.undo.len() >= limit { box.undo = box.undo.slice(box.undo.len()+1-limit, box.undo.len()) }
     box.undo.push(p.clone())
     box.redo = []
-    box.current = TextPoint { text, at, mentions: p.rebase(start,end,value.len()) }
+    let kept = [m.clone() for m in p.rebase(start,end,value.len()) if !joined(text,m)]
+    for m in added { kept.push(m.clone()) }
+    kept.sort_by_key { m => m.start }
+    box.current = TextPoint { text, at, mentions: kept }
 }
 
 pub fn TextBox.insert(mut box: TextBox, value: str) {

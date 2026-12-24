@@ -36,7 +36,7 @@ pub fn Chat.scroll(mut chat: Chat, up: bool, amount: u64) {
     } else if up { chat.log.up(amount) } else { chat.log.down(amount) }
 }
 
-pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) {
+pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
     if !app.chat.mouse { return }
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
         app.chat.scroll(kind == terminal.MOUSE_SCROLL_UP, 3)
@@ -46,6 +46,7 @@ pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) {
     if press && button != 0 { return }
     if press {
         app.chat.select = ChatSelection {}
+        if app.list_click(y)? { return }
         if !app.chat.log.follow && y+1 == app.lines { app.chat.log.follow = true; return }
     } else if !app.chat.select.dragging || (kind != terminal.MOUSE_DRAG && kind != terminal.MOUSE_RELEASE) { return }
     if kind == terminal.MOUSE_RELEASE { app.chat.select.dragging = false }
@@ -55,6 +56,7 @@ pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) {
         let at = line.offset + byte_at_column(line.text,offset(x,2))
         if press { app.chat.select = ChatSelection { area: "input", dragging: true } }
         app.chat.drafts.active.box.goto(at,!press)
+        app.chat.track("other")
         return
     }
     if y < 1 || y > app.chat.shown || (!press && app.chat.select.area != "history") { return }
