@@ -1,0 +1,117 @@
+namespace regent
+
+priv fn listed(archived: bool, attached: bool, human: bool) -> Vec<SlashCommand> fails { Fault } {
+    let f = Fleet {}
+    f.put_agent(Agent { id: "a", name: "a", harness: "none", dir: "/" })
+    let t = survey(f, true)?[0].clone()
+    if archived { t.state = "archived" }
+    if attached { t.mode = "attached" }
+    slash_commands(t, human)
+}
+
+priv fn names(v: SlashView) -> str { std.text.join([c.name.clone() for c in v.items], " ") }
+
+priv fn Slash.press(mut s: Slash, text: str, code: u32) -> SlashAct fails { Fault } {
+    s.key(text, listed(false, false, true)?, code, 0, false)
+}
+
+test "a leading slash lists the local commands and narrows by name, then alias" {
+    let all = listed(false, false, true)?
+    let s = Slash {}
+    assert names(s.view("/", all)) == "keys settings attach"
+    assert s.view("/", all).runs.is_empty()
+    assert names(s.view("/se", all)) == "settings"
+    assert names(s.view("/help", all)) == "keys"
+    // A name goes before another command's alias.
+    assert names(s.view("/s", all)) == "settings keys"
+    assert s.view("", all).items.is_empty()
+}
+
+test "commands follow the Thread and who is speaking" {
+    assert names(Slash {}.view("/", listed(true, false, true)?)) == "keys settings"
+    assert names(Slash {}.view("/", listed(false, false, false)?)) == "keys attach"
+    assert listed(false, false, true)?[2].title == "Attach native TUI"
+    assert listed(false, true, true)?[2].title == "Focus native TUI"
+    let s = Slash {}
+    assert !s.key("/attach", listed(true, false, true)?, terminal.KEY_ENTER, 0, false).used
+}
+
+test "anything but a whole local name is the harness's, and takes no key" {
+    for text in ["", "x", "fix /attach", " /attach", "/attach now", "/compact", "/src/tui", "a\n/keys", "/attach ", "/attach\n", "/Keys", "/界"] {
+        for code in [terminal.KEY_ENTER, terminal.KEY_TAB, terminal.KEY_ESCAPE, terminal.KEY_UP, terminal.KEY_DOWN] {
+            let s = Slash {}
+            assert !s.press(text, code)?.used
+            assert s.view(text, listed(false, false, true)?).items.is_empty()
+        }
+    }
+}
+
+test "Enter runs an exact name and sends a first match nobody chose" {
+    let s = Slash {}
+    for name in ["keys", "settings", "attach"] {
+        let act = s.press("/$name", terminal.KEY_ENTER)?
+        assert act.used && act.run == name && act.text is .None
+    }
+    for text in ["/", "/se", "/help"] { assert !s.press(text, terminal.KEY_ENTER)?.used }
+}
+
+test "Tab completes without running, and a whole name is left alone" {
+    let s = Slash {}
+    let act = s.press("/at", terminal.KEY_TAB)?
+    assert act.used && act.run.is_empty() && act.text is .Some("/attach")
+    let again = s.press("/attach", terminal.KEY_TAB)?
+    assert again.used && again.run.is_empty() && again.text is .None
+    assert s.press("/attach", terminal.KEY_ENTER)?.run == "attach"
+    let _ = s.press("/", terminal.KEY_DOWN)?
+    assert s.press("/", terminal.KEY_TAB)?.text is .Some("/settings")
+}
+
+test "a row the user moved to runs, until the draft changes" {
+    let all = listed(false, false, true)?
+    let s = Slash {}
+    assert s.press("/", terminal.KEY_UP)?.used
+    assert s.view("/", all).index == 2 && s.view("/", all).runs == "attach"
+    assert s.press("/", terminal.KEY_DOWN)?.used
+    assert s.view("/", all).index == 0 && s.view("/", all).runs == "keys"
+    assert s.view("/a", all).runs.is_empty()
+    assert s.press("/a", terminal.KEY_DOWN)?.used
+    assert s.view("/a", all).runs == "attach"
+    // The same text typed again is not chosen again.
+    s.track("")
+    s.track("/a")
+    assert !s.press("/a", terminal.KEY_ENTER)?.used
+    let _ = s.press("/a", terminal.KEY_DOWN)?
+    assert s.press("/a", terminal.KEY_ENTER)?.run == "attach"
+    // Nor after it ran.
+    assert !s.press("/a", terminal.KEY_ENTER)?.used
+}
+
+test "Esc closes the list until another slash, and an exact name still runs" {
+    let all = listed(false, false, true)?
+    let s = Slash {}
+    let _ = s.press("/ke", terminal.KEY_DOWN)?
+    let act = s.press("/ke", terminal.KEY_ESCAPE)?
+    assert act.used && act.run.is_empty() && act.text is .None
+    // The next Esc is Chat's, and so is Tab.
+    for code in [terminal.KEY_ESCAPE, terminal.KEY_TAB, terminal.KEY_DOWN, terminal.KEY_ENTER] { assert !s.press("/ke", code)?.used }
+    s.track("/key")
+    assert s.view("/key", all).items.is_empty()
+    s.track("/keys")
+    assert s.view("/keys", all).items.is_empty() && s.view("/keys", all).runs == "keys"
+    assert s.press("/keys", terminal.KEY_ENTER)?.run == "keys"
+    assert s.view("/", all).items.len() == 3
+    let _ = s.press("/", terminal.KEY_ESCAPE)?
+    s.track("")
+    assert s.view("/", all).items.len() == 3
+}
+
+test "a held or modified key neither runs nor completes" {
+    let all = listed(false, false, true)?
+    let s = Slash {}
+    assert !s.key("/keys", all, terminal.KEY_ENTER, 0, true).used
+    let held = s.key("/ke", all, terminal.KEY_TAB, 0, true)
+    assert held.used && held.text is .None
+    for mods in [terminal.MOD_SHIFT, terminal.MOD_CTRL, terminal.MOD_ALT, terminal.MOD_SUPER] {
+        for code in [terminal.KEY_ENTER, terminal.KEY_TAB, terminal.KEY_UP] { assert !s.key("/keys", all, code, mods, false).used }
+    }
+}
