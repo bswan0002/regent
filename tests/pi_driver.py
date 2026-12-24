@@ -247,8 +247,15 @@ for body in ("SILENT", "HANDLE this too"):
     (home / "own-end").touch()
     until(lambda: read("show", mute)["state"] != "Running")
     assert read("show", mute)["state"] == "Waiting", (body, read("show", mute)["reply"])
-    (home / "own-end").unlink()
-    run("cancel", mute)
+    if body == "SILENT":
+        run("cancel", mute)
+        (home / "own-end").unlink()
+# An extension that handles a prompt often answers it in a run it starts later. The Waiting Request takes
+# that run's text, whatever it is about: pi does not say why the run started.
+(home / "own").touch()
+assert done(mute) == "OWN TEXT"
+until(lambda: not read("show", "pilot")["busy"])
+(home / "own-end").unlink()
 
 # An extension moves pi to another file. pi then saves an input there and dies before it says so. The receipt
 # is in the new file, so the input is continued, and the next process opens that file.
