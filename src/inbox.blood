@@ -257,6 +257,18 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
         }
         a.turn = [mid.clone() for mid in a.turn if mid != action.id]
     }
+    // Nor did a run of the harness's own answer a prompt still in the outbox.
+    if a.busy && a.turn_origin != "regent" && (a.pending.any { p => p.op == "prompt" }) {
+        for mid in a.turn {
+            let waiting = f.message(mid)?
+            if !(waiting.state is .Running) { continue }
+            waiting.state = .Queued
+            waiting.delivery = "queued"
+            f.put_message(waiting)
+        }
+        a.turn = []
+        a.pending = [p.clone() for p in a.pending if p.op != "prompt"]
+    }
     a.pending = [p.clone() for p in a.pending if p.op != "steer" && p.op != "allow" && p.op != "session" && p.op != "deny"]
     f.record_turn(a, if interrupted { "interrupted" } else if ok { "done" } else { "failed" }, text)
     if ok && a.turn.is_empty() && a.busy && a.turn_origin != "human" { f.hand_back(a, text)? }

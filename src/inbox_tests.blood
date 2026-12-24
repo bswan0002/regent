@@ -1092,3 +1092,32 @@ test "a child asks its parent, but its plan still reaches the human" {
     let items = f.attention(false)
     assert items.len() == 1 && items[0].summary.contains("1. Do it.") && items[0].how.contains("--permission-mode")
 }
+
+test "a run of the harness's own does not answer a prompt still in the outbox" {
+    for harness in ["claude", "pi"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/" })
+        let m = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+        f.advance("a")?
+        f.pulse("a", Pulse { number: 1, op: "autonomous" })?
+        f.pulse("a", Pulse { number: 2, op: "final", text: "its own" })?
+        assert f.message(m)?.state is .Queued && f.message(m)?.reply.is_empty()
+        assert f.agent("a")?.pending.is_empty() && f.agent("a")?.turn.is_empty()
+        f.advance("a")?
+        let again = f.pulse("a", Pulse {})?
+        assert again.op == "prompt" && again.seq == 2
+        f.pulse("a", Pulse { ack: 2, number: 3, op: "begun" })?
+        f.pulse("a", Pulse { ack: 2, number: 4, op: "final", text: "the answer" })?
+        assert f.message(m)?.state is .Done && f.message(m)?.reply == "the answer"
+        assert f.messages.len() == 2
+    }
+}
+
+test "a host that dies before it takes its first prompt still fails the Request" {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: "pi", dir: "/" })
+    let m = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+    f.advance("a")?
+    f.settle("a", false, "could not start")?
+    assert f.message(m)?.state is .Failed
+}
