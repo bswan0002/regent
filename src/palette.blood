@@ -270,7 +270,7 @@ priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
         "click-pref" => app.open_settings(1)
         "hint-pref" => app.open_settings(2)
         "edit" => app.edit = app.palette.files[c.file].clone()
-        "view" => app.change_view()
+        "view" => app.switch_view()
         "menu" => app.menu_for(id)
         "attach" => { app.visit(id); let _ = app.command(["attach", id])? }
         "archive" => app.ask_archive(id)

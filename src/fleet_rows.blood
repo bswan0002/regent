@@ -112,12 +112,14 @@ pub struct ViewRow {
     pub thread: str = ""
     pub project: str = ""
     pub label: str = ""
-    pub group: str = ""
     pub collapsed: bool = false
     pub children: u64 = 0
     pub attention: u64 = 0
     pub approval: bool = false
     pub fresh: bool = false
+    /// An Inbox group's title, with its `children` and how many of them are new.
+    pub heading: bool = false
+    pub news: u64 = 0
 }
 
 /// ` !2`, or ` !2•` with one among them that the user has yet to see.
@@ -149,6 +151,8 @@ pub fn Scroll.select(mut s: Scroll, rows: [ViewRow], i: u64, height: u64) {
     s.stale = false
     s.arrived = false
     if s.top > i { s.top = i }
+    // A group's title comes into sight with its first item.
+    if i > 0 && s.top == i && height > 1 && rows[i - 1].heading { s.top = i - 1 }
     if i >= s.top + height { s.top = offset(i + 1, height) }
 }
 
@@ -162,7 +166,7 @@ pub fn Scroll.visible(s: Scroll, rows: [ViewRow], height: u64) -> Option<ViewRow
 pub fn Scroll.tick(mut s: Scroll, rows: [ViewRow], height: u64) {
     s.top = std.num.min(s.top, offset(rows.len(), height))
     if s.key.is_empty() && !rows.is_empty() {
-        let i = if rows[0].thread.is_empty() && rows.len() > 1 && !rows[1].thread.is_empty() { 1u64 } else { 0u64 }
+        let i = if rows.len() > 1 && (rows[0].heading || (rows[0].thread.is_empty() && !rows[1].thread.is_empty())) { 1u64 } else { 0u64 }
         s.select(rows, i, height)
         s.arrived = true
     } else if !s.key.is_empty() && s.index(rows) is .None {
@@ -190,6 +194,8 @@ pub fn Scroll.step(mut s: Scroll, rows: [ViewRow], code: u32, height: u64) -> bo
     else if code == terminal.KEY_PAGE_UP { s.top = offset(s.top, height); return true }
     else if code == terminal.KEY_PAGE_DOWN { s.top = std.num.min(offset(n, height), s.top + height); return true }
     else { return false }
+    // A title is passed over. An item always follows it.
+    if rows[i].heading { i = if i > 0 && (code == 'k' || code == terminal.KEY_UP) { i - 1 } else { i + 1 } }
     s.select(rows, i, height)
     true
 }
@@ -249,21 +255,54 @@ pub fn FleetFrame.open_items(f: FleetFrame, scope: str) -> Vec<Alert> {
     [a.clone() for a in f.alerts if a.resolved == 0 && f.in_scope(a, scope)]
 }
 
+/// The Inbox in main's order: what only the user can answer, then the problems, then what was
+/// read, each oldest first. A heading is a row that nothing selects.
 pub fn inbox_rows(f: FleetFrame, scope: str) -> Vec<ViewRow> {
+    let items = [a.clone() for a in f.alerts if f.in_scope(a, scope)]
+    items.sort_by_key { a => (inbox_rank(a) << 48) + a.created }
     let rows: Vec<ViewRow> = []
-    for a in f.alerts {
-        if !f.in_scope(a, scope) { continue }
-        let t = f.thread(a.thread)
-        let group = if a.resolved > 0 { "Read" } else { match a.kind {
-            "message" => "Messages"
-            "question" => "Questions"
-            "approval" => "Approvals"
-            _ => "Problems"
-        } }
-        let label = if t is .Some(thread) { thread.name.clone() } else { a.thread.clone() }
-        rows.push(ViewRow { key: a.id.clone(), thread: a.thread.clone(), label, group, attention: if a.resolved == 0 { 1 } else { 0 }, fresh: a.is_new() })
+    let head = 0u64
+    for a in items {
+        let group = if a.resolved > 0 { "Read" } else if inbox_rank(a) < 3 { "For you" } else { "Problems" }
+        if rows.is_empty() || rows[head].label != group {
+            head = rows.len()
+            rows.push(ViewRow { key: "group/$group", label: group, heading: true })
+        }
+        rows[head].children += 1
+        if a.is_new() { rows[head].news += 1 }
+        let label = if f.thread(a.thread) is .Some(t) { t.name.clone() } else { a.thread.clone() }
+        rows.push(ViewRow { key: a.id.clone(), thread: a.thread.clone(), label, attention: if a.resolved == 0 { 1 } else { 0 }, fresh: a.is_new() })
     }
     rows
+}
+
+priv fn inbox_rank(a: Alert) -> u64 {
+    if a.resolved > 0 { return 4 }
+    match a.kind { "approval" => 0, "question" => 1, "message" => 2, _ => 3 }
+}
+
+/// The oldest open item about a Thread, in the Inbox's order when two are as old.
+pub fn FleetFrame.oldest(f: FleetFrame, scope: str, thread: str) -> str {
+    let found = ""
+    let at = 0u64
+    for r in inbox_rows(f, scope) {
+        if r.heading || r.attention == 0 || r.thread != thread { continue }
+        let .Some(a) = f.item(r.key) else { continue }
+        if found.is_empty() || a.created < at { found = a.id.clone(); at = a.created }
+    }
+    found
+}
+
+/// What an item is, as one mark and its colour.
+pub fn item_mark(kind: str, ascii: bool) -> (str, u8) {
+    match kind {
+        "approval" => (state_mark("approval", ascii), 1)
+        "question" => ("?", 5)
+        "message" => (if ascii { ">" } else { "»" }, 6)
+        "budget" => (if ascii { "=" } else { "⏸" }, 3)
+        "attach" | "adapter" | "hook" | "workspace" | "swap-failed" | "turn-failed" => (if ascii { "x" } else { "✗" }, 1)
+        _ => ("!", 3)
+    }
 }
 
 test "tree scroll keeps hidden and vanished selections inert" {

@@ -187,6 +187,7 @@ pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) n
     let i = app.scroll.top + y - 1
     if i >= app.rows.len() { return }
     let row = app.rows[i].clone()
+    if row.heading { return }
     app.scroll.select(app.rows, i, app.height)
     if button == 2 { if !row.thread.is_empty() { app.menu_for(row.thread) }; return }
     if row.thread.is_empty() || (!app.inbox && x <= 2 && row.children > 0) { app.toggle_fold(row, !row.collapsed); return }

@@ -34,6 +34,33 @@ priv fn App.put_badge(app: App, mut u: terminal.Screen, r: ViewRow, x: u64, y: u
     put(mut u, end, y, new, if app.offline { 8 } else { 6 }, selected)
 }
 
+/// A group's title and counts, or an item: its mark, its Thread, its text and its age.
+priv fn App.item_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, mark: str, selected: bool) {
+    if r.heading {
+        let dot = if app.ascii { " - " } else { " · " }
+        let x = put(mut u, 0, y, " ${r.label}$dot${r.children}", if app.offline { 8 } else { 255 }, false)
+        if r.news > 0 { let _ = put(mut u, x, y, "$dot${r.news} new", if app.offline { 8 } else { 6 }, false) }
+        return
+    }
+    let .Some(a) = app.frame.item(r.key) else { return }
+    let quiet = app.offline || a.resolved > 0
+    let (glyph, color) = item_mark(a.kind, app.ascii)
+    let x = put(mut u, 0, y, "$mark ", if quiet { 8 } else { 6 }, selected)
+    x = put(mut u, x, y, glyph, if quiet { 8 } else { color }, selected)
+    x = put(mut u, x, y, if r.fresh { new_mark(app.ascii) } else { " " }, if quiet { 8 } else { 6 }, selected)
+    let names = 0u64
+    for each in app.rows { if !each.heading { names = std.num.max(names, text_cols(each.label)) } }
+    let age = ui_age(app.frame.now, a.created)
+    let room = offset(if app.pane() > 0 { app.width - app.pane() - 1 } else { app.width }, 1)
+    let name = " ${r.label}${" ".repeat(names - text_cols(r.label))}  "
+    let taken = x + text_cols(name) + std.num.max(text_cols(age), 3) + 2
+    // Too narrow for the text: the name, and its age if that fits.
+    let text = if taken + 4 > room { "" } else { ui.tokens.fit(terminal.sanitize(a.summary.replace("\n", " ")), room - taken, .Right) }
+    let line = if text.is_empty() { ui.tokens.fit("$name$age", offset(room, x), .Right) }
+        else { "$name$text${" ".repeat(room - x - text_cols(name) - text_cols(text) - text_cols(age))}$age" }
+    let _ = put(mut u, x, y, line, if quiet { 8 } else { 255 }, selected)
+}
+
 priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selected: bool) {
     let mark = if selected { if app.ascii { ">" } else { "▌" } } else { " " }
     if !app.moving.mode.is_empty() {
@@ -43,10 +70,7 @@ priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selec
         else if app.moving.place.parent == r.key { mark = if app.ascii { ">" } else { "▸" } }
     }
     if app.inbox {
-        let .Some(a) = app.frame.item(r.key) else { return }
-        let fresh = if r.fresh { new_mark(app.ascii) } else { " " }
-        let age = ui_age(app.frame.now, a.created)
-        paint(mut u, y, "$mark$fresh ${r.group}  ${r.label}   $age   ${a.summary}", if app.offline || a.resolved > 0 { 8 } else if a.kind == "approval" { 3 } else { 255 }, selected)
+        app.item_line(mut u, r, y, mark, selected)
         return
     }
     let fold = if r.children == 0 { " " } else if r.collapsed { "+" } else { "-" }

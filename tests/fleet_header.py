@@ -48,7 +48,7 @@ with Tui(cols=130, rows=26, cwd=root) as t:
     t.mouse(end - 1, 0, 35)
     t.check(lambda s: tint in s.raw[at:])
     t.click(end - 1, 0)
-    t.expect("Messages")
+    t.expect("For you · 1 · 1 new")
     # A Message is new until it is read, however long it is looked at.
     t.pump(.8)
     t.pump(.8)
@@ -98,10 +98,10 @@ with Tui(cols=130, rows=26, cwd=root) as t:
     t.resize(40, 20)
     t.check(lambda s: s.lines[0].startswith(" Regent · desk   Fleet  Inbox 1  ") and s.lines[0].endswith("●1"))
     t.click(tab(t, "Inbox") + 6, 0)
-    t.expect("Questions")
+    t.expect("For you · 1")
 
 with Tui("--ascii", cols=130, rows=20, cwd=root) as t:
     t.check(lambda s: "Inbox 1 - 1 new" in s.lines[0] and "* 1 working" in s.lines[0] and "lead !1*" in s.text)
     t.click(tab(t, "Inbox"), 0)
-    t.expect("Questions")
+    t.expect("For you - 1")
 run("stop", bot)

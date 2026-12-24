@@ -17,7 +17,7 @@ with Tui(cwd=home) as t:
     assert read("next","pilot")[0]["body"] == "answer more"
     run("settle","pilot",data="ok")
     q = run("ask","name it",actor="pilot")
-    t.expect("Questions")
+    t.expect("?• pilot")
     t.send("grchosen","Answer pilot")
     t.send("\r")
     until(lambda:read("show",q)["reply"] == "chosen")
@@ -37,7 +37,7 @@ with Tui(cwd=home) as t:
     until(lambda:read("show",rq)["reply"] == "also answered")
     for key in ["d","y","Y"]:
         msg = run("send","bot","need approval","--ask")
-        t.expect("Approvals")
+        t.expect("■")
         t.send("g")
         if key == "d":
             t.send("\x1b[200~y\x1b[201~\x1b[121;1:2u")
@@ -48,7 +48,7 @@ with Tui(cwd=home) as t:
             t.expect("y/Y allow")
             t.send(key)
             assert "allow" in run("wait",msg,"--timeout","4s")
-        t.check(lambda s:"Approvals" not in s.text)
+        t.check(lambda s:"■" not in s.text)
     assert len(read("show","bot")["grants"]) == 1
     run("send","limited","first",actor="pilot")
     run("next","limited")

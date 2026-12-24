@@ -80,3 +80,29 @@ test "a new item marks its Thread, the row that hides it and its project, until 
     rows = tree_rows(f, "", ["a"])
     assert !rows[0].fresh && rows[1].badge(false) == (" !2", "")
 }
+
+priv fn an_item(id: str, kind: str, thread: str, created: u64, seen: u64) -> Alert {
+    Alert { id: id.clone(), key: id.clone(), kind: kind.clone(), thread: thread.clone(), summary: "", how: "", created, seen }
+}
+
+test "the Inbox groups what the user can answer, oldest first, under titles nothing selects" {
+    let f = FleetFrame { rows: [thread_row("a", "", "idle"), thread_row("b", "", "idle")], alerts: [
+        an_item("budget", "budget", "b", 1, 9), an_item("late", "message", "a", 60, 0), an_item("early", "message", "b", 50, 0),
+        an_item("ask", "question", "a", 90, 3), an_item("call", "approval", "a", 70, 0), an_item("old", "message", "a", 5, 0)
+    ] }
+    f.alerts[5].resolved = 8
+    let rows = inbox_rows(f, "")
+    assert std.text.join([r.key.clone() for r in rows], " ") == "group/For you call ask early late group/Problems budget group/Read old"
+    assert rows[0].children == 4 && rows[0].news == 3 && rows[5].children == 1 && rows[5].news == 0 && rows[7].news == 0
+    // What was read is not open, and an older item of another Thread's is not this one's.
+    assert f.oldest("", "a") == "late" && f.oldest("", "b") == "budget" && f.oldest("", "c") == "" && f.oldest("other", "a") == ""
+    let s = Scroll {}
+    s.tick(rows, 4)
+    assert s.key == "call" && s.top == 0 && s.arrived
+    for key in ["ask", "early", "late", "budget", "old", "old"] { assert s.step(rows, 'j', 4) && s.key == key }
+    for key in ["budget", "late", "early", "ask", "call", "call"] { assert s.step(rows, 'k', 4) && s.key == key }
+    // Back at the first item, its title is on the screen again.
+    assert s.top == 0 && s.step(rows, 'G', 4) && s.key == "old" && s.step(rows, 'g', 4) && s.key == "call" && s.top == 0
+    // With room for one row, the item has it.
+    assert s.step(rows, 'j', 1) && s.visible(rows, 1) is .Some(r) && r.key == "ask"
+}

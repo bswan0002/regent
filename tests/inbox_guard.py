@@ -38,7 +38,7 @@ def approvals():
     message = ask("bot", long)
     with Tui(cols=80, rows=24, cwd=home) as t:
         t.expect("bot")
-        t.send("i", "Approvals")
+        t.send("i", "For you · 1")
         t.expect("review in Chat")
         assert "fixture-tail" not in t.text and "allow" not in t.lines[-1], t.text
         assert str(home) in " ".join(t.lines[-9:]).replace(" ", ""), t.text
@@ -52,7 +52,7 @@ def approvals():
         t.expect("y/Y allow")
         # The details go away on a short screen, and the choices with them.
         t.resize(80, 7)
-        t.check(lambda s: "Approvals" in s.text and "allow" not in s.text)
+        t.check(lambda s: "For you" in s.text and "allow" not in s.text)
         t.send("yY")
         held(t, "bot")
         # Chat is the way through at any size that fits it.
@@ -75,7 +75,7 @@ def approvals():
         # A key can only decide the call that was on the screen when it was typed.
         first = ask("bot", {"command": "first"})
         ask("other", {"command": "second", "note": "hidden\u202e\u0007text"})
-        t.check(lambda s: s.text.count("Approvals") == 2)
+        t.check(lambda s: "For you · 2" in s.text)
         t.send("g", "y/Y allow")
         t.check(lambda s: '"first"' in " ".join(s.lines[-9:]))
         t.send("jy")

@@ -163,6 +163,13 @@ pub fn App.open_tree(mut app: App, id: str) {
     app.focus(id)
 }
 
+/// The other view. From a Thread in the tree, the Inbox opens at what has waited there longest.
+pub fn App.switch_view(mut app: App) {
+    let about = if !app.inbox && app.current() is .Some(r) && !r.thread.is_empty() { app.frame.oldest(app.scope(), r.thread) } else { "" }
+    app.change_view()
+    if !about.is_empty() { app.focus(about) }
+}
+
 pub fn App.change_view(mut app: App) {
     let saved = app.previous.clone()
     app.previous = app.scroll.clone()
@@ -196,7 +203,7 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
         app.scroll.arrived = false
         return
     }
-    if code == 'i' || code == terminal.KEY_TAB { app.change_view(); return }
+    if code == 'i' || code == terminal.KEY_TAB { app.switch_view(); return }
     if code == 'a' {
         if app.inbox { app.read = !app.read } else { app.archived = !app.archived }
         return
