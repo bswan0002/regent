@@ -194,7 +194,8 @@ test "what a person says during another turn still goes before the turn that was
 test "an answer to an earlier call never approves a later one" {
     for lost in ["host", "withdraw", "final"] {
         for op in ["allow", "session"] {
-            let (f, _) = asked()?
+            // Claude's own calls outlast a final, so there an answer still reaches the same call.
+            let (f, _) = asked(if lost == "final" { "codex" } else { "claude" })?
             let old = f.agent("a")?.approvals[0].id.clone()
             f.decide(old, op, "", HUMAN)?
             // The host never took the answer, so nothing was allowed, for this call or the session.
