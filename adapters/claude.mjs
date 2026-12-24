@@ -2,7 +2,7 @@
 // translates the SDK stream and callbacks. The daemon chooses what to do with them.
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
 import { createConnection } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -22,11 +22,22 @@ function endpoint() {
   return path
 }
 
+// Only a store known to be missing is gone. One that cannot be reached for now can come back.
+function storeGone() {
+  try { statSync(home) } catch (error) { return ["ENOENT", "ENOTDIR"].includes(error.code) }
+  return false
+}
+
 async function call(verb, input = "") {
   const frame = JSON.stringify({ protocol: 1, words: [verb], actor, run, pid: process.pid, input }) + "\n"
   for (;;) {
     const response = await new Promise(resolve => {
-      const socket = createConnection(endpoint())
+      let path
+      try { path = endpoint() } catch (error) {
+        if (error.code) return resolve(null)
+        throw error
+      }
+      const socket = createConnection(path)
       let data = ""
       socket.setEncoding("utf8")
       socket.setTimeout(10_000, () => socket.destroy())
@@ -41,7 +52,7 @@ async function call(verb, input = "") {
       return JSON.parse(reply.output)
     }
     // There may be no daemon for a while, but without its store none will return.
-    if (!existsSync(home)) throw new Error("the store is gone")
+    if (storeGone()) throw new Error("the store is gone")
     await sleep(100)
   }
 }

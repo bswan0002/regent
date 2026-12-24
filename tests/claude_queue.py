@@ -110,26 +110,39 @@ until(lambda: not read("show", "bot")["turn"] and not read("show", "bot")["busy"
 assert log().count("ran TAKEN") == 1, log()
 print("each result answers the input it read", flush=True)
 
-# A host has nothing to serve once its store is gone.
-with tempfile.TemporaryDirectory(prefix="rgt-gone-", dir="/tmp") as folder:
-    store = Path(folder).resolve() / "state"
-    env = dict(os.environ, REGENT_HOME=str(store), REGENT_CONFIG_DIR=str(store / "config"))
+# A host waits for a store that it cannot reach for now, and has nothing to serve once it is gone.
+# The daemon of a long path listens elsewhere, and the store says where.
+for name in ["state", "s" * 80]:
+    with tempfile.TemporaryDirectory(prefix="rgt-gone-", dir="/tmp") as folder:
+        store = Path(folder).resolve() / name
+        env = dict(os.environ, REGENT_HOME=str(store), REGENT_CONFIG_DIR=str(store / "config"))
 
-    def there(*args):
-        return subprocess.run([cli, *args], env=env, cwd=folder, capture_output=True, text=True, timeout=20, check=True).stdout.strip()
-    there("new", "bot")
-    there("send", "bot", "hello", "--wait")
-    host = json.loads(there("show", "bot", "--json"))["host"]
-    daemon = json.loads(there("daemon", "status", "--json"))["pid"]
+        def there(*args):
+            return subprocess.run([cli, *args], env=env, cwd=folder, capture_output=True, text=True, timeout=20, check=True).stdout.strip()
+        there("new", "bot")
+        there("send", "bot", "hello", "--wait")
+        host = json.loads(there("show", "bot", "--json"))["host"]
+        daemon = json.loads(there("daemon", "status", "--json"))["pid"]
 
-    def alive():
-        state = subprocess.run(["ps", "-o", "stat=", "-p", str(host)], capture_output=True, text=True).stdout.strip()
-        return bool(state) and not state.startswith("Z")
-    assert daemon > 1 and host > 1 and alive()
-    # Both are this store's own. A stopped daemon would close the host itself.
-    os.kill(daemon, signal.SIGKILL)
-    time.sleep(.5)
-    assert alive(), "the host waits for its daemon to come back"
-    shutil.rmtree(store)
-    until(lambda: not alive(), 12)
-print("a host ends when its store is removed", flush=True)
+        def alive():
+            state = subprocess.run(["ps", "-o", "stat=", "-p", str(host)], capture_output=True, text=True).stdout.strip()
+            return bool(state) and not state.startswith("Z")
+        assert daemon > 1 and host > 1 and alive()
+        # Both are this store's own. A stopped daemon would close the host itself.
+        os.kill(daemon, signal.SIGKILL)
+        try:
+            os.chmod(folder, 0)
+            time.sleep(1)
+            assert alive(), "the host waits for a store that it may not read for now"
+        finally:
+            os.chmod(folder, 0o700)
+        there("send", "bot", "hello again", "--wait")
+        assert json.loads(there("show", "bot", "--json"))["host"] == host and alive(), "the host serves the next daemon"
+        daemon = json.loads(there("daemon", "status", "--json"))["pid"]
+        assert daemon > 1
+        os.kill(daemon, signal.SIGKILL)
+        time.sleep(.5)
+        assert alive(), "the host waits for its daemon to come back"
+        shutil.rmtree(store)
+        until(lambda: not alive(), 12)
+print("a host outlasts a store it cannot reach, and ends when the store is removed", flush=True)
