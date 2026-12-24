@@ -152,7 +152,7 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
     }
     for mid in f.pending {
         let .Some(m) = f.messages.get_view(mid) else { continue }
-        if m.due > f.now { continue }
+        if m.due > f.now || f.batch_open(m) { continue }
         let id = if m.to == HUMAN { m.from.clone() } else { m.to.clone() }
         let start = if m.due > m.created { m.due } else { m.created }
         let label = if m.summary.is_empty() { clip(m.body, 200) } else { m.summary.clone() }

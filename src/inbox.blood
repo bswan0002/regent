@@ -120,6 +120,11 @@ pub fn is_held(m: Message, open: [Message]) -> bool {
     false
 }
 
+/// A batch comes back to the human as it does to an agent: together, once every member has ended.
+pub fn Fleet.batch_open(f: Fleet, m: Message) -> bool {
+    m.to == HUMAN && !m.batch.is_empty() && m.state is .Queued && is_held(m, f.open_messages())
+}
+
 pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
     let first: Option<u64> = .None
     for i in 0..open.len() {

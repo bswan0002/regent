@@ -404,6 +404,21 @@ test "attention opens once, seen is not read and resolution retains history" {
     assert f.message(mail.action)?.read_at == f.now
 }
 
+test "a batch reaches the human's inbox once every member has ended" {
+    let f = world(["a", "b", "c"])
+    let cfg = Settings { source: Table { origin: "test" } }
+    for id in ["a", "b"] { f.post(Draft { from: HUMAN, to: id.clone(), body: "check", join: true, batch: "b1" })? }
+    f.post(Draft { from: HUMAN, to: "c", body: "check", batch: "b2" })?
+    for id in ["a", "b", "c"] { f.claim(id)? }
+    f.settle("a", true, "first")?
+    f.settle("c", true, "wakes on each")?
+    f.inspect(cfg)
+    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each"]
+    f.settle("b", false, "second failed")?
+    f.inspect(cfg)
+    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each", "first", "second failed"]
+}
+
 test "a lost wait reports failure and cannot repeat a command" {
     let f = world(["owner", "wait"])
     let a = f.agent("wait")?

@@ -254,7 +254,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             for key in f.messages.keys_view() {
                 let .Some(m) = f.messages.get_view(key) else { continue }
                 let human_question = viewer == HUMAN && m.question && m.state.is_open() && f.opened.contains("question/${m.id}")
-                if (m.to != viewer && !human_question) || m.due > f.now || (!human_question && !args.has("--all") && !(m.state is .Queued)) { continue }
+                if (m.to != viewer && !human_question) || m.due > f.now || f.batch_open(m) || (!human_question && !args.has("--all") && !(m.state is .Queued)) { continue }
                 if viewer != HUMAN && m.kind is .Reply && !m.parent.is_empty() && f.message(m.parent)?.state is .Waiting { continue }
                 mail.push(m.to_owned())
             }
