@@ -646,7 +646,7 @@ def check_warm(harness):
             assert not (project / "parity-proof.txt").exists()
             r("daemon", "restart")
             assert approval()[0]["id"] == item["id"]
-            subprocess.run([sys.executable, str(ROOT / "tests/terminal.py")], env={**env, "R": str(REGENT), "EXPECT_ROW": item["id"]}, cwd=project, timeout=10, check=True)
+            subprocess.run([sys.executable, str(ROOT / "tests/terminal.py")], env={**env, "R": str(REGENT), "EXPECT_ROW": "pilot   approval"}, cwd=project, timeout=10, check=True)
             r("send", "pilot", "PARITY_STEER", "--mode", "steer")
             until(lambda: not show()["pending"])
             time.sleep(.3)
