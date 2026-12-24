@@ -2,6 +2,7 @@
 
     python3 tests/live_shared.py [codex] [opencode] [--only NAME] [--jobs N]
 
+Exits 77 when a case could not run here, such as inside another sandbox, and no case failed.
 Each case has its own process, store and provider, so N of them run side by side.
 Uses the isolated profile and loopback provider of live.py. Every key goes to a PTY this file opened.
 """
@@ -23,6 +24,8 @@ CHILD = re.compile(r"CHILD_([A-Z]+[0-9]*)")
 open_gates = {}
 called = set()
 requests = []
+# What `live.codex_sandbox` exits with.
+BLOCKED = 77
 
 
 def main_turn(req):
@@ -66,6 +69,7 @@ class Case:
     def __init__(self, harness, r, project, env):
         self.harness, self.r, self.project, self.env = harness, r, project, env
         self.ui = None
+        self.allowed = set()
 
     def show(self):
         return json.loads(self.r("show", "pilot"))
@@ -114,7 +118,8 @@ class Case:
                 time.sleep(.1)
 
     def done(self, mid, key):
-        self.until(lambda: self.message(mid)["state"] in ("Done", "Failed"))
+        self.until(lambda: self.message(mid)["state"] in ("Done", "Failed") or (self.allowed and self.retries()))
+        assert not (self.allowed and self.retries()), f"{key}: asked to run again without a sandbox"
         got = self.r("wait", mid, "--timeout", "5")
         assert got == "ack " + key, (key, got[:300])
 
@@ -158,8 +163,25 @@ class Case:
         self.seen("Would you like to run", "Permission required")
         self.settle(.6)
 
-    def allow(self):
+    def once(self, key, asked):
+        """Codex can ask to run a command again without its sandbox. No check may allow that."""
+        asked = re.sub(r"\s+", "", asked)
+        assert "withoutsandbox" not in asked and "proof-" + key in asked, (key, asked[-600:])
+        assert key not in self.allowed, f"{key} asked twice"
+        self.allowed.add(key)
+
+    def allow(self, key):
+        """Allows, in the TUI, the one request that is on its screen."""
+        self.once(key, self.ui.text)
+        self.ui.text = ""
         self.key(b"y" if self.harness == "codex" else b"\r")
+
+    def approve(self, key, item):
+        self.once(key, item["detail"])
+        self.r("approve", item["id"])
+
+    def retries(self):
+        return (self.ui and "withoutsandbox" in re.sub(r"\s+", "", self.ui.text)) or any(live.unsandboxed(a) for a in self.approvals())
 
     def esc(self):
         """Each TUI only stops a turn that it shows as running. OpenCode asks twice."""
@@ -246,7 +268,7 @@ def native_approval(c):
     c.r("daemon", "restart")
     c.settle(.6)
     assert not c.approvals() and not c.proof("GATE4")
-    c.allow()
+    c.allow("GATE4")
     c.done(mid, "GATE4")
     assert c.proof("GATE4") and not c.approvals()
     c.close()
@@ -266,7 +288,7 @@ def approval_follows_the_terminal(c):
     assert [r["id"] for r in rows] == [first["id"]] and rows[0]["tool"] == first["tool"], (first, rows)
     c.attach()
     c.native_dialog()
-    c.allow()
+    c.allow("GATE5")
     c.done(mid, "GATE5")
     assert c.proof("GATE5") and not c.approvals()
     # Opened by a TUI and left there, it is Regent's to ask.
@@ -275,8 +297,8 @@ def approval_follows_the_terminal(c):
     assert not c.approvals()
     c.close()
     item, = c.until(c.approvals)
-    assert item["tool"] == first["tool"] and "proof-GATE6" in item["detail"], item
-    c.r("approve", item["id"])
+    assert item["tool"] == first["tool"], item
+    c.approve("GATE6", item)
     c.done(mid, "GATE6")
     assert c.proof("GATE6")
 
@@ -290,9 +312,9 @@ def typed_approval_after_close(c):
     assert not c.approvals()
     c.close()
     item, = c.until(c.approvals)
-    assert "proof-GATE7" in item["detail"]
-    c.r("approve", item["id"])
-    c.until(lambda: not c.show()["busy"])
+    c.approve("GATE7", item)
+    c.until(lambda: not c.show()["busy"] or c.retries())
+    assert not c.retries(), "GATE7: asked to run again without a sandbox"
     assert c.proof("GATE7")
     assert c.turns()[-1]["status"] == "done", c.turns()[-1]
 
@@ -470,7 +492,7 @@ def subagent_approval_outlives_turns(c):
     c.done(c.ask("LATER17"), "LATER17")
     c.settle(.6)
     assert [a["id"] for a in c.approvals()] == [first["id"]] and not c.expired(), (first, c.approvals(), c.expired())
-    c.r("approve", first["id"])
+    c.approve("GATE17", first)
     c.until(lambda: c.proof("GATE17"))
     c.done(mid, "SPAWN17")
     assert not c.approvals() and not c.expired()
@@ -480,9 +502,25 @@ CASES = (joins_active_turn, closes_mid_turn, native_approval, approval_follows_t
          typed_approval_after_close, escape, reaches_a_typed_turn, server_dies, dialog_after_close,
          withdraws_behind_a_typed_turn, typed_approval_expires, subagent_approval_outlives_turns)
 
+# These let Codex run a command, so its own sandbox has to work. The others allow nothing.
+RUNS_COMMANDS = (native_approval, approval_follows_the_terminal, typed_approval_after_close)
+
+
+def can_run_ps():
+    """A daemon that starts just after a TUI closed asks ps about its job. A sandbox can refuse ps, which is setuid."""
+    try:
+        subprocess.run(["/bin/ps", "-o", "pid=", "-p", str(os.getpid())], capture_output=True, check=True, timeout=12)
+    except PermissionError as error:
+        print("BLOCKED: ps cannot run here:", error, flush=True)
+        raise SystemExit(BLOCKED)
+
 
 def run(harness, case):
     with live.scratch(harness) as (r, project, env):
+        if harness == "codex" and case in RUNS_COMMANDS:
+            live.codex_sandbox(project, env)
+        if case is closes_mid_turn:
+            can_run_ps()
         extra = ["--model", "loop/fixture"] if harness == "opencode" else []
         r("new", "pilot", "-H", harness, "--permission-mode", "manual", *extra)
         c = Case(harness, r, project, env)
@@ -510,11 +548,15 @@ def main(args):
     def one(item):
         done = subprocess.run([sys.executable, __file__, item[0], "--only", item[1]], capture_output=True, text=True)
         out = done.stdout.strip().splitlines()
-        print(*out[-1:] if not done.returncode else [*out, done.stderr[-2500:], f"{item} FAILED"], sep="\n", flush=True)
+        if done.returncode == BLOCKED:
+            out = [f"{item[0]} {item[1]} {out[-1]}"]
+        print(*out[-1:] if done.returncode in (0, BLOCKED) else [*out, done.stderr[-2500:], f"{item} FAILED"], sep="\n", flush=True)
         return done.returncode
 
     with ThreadPoolExecutor(jobs) as pool:
-        return int(any(pool.map(one, work)))
+        codes = set(pool.map(one, work)) - {0}
+    # A case that could not run is no pass, and no failure of Regent's either.
+    return 0 if not codes else BLOCKED if codes == {BLOCKED} else 1
 
 
 if __name__ == "__main__":
