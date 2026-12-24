@@ -190,7 +190,7 @@ priv fn Pi.settle(mut pi: Pi, mut link: Link, state: std.json.Cursor) needs { st
         if next.op == "prompt" { pi.probes = 0; pi.probe_at = now_ms() + 100; return }
     }
     for i in pi.waiting {
-        if i.steer && !i.unsure { link.send("dropped", i.receipt, "", "")? }
+        if i.steer { link.send(if i.unsure { "unknown" } else { "dropped" }, i.receipt, "", "")? }
     }
     let failed = !pi.turn.error.is_empty()
     let op = if pi.interrupted { "interrupted" } else if failed && pi_limit(pi.turn.error) { "limit" } else if failed { "failed" } else { "final" }

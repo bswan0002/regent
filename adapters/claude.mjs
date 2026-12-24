@@ -209,7 +209,8 @@ async function observe(query) {
         const own = !interrupted && (!prompt || named && queued.has(prompt))
         // Claude runs a steer that missed this turn next, before we could take it back.
         if (!own) {
-          if (named) for (const id of queued) read(id)
+          // An older Claude does not name them, so nobody can tell.
+          for (const id of queued) if (named) read(id); else if (id !== prompt) emit("unknown", "", id)
           queued.clear()
         }
         emit(op, detail || error || "", own ? "own" : prompt, op === "limit" ? String(Number.isSafeInteger(reset) ? reset : 0) : error || "")

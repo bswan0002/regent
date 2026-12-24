@@ -710,7 +710,7 @@ test "a steer costs no wake and an interrupt starts one turn with earlier mail" 
     f.advance("a")?
     let s = f.post(Draft { from: "b", to: "a", kind: .Note, body: "adjust", steer: true })?
     f.advance("a")?
-    f.pulse("a", Pulse { ack: 2, number: 1, op: "read", id: s })?
+    f.pulse("a", Pulse { ack: 2, number: 1, op: "read", id: f.message(s)?.receipt.clone() })?
     assert left(f)? == 2
     f.settle("a", true, "ok")?
     ask(mut f, HUMAN, "a", false)?
@@ -1066,6 +1066,31 @@ test "server receipts wait for the native queue, respect races and prefer a witn
     f.advance("a")?
     assert f.agent("a")?.turn[0] == key && f.message(queued)?.state is .Queued
     assert f.agent("a")?.pending[0].text.contains("Continue where you left off") && !f.agent("a")?.pending[0].text.contains("do it")
+}
+
+test "a final does not finish an accepted steer that nobody saw read" {
+    for verdict in ["", "read", "unknown"] {
+        let f = world(["a"])
+        let a = f.agent("a")?
+        a.harness = "pi"
+        f.put_agent(a)
+        let first = ask(mut f, HUMAN, "a", false)?
+        f.advance("a")?
+        let next = f.post(Draft { from: HUMAN, to: "a", kind: .Note, steer: true, body: "late" })?
+        f.advance("a")?
+        let n: u64 = 1
+        // pi cannot tell a steer that an extension rewrote, so its host says "unknown".
+        if !verdict.is_empty() {
+            f.pulse("a", Pulse { ack: 2, number: 1, op: verdict.clone(), id: f.message(next)?.receipt.clone() })?
+            n = 2
+        }
+        f.pulse("a", Pulse { ack: 2, number: n, op: "final", text: "done" })?
+        assert f.message(first)?.state is .Done
+        if !verdict.is_empty() { assert f.message(next)?.state is .Done; continue }
+        assert f.message(next)?.state is .Queued && f.message(next)?.read_at == 0
+        f.advance("a")?
+        assert f.agent("a")?.pending[0].op == "prompt" && f.agent("a")?.pending[0].text.contains("late")
+    }
 }
 
 test "an acknowledged steer the harness dropped waits for its own next turn" {
@@ -1502,6 +1527,11 @@ test "a turn that took in a channel push read it but never answers for a person"
         assert c.turn.is_empty() && c.busy && state_of(f, request)? is .Waiting
         f.hand_back(c, "said")?
         assert (state_of(f, request)? is .Done) != typed
+        // Nothing else would answer it once the person leaves.
+        let old = f.agent("a")?
+        old.busy = false
+        f.resume_headless(old)?
+        assert (state_of(f, request)? is .Queued) == typed
     }
 }
 

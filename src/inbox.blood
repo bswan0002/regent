@@ -308,6 +308,8 @@ pub fn Fleet.absorb(mut f: Fleet, id: str) fails { Fault } {
             f.put_message(m)
         } else { f.finish(m, .Done, "", false) }
     }
+    // It ran in the person's turn, which goes on.
+    if a.turn_origin == "human" { a.user_at = std.num.max(f.now, f.message(a.turn[0])?.read_at + 1) }
     a.turn = []
     a.consumed = true
     f.put_agent(a)
@@ -351,7 +353,7 @@ pub fn Fleet.resume_headless(mut f: Fleet, old: Agent) fails { Fault } {
     // The person's own turns were no Reply, and the TUI took its background work with it.
     if old.user_at <= m.read_at && old.holding.is_empty() { return }
     let open = f.open_messages()
-    if has_open_children(mid, old.id, open) || (open.any { o => o.from == old.id && o.kind is .Request && o.recipients.contains(old.id) }) { return }
+    if !f.awaited(m, []).is_empty() || (open.any { o => o.from == old.id && o.kind is .Request && o.recipients.contains(old.id) }) { return }
     m.state = .Queued
     m.delivery = "queued"
     m.now = true
@@ -386,6 +388,15 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
             f.put_message(waiting)
         }
         a.turn = [mid.clone() for mid in a.turn if mid != action.id]
+    }
+    // One that was accepted says nothing until its host names it read, dropped or unknown.
+    if a.native() && !a.attached {
+        for mid in a.turn.clone() {
+            let m = f.message(mid)?
+            if m.delivery != "steered" { continue }
+            f.dropped(a, m.receipt)?
+            a = f.agent(id)?
+        }
     }
     // Nor did a run of the harness's own answer a prompt still in the outbox.
     if a.busy && a.turn_origin != "regent" && (a.pending.any { p => p.op == "prompt" }) {

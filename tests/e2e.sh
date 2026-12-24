@@ -253,6 +253,7 @@ test_delegation_review() { python3 "$here/delegation.py" review || fail "delegat
 test_delegation_fanout() { python3 "$here/delegation.py" fanout || fail "delegation example: fanout"; }
 test_delegation_ensemble() { python3 "$here/delegation.py" ensemble || fail "delegation example: ensemble"; }
 test_delegation_advisor() { python3 "$here/delegation.py" advisor || fail "delegation example: advisor"; }
+test_delegation_shared() { python3 "$here/delegation.py" shared || fail "delegation example: shared"; }
 test_delegation_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
@@ -261,6 +262,7 @@ test_opencode_driver() { python3 "$here/opencode_driver.py" || fail "OpenCode dr
 test_expiry_killed() { python3 "$here/expiry.py" killed || fail "approval lost with its host"; }
 test_expiry_stopped() { python3 "$here/expiry.py" stopped || fail "approval lost with the daemon"; }
 test_expiry_alone() { python3 "$here/expiry.py" alone || fail "approval without mail"; }
+test_expiry_busy() { python3 "$here/expiry.py" busy || fail "a follow-up or stale answer during another turn"; }
 test_limit_creator() { python3 "$here/limits.py" limit_creator || fail "limit_creator"; }
 test_limit_depth() { python3 "$here/limits.py" limit_depth || fail "limit_depth"; }
 test_limit_wakes() { python3 "$here/limits.py" limit_wakes || fail "limit_wakes"; }
