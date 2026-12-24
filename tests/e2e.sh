@@ -296,6 +296,9 @@ test_handoff_waiter() { python3 "$here/handoff.py" waiter || fail "waiting hook"
 test_handoff_closed() { python3 "$here/handoff.py" closed || fail "closed TUI"; }
 test_handoff_stopped() { python3 "$here/handoff.py" stopped || fail "stopped turn"; }
 test_fleet_details() { python3 "$here/fleet_details.py" || fail "Fleet details"; }
+test_fleet_header() { python3 "$here/fleet_header.py" || fail "Fleet header"; }
+test_fleet_rex() { [ "${TEST_REX:-0}" != 1 ] || python3 "$here/rex_live.py" --fleet || fail "Fleet in private Rex"; }
+test_inbox_groups() { python3 "$here/inbox_groups.py" || fail "Inbox groups"; }
 test_program_status() { python3 "$here/program_status.py" || fail "Rex program status"; }
 test_wait_lifecycle() { python3 "$here/waits.py" || fail "wait lifecycle"; }
 
