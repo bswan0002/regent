@@ -74,6 +74,45 @@ priv fn path_listing(dir: str) -> Set<str> needs { std.sys.Fs, std.sys.Process, 
     paths
 }
 
+/// Each lower-case Latin letter, then its accented forms: every one that
+/// Unicode decomposes to that letter and marks from U+0300 to U+036F.
+priv const ACCENTS: str = """
+aàáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ bḃḅḇ cçćĉċčḉ dďḋḍḏḑḓ
+eèéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ fḟ gĝğġģǧǵḡ hĥȟḣḥḧḩḫẖ
+iìíîïĩīĭįǐȉȋḭḯỉị jĵǰ kķǩḱḳḵ lĺļľḷḹḻḽ
+mḿṁṃ nñńņňǹṅṇṉṋ oòóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ pṕṗ
+rŕŗřȑȓṙṛṝṟ sśŝşšșṡṣṥṧṩ tţťțṫṭṯṱẗ uùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự
+vṽṿ wŵẁẃẅẇẉẘ xẋẍ yýÿŷȳẏẙỳỵỷỹ
+zźżžẑẓẕ æǣǽ øǿ ſẛ
+ʒǯ
+"""
+
+priv fn accents() -> Map<u32, u32> {
+    let bases: Map<u32, u32> = Map.new()
+    for row in ACCENTS.replace("\n", " ").split(" ") {
+        if row.is_empty() { continue }
+        let base: u32 = std.text.decode_char(row, 0).c
+        for c in row.chars() {
+            let accented: u32 = c
+            if accented != base { bases.insert(accented, base) }
+        }
+    }
+    bases
+}
+
+/// What to match on: `cafe` finds `café`, whether its name holds one
+/// character for the last letter or two. Case does not matter here.
+priv fn unaccented(text: str, bases: Map<u32, u32>) -> str {
+    if !(std.bytes.of_str(text).any { b => b >= 128 }) { return text.clone() }
+    let plain = ""
+    for c in text.chars() {
+        if c >= 0x300 && c <= 0x36f { continue }
+        let small: u32 = std.text.lower_char(c)
+        std.text.push_char(mut plain, std.text.Char(bases.lookup(small) ?? small))
+    }
+    plain
+}
+
 priv struct PathHit {
     path: str
     score: i64
@@ -83,13 +122,15 @@ priv struct PathHit {
 /// `!`, `^`, `$` and `'` in a file's name as operators.
 priv fn rank_paths(paths: [str], query: str) -> Vec<str> {
     let matcher = fuzzy.Matcher.new(.Insensitive)
-    let words = query.split(" ")
+    let bases = accents()
+    let words = unaccented(query, bases).split(" ")
     words.retain { word => !word.is_empty() }
     let hits: Vec<PathHit> = []
     for path in paths {
         let score = 0i64
+        let plain = unaccented(path, bases)
         let all = for word in words {
-            let .Some(n) = matcher.score_only(word, path) else { break false }
+            let .Some(n) = matcher.score_only(word, plain) else { break false }
             score += n
         } else { true }
         if all { hits.push(PathHit { path: path.clone(), score }) }

@@ -60,6 +60,40 @@ test "paths leave out ignored trees until a typed prefix names one" {
     }
 }
 
+test "paths match without accents and keep the names on disk" {
+    provide { std.sys.Host } {
+        // An ignored directory is read from disk, so git cannot recompose its names.
+        in_path_repo("write docs/caf\u{e9}.md docs/\u{c9}cole.md docs/\u{1ec7}x.md docs/\u{439}.md; echo raw/ > .gitignore; write raw/cafe\u{301}.md raw/men\u{fc}/a.txt") { repo =>
+            for query in ["cafe", "CAFE", "caf\u{e9}", "cafe\u{301}", "CAF\u{c9}", "docs cafe"] {
+                assert found_paths(repo, query)? == "docs/caf\u{e9}.md"
+            }
+            for query in ["raw/cafe", "raw/caf\u{e9}", "raw/cafe\u{301}"] {
+                assert found_paths(repo, query)? == "raw/cafe\u{301}.md"
+            }
+            assert found_paths(repo, "ecole")? == "docs/\u{c9}cole.md"
+            assert found_paths(repo, "raw/menu/")?.is_empty()
+            assert found_paths(repo, "raw/menu")?.starts_with("raw/men\u{fc}/")
+            assert found_paths(repo, "ex.md")?.contains("docs/\u{1ec7}x.md")
+            // Only Latin letters: this one is a letter of its own.
+            assert found_paths(repo, "\u{438}")?.is_empty()
+            assert found_paths(repo, "\u{439}")? == "docs/\u{439}.md"
+        }?
+    }
+}
+
+test "every accented Latin letter has one plain letter" {
+    let bases = accents()
+    assert bases.len() == 251
+    for pair in ["\u{e0}a","\u{c5}A","\u{212b}A","\u{130}I","\u{1ed9}o","\u{1b0}u","\u{1e9b}\u{17f}","\u{1fd}\u{e6}"] {
+        let both = [c for c in pair.chars()]
+        let left = ""
+        let right = ""
+        std.text.push_char(mut left, both[0])
+        std.text.push_char(mut right, both[1])
+        assert unaccented(left, bases) == unaccented("$right\u{301}", bases)
+    }
+}
+
 test "paths stay in the workspace and out of git's own files" {
     provide { std.sys.Host } {
         in_path_repo("write ../outside/secret.txt; mkdir ../repo-next; ln -s ../outside link; ln -s ../repo-next next; ln -s ../outside/secret.txt leak.txt; ln -s .git internals; ln -s missing dangling; ln -s README.md readable.md") { repo =>
