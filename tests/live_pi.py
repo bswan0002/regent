@@ -9,6 +9,7 @@ import signal
 import socket
 import sys
 import threading
+from urllib.parse import urlsplit
 
 import live
 from live import scratch, until
@@ -68,6 +69,26 @@ def anthropic(model, req, answer=live.Model.anthropic):
     ])
 
 
+class NotLoopback(Exception):
+    pass
+
+
+def preflight(model, project, env):
+    """Refuse a Thread unless the model its pi would run is ours, on 127.0.0.1. Without a model or a default
+    pi picks a real provider."""
+    folder = Path(env["PI_CODING_AGENT_DIR"])
+    chosen = {}
+    for file in (folder / "settings.json", project / ".pi/settings.json"):
+        if file.exists():
+            chosen.update(json.loads(file.read_text()))
+    name = model or "/".join(chosen.get(key) or "" for key in ("defaultProvider", "defaultModel"))
+    provider, _, wanted = name.partition("/")
+    ours = json.loads((folder / "models.json").read_text())["providers"].get(provider, {})
+    urls = [m.get("baseUrl", ours.get("baseUrl")) for m in ours.get("models", []) if m["id"] == wanted]
+    if len(urls) != 1 or urlsplit(urls[0] or "").hostname != "127.0.0.1":
+        raise NotLoopback(f"{name!r} is not a model of the scripted provider")
+
+
 live.script = script
 live.Model.anthropic = anthropic
 live.Model.send_tool = send_tool
@@ -85,10 +106,18 @@ def main():
         roles.mkdir(parents=True, exist_ok=True)
         args = ["--extension", str(extension), "--skill", str(project / ".pi/skills")]
         (roles / "fixture.toml").write_text(f"harness = 'pi'\nmodel = 'loop/claude-sonnet-4-6'\n[launch]\nargs = {json.dumps(args)}\n")
-        r("new", "pilot", "--role", "fixture")
+        # Only the scripted provider has a key.
+        del env["ANTHROPIC_API_KEY"]
 
         def show(ref="pilot"):
             return json.loads(r("show", ref))
+
+        def new(name, role):
+            """Every Thread here starts with this. A Thread launches no pi before its first Message."""
+            r("new", name, "--role", role)
+            preflight(show(name)["model"], project, env)
+
+        new("pilot", "fixture")
 
         def send(body, *skills, mode=("--ask",)):
             marks = []
@@ -208,10 +237,24 @@ def main():
 
         # This role names no model, so its Thread keeps the one pi chose.
         (roles / "plain.toml").write_text("harness = 'pi'\n")
-        # Without this pi picks a real provider.
-        (Path(env["PI_CODING_AGENT_DIR"]) / "settings.json").write_text(
-            json.dumps(dict(defaultProvider="loop", defaultModel="claude-sonnet-4-6")))
-        r("new", "plain", "--role", "plain")
+        settings = Path(env["PI_CODING_AGENT_DIR"]) / "settings.json"
+        asked = len(seen)
+        for name, default in (("none", None), ("half", dict(defaultProvider="loop")),
+                              ("real", dict(defaultProvider="anthropic", defaultModel="claude-opus-5-5"))):
+            if default:
+                settings.write_text(json.dumps(default))
+            try:
+                new(name, "plain")
+            except NotLoopback:
+                refused = show(name)
+                assert not refused["host"] and not refused["pid"] and not refused["born"], refused
+                r("archive", name)
+            else:
+                raise AssertionError(f"{name}: no refusal without a loopback default")
+        assert len(seen) == asked
+        print("no pi starts without a loopback model", flush=True)
+        settings.write_text(json.dumps(dict(defaultProvider="loop", defaultModel="claude-sonnet-4-6")))
+        new("plain", "plain")
         expect(r("send", "plain", "CASE_LAST", "--ask"), "CASE_LAST")
         assert show("plain")["model"] == "loop/claude-sonnet-4-6" == show()["model"], show("plain")["model"]
         print("a Thread with no model kept the one pi runs", flush=True)
@@ -221,7 +264,7 @@ def main():
         config = json.loads(models.read_text())
         config["providers"]["loop"]["apiKey"] = "$REGENT_FIXTURE_NO_SUCH_KEY"
         models.write_text(json.dumps(config))
-        r("new", "broke", "--role", "fixture")
+        new("broke", "fixture")
         refused = r("send", "broke", "CASE_REFUSED", "--ask")
         until(lambda: show(refused)["state"] == "Failed")
         print("refused:", show(refused)["reply"][:160], show("broke")["trouble"][:80], flush=True)
