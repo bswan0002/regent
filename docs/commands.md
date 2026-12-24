@@ -104,6 +104,11 @@ Checks the daemon, the harnesses, Rex, the adapters, and Claude Code's trust in 
 | --- | --- |
 | `--fix` | settle messages that are stuck on their way to an attached TUI. The TUI stays open. |
 
+A delivery is stuck when an idle TUI has not shown it for a minute. **Later messages to that Thread wait behind it.** `regent doctor` names the Thread and the message, and `regent show MESSAGE` says `unknown` if Regent cannot tell whether the harness read it. Regent does not send it again by itself. Choose one:
+
+- `regent detach THREAD` closes the TUI and checks the transcript. The headless Thread then finishes the message and the ones behind it.
+- `regent doctor --fix` keeps the TUI open. It sends the message again unless the transcript shows it, so a harness that was only slow can get it twice.
+
 ### regent daemon
 
     regent daemon status
@@ -379,7 +384,7 @@ Opens the Thread's session in its harness's own TUI. A Thread that runs a comman
 | `--now` | do not wait for a tool to finish. Interrupt the turn, which the TUI continues. |
 | `--idle-wake auto`, `channel`, or `hook` | how a message wakes an idle Claude Code TUI. Default: `auto` |
 
-`auto` uses the channel if the `regent@regent` plugin is installed, enabled, and allowed in your managed settings. Otherwise it uses the hook, which needs none of these. Claude can still decline a channel that is allowed, for example in a profile that is not signed in. Regent then changes to the hook, if Claude's log says so. Regent never repeats a message that the channel may already have delivered, also when Claude restarts the channel. If a message stays unread, close the TUI, which gives the message to the headless Thread. Then attach again with the hook:
+`auto` uses the channel if the `regent@regent` plugin is installed, enabled, and allowed in your managed settings. Otherwise it uses the hook, which needs none of these. Claude can still decline a channel that is allowed, for example in a profile that is not signed in. Regent then changes to the hook, if Claude's log says so. Regent never repeats a message that the channel may already have delivered, also when Claude restarts the channel. Such a message [blocks the ones behind it](#regent-doctor) until Claude reads it or you recover it. To recover, close the TUI, which gives the message to the headless Thread. Then attach again with the hook:
 
     regent detach THREAD
     regent attach THREAD --idle-wake hook

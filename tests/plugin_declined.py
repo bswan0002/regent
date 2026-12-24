@@ -8,7 +8,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.argv[1:] = [sys.argv[1], Path(os.environ["REGENT_HOME"], "plugin-probe").read_text()[:-3].replace("_", "-")]
-from plugin_channel import Channel, ask, claude_says, cli, hook, regent, root, session, show, write  # noqa: E402
+from plugin_channel import Channel, ask, claude_says, cli, hook, human, regent, root, session, show, write  # noqa: E402
 
 REFUSED = "skipped: channels feature is not currently available"
 
@@ -93,8 +93,17 @@ def lost():
     channel = Channel(session)
     channel.quiet(7)
     assert show()["turn"] == [first] and show(first)["verdict"] == "unknown"
+    # Later mail waits behind it, and doctor says so once the TUI has been idle for a minute.
+    behind = ask("comes after")
+    if (root / "slow").exists():
+        time.sleep(56)
+        report = subprocess.run([cli, "doctor"], env=human, text=True, capture_output=True, timeout=30)
+        assert f"Stuck delivery at plugin-lost ({first}). Later messages wait" in report.stdout + report.stderr, report
+        assert "regent detach" in report.stdout + report.stderr and report.returncode
+    channel.quiet(1)
+    assert show(behind)["state"] == "Queued" and show()["turn"] == [first]
     (root / f"fake-{session}").touch()  # the headless stand-in resumes only a session it knows
-    (root / "lost-id").write_text(first)
+    (root / "lost-id").write_text(first + " " + behind)
     (root / "plugin_lost-passed").touch()
     regent("detach", "plugin-lost")
     time.sleep(30)

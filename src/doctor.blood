@@ -260,7 +260,7 @@ priv fn inspect_daemon(home: str, mut report: Report, fix: bool) -> Machine need
     let names = std.text.join(data.stuck, ", ")
     if data.stuck.is_empty() { report.add("deliveries", "ok", "No stuck attached deliveries") }
     else if fix { report.add("deliveries", "ok", "Checked the native transcript and released the queue for $names") }
-    else { report.add("deliveries", "fail", "Stuck delivery at $names", "Run regent doctor --fix to check the native transcript and keep the TUI open.") }
+    else { report.add("deliveries", "fail", "Stuck delivery at $names. Later messages wait behind it", "Run regent detach THREAD to finish it headless. Or run regent doctor --fix to keep the TUI open, which sends it again unless the transcript shows it, so it can arrive twice.") }
     data
 }
 

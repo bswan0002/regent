@@ -48,12 +48,14 @@ found = subprocess.check_output([os.environ["SHELL"], "-ilc", "command -v claude
 assert Path(found).resolve() == root / "tests/bin/claude", found
 assert home.parent in Path(os.environ["HOME"]).resolve().parents, "HOME is not scratch"
 
+if os.environ.get("TEST_SLOW") == "1":
+    (home / "slow").touch()
 for probe, wake in ("plugin_hooks", "hook"), ("plugin_channel", "channel"), ("plugin_declined", "channel"), ("plugin_slow", "channel"), ("plugin_unsaid", "channel"), ("plugin_queued", "channel"), ("plugin_lost", "channel"):
     (home / "plugin-probe").write_text(probe + ".py")
     run("new", probe.replace("_", "-"))
-    run("attach", probe.replace("_", "-"), "--here", "--idle-wake", wake, timeout=60)
+    run("attach", probe.replace("_", "-"), "--here", "--idle-wake", wake, timeout=120)
     assert (home / (probe + "-passed")).exists()
-lost = (home / "lost-id").read_text()
-until(lambda: read("show", lost)["state"] == "Done", 20)
+for message in (home / "lost-id").read_text().split():
+    until(lambda: read("show", message)["state"] == "Done", 20)
 prompts = [p for f in home.glob("prompts-*") for p in f.read_text().split("----") if "only once" in p]
 assert len(prompts) == 1, prompts
