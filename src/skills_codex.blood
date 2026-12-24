@@ -47,7 +47,8 @@ pub fn discover_codex(dir: str, args: [str], env: [str]) -> Vec<(Mention, str)> 
     let cmd = captured(argv)
     std.sys.in_dir(mut cmd, dir)
     cmd.env = .Some(env.to_vec())
-    // In this process's group: whoever kills that group also ends codex.
+    // In this process's group: whoever kills that group also ends codex. Where codex is a wrapper,
+    // abort kills only that, and the real one ends because its stdin closes.
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true
     })?

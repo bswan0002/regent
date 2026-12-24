@@ -59,10 +59,10 @@ priv fn scripted(answer: str) -> str needs { std.sys.Host } fails { std.sys.IoEr
 
 test "codex: discovery asks its own app-server about the workspace" {
     provide { std.sys.Host } {
-        assert scripted("echo '{\"id\":2,\"result\":{\"data\":[{\"skills\":[{\"name\":\"tdd\",\"path\":\"/a\",\"enabled\":true}]}]}}'; sleep 61.7")? == "tdd []"
-        assert scripted("echo '{\"id\":2,\"error\":{\"code\":-32601,\"message\":\"no such method\"}}'; sleep 61.7")? == "fault: Codex cannot list its skills: no such method"
-        assert scripted("echo '{\"id\":2,\"result\":{}}'; sleep 61.7")? == "fault: Codex sent no skill list"
-        assert scripted("echo '{\"id\":2,\"result\":{\"data\":[7]}}'; sleep 61.7")? == "fault: Codex sent a malformed skill list"
+        assert scripted("echo '{\"id\":2,\"result\":{\"data\":[{\"skills\":[{\"name\":\"tdd\",\"path\":\"/a\",\"enabled\":true}]}]}}'; exec sleep 61.9")? == "tdd []"
+        assert scripted("echo '{\"id\":2,\"error\":{\"code\":-32601,\"message\":\"no such method\"}}'; exec sleep 61.9")? == "fault: Codex cannot list its skills: no such method"
+        assert scripted("echo '{\"id\":2,\"result\":{}}'; exec sleep 61.9")? == "fault: Codex sent no skill list"
+        assert scripted("echo '{\"id\":2,\"result\":{\"data\":[7]}}'; exec sleep 61.9")? == "fault: Codex sent a malformed skill list"
         assert scripted("echo private >&2; exit 3")? == "fault: Codex ended before it listed its skills"
     }
 }
