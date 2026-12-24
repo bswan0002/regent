@@ -166,7 +166,6 @@ pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoErr
 }
 
 priv fn contact(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let started = false
     for i in 0..150 {
         let response = exchange(home, call) catch {
             std.sys.IoError { kind: .Denied, .. } => fail Fault { text: "access denied to the daemon socket under $home" }
@@ -176,9 +175,9 @@ priv fn contact(home: str, call: Call) -> Response needs { std.sys.Host } fails 
                     let detail = std.sys.Fs.read_text("$home/daemon.error") ?? ""
                     if !detail.is_empty() { return problem("daemon startup failed: $detail") }
                 }
-                if !started {
-                    started = !call.run.is_empty() || autostart(home)?
-                }
+                // One that is closing holds the lock after its socket is gone, and a daemon started
+                // then leaves at once. Ask again now and then: a start that is not needed does the same.
+                if i % 20 == 0 && call.run.is_empty() { let _ = autostart(home)? }
                 std.sys.Clock.sleep(std.time.millis(if i < 10 { 10 } else { 50 }))
                 continue
             }

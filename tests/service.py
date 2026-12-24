@@ -1,5 +1,6 @@
 """Exercise the wire protocol and daemon ownership entirely under an e2e store."""
 import concurrent.futures
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import time
 
 from scratch import cli, config, home, read, run, until
 
@@ -164,6 +166,16 @@ def emergency():
     s = read("daemon", "status", env={"REGENT_DAEMON_IDLE_SECONDS": "1"})
     until(lambda: not endpoint().exists(), seconds=5)
     assert read("daemon", "status")["pid"] != s["pid"]
+    # A client that calls while a daemon closes outlasts it.
+    run("daemon", "stop")
+    with (home / "daemon.lock").open() as closing:
+        fcntl.flock(closing, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            client = pool.submit(read, "daemon", "status")
+            time.sleep(.6)
+            assert not client.done()
+            fcntl.flock(closing, fcntl.LOCK_UN)
+            assert client.result()["pid"] != s["pid"]
 
 
 def alive(pid):
