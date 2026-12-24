@@ -67,7 +67,7 @@ The reason goes to stderr. With `--json`, it goes to stdout as an object with an
 
 An agent can run the same commands as you, and a command knows which Thread it runs in. A message from an agent's shell comes from that agent.
 
-An agent can do what you can, within its harness's permissions, with three exceptions. Only you can run `uninstall`, pass `--workspace` to `create` or `new`, and open the configuration files from the Fleet.
+An agent can do what you can, within its harness's permissions, with three exceptions. Only you can run `uninstall`, pass `--workspace` to `create` or `new`, and open the configuration files from the Fleet. An agent can still edit those files with its harness's own tools.
 
 A hook can use fewer commands, because nobody reads what it does:
 
@@ -375,7 +375,12 @@ Opens the Thread's session in its harness's own TUI. A Thread that runs a comman
 | `--rex-block ID` | the Rex block that the layout may open beside. Default: this terminal's |
 | `--focus`, `--no-focus` | whether the TUI takes the focus. Default: yes for you, no for an agent |
 | `--now` | do not wait for a tool to finish. Interrupt the turn, which the TUI continues. |
-| `--idle-wake auto`, `channel`, or `hook` | how a message wakes an idle Claude Code TUI. Default: `auto`, which uses the channel if your managed settings allow it. Use `hook` if messages do not reach an open TUI. |
+| `--idle-wake auto`, `channel`, or `hook` | how a message wakes an idle Claude Code TUI. Default: `auto` |
+
+`auto` uses the channel if the `regent@regent` plugin is installed, enabled, and allowed in your managed settings. Otherwise it uses the hook, which needs none of these. Claude can still decline a channel that is allowed, for example in a profile that is not signed in, and then messages do not reach the open TUI. Close the TUI and attach again with the hook:
+
+    regent detach THREAD
+    regent attach THREAD --idle-wake hook
 
 ### regent detach
 

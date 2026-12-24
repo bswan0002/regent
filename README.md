@@ -138,7 +138,7 @@ Messages keep arriving while you use the TUI, and a turn that you type is not ta
 
 Pressing `Esc` in the TUI stops the turn but leaves its Request open. `regent detach NAME` closes the TUI from elsewhere. An agent or a hook that runs it cannot close a TUI that you opened or typed in, unless it adds `--force`.
 
-A Claude Code TUI receives messages through a hook that Regent loads for that session. If your organization's managed settings allow the `regent@regent` plugin as a channel, Regent uses the channel instead. If messages do not reach an open TUI, attach with `--idle-wake hook`.
+A Claude Code TUI receives messages through a hook that Regent loads for that session. If your organization's managed settings allow the `regent@regent` plugin as a channel, Regent uses the channel instead. If Claude declines the channel, messages do not reach the open TUI. Close it, and [attach with `--idle-wake hook`](docs/commands.md#regent-attach).
 
 ## Harnesses
 

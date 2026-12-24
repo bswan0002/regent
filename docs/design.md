@@ -98,7 +98,7 @@ Agents use the same API as the human, through the CLI or eleven tools, so there 
 
 This keeps the record honest when a shell outlives its turn or a harness starts another one. It is not a security boundary. Every process runs as the same user and can read the database.
 
-An agent can do what the human can. Its harness already decides what it may run, and a second gate in Regent would only stop work that the human allowed. The exceptions are few. An agent cannot pass a workspace command of its own, because Regent would run it outside every harness. It also cannot uninstall Regent.
+An agent can do what the human can. Its harness already decides what it may run, and a second gate in Regent would only stop work that the human allowed. The exceptions are few. An agent cannot pass a workspace command of its own, because Regent would run it outside every harness. It also cannot uninstall Regent, or open the configuration files in an editor from the Fleet. Both limits are intentional for now. The Node Regent has no `uninstall` command, and its Fleet lets an agent open the editor.
 
 A hook has nobody in front of it, so what it may run is a list. It cannot answer for the human, reset a budget, change settings, or take over a terminal.
 
