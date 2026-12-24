@@ -476,10 +476,9 @@ pub fn finish_workspace(mut f: Fleet, mut job: Job) fails { Fault } {
     f.put_agent(a)
 }
 
-pub fn workspace_remove(mut f: Fleet, project: str, actor: str, words: [str]) -> Response fails { Fault } {
+pub fn workspace_remove(mut f: Fleet, project: str, words: [str]) -> Response fails { Fault } {
     let args = parse_args(words, ["--json", "--force"])?
     if args.rest.len() != 2 || args.rest[0] != "rm" { fail Fault { text: "workspace rm THREAD [--force]" } }
-    if actor != HUMAN { fail Fault { text: "only the human may remove a workspace" } }
     let a = f.find_thread(project, args.rest[1])?
     if !a.archived || a.checkout.state != "kept" || !a.barrier.is_empty() { fail Fault { text: "choose an archived Thread with a kept workspace" } }
     if f.using_workspace(a) { fail Fault { text: "workspace still in use" } }

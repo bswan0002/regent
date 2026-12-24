@@ -35,8 +35,7 @@ pub fn native_database(a: Agent, env: [str]) -> str needs { std.sys.Env } {
     if file.starts_with("/") { file } else { std.path.join(a.dir, file) }
 }
 
-pub fn native_source(f: Fleet, thread: Agent, actor: str) -> Response fails { Fault } {
-    if actor != HUMAN { fail Fault { text: "native history is for the human" } }
+pub fn native_source(f: Fleet, thread: Agent) -> Response {
     let spec = NativeSource {
         thread: thread.id.clone(), harness: thread.harness.clone(), session: thread.session.clone(),
         path: if thread.shared() { thread.runtime.database.clone() } else { thread.transcript.clone() },

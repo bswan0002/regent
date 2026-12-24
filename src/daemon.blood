@@ -79,6 +79,8 @@ priv fn serve(home: str) needs { std.sys.Host, std.sys.ProcSys, std.os.Libc } fa
     while !stop {
         f.now = now_ms()
         if may_sleep(f, idle, last) { break }
+        // An agent's stop closes its own shell, so nobody may be left to ask for the end of it.
+        if f.draining && f.drained() && (f.now > last + 1000 || f.now >= f.drain_until) { break }
         if f.draining && f.now >= f.drain_until { f.draining = false }
         reap(mut children)?
         f.cause = Principal {}

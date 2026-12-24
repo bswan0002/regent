@@ -68,4 +68,5 @@ assert shown["rows"]==[] and shown["warning"] and str(home) not in shown["warnin
 path.unlink()
 assert read("history","claude","--native")["warning"] and not path.exists()
 run("new","guest","-H","none")
-assert "human" in run("history","claude","--native",actor="guest",fail=True)
+assert read("history","claude","--native",actor="guest")["warning"]
+assert "no live thread" in run("history","claude","--native",actor="absent",fail=True)

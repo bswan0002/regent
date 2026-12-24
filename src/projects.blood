@@ -159,10 +159,9 @@ priv fn add_project(home: str, cwd: str, w: [str]) -> Response needs { std.sys.H
     result(if args.has("--json") { std.json.encode(p.info) } else { file })
 }
 
-pub fn projects(home: str, mut f: Fleet, cwd: str, actor: str, words: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+pub fn projects(home: str, mut f: Fleet, cwd: str, words: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     if words.is_empty() { fail Fault { text: "use project add, list, rename or rm" } }
     let cmd = words[0].clone()
-    if actor != HUMAN && cmd != "list" { fail Fault { text: "only the human can edit project files" } }
     if cmd == "add" { return add_project(home, cwd, words[1..])? }
     let args = parse_args(words[1..], ["--json"])?
     let json = args.has("--json")

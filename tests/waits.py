@@ -60,7 +60,9 @@ for action in ["timeout", "cancel", "stop"]:
     pid = int(log.read_text().strip())
     assert pid == read("show", w["id"])["pid"]
     if action == "cancel":
-        run("cancel", w["request"], "--reason", "never mind")
+        # Any agent may cancel any wait, as the human may.
+        run("new", "other", "-H", "none")
+        run("cancel", w["request"], "--reason", "never mind", actor="other")
     if action == "stop":
         run("stop", "bot", "--reason", "stand down")
     result = finished(w)

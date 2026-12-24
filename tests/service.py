@@ -72,8 +72,8 @@ def service():
     assert not run("next","manual")
     error = run("daemon", "stop", env={"REGENT_HOOK_CREDENTIAL": "broken"}, fail=True)
     assert "hook" in error or "credential" in error, error
-    run("daemon", "stop", actor="manual", fail=True)
-    run("daemon", "stop")
+    assert "no live thread" in run("daemon", "stop", actor="absent", fail=True)
+    assert "stopped" in run("daemon", "stop", actor="manual")
     run("daemon", "stop")
     with sqlite3.connect(home / "regent.db") as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)

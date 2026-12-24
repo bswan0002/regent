@@ -75,7 +75,7 @@ priv fn project_choice(home: str, cwd: str, args: Args, interactive: bool) -> (s
 pub fn initialize(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
     let args = parse_args(words[1..], ["--json", "-y|--yes", "--no-plugin", "--name=", "--harness=", "--model=", "--permission-mode="])?
     let call = request(words)?
-    if call.actor != HUMAN || !call.run.is_empty() { fail Fault { text: "only the human can run init" } }
+    if call.actor.starts_with("hook:") { fail Fault { text: "a hook cannot set up Regent" } }
     if args.rest.len() > 1 || !args.after.is_empty() { fail Fault { text: "choose one project directory" } }
     let json = args.has("--json")
     let interactive = !json && !args.has("--yes") && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)

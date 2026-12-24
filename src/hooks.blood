@@ -127,9 +127,27 @@ pub fn Fleet.hook_actor(f: Fleet, c: Call) -> Principal fails { Fault } {
     job.principal.clone()
 }
 
+/// An agent may do what the human can: its harness decides what it may run. A hook may not answer
+/// for the human, lift a guardrail, change settings or take a terminal, so what it may run is listed.
 pub fn guard_hook(cmd: str, words: [str]) fails { Fault } {
-    if !(["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "archive", "_seize", "attach", "detach", "requests", "_wait", "hooks", "history", "peek", "log", "budget", "cancel", "pr", "summarize"].any { s => s == cmd }) || (cmd == "budget" && words.to_vec().contains("--reset")) {
+    let known = ["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "rename", "archive", "unarchive", "attach", "detach", "requests", "_wait", "hooks", "history", "peek", "log", "budget", "pr", "summarize", "doctor"].any { s => s == cmd }
+    let reads = cmd == "project" && !words.is_empty() && words[0] == "list"
+    if !(known || reads) || (cmd == "budget" && words.to_vec().contains("--reset")) || option_given(words, "--here") {
         fail Fault { text: "a hook cannot use $cmd here" }
+    }
+}
+
+test "a hook keeps main's limits" {
+    for cmd in ["rename", "unarchive", "archive", "stop", "create", "send", "attach", "detach", "doctor"] { guard_hook(cmd, ["x"])? }
+    guard_hook("project", ["list"])?
+    guard_hook("budget", ["x"])?
+    guard_hook("send", ["x", "--", "--here"])?
+    for cmd in ["cancel", "approve", "deny", "answer", "reply", "seen", "read", "set", "workspace", "_native", "_seize", "run", "new"] {
+        assert (try guard_hook(cmd, ["x"])).is_err()
+    }
+    for line in ["project add", "project rename", "project rm", "project", "budget x --reset", "attach x --here", "create --here"] {
+        let words = line.split(" ")
+        assert (try guard_hook(words[0], words[1..])).is_err()
     }
 }
 

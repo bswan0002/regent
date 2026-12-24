@@ -41,6 +41,13 @@ if hook == "check":
     regent("set", thread["id"], "--permission-mode", "auto", fail=True)
     for verb in ["deny", "approve", "answer"]:
         regent(verb, "a", fail=True)
+    for words in ["cancel a", "read a", "seen a", "workspace rm kept", "init --yes --no-plugin", "project add .",
+                  "project rename p q", "project rm p", "daemon stop", "daemon restart", "history child --native",
+                  "attach child --here", "create --here --name taken", "uninstall --yes"]:
+        p = subprocess.run(["regent", *words.split()], capture_output=True, text=True, timeout=6)
+        assert p.returncode and "a hook" in p.stdout + p.stderr, (words, p.stdout, p.stderr)
+    for words in ["project list", "daemon status", "rename kept moved", "archive moved", f"unarchive {os.environ['KEPT']}"]:
+        regent(*words.split())
     regent("send", thread["id"], "from hook")
     regent("create", "--name", "too-wide", "-H", "none", "--permission-mode", "auto", fail=True)
     regent("create", "--name", "capped", "-H", "none")
@@ -126,11 +133,16 @@ def permissions():
     run("send", "human", "unread", actor=parent["id"])
     (roles / "limited.toml").write_text('permission_mode="manual"\n[hooks.post-create]\ncheck="fixture"\n')
     (roles / "human.toml").write_text('permission_mode="manual"\n[hooks.post-create]\nfree="fixture"\n')
+    kept = read("new", "kept", "-H", "none")["id"]
+    script.write_text(script.read_text().replace("os.environ['KEPT']", repr(kept)))
     child = read("create", "-r", "limited", "-H", "none", "--name", "child", actor=parent["id"])
     until(lambda: idle(child["id"]))
     assert (home / "checks-passed").exists(), read("show", child["id"])["hooks"]
     a = read("show", "capped")
     assert a["creator"] == "hook:check" and a["permission"] == "manual"
+    moved = read("show", kept)
+    assert moved["name"] == "moved" and not moved["archived"]
+    assert "taken" not in [t["name"] for t in read("list")]
     assert "unread" in run("inbox")
     assert "from hook" in run("next", child["id"])
     assert read("show", "child")["budget"] == 19

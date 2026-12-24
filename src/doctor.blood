@@ -35,8 +35,7 @@ priv fn machine() -> Machine needs { std.sys.Host } fails { std.sys.IoError } {
 
 /// Only the daemon can settle a delivery. Do this with the current generation
 /// still attached, without starting an external program in the writer.
-pub fn diagnose(mut f: Fleet, c: Call, actor: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
-    if actor != HUMAN || c.actor != HUMAN { return problem("doctor needs a human terminal") }
+pub fn diagnose(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     let data = machine()?
     for id in f.agents.keys_view().to_vec() {
         let a = f.agent(id)?
@@ -321,7 +320,6 @@ pub fn print_health(report: Report) needs { std.sys.Stdio } fails { std.sys.IoEr
 pub fn doctor(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let args = parse_args(words[1..], ["--json", "--fix"])?
     if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "usage: regent doctor [--fix] [--json]" } }
-    if request(words)?.actor != HUMAN { fail Fault { text: "doctor needs a human terminal" } }
     let report = health(home, args.has("--fix"))?
     if args.has("--json") { say(std.json.encode(report))? } else { print_health(report)? }
     if report.ok { 0 } else { 1 }
