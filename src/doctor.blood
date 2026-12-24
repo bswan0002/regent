@@ -46,12 +46,15 @@ pub fn diagnose(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails 
     result(std.json.encode(data))
 }
 
+/// Native installs are often links to a versioned file. Follow them to check,
+/// and return the link, as some shims choose the tool by the name it is run as.
 pub fn executable(name: str, search: str) -> str needs { std.sys.Fs } {
     let dirs = if name.starts_with("/") { ["/"].to_vec() } else { search.split(":") }
     for dir in dirs {
         if !dir.starts_with("/") { continue }
         let path = if name.starts_with("/") { name.clone() } else { std.path.join(dir, name) }
-        let .Ok(st) = try std.sys.Fs.stat(path) else { continue }
+        let .Ok(target) = try std.sys.Fs.resolve(path) else { continue }
+        let .Ok(st) = try std.sys.Fs.stat(target) else { continue }
         if st.kind is .File && (st.mode & 0o111) != 0 { return path }
     }
     ""

@@ -19,9 +19,13 @@ os.environ.update(CLAUDE_CONFIG_DIR=str(profile), REGENT_SYSTEM_ROOT=str(home),
 
 
 def tool(name, script):
-    path = tools / name
+    # Installers link a name on PATH to a versioned file.
+    path = home / "versions" / name
+    path.parent.mkdir(exist_ok=True)
     path.write_text(f"#!{sys.executable}\n" + script)
     path.chmod(0o700)
+    (tools / name).unlink(missing_ok=True)
+    (tools / name).symlink_to(path)
 
 
 for name, version in [("node", "v24.18.0"), ("codex", "codex-cli 0.179.0"), ("pi", "1.11.0"),
