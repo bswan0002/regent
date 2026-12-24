@@ -56,6 +56,8 @@ pub fn tui_launch(a: Agent, guide: str) -> Launch {
 pub fn settings(a: Agent, guide: str, mut args: Vec<str>) {
     let (own, guide) = joined_guide(a, guide)
     if !a.model.is_empty() { flag(mut args, "--model", a.model) }
+    // Without it Claude opens in its own default, which may be looser.
+    if a.harness == "claude" { flag(mut args, "--permission-mode", if a.permission == "default" { "manual" } else { a.permission }) }
     if !a.effort.is_empty() { flag(mut args, if a.harness == "pi" { "--thinking" } else { "--effort" }, a.effort) }
     flag(mut args, "--append-system-prompt", guide)
     for extra in own { args.push(extra.clone()) }

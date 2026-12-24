@@ -60,3 +60,12 @@ test "permissions stay native to each server" {
     assert (try open_model("missing-provider", "")).is_err()
     assert open_model("local/small", "low")? == "{\"providerID\":\"local\",\"id\":\"small\",\"variant\":\"low\"}"
 }
+
+test "an attached Claude opens in its Thread's permission mode" {
+    let a = Agent { name: "one", harness: "claude", dir: "/ws", session: "s", permission: "plan" }
+    for (mode, native) in [("plan", "plan"), ("manual", "manual"), ("default", "manual")] {
+        a.permission = mode.clone()
+        let args = tui_launch(a, "guide").args
+        assert std.text.join(args, " ").contains("--permission-mode $native ")
+    }
+}
