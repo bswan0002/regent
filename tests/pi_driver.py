@@ -173,13 +173,13 @@ until(lambda: read("show", handled)["state"] == "Waiting")
 assert read("show", handled)["verdict"] == "read"
 run("cancel", handled)
 
-# An abort that lands before pi starts the run stops that run too, and the input is delivered once more.
+# An abort that lands before pi starts the run stops that run too. pi has read the input by then, so it is
+# continued and not sent again.
 late = run("send", "pilot", "LATE HOLD", "--ask")
 until(lambda: any("LATE" in c["message"] for c in calls()))
 urgent = run("send", "pilot", "urgent", "--ask", "--now")
 assert "urgent" in done(urgent)
 assert len(calls("abort")) >= 2
-until(lambda: read("show", "pilot")["begun"])
-run("send", "pilot", "finish", "--mode", "steer")
-assert "finish" in done(late)
+assert "Continue where you left off" in done(late)
+assert sum("LATE" in c["message"] for c in calls()) == 1
 assert read("show", "pilot")["pid"] == process

@@ -282,8 +282,7 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
             let method = c.str_or("method", "")?
             if !id.is_empty() && (["select", "confirm", "input", "editor"].any { k => k == method }) {
                 pi.write("{\"type\":\"extension_ui_response\",\"id\":${std.json.encode(id)},\"cancelled\":true}")
-                let title = clip(c.str_or("title", "")?, 200)
-                let _ = link.send("activity", "", "Headless extension dialog cancelled: $method${if title.is_empty() { "" } else { ": $title" }}", "")?
+                let _ = link.send("dialog", "", method, c.str_or("title", "")?)?
             }
         }
         _ => ()

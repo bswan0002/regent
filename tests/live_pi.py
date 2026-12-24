@@ -114,9 +114,10 @@ def main():
 
         asked = send("CASE_ASK")
         expect(asked, "CASE_ASK")
-        history = json.loads(r("history", "pilot", "--json", "--limit", "128"))["rows"]
-        assert any("confirm: Fixture question" in e["text"] for e in history)
+        dialogs = lambda: [i for i in json.loads(r("_inbox", "--json"))["items"] if i["kind"] == "dialog" and not i["resolved"]]
+        assert "confirm: Fixture question" in dialogs()[0]["summary"]
         handled = send("CASE_HANDLED")
+        assert not dialogs()
         until(lambda: show(handled)["state"] == "Waiting")
         assert show(handled)["verdict"] == "read"
         r("cancel", handled)
