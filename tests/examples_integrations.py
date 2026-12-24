@@ -143,7 +143,7 @@ def summary():
     fake = login / "claude"
     fake.write_text(f"""#!/bin/sh
 cd {home}
-env > model-env; printf '%s\\n' "$@" > model-argv; cat > model-stdin; echo call >> model-calls
+env | cut -d= -f1 | grep '^REGENT_' > model-env; printf '%s\\n' "$@" > model-argv; cat > model-stdin; echo call >> model-calls
 cat model-says
 """)
     fake.chmod(0o700)
@@ -165,9 +165,8 @@ cat model-says
     until(lambda: item(first)["summary"])
     assert item(first)["summary"] == "Build the prototype"
     assert (home / "model-stdin").read_text().strip() == f"<task>\n{task}\n</task>"
-    env = (home / "model-env").read_text().splitlines()
-    assert not [v for v in env if v.startswith("REGENT_") and v.split("=")[0] in
-                ("REGENT_HOOK_CREDENTIAL", "REGENT_HOME", "REGENT_CLI", "REGENT_CONFIG_DIR")], env
+    names = (home / "model-env").read_text().splitlines()
+    assert not {"REGENT_HOOK_CREDENTIAL", "REGENT_HOME", "REGENT_CLI", "REGENT_CONFIG_DIR"} & set(names), names
     argv = (home / "model-argv").read_text().splitlines()
     assert argv[:6] == ["-p", "--model", "haiku", "--safe-mode", "--tools", ""], argv
     # The agent sees the task, and never the summary.
@@ -238,7 +237,7 @@ exec '{command[0]}' -S '{env["REX_SERVER"]}' --autostart=false "$@"
 
         try:
             work = project("work", '\n[defaults]\nharness = "claude"\n')
-            (config / "roles/floater.toml").write_text('layout = "layouts/float.sh"\n')
+            (config / "roles/floater.toml").write_text(f'layout = "{config}/layouts/float.sh"\n')
             (config / "config.toml").write_text("[layouts]\n" + "".join(
                 f'{n} = "layouts/{n}.sh"\n' for n in ("float-minimized", "split", "tab-after-origin")))
             for name, focus in (("float", True), ("float-minimized", True), ("split", True), ("tab-after-origin", False)):
