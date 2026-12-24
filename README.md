@@ -81,7 +81,7 @@ regent ls          # boss waits while its two agents run
 regent inbox       # the answer, when it is ready
 ```
 
-`create` prints the names of the Thread and the Request, and returns. The Reply goes to your inbox. `regent wait ID` waits for it instead, and `regent peek boss` follows the work.
+`create` prints the Thread's name, the Request's id, and what the Thread runs, and returns. The Reply goes to your inbox. `regent wait ID` waits for it instead, and `regent peek boss` follows the work.
 
 Each agent learns its name and how to reach the others when its session starts. It can use Regent's tools or run `regent` in its shell. Both do the same things.
 

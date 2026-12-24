@@ -183,9 +183,11 @@ Removes the directory that an archived Thread left behind. `--force` also discar
 
     regent create [TASK...] [OPTIONS] [-- COMMAND ARG...]
 
-Starts a Thread from a role and gives it `TASK` as a Request. It prints the names of the Thread and the Request, and returns. Without a task the Thread is idle. `-` reads the task from stdin.
+Starts a Thread from a role and gives it `TASK` as a Request. Without a task the Thread is idle. `-` reads the task from stdin.
 
-Several tasks make several Threads, one for each, as a batch. They share the options.
+`create` returns at once. Its first line has the Thread's name and the Request's id. The next lines say what the Thread runs, where it works, and where its Reply goes.
+
+Several tasks make several Threads, one for each, as a batch. They share the options. The first line of the output is then the batch's id.
 
 These options describe the work:
 
@@ -339,7 +341,7 @@ Prints everything about a Thread, with its recent turns, waits, and hooks, or ev
 
     regent peek THREAD [--once] [--limit N] [--since CURSOR]
 
-Follows a Thread's turns, messages, and tools. `Ctrl+C` stops it.
+Follows a Thread's turns, messages, and tools. The first line has the Thread's state, and its process id if it has one. Times are local. `Ctrl+C` stops it.
 
 | Option | Meaning |
 | --- | --- |
@@ -394,7 +396,7 @@ Closes the TUI. Unfinished work continues headless. It does nothing to a headles
 
     regent send THREAD TEXT [OPTIONS]
 
-Sends a message and prints its id. The default is a note, which wakes the Thread and expects no Reply. Use `human` as the `THREAD` to write to the human's Inbox.
+Sends a message and prints its id. If your message does not start a turn at once, a line on stderr says when it is delivered. The default is a note, which wakes the Thread and expects no Reply. Use `human` as the `THREAD` to write to the human's Inbox.
 
 | Option | Meaning |
 | --- | --- |
@@ -423,7 +425,7 @@ Answers a question. The first answer counts. An agent can also use it to finish 
 
     regent requests [REQUEST | BATCH] [--mine] [--all]
 
-Lists the open Requests, or one Request or batch. A batch starts with how its Replies arrive and how many of its Requests are open.
+Lists the open Requests with their age, or one Request or batch. A batch starts with how its Replies arrive and how many of its Requests are open.
 
 | Option | Meaning |
 | --- | --- |
@@ -434,7 +436,9 @@ Lists the open Requests, or one Request or batch. A batch starts with how its Re
 
     regent wait REQUEST|BATCH... [--any] [--timeout DURATION]
 
-Waits until every Request has ended and prints each Reply as it arrives, without the name of the Thread that sent it. `--json` adds the ids. An agent does not need it, because a Reply wakes the agent.
+Waits until every Request has ended and prints each Reply as it arrives. An agent does not need it, because a Reply wakes the agent.
+
+A single Request that succeeds prints only its Reply, so a script can use the output as it is. With several Requests, or when one fails, each Reply starts with the Request, the Thread, and the task.
 
 | Option | Meaning |
 | --- | --- |
@@ -479,7 +483,7 @@ Cancels a Request and the work that was started for it, or each open Request in 
 
     regent inbox [--all]
 
-Prints the mail that you have not read, and what needs you: approvals, questions, and failures. Each comes with the command that resolves it. Mail that it prints is then read. `--all` includes old mail and resolved items.
+Prints the mail that you have not read, and what needs you: approvals, questions, and failures. Each comes with its local time, and with the command that resolves it. A Reply names the Request that it answers and says if it failed. A batch that wakes you once is one message, `BATCH.r`. Mail that `inbox` prints is then read. `--all` includes old mail and resolved items.
 
 ### regent approve
 
