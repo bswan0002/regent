@@ -159,6 +159,7 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
     if app.menu.kind == "palette" { app.palette_mouse(kind, button, y)?; return }
+    app.hover = if kind == terminal.MOUSE_MOVE { .Some((x, y)) } else { .None }
     if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_mouse(kind,button,x,y)?; return }
     if !app.compose.purpose.is_empty() || app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
     if app.menu.kind.is_empty() && kind == terminal.MOUSE_PRESS && y + 1 == app.lines && x < 18 { app.palette_start(false); return }
@@ -178,6 +179,7 @@ pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) n
     if kind == terminal.MOUSE_SCROLL_UP { app.scroll.top = offset(app.scroll.top, 3); return }
     if kind == terminal.MOUSE_SCROLL_DOWN { app.scroll.top = std.num.min(offset(app.rows.len(), app.height), app.scroll.top + 3); return }
     if kind != terminal.MOUSE_PRESS || y == 0 || y > app.height || button == 1 { return }
+    if app.pane() > 0 && x + app.pane() + 1 >= app.width { return }
     let i = app.scroll.top + y - 1
     if i >= app.rows.len() { return }
     let row = app.rows[i].clone()

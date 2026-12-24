@@ -17,6 +17,7 @@ pub struct CommandWait {
     pub id: str
     pub name: str
     pub created: u64
+    pub timeout: u64 = 0
 }
 
 pub fn fleet_frame(f: Fleet, project: str, args: [str]) -> Response fails { Fault } {
@@ -28,7 +29,8 @@ pub fn fleet_frame(f: Fleet, project: str, args: [str]) -> Response fails { Faul
     for id in f.pending {
         let .Some(m) = f.messages.get_view(id) else { continue }
         if m.category != "wait" || !(m.kind is .Request) || !m.state.is_open() { continue }
-        frame.waits.push(CommandWait { from: m.from.clone(), id: id.clone(), name: clip(std.text.join(m.command, " "), 128), created: m.created })
+        let due = if f.agents.get_view(m.to) is .Some(a) { a.deadline } else { 0u64 }
+        frame.waits.push(CommandWait { timeout: offset(due, m.created), from: m.from.clone(), id: id.clone(), name: clip(std.text.join(m.command, " "), 128), created: m.created })
     }
     frame.waits.sort_by_key { w => w.created }
     result(std.json.encode(frame))
@@ -65,12 +67,22 @@ pub fn ui_age(now: u64, then: u64) -> str {
 }
 
 pub fn ui_mark(row: Status, ascii: bool) -> str {
-    if row.attention > 0 { return "!" }
     match row.turn_state {
         "working" => if ascii { "*" } else { "●" }
         "waiting" => if ascii { "~" } else { "◐" }
-        "stopped" | "archived" => if ascii { "-" } else { "■" }
+        "approval" => if ascii { "?" } else { "■" }
+        "stopped" | "cut-off" => if ascii { "x" } else { "◌" }
+        "archived" => if ascii { "-" } else { "□" }
         _ => if ascii { "." } else { "○" }
+    }
+}
+
+/// A TUI has the Thread, or one is on its way in or out.
+pub fn ui_attached(row: Status, ascii: bool) -> str {
+    match row.mode {
+        "attached" => if ascii { " @" } else { " ◆" }
+        "attaching" | "closing" => if ascii { " ~" } else { " ◇" }
+        _ => ""
     }
 }
 
@@ -93,6 +105,7 @@ pub struct ViewRow {
     pub collapsed: bool = false
     pub children: u64 = 0
     pub attention: u64 = 0
+    pub approval: bool = false
 }
 
 pub struct Scroll {
@@ -179,15 +192,22 @@ pub fn tree_rows(f: FleetFrame, scope: str, folded: Vec<str>) -> Vec<ViewRow> {
         let group = by_project.lookup(project) ?? []
         let title = if project.is_empty() { "Unscoped" } else { project.clone() }
         let alerts = 0u64
-        for a in group { alerts += a.attention }
-        rows.push(ViewRow { key: key.clone(), label: title, children: group.len(), project: project.clone(), collapsed: folded.contains(key), attention: alerts })
+        let approval = false
+        for a in group { alerts += a.attention; if !a.approvals.is_empty() { approval = true } }
+        rows.push(ViewRow { key: key.clone(), label: title, children: group.len(), project: project.clone(), collapsed: folded.contains(key), attention: alerts, approval })
         if folded.contains(key) { continue }
-        let hidden: Map<str, bool> = Map.new()
+        // Each folded or hidden Thread, and the row that stands for it.
+        let hidden: Map<str, u64> = Map.new()
         for a in group {
             let collapse = folded.contains(a.id)
-            if hidden.contains(a.parent) { hidden.insert(a.id.clone(), true); continue }
-            if collapse { hidden.insert(a.id.clone(), true) }
-            rows.push(ViewRow { key: a.id.clone(), thread: a.id.clone(), project: project.clone(), children: counts.lookup(a.id) ?? 0, collapsed: collapse, attention: a.attention })
+            if hidden.lookup(a.parent) is .Some(at) {
+                hidden.insert(a.id.clone(), at)
+                rows[at].attention += a.attention
+                if !a.approvals.is_empty() { rows[at].approval = true }
+                continue
+            }
+            if collapse { hidden.insert(a.id.clone(), rows.len()) }
+            rows.push(ViewRow { key: a.id.clone(), thread: a.id.clone(), project: project.clone(), children: counts.lookup(a.id) ?? 0, collapsed: collapse, attention: a.attention, approval: !a.approvals.is_empty() })
         }
     }
     rows

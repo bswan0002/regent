@@ -43,6 +43,8 @@ pub struct App {
     pub menu: Panel = Panel {}
     pub view: Preview = Preview {}
     pub rest: Rest = Rest {}
+    pub reported: u64 = 0
+    pub hover: Option<(u64, u64)> = Option.None
 }
 
 pub fn App.scope(app: App) -> str {
@@ -172,6 +174,7 @@ pub fn App.change_view(mut app: App) {
 
 pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
     let ctrl = mods & terminal.MOD_CTRL != 0
+    app.hover = .None
     if !app.compose.purpose.is_empty() { app.inbox_edit(code, mods, repeat)?; return }
     if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_key(code, mods, repeat)?; return }
     if ctrl && code == 'c' { app.quit = true; return }
@@ -248,6 +251,7 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
     defer app.finish_visits(move jobs)
     let find = Finders.new()
     defer Finders.close(move find)
+    defer app.clear_status()
     app.drive(mut jobs, mut find)?
     0
 }
@@ -276,7 +280,7 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             app.flush_visits(mut jobs,false)
             app.width = screen.cols.to_u64()
             app.lines = screen.rows.to_u64()
-            app.height = std.num.max(1u64, offset(app.lines, 3 + strip_rows(app.lines)))
+            app.height = std.num.max(1u64, offset(app.lines, 3 + app.strip()))
             if !app.clipboard.is_empty() {
                 let _ = h.write(terminal.clip_seq(app.clipboard))
                 app.clipboard = ""
@@ -287,6 +291,8 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             }
             app.refresh()?
             app.search_tick(mut find)
+            let status = app.status_report()
+            if !status.is_empty() { let _ = h.write(status) }
             app.draw(mut screen)
             app.prefs.theme(mut screen.grid)
             rev += 1

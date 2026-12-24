@@ -46,8 +46,8 @@ def approvals():
         t.expect("whole call")
         t.send("Y")
         held(t, "bot")
-        # A width that wraps the same call within the strip offers the choice.
-        t.resize(500, 30)
+        # The pane of a wide, tall screen holds the same call, and offers the choice.
+        t.resize(160, 60)
         t.expect("fixture-tail")
         t.expect("y/Y allow")
         # The details go away on a short screen, and the choices with them.
