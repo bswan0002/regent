@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 
 from scratch import cli, home, read, run, until
 
@@ -18,7 +19,7 @@ class Lease:
         self.name = name
         ticket = json.loads(run("_seize", name, *args))
         self.env = dict(REGENT_THREAD_ID=ticket["id"], REGENT_RUN=ticket["lease"], REGENT_ATTACHED="1")
-        until(lambda: self.call("_opening"))
+        self.opened = json.loads(until(lambda: self.call("_opening")))
         self.tui = subprocess.Popen(["sleep", "120"])
         self.call("_begin", str(self.tui.pid))
         self.session = read("show", name)["session"]
@@ -278,5 +279,29 @@ def approval():
         assert not [i for i in read("_inbox")["items"] if i["kind"].startswith("approval")]
 
 
+def stored(text):
+    """Files of the scratch store that hold this text. Names only."""
+    return sorted(str(p.relative_to(home)) for p in home.rglob("*") if p.is_file() and text.encode() in p.read_bytes())
+
+
+def environment():
+    """A harness gets the daemon's environment. The store, its WAL and the logs never do."""
+    # What e2e.sh lets in, sets or the shell adds. A new name here needs a reason.
+    known = {"PATH", "HOME", "TMPDIR", "LANG", "TERM", "SHELL", "R", "PWD", "OLDPWD", "SHLVL", "_", "CODEX_HOME",
+             "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "__CF_USER_TEXT_ENCODING"}
+    extra = {k for k in os.environ if k not in known and not k.startswith(("REGENT_", "XDG_", "GIT_", "LC_"))}
+    assert not extra, sorted(extra)
+    canary = "canary-" + uuid.uuid4().hex
+    os.environ["HANDOFF_CANARY"] = canary
+    born("pilot")
+    with Lease("pilot") as tui:
+        assert "HANDOFF_CANARY=" + canary in tui.opened["env"]
+        tui.leave()
+    assert not stored(canary), stored(canary)
+    (home / "launch-check").touch()
+    run("attach", "pilot", "--here", env=dict(TERM="xterm-256color"))
+    assert (home / "launch-result").exists() and not stored(canary), stored(canary)
+
+
 if __name__ == "__main__":
-    dict(approval=approval, lost=lost_push, waiter=waiter, closed=closed, stopped=stopped)[sys.argv[1]]()
+    dict(environment=environment, approval=approval, lost=lost_push, waiter=waiter, closed=closed, stopped=stopped)[sys.argv[1]]()

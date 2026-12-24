@@ -132,7 +132,9 @@ priv fn operate(home: str, service: Service, mut db: bsqlite.Database, mut f: Fl
     }
     if r.format == "history" { return with_history(mut db, r)? }
     if r.format.starts_with("turns/") { return recent_turns(mut db, r)? }
-    if r.code == 0 { reconcile(home, mut f); commit(mut db, mut f, c.id, r, proof)? }
+    // This answer is the launch environment, secrets and all. A retry makes it again.
+    let id = if c.words[0] == "_opening" { "" } else { c.id.clone() }
+    if r.code == 0 { reconcile(home, mut f); commit(mut db, mut f, id, r, proof)? }
     else if !f.dirty.is_empty() || !f.changes.is_empty() { f = restore(mut db)? }
     r
 }
