@@ -221,7 +221,8 @@ found = [("tdd","Write the test first"),("diagnosing-bugs","Find why src/tui bro
 for line in sys.stdin:
     ask = json.loads(line)
     data = dict(commands=[dict(name="skill:"+n, source="skill", description=d) for n,d in found]+[
-        dict(name="skill:twin", source="skill", description="Same", sourceInfo=dict(path="/"+n+"/SKILL.md")) for n in ("one","two")])
+        dict(name="skill:twin", source="skill", description="Same", sourceInfo=dict(path="/"+n+"/SKILL.md")) for n in ("one","two")]+[
+        dict(name="skill:"+n, source="skill", description=d, sourceInfo=dict(path="/"+n+"/file.md")) for n,d in (("bare",""),("told","Says so"))])
     print(json.dumps(dict(type="response", id=ask["id"], success=True, data=data)), flush=True)
 """)
     (config/"roles").mkdir(exist_ok=True)
@@ -243,6 +244,15 @@ for line in sys.stdin:
         m = sent(t,"skilled",1)
         assert picks(m) == [("skill","diagnosing-bugs"),("file","src/tui/Chat.ts")]
         assert m["mentions"][0]["harness"] == "pi" and m["body"].endswith(" not @tdd ")
+        # A skill's file stands in for a missing description only.
+        choose(t,"@bare","@bare")
+        t.expect("/bare/file.md")
+        t.send(BACK*4)
+        choose(t,"told","@told")
+        t.expect("Says so")
+        assert "/told/file.md" not in t.text
+        t.send(BACK*5)
+        is_draft(t,"")
         # One name twice shows whose file it is, and the Message keeps it.
         choose(t,"@twin","@twin")
         t.check(lambda t: "/one/SKILL.md" in t.text and "/two/SKILL.md" in t.text)

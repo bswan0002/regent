@@ -50,7 +50,7 @@ pub fn App.place_list(mut app: App, end: u64) {
             let m = item.0
             let skill = m.kind == "skill"
             // Only the file tells two skills of one name apart.
-            let about = if skill && app.chat.picker.shares_name(m) { m.path.clone() } else { item.1.clone() }
+            let about = if skill && (item.1.is_empty() || app.chat.picker.shares_name(m)) { m.path.clone() } else { item.1.clone() }
             l.rows.push(ListRow { name: "@${m.target}", about, label: if skill { "skill" } else { "" }, pick: .Some(m.clone()) })
         }
         if !v.items.is_empty() { l.hints = "Enter insert   " }
