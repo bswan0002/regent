@@ -125,7 +125,7 @@ Some limits stop runaway work:
 | `m` | open the menu for a Thread |
 | `Ctrl+P` | search Threads and commands |
 
-The `@` file picker and the `/` skill picker in Chat are not finished. Row T10 in [docs/parity.md](docs/parity.md) tracks them.
+In a Chat, type `@` to pick a skill, a file, or a directory, and `/` to pick a Chat command.
 
 ## Attach to a session
 
@@ -138,7 +138,7 @@ Messages keep arriving while you use the TUI, and a turn that you type is not ta
 
 Pressing `Esc` in the TUI stops the turn but leaves its Request open. `regent detach NAME` closes the TUI from elsewhere. An agent or a hook that runs it cannot close a TUI that you opened or typed in, unless it adds `--force`.
 
-A Claude Code TUI receives messages through a hook that Regent loads for that session. If your organization's managed settings allow the `regent@regent` plugin as a channel, Regent uses the channel instead.
+A Claude Code TUI receives messages through a hook that Regent loads for that session. If your organization's managed settings allow the `regent@regent` plugin as a channel, Regent uses the channel instead. If messages do not reach an open TUI, attach with `--idle-wake hook`.
 
 ## Harnesses
 
@@ -173,6 +173,8 @@ A Thread that a sandboxed agent creates does not inherit the sandbox. The daemon
 | Something done on an event | [a hook](docs/configuration.md#hooks) |
 | A reminder | `regent send NAME "Check the deploy" --after 2h` |
 | A script as an agent | `regent new triage -- ./triage.sh` |
+
+[docs/user/examples](docs/user/examples/README.md) has whole workflows to copy, such as a worker whose pull request starts its reviewer. If you know the Node Regent's guides, [docs/guides.md](docs/guides.md) lists what differs here.
 | Your own subcommand | a program called `regent-NAME` on your `PATH` |
 
 Commands take `--json` for scripts. `regent COMMAND --help` lists the options of a command, [docs/commands.md](docs/commands.md) explains them all, and [docs/glossary.md](docs/glossary.md) defines the terms.

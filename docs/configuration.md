@@ -21,16 +21,18 @@ Regent reads a file each time it needs it, so a change needs no restart. An unkn
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `wake_budget` | `20` | messages from agents and hooks that a new Thread accepts before it holds its mail |
-| `headless_idle_timeout_seconds` | `120` | how long a new Thread's harness stays warm after a turn |
+| `wake_budget` | `20` | messages from agents and hooks that a Thread accepts before it holds its mail. `--wake-budget` sets it for one Thread. |
+| `headless_idle_timeout_seconds` | `120` | how long a harness stays warm after a turn. `0` stops it at once. |
 | `max_child_depth` | `4` | levels of Threads that agents may create below a Thread |
-| `max_live_children` | `8` | children that agents may create under one Thread |
+| `max_live_children` | `8` | live children that agents may create under one Thread. A Thread that an agent creates with `--no-parent` counts as its child. |
 | `question_attention_after_seconds` | `600` | age at which an unanswered question between agents needs you |
 | `request_attention_after_seconds` | `1800` | age at which a Request that nobody has started needs you |
 | `turn_silent_after_seconds` | `300` | silence in a turn before it needs you |
 | `turn_silent_tool_after_seconds` | `1800` | the same while a tool runs |
 | `resume_after_usage_limit` | `true` | continue paused Threads after an account's limit resets |
 | `usage_limit_fallback_seconds` | `1800` | first pause when the harness reports no reset time. It doubles up to five hours. |
+
+The numbers must be above zero, except `headless_idle_timeout_seconds`. A change applies to Threads that already exist.
 
 ### The Fleet
 
@@ -47,7 +49,7 @@ chat_leave = "chat/leave.sh"
 accent = "#5fafff"
 ```
 
-`[tui.colors]` accepts `accent`, `human`, `agent`, `speaker`, `heading`, `code`, `link`, `info`, `muted`, and `selection`, as `#RRGGBB`. `speaker` also sets `human` and `agent` when they are missing. The names `list` and `hover` are accepted and have no effect yet.
+`[tui.colors]` accepts `accent`, `human`, `agent`, `speaker`, `heading`, `code`, `link`, `info`, `muted`, and `selection`, as `#RRGGBB`. `speaker` also sets `human` and `agent` when they are missing. `hover` is the background of the row under the mouse. `list` is accepted and has no effect yet.
 
 `chat_enter` and `chat_leave` run when you open and close a Chat, for example to change a pane's title. Each has two seconds. They receive JSON on stdin with `event`, `thread`, `project`, `origin`, and `state`. What `chat_enter` prints becomes the `state` of the matching `chat_leave`.
 
@@ -257,7 +259,9 @@ A layout decides where `regent attach` opens a TUI. `tab` and `float` are built 
 split = "layouts/split.sh"
 ```
 
-A role's or project's `layout` takes one of these names, a path, or an array with a program and its arguments. `--layout NAME` overrides both.
+A path here starts at the configuration directory.
+
+A role's or project's `layout` takes one of these names, a path, or an array with a program and its arguments. That path starts at the project's root, so a Thread without a project needs an absolute path. `--layout NAME` overrides both.
 
 The program receives one line of JSON on stdin with `thread`, `project`, `harness`, `cwd`, `origin`, `parent`, `requestedBy`, `focus`, and `command`. It must start `command`, an array, in a new terminal pane within 30 seconds. `regent attach NAME --dry-run` prints the layout and its input.
 

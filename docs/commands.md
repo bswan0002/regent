@@ -359,7 +359,7 @@ Prints the end of what the Thread's processes wrote. `-f` follows it. For a Requ
     regent history THREAD [--limit N] [--since CURSOR | --before CURSOR]
     regent history THREAD --native [--before CURSOR] [--branch ID]
 
-Prints one page of a Thread's events as JSON, the latest first unless you give a cursor. `--limit` is the same as for [`peek`](#regent-peek). `--native` reads the harness's own session, which also has what was typed in the TUI.
+Prints one page of a Thread's events as JSON, the latest first unless you give a cursor. Times are in milliseconds since 1970. `--limit` is the same as for [`peek`](#regent-peek). `--native` reads the harness's own session, which also has what was typed in the TUI.
 
 ### regent attach
 
@@ -375,7 +375,7 @@ Opens the Thread's session in its harness's own TUI. A Thread that runs a comman
 | `--rex-block ID` | the Rex block that the layout may open beside. Default: this terminal's |
 | `--focus`, `--no-focus` | whether the TUI takes the focus. Default: yes for you, no for an agent |
 | `--now` | do not wait for a tool to finish. Interrupt the turn, which the TUI continues. |
-| `--idle-wake auto`, `channel`, or `hook` | how a message wakes an idle Claude Code TUI. Default: `auto` |
+| `--idle-wake auto`, `channel`, or `hook` | how a message wakes an idle Claude Code TUI. Default: `auto`, which uses the channel if your managed settings allow it. Use `hook` if messages do not reach an open TUI. |
 
 ### regent detach
 
@@ -429,7 +429,7 @@ Lists the open Requests, or one Request or batch. A batch starts with how its Re
 
     regent wait REQUEST|BATCH... [--any] [--timeout DURATION]
 
-Waits until every Request has ended and prints each Reply as it arrives. An agent does not need it, because a Reply wakes the agent.
+Waits until every Request has ended and prints each Reply as it arrives, without the name of the Thread that sent it. `--json` adds the ids. An agent does not need it, because a Reply wakes the agent.
 
 | Option | Meaning |
 | --- | --- |
