@@ -1418,3 +1418,14 @@ test "the transcript tells a scheduled prompt from a typed one" {
     assert origin_in(rows, "p2") == "scheduled"
     assert origin_in(rows, "p3").is_empty() && origin_in(rows, "p4").is_empty()
 }
+
+test "an agent that Claude stopped holds no Reply after the next turn's list" {
+    let a = Agent { id: "a", name: "a", harness: "claude", dir: "/" }
+    a.background_event("subagent-start", "gone", "")?
+    a.background_event("holds", "", "null")?
+    assert a.holding == ["agent/gone"]
+    a.background_event("holds", "", "[{\"type\":\"local_agent\"}]")?
+    assert a.holding == ["agent/gone", "background"]
+    a.background_event("holds", "", "[{\"type\":\"local_bash\"}]")?
+    assert a.holding.is_empty()
+}

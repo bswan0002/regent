@@ -1,6 +1,6 @@
 """Drive the installed Claude Code through skills, dialogs, permissions and background work.
 
-    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background|queue]
+    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background|asks|queue]
 """
 import json
 from pathlib import Path
@@ -12,6 +12,7 @@ import live
 from mentions import select
 
 release = threading.Event()
+turn_over = threading.Event()
 requests = []
 ran = []
 
@@ -32,6 +33,8 @@ def script(messages):
     if "SUBAGENT_FIXTURE" in json.dumps(messages[:1]) and "START_AGENT" not in json.dumps(messages):
         release.wait(40)
         return "SUBAGENT_RESULT"
+    if "tool_result" in now and "START_ASKER" in json.dumps(messages):
+        turn_over.wait(40)
     if "tool_result" in now:
         return "tool said: " + now[-900:]
     if "SUBAGENT_RESULT" in now:
@@ -53,6 +56,7 @@ TOOLS = {
     "RUN_ONE": ("Bash", dict(command="touch one", description="First")),
     "RUN_TWO": ("Bash", dict(command="touch one", description="Again")),
     "START_AGENT": ("Agent", dict(description="Review", prompt="SUBAGENT_FIXTURE", subagent_type="general-purpose", run_in_background=True)),
+    "START_ASKER": ("Agent", dict(description="Ask", prompt="RUN_ONE", subagent_type="general-purpose", run_in_background=True)),
     "START_SHELL": ("Bash", dict(command="sleep 6; echo shell done", description="Slow", run_in_background=True)),
 }
 
@@ -247,6 +251,38 @@ def background():
         print("a background shell kept the host warm and held no Reply", flush=True)
 
 
+def asks():
+    """A background agent asks while the main turn runs. Its call outlives that turn, but no interrupt."""
+    with live.scratch("claude") as (r, project, env):
+        release.set()
+        show, ask, _ = pilot(r)
+
+        def waiting():
+            return json.loads(r("inbox", "--json"))["approvals"]
+
+        def start():
+            turn_over.clear()
+            mid = r("send", "pilot", "START_ASKER", "--ask")
+            return mid, live.until(waiting)
+        mid, (call,) = start()
+        turn_over.set()
+        live.until(lambda: json.loads(r("show", mid))["state"] == "Waiting")
+        threading.Event().wait(1)
+        assert waiting() == [call] and not (project / "one").exists()
+        r("approve", call["id"])
+        r("wait", mid, "--timeout", "30")
+        assert (project / "one").exists() and not show()["holding"]
+        print("a background agent's approval outlived the main turn", flush=True)
+        mid, _ = start()
+        r("send", "pilot", "stop that", "--now")
+        live.until(lambda: not waiting())
+        turn_over.set()
+        r("wait", mid, "--timeout", "30")
+        assert not show()["holding"] and not any(
+            i["kind"] == "approval-expired" for i in json.loads(r("inbox", "--json"))["items"])
+        print("an interrupt stopped the agent, its approval and its hold", flush=True)
+
+
 def queue():
     with live.scratch("claude") as (r, project, env):
         show, ask, _ = pilot(r)
@@ -270,5 +306,5 @@ def queue():
             print("interrupted" if urgent else "late steer", ran, flush=True)
 
 
-for part in sys.argv[1:] or ["skills", "dialogs", "background", "queue"]:
-    {"skills": skills, "dialogs": dialogs, "background": background, "queue": queue}[part]()
+for part in sys.argv[1:] or ["skills", "dialogs", "background", "asks", "queue"]:
+    {"skills": skills, "dialogs": dialogs, "background": background, "asks": asks, "queue": queue}[part]()

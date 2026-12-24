@@ -332,7 +332,8 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
 priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: bool) fails { Fault } {
     let a = f.agent(id)?
     if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
-    f.expire(mut a, "its turn ended")
+    let asking = a.asks_on()
+    if !asking { f.expire(mut a, "its turn ended") }
     if ok {
         f.recovered(a)
         a.consumed = true
@@ -363,7 +364,7 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
         a.turn = []
         a.pending = [p.clone() for p in a.pending if p.op != "prompt"]
     }
-    a.pending = [p.clone() for p in a.pending if p.op != "steer" && p.op != "allow" && p.op != "session" && p.op != "deny"]
+    a.pending = [p.clone() for p in a.pending if p.op != "steer" && (asking || (p.op != "allow" && p.op != "session" && p.op != "deny"))]
     f.record_turn(a, if interrupted { "interrupted" } else if ok { "done" } else { "failed" }, text)
     if ok && a.turn.is_empty() && a.busy && a.turn_origin != "human" { f.hand_back(a, text)? }
     if !a.turn.is_empty() {
@@ -399,7 +400,7 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
     a.begun = false
     a.interrupt = false
     a.interrupt_sent = false
-    if (a.harness == "exec" || a.restart) && !a.run.is_empty() && !a.attached { a.exit = true }
+    if (a.harness == "exec" || a.restart) && !a.run.is_empty() && !a.attached && a.approvals.is_empty() { a.exit = true }
     a.activity = ""; a.runtime.preview = ""
     a.using_tool = false
     a.tools = []
@@ -413,7 +414,7 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
 
 pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     let a = f.agent(id)?
-    f.expire(mut a, if crashed { "its host exited" } else { "its turn was cut off" })
+    if crashed || !a.asks_on() { f.expire(mut a, if crashed { "its host exited" } else { "its turn was cut off" }) }
     f.put_agent(a)
     if crashed && a.target is .Some(_) && !a.turn.is_empty() {
         return f.settle(id, false, "the host exited before writing a brief")?
@@ -716,6 +717,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 }
             }
             "gone" => {
+                f.expire(mut a, "its host exited")
+                f.put_agent(a)
                 let missing = a.born && lost_error(a.harness, p.text)
                 if missing {
                     a.lost = true
@@ -766,6 +769,10 @@ pub fn Fleet.expired(f: Fleet, id: str) -> bool { f.opened.contains("expired/$id
 /// Work that already reached the harness once, and waits for a person after such an expiry.
 /// Other mail still goes.
 pub fn Fleet.cut_off(f: Fleet, m: Message) -> bool { m.deliveries > 0 && f.expired(m.to) }
+
+/// Whether a call can wait on after the turn. Claude's host withdraws each call that Claude gives up,
+/// so one that is left belongs to an agent in the background. An interrupt stops those agents too.
+priv fn Agent.asks_on(a: Agent) -> bool { a.harness == "claude" && !a.run.is_empty() && !a.attached && !a.interrupt }
 
 /// The calls that waited for an answer, or whose answer the host never took, did not run.
 /// With `key`, only that call. Without a `reason` it says nothing. It is silent too when someone
@@ -1192,7 +1199,9 @@ pub fn Agent.background_event(mut a: Agent, op: str, key: str, data: str) fails 
         let (warm, hold) = background_tasks(data) catch { std.json.Bad { .. } => fail Fault { text: "invalid background task report" } }
         if op == "background" { a.background = warm }
         else {
-            a.holding = [h.clone() for h in a.holding if h != "background"]
+            // An agent that Claude stopped has no end of its own. A turn's own list is complete.
+            let none = !hold && data.trim().starts_with("[")
+            a.holding = [h.clone() for h in a.holding if h != "background" && !none]
             if hold { a.holding.push("background") }
         }
     }

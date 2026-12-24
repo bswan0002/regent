@@ -87,7 +87,7 @@ test "an answer that never reached its process expires, and one that did does no
 
 test "an approval expires at its turn's end, and the answer still arrives" {
     for op in ["final", "failed"] {
-        let (f, id) = asked()?
+        let (f, id) = asked("codex")?
         f.pulse("a", Pulse { ack: 1, number: 4, op: op.clone(), text: "gave up" })?
         assert f.message("$id.r")?.body == "gave up"
         assert look(mut f).contains("approval-expired")
@@ -307,5 +307,29 @@ test "a call that was answered elsewhere has not expired" {
             assert look(mut f).contains("approval-expired") != answered
             assert f.agent("a")?.turn == (if answered { [id.clone()] } else { [] })
         }
+    }
+}
+
+test "a background agent of Claude's still waits for its answer after the turn" {
+    for op in ["final", "failed", "limit"] {
+        let (f, id) = asked()?
+        let key = f.agent("a")?.approvals[0].id.clone()
+        f.pulse("a", Pulse { ack: 1, number: 4, op: op.clone(), text: "started" })?
+        assert look(mut f).split(" ").contains("approval") && !look(mut f).contains("approval-expired")
+        f.decide(key, "allow", "", HUMAN)?
+        assert f.agent("a")?.pending.any { p => p.op == "allow" && p.id == "tool" }
+        assert op != "final" || f.message(id)?.state is .Done
+    }
+    // An answer that crosses the end of the turn still goes out.
+    let (f, _) = asked()?
+    f.decide(f.agent("a")?.approvals[0].id, "allow", "", HUMAN)?
+    f.pulse("a", Pulse { ack: 1, number: 4, op: "final", text: "started" })?
+    assert f.pulse("a", Pulse { ack: 1 })?.op == "allow" && !look(mut f).contains("approval-expired")
+    // Claude gives the call up, or its process ends.
+    for op in ["withdraw", "gone"] {
+        let (g, _) = asked()?
+        g.pulse("a", Pulse { ack: 1, number: 4, op: "final", text: "started" })?
+        g.pulse("a", Pulse { ack: 1, number: 5, op: op.clone(), id: "tool" })?
+        assert g.agent("a")?.approvals.is_empty() && look(mut g).contains("approval-expired")
     }
 }

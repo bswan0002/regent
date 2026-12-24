@@ -253,7 +253,7 @@ async function start({ agent: a, instructions }) {
       }] }],
       SubagentStart: [{ hooks: [async input => { emit("subagent-start", "", input.agent_id); return {} }] }],
       SubagentStop: [{ hooks: [async input => { emit("subagent-end", "", input.agent_id); return {} }] }],
-      Stop: [{ hooks: [async input => { emit("holds", "", "", JSON.stringify(input.background_tasks || [])); return {} }] }],
+      Stop: [{ hooks: [async input => { emit("holds", "", "", JSON.stringify(input.background_tasks ?? null)); return {} }] }],
     },
     mcpServersDelivery: "initialize",
     mcpServers: { regent: { command: cli, args: ["_tools"],

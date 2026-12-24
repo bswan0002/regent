@@ -428,8 +428,8 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             if a.harness == "claude" {
                 let tasks = try {
                     let root = std.json.Cursor.new(c.input)
-                    if root.opt_field("background_tasks")? is .Some(rows) { raw_json(rows)? } else { "[]" }
-                } catch { std.json.Bad { .. } => "[]" }
+                    if root.opt_field("background_tasks")? is .Some(rows) { raw_json(rows)? } else { "null" }
+                } catch { std.json.Bad { .. } => "null" }
                 a.background_event("holds", "", tasks)?
             }
             if ok { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
