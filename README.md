@@ -175,17 +175,9 @@ A Thread that a sandboxed agent creates does not inherit the sandbox. The daemon
 | A script as an agent | `regent new triage -- ./triage.sh` |
 | Your own subcommand | a program called `regent-NAME` on your `PATH` |
 
-Commands take `--json` for scripts. `regent --help` lists the commands, and `regent COMMAND --help` lists the options of one.
+Commands take `--json` for scripts. `regent COMMAND --help` lists the options of a command, [docs/commands.md](docs/commands.md) explains them all, and [docs/glossary.md](docs/glossary.md) defines the terms.
 
-These exit codes matter to a script:
-
-| Code | Meaning |
-| --- | --- |
-| `0` | the command worked. `regent wait` also returns `0` for a Request that failed, so read its output. |
-| `1` | `regent send --wait` got its answer, and the Request failed or was cancelled |
-| `2` | any error, and a `regent wait` that timed out |
-
-With `--json`, an error is an object with an `error` field, and `regent list` prints an array.
+[docs/commands.md](docs/commands.md#exit-codes) lists the exit codes. `regent wait` returns `0` for a Request that failed, and `regent send --wait` returns `1`.
 
 A script that is an agent receives the message on stdin. `REGENT_AGENT` holds its Thread's name, and `REGENT_MESSAGE` holds the message's id.
 
