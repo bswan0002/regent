@@ -121,7 +121,8 @@ EXAMPLE = "1"
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `description` | | shown to agents that choose a role |
-| `harness`, `model`, `effort`, `permission_mode` | the project's defaults | the driver and its settings |
+| `harness` | the project's default | `"claude"`, `"pi"`, `"codex"`, `"opencode"`, `"exec"`, or `"none"` |
+| `model`, `effort`, `permission_mode` | the project's defaults | the harness's settings |
 | `isolation` | `"shared"` | `"isolated"` gives each Thread its own worktree |
 | `attach` | `false` | open the TUI when the Thread is created |
 | `layout` | the project's | where the TUI opens |
@@ -130,6 +131,13 @@ EXAMPLE = "1"
 | `reply` | `["parent"]` | who receives Replies: `"parent"`, `"creator"`, or `"human"`. `[]` is nobody. |
 | `[launch]` | | `args` and `env` for the harness. Regent refuses the options that it sets itself. |
 | `[hooks]` | | see [Hooks](#hooks) |
+
+Two values of `harness` start no coding agent:
+
+- `"exec"` runs a command for each turn. The role does not hold the command, so give it when you create the Thread: `regent new NAME -r ROLE -- COMMAND`.
+- `"none"` starts nothing. You take the turns yourself with [`regent next`](commands.md#regent-next) and [`regent settle`](commands.md#regent-settle).
+
+A project's `[defaults]` accept only the four coding agents.
 
 Up to three files can describe one role. Each changes only the keys that it sets, and a later one wins:
 
