@@ -439,6 +439,21 @@ ROLE
   $R new b1 -r builder > /dev/null
   has "directory" "$(field b1 dir)" "ws-b1"; is "model" "$(field b1 model)" some-model
   is "instructions" "$(field b1 instructions)" "Build it well."
+  # A role can also describe an agent that a person or a command runs.
+  for h in none exec; do
+    printf '%s\n' --- "harness: $h" 'workspace: mkdir -p "../ws-$REGENT_NAME" && echo "../ws-$REGENT_NAME"' --- 'Your own.' > ".regent/roles/$h.md"
+  done
+  $R new hand -r none > /dev/null || fail "no agent from a role with harness none"
+  is "manual harness" "$(field hand harness)" none; has "manual directory" "$(field hand dir)" ws-hand
+  id=$($R send hand question --ask)
+  has "manual turn" "$($R next hand)" question
+  echo "by hand" | $R settle hand
+  is "manual answer" "$($R wait "$id")" "by hand"
+  $R new script -r exec -- sh -c 'cat; pwd' > /dev/null || fail "no agent from a role with harness exec"
+  is "command harness" "$(field script harness)" exec
+  answer=$($R send script hello --wait)
+  has "command input" "$answer" hello; has "command directory" "$answer" ws-script
+  has "no command" "$($R new empty -r exec 2>&1)" "exec needs a command after --"
   $R new b3 -w true > /dev/null 2>&1 && fail "a workspace command that prints nothing made an agent here"
   $R new b2 -r nope > /dev/null 2>&1 && fail "an unknown role made an agent"
   cd "$here" || return

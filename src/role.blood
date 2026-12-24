@@ -111,7 +111,7 @@ pub fn role_files(home: str, p: Project, name: str) -> Vec<str> needs { std.sys.
 priv fn overlay(mut r: Role, t: Table) fails { Fault } {
     t.check("description harness model effort permission_mode isolation attach layout instructions parent reply launch hooks")?
     r.description = t.string("description", r.description)?
-    r.harness = t.choice("harness", DRIVERS, r.harness)?
+    r.harness = t.choice("harness", std.text.join(HARNESSES.to_vec(), " "), r.harness)?
     r.model = t.string("model", r.model)?
     r.effort = t.string("effort", r.effort)?
     r.permission = t.choice("permission_mode", MODES, r.permission)?
@@ -284,6 +284,11 @@ priv fn source_text(p: Project, name: str, origin: str) -> str {
 }
 
 test "a Markdown role takes the settings of a TOML role, and TOML lies over it" {
+    for harness in HARNESSES {
+        let any = Role { name: "w" }
+        overlay_markdown(mut any, "w.md", "---\nharness: $harness\n---\n")?
+        assert any.harness == harness
+    }
     let r = Role { name: "w" }
     overlay_markdown(mut r, "w.md", "---\nharness: pi\nisolation: isolated\nattach: true\nreply: creator, human\nargs: --x 1\nenv: A=b c\nenv: D=e=f\npermission_mode: plan\n---\nDo it.")?
     assert r.isolation == "isolated" && r.attach && r.reply == "creator,human" && r.permission == "plan"
@@ -291,7 +296,7 @@ test "a Markdown role takes the settings of a TOML role, and TOML lies over it" 
     overlay(mut r, parse_file("w.toml", "model='m'\nisolation='shared'")?)?
     assert r.harness == "pi" && r.instructions == "Do it." && r.model == "m" && r.isolation == "shared" && r.args.len() == 2
     assert r.sources.contains("harness=w.md") && r.sources.contains("model=w.toml") && !r.sources.contains("isolation=w.md")
-    for bad in ["harness: none", "attach: maybe", "reply: nobody", "env: A", "env: REGENT_RUN=x", "model: a\nmodel: b", "hooks: x"] {
+    for bad in ["harness: other", "attach: maybe", "reply: nobody", "env: A", "env: REGENT_RUN=x", "model: a\nmodel: b", "hooks: x"] {
         assert (try overlay_markdown(mut r, "w.md", "---\n$bad\n---\n")).is_err()
     }
 }
