@@ -152,7 +152,7 @@ def waiter():
     run("new", "visitor", "-H", "none")
     with Proxy() as proxy, Lease("pilot", "--idle-wake", "hook") as tui:
         def rewake():
-            hook = subprocess.Popen([cli, "_rewake"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            hook = subprocess.Popen([cli, "_rewake", str(os.getpid())], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True, env=dict(os.environ, **tui.env, REGENT_HOME=proxy.dir.name))
             hook.stdin.write(json.dumps(dict(session_id=tui.session)))
             hook.stdin.close()

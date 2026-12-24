@@ -65,7 +65,7 @@ while True:
                               env=dict(os.environ, CLAUDE_CODE_SESSION_ID=session))
         hook("Stop", last_assistant_message="to the person")
         note("typed", done.stdout or done.stderr)
-    waiter = subprocess.Popen([os.environ["REGENT_CLI"], "_rewake"], text=True, stdin=subprocess.PIPE,
+    waiter = subprocess.Popen([os.environ["REGENT_CLI"], "_rewake", str(os.getpid())], text=True, stdin=subprocess.PIPE,
                               stderr=subprocess.PIPE)
     waiter.stdin.write(json.dumps(dict(session_id=session)))
     waiter.stdin.close()

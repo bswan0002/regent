@@ -58,7 +58,15 @@ def approvals():
         # Chat is the way through at any size that fits it.
         t.resize(80, 24)
         t.expect("review in Chat")
-        t.send("C", "y once")
+        t.send("C", "PgUp read it all")
+        for _ in range(40):
+            t.send("\x1b[5~")
+            t.pump(.15)
+            if "PgUp read it all" not in t.text:
+                break
+        # The first y goes back to the call's end, where the choices are.
+        t.send("y", "Choose again")
+        t.expect("y once")
         t.send("y", "Enter confirm")
         t.send("\r")
         assert "allow" in run("wait", message, "--timeout", "6s")
