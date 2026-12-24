@@ -17,6 +17,7 @@ import traceback
 import urllib.parse
 
 STATE = Path(os.environ["REGENT_HOME"]) / "opencode"
+NAMES = ("PATH", "HOME", "REGENT_CLI", "REGENT_OPENCODE_SESSION", "OPENCODE_PASSWORD")
 
 
 class Double:
@@ -79,6 +80,16 @@ class Double:
             if self.reply["decision"] == "reject" and not self.reply.get("message"):
                 return False
             self.say(self.reply.get("message") or self.reply["decision"])
+        elif word == "TWINS":
+            # OpenCode answers every waiting request that a session approval covers.
+            self.answered.clear()
+            asks = [self.next_id("per") for _ in range(2)]
+            for ask in asks:
+                self.emit("permission.asked", id=ask, action="shell", resources=["ls"])
+            assert self.answered.wait(20)
+            for ask in asks:
+                self.emit("permission.replied", requestID=ask, reply=self.reply["decision"])
+            self.say(self.reply["decision"])
         elif word == "FORM":
             self.answered.clear()
             self.emit("form.created", form=dict(id=self.next_id("frm"), sessionID=self.sid, title="Questions",
@@ -129,8 +140,8 @@ class Double:
         if route == "/api/session":
             self.sid = body["id"]
         elif route.endswith("/environment"):
-            given = body["variables"]  # The rest is the developer's own. Keep it out of the store.
-            self.record(names=list(given), environment={k: given.get(k) for k in ("REGENT_THREAD_ID", "OPENCODE_CONFIG_CONTENT")})
+            given = body["variables"]  # The developer's own. Only what this test names goes to the store.
+            self.record(names=[k for k in NAMES if k in given], environment={k: given.get(k) for k in ("REGENT_THREAD_ID", "OPENCODE_CONFIG_CONTENT")})
         elif route in ("/api/plugin", "/api/skill"):
             self.plugins_at = self.plugins_at or time.monotonic() + .7
             ready = time.monotonic() > self.plugins_at
@@ -275,6 +286,13 @@ def unsure(b):
     assert before["host"] == after["host"] and before["session"] == after["session"] and not after["superseded"]
 
 
+def twins(b):
+    mid = b.ask("TWINS")
+    asked = until(lambda: len(b.show()["approvals"]) == 2 and b.show()["approvals"], 15)
+    run("approve", asked[0]["id"], "--session")
+    assert b.answer(mid) == "always" and not b.show()["approvals"]
+
+
 def form(b):
     mid = b.ask("FORM")
     assert "inbox" in b.answer(mid)
@@ -317,10 +335,10 @@ def environment(b):
     sent, = b.log("environment")
     names, = b.log("names")
     assert sent == dict(REGENT_THREAD_ID=b.show()["id"], OPENCODE_CONFIG_CONTENT="{}"), sent
-    assert {"PATH", "HOME", "REGENT_CLI", "REGENT_OPENCODE_SESSION"} <= set(names) and "OPENCODE_PASSWORD" not in names
+    assert names == list(NAMES[:4]), names
 
 
-CASES = [overlap, cut_short, withdrawn, denied, unsure, form, skills, background, environment]
+CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, form, skills, background, environment]
 
 
 def main():
