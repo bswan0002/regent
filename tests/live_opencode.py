@@ -234,6 +234,29 @@ def background(p):
     print("opencode stayed warm for a background shell, and its result was no person's turn", flush=True)
 
 
+def subagent(p):
+    """A subagent works in the background, so what it asks outlives the turn, and an interrupt."""
+    def expired():
+        return [i for i in json.loads(p.r("inbox", "--json"))["items"] if i["kind"] == "approval-expired"]
+
+    task = "TOOL shell " + json.dumps(dict(command="touch child", description="child"))
+    p.answer(p.ask("TOOL subagent " + json.dumps(dict(agent="general", description="child", prompt=task, background=True)) + " #sub"))
+    item = p.approval()
+    held.clear()
+    mid = p.ask("HOLD #cut")
+    assert held.wait(20)
+    p.r("cancel", mid)
+    until(lambda: not p.show()["turn"])
+    go.set()
+    assert p.answer(p.ask("next #next")) == "ack next"
+    assert [a["id"] for a in p.show()["approvals"]] == [item["id"]] and not expired()
+    p.r("approve", item["id"])
+    until(lambda: (p.project / "child").exists(), 15)
+    until(lambda: not p.show()["approvals"])
+    assert not expired()
+    print("opencode kept a subagent's approval past two turns and an interrupt, and ran its call", flush=True)
+
+
 def model(p):
     def ran(name, tag):
         p.r("wait", p.r("send", name, "#" + tag, "--ask"), "--timeout", "25")
@@ -259,7 +282,8 @@ def turns(p):
 
 
 CASES = dict(skills=(skills, "auto"), approvals=(approvals, "manual"), abort=(abort, "manual"),
-             settings=(settings, "manual"), background=(background, "bypassPermissions"), model=(model, "manual"))
+             settings=(settings, "manual"), background=(background, "bypassPermissions"), model=(model, "manual"),
+             subagent=(subagent, "manual"))
 
 
 def main():

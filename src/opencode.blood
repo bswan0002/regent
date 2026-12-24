@@ -114,14 +114,8 @@ priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool need
         }
         "attached" | "detached" => {
             x.attached = a.op == "attached"
-            if !x.attached {
-                // Attaching may have cleared them in the inbox, which keeps one for each request.
-                for id in x.waiting.keys_view().to_vec() {
-                    let .Some(ask) = x.waiting.lookup(id) else { continue }
-                    if !ask.form { ask.told = false; x.waiting.insert(id.clone(), ask) }
-                }
-                x.announce(mut link)?
-            }
+            // Only what Regent has not heard of. The inbox kept the rest, or a person answered it since.
+            if !x.attached { x.announce(mut link)? }
         }
         "instructions" => {
             let _ = x.local.call("PUT", "/api/experimental/session/${x.session}/instructions/entries/regent", "{\"value\":${j(a.text)}}")?

@@ -32,7 +32,7 @@ class Double:
         self.lock = threading.RLock()
         self.feeds, self.inbox, self.messages, self.log = [], [], [], []
         self.sid, self.running, self.count, self.plugins_at = "", False, 0, 0
-        self.answered = threading.Event()
+        self.answered, self.stop = threading.Event(), threading.Event()
         self.reply, self.failed, self.model = None, False, None
 
     def emit(self, kind, **data):
@@ -99,6 +99,28 @@ class Double:
             self.emit("permission.replied", requestID=ask, reply="once")
             wait_for(STATE / "finish")
             self.say("once")
+        elif word in ("SUBAGENT", "HOLDING"):
+            # It works on after the turn, and so does its request.
+            child = dict(sessionID=self.sid + "c")
+            self.emit("session.created", **child, parentID=self.sid)
+            ask = self.next_id("per")
+            self.emit("permission.asked", **child, id=ask, action="shell", resources=["ls"])
+            self.answered.clear()
+
+            def settle():
+                assert self.answered.wait(20)
+                self.emit("permission.replied", **child, requestID=ask, reply=self.reply["decision"])
+                self.record(subagent=self.reply["decision"])
+            threading.Thread(target=settle).start()
+            if word == "HOLDING":
+                self.stop.clear()
+                return not self.stop.wait(20)
+            time.sleep(.4)
+            self.say("started one")
+        elif word == "DROPPED":
+            self.emit("permission.asked", id=self.next_id("per"), action="shell", resources=["ls"])
+            time.sleep(.6)
+            return False
         elif word == "TWINS":
             # OpenCode answers every waiting request that a session approval covers.
             self.answered.clear()
@@ -192,6 +214,7 @@ class Double:
             self.emit("session.inbox.cancelled", inboxID=row)
         elif route.endswith("/interrupt"):
             self.record(interrupt=True)
+            self.stop.set()
         elif route.endswith("/inbox"):
             return 200, dict(data=self.inbox)
         elif route.endswith("/message"):
@@ -266,7 +289,12 @@ class Bot:
 
 
 def overlap(b):
-    assert b.answer(b.ask("OVERLAP")) == "answer to OVERLAP"
+    """A delivery that joins a person's turn: each keeps its own history entry and text."""
+    mid = b.ask("OVERLAP")
+    assert b.answer(mid) == "answer to OVERLAP"
+    ended = [r for r in read("history", b.name)["rows"] if r["event"] == "turn" and r["status"] == "done"]
+    said = {(r["source"], r["message"], r["text"]) for r in ended}
+    assert len(ended) == 2 and said == {("human", "", "answer to PERSON"), ("human", mid, "answer to OVERLAP")}, ended
     state = b.show()
     assert state["user_at"] and not state["turn"] and not state["busy"], {k: state[k] for k in ("user_at", "turn", "busy")}
     assert len(b.log("prompt")) == 1
@@ -323,7 +351,36 @@ def twins(b):
     run("approve", asked[0]["id"], "--session")
     assert b.answer(mid) == "always" and not b.show()["approvals"]
     # Both calls ran, so neither expired.
-    assert not [i for i in read("inbox")["items"] if i["kind"] == "approval-expired"]
+    assert not expired(b)
+
+
+def expired(b):
+    return [i for i in read("inbox")["items"] if i["kind"] == "approval-expired" and b.name in i["summary"]]
+
+
+def subagent(b):
+    """What a subagent asks outlives the turn. What the turn itself asked does not."""
+    assert b.answer(b.ask("SUBAGENT")) == "started one"
+    time.sleep(.6)
+    item, = b.show()["approvals"]
+    assert not expired(b), "expired while it waits"
+    run("approve", item["id"])
+    until(lambda: b.log("subagent") == ["once"])
+    until(lambda: not b.show()["approvals"])
+    assert not expired(b)
+    # An interrupt leaves the subagent and its request alone, in OpenCode too.
+    mid = b.ask("SUBAGENT HOLDING")
+    item = b.approval()
+    run("cancel", mid)
+    until(lambda: not b.show()["turn"])
+    time.sleep(.4)
+    assert [a["id"] for a in b.show()["approvals"]] == [item["id"]] and not expired(b)
+    run("approve", item["id"])
+    until(lambda: b.log("subagent") == ["once"] * 2)
+    b.ask("DROPPED")
+    b.approval()
+    until(lambda: expired(b))
+    assert not b.show()["approvals"]
 
 
 def tui(b):
@@ -363,7 +420,7 @@ def tui(b):
         assert not b.show()["approvals"], "asked again after its answer"
     (STATE / "finish").touch()
     assert b.answer(mid) == "once"
-    assert not [i for i in read("inbox")["items"] if i["kind"] == "approval-expired"]
+    assert not expired(b)
 
 
 def form(b):
@@ -423,7 +480,7 @@ def model(b):
     assert b.log("model")[-1] == dict(providerID="loop", id="first"), b.log("model")
 
 
-CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, tui, form, skills, background, environment, model]
+CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, subagent, tui, form, skills, background, environment, model]
 
 
 def main():
