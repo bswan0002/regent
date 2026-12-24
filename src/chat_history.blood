@@ -54,25 +54,8 @@ pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status,
     if ref.session != t.session { return }
     let native = read_native(ref, if previous { log.saved.before } else { 0 }, if previous { log.saved.parent.clone() } else { "" })
     log.refreshed = now
-    if previous {
-        for e in log.saved.rows { native.rows.push(e.clone()) }
-        log.loaded = true
-    } else if log.loaded && native.before != 0 {
-        let earlier: Vec<Entry> = []
-        if !native.rows.is_empty() {
-            let first = native.rows[0].source.clone()
-            for e in log.saved.rows {
-                if e.source == first { break }
-                earlier.push(e.clone())
-            }
-        }
-        if !earlier.is_empty() {
-            for e in native.rows { earlier.push(e.clone()) }
-            native.rows = earlier
-            native.before = log.saved.before
-            native.parent = log.saved.parent.clone()
-        }
-    }
+    native = if previous { log.saved.preceded(native) } else { log.saved.refreshed(native, log.loaded) }
+    if previous { log.loaded = true }
     if std.json.encode(native) != std.json.encode(log.saved) { log.dirty = true }
     log.saved = native
 }

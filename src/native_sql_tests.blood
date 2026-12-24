@@ -1,0 +1,158 @@
+namespace regent
+
+priv fn source(harness: str, dir: str, path: str) -> NativeSource {
+    NativeSource { thread: "t", harness: harness.clone(), session: "sess-1", dir: dir.clone(), path: path.clone(), born: true }
+}
+
+priv fn texts(p: NativePage) -> str { std.text.join([e.text.clone() for e in p.rows], "|") }
+
+/// Every older page, oldest first.
+priv fn all_texts(s: NativeSource, first: NativePage) -> str needs { std.sys.Fs } {
+    let out = texts(first)
+    let page = first.clone()
+    let turns = 0u64
+    while page.before != 0 && turns < 40 {
+        page = read_native(s, page.before, page.parent)
+        if !page.rows.is_empty() { out = "${texts(page)}|$out" }
+        turns += 1
+    }
+    out
+}
+
+priv fn run_sql(path: str, sql: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw_trusted(path)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec(sql)?
+}
+
+priv fn event(payload: str) -> str { "{\"timestamp\":\"2026-11-12T01:23:45Z\",\"type\":\"event_msg\",\"payload\":$payload}\n" }
+
+priv fn answer(id: str, text: str) -> str {
+    event("{\"type\":\"item_completed\",\"item\":{\"id\":\"$id\",\"type\":\"AgentMessage\",\"text\":\"$text\"}}")
+}
+
+priv fn hidden(id: str) -> str {
+    event("{\"type\":\"agent_message\",\"message\":\"withdrawn\",\"moderation\":{\"item_id\":\"$id\",\"moderated\":true}}")
+}
+
+const META: str = "{\"type\":\"session_meta\",\"payload\":{\"id\":\"sess-1\"}}\n"
+
+/// An index with this Thread's rollout, as Codex keeps it.
+priv fn codex_home(dir: str, suffix: str = "") -> str needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error } {
+    std.sys.Fs.make_dir_all("$dir/sessions")?
+    let file = "$dir/sessions/rollout-sess-1$suffix.jsonl"
+    run_sql("$dir/state_5.sqlite", "CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, rollout_path TEXT); DELETE FROM threads; INSERT INTO threads VALUES('sess-1','$file')")?
+    file
+}
+
+test "a Codex rollout of any size pages without gaps or a withdrawn answer" {
+  provide { std.sys.Host } {
+    let dir = std.r#test.TempDir.with_prefix("regent-native")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let root = dir.path()
+    let file = codex_home(root)?
+    let s = source("codex", root, "$root/thread_history_1.sqlite")
+    let pad = "{\"type\":\"response_item\",\"payload\":\"${"x".repeat(200_000)}\"}\n"
+    let data = std.bytes.Bytes.new()
+    let want: Vec<str> = []
+    data.push_str(META)
+    for i in 0..150 {
+        data.push_str(answer("a$i", "n$i"))
+        want.push("n$i")
+        if i % 3 == 0 { data.push_str(pad) }
+        // One copy forbids what the other shows, on either side of a page.
+        if i % 10 == 0 { data.push_str(answer("h$i", "withdrawn")); data.push_str(pad); data.push_str(hidden("h$i")); want.push("Assistant message unavailable") }
+    }
+    std.sys.Fs.write(file, std.bytes.Bytes.into_vec(move data))?
+    let first = read_native(s, 0, "")
+    assert first.before != 0 && first.warning.is_empty()
+    append(file, answer("later", "later"))?
+    assert all_texts(s, first) == std.text.join(want, "|")
+    // The projection of other Threads does not end this one's rollout pages.
+    run_sql(s.path, "CREATE TABLE thread_items(thread_id, turn_id, item_id, rollout_ordinal INTEGER, created_at_ms INTEGER, item_json)")?
+    assert !read_native(s, first.before, first.parent).rows.is_empty()
+    let undone = event("{\"type\":\"thread_rolled_back\"}")
+    append(file, "$undone${answer("new", "new")}")?
+    let now = read_native(s, 0, "")
+    assert texts(now) == "new" && now.before == 0 && !now.warning.is_empty()
+    let short = std.text.join([answer("s$i", "s$i") for i in 0..70], "")
+    std.sys.write_text(file, "$META$short")?
+    let page = read_native(s, 0, "")
+    assert page.before != 0 && texts(read_native(s, page.before, page.parent)) == "s0|s1|s2|s3|s4|s5"
+    append(file, undone)?
+    assert read_native(s, page.before, page.parent).warning == "Native history changed"
+    std.sys.write_text(file, META.replace("sess-1", "other"))?
+    assert read_native(s, 0, "").warning == "Native history unavailable"
+  }
+}
+
+test "a reverted Codex thread refuses a cursor from before it" {
+  provide { std.sys.Host } {
+    let dir = std.r#test.TempDir.with_prefix("regent-native")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let root = dir.path()
+    codex_home(root)?
+    let s = source("codex", root, "$root/thread_history_1.sqlite")
+    let next = "10000000-0000-4000-8000-000000000001"
+    let rows: Vec<str> = []
+    for i in 0..70 { rows.push("('sess-1','i$i',$i,5,'{\"type\":\"agentMessage\",\"text\":\"n$i\"}')") }
+    rows.push("('$next','z',1,5,'{\"type\":\"agentMessage\",\"text\":\"after\"}')")
+    rows.push("('sess-1','own',80,5,'{\"type\":\"userMessage\",\"text\":\"\",\"content\":[{\"type\":\"text\",\"text\":\"[regent m1 from ann] do\"}]}')")
+    run_sql(s.path, "CREATE TABLE thread_items(thread_id, item_id, rollout_ordinal INTEGER, created_at_ms INTEGER, item_json); INSERT INTO thread_items VALUES${std.text.join(rows, ",")}")?
+    let first = read_native(s, 0, "")
+    assert first.before != 0
+    assert all_texts(s, first) == std.text.join(["n$i" for i in 0..70], "|")
+    codex_home(root, "_$next")?
+    let now = read_native(s, 0, "")
+    assert texts(now) == "after" && now.source != first.source && now.warning == "History before revert unavailable"
+    assert read_native(s, first.before, first.parent).warning == "Native history changed"
+  }
+}
+
+test "OpenCode keeps the answer after many calls and shows nothing during an undo" {
+  provide { std.sys.Host } {
+    let dir = std.r#test.TempDir.with_prefix("regent-native")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = "${dir.path()}/opencode.db"
+    let s = source("opencode", dir.path(), path)
+    let parts: Vec<str> = []
+    for i in 0..70 { parts.push("('sess-1','m3',$i,'tool','{\"type\":\"tool\",\"id\":\"c$i\",\"name\":\"read\"}')") }
+    parts.push("('sess-1','m3',70,'text','{\"type\":\"text\",\"text\":\"${"x".repeat(300_000)}\"}')")
+    parts.push("('sess-1','m3',71,'text','{\"type\":\"text\",\"text\":\"done\"}')")
+    parts.push("('other','m3',72,'text','{\"type\":\"text\",\"text\":\"another session\"}')")
+    run_sql(path, """
+CREATE TABLE session_v2(id TEXT PRIMARY KEY, revert TEXT);
+CREATE TABLE session_message(id, session_id, seq INTEGER, time_created INTEGER, type, data);
+CREATE TABLE session_part(session_id, message_id, ordinal INTEGER, type, data);
+INSERT INTO session_v2 VALUES('sess-1',NULL);
+INSERT INTO session_message VALUES('m1','sess-1',1,5,'user','{"text":"typed"}'),
+('m2','sess-1',2,5,'user','{"text":"sent","metadata":{"regent":"regent:d"}}'),
+('m3','sess-1',3,5,'assistant','{"content":[]}');
+""")?
+    run_sql(path, "INSERT INTO session_part VALUES${std.text.join(parts, ",")}")?
+    let page = read_native(s, 0, "")
+    assert page.rows[0].text == "typed" && page.rows[1].event == "tool" && page.rows[1].source == "c8"
+    assert page.rows[page.rows.len()-1].text == "done" && page.rows.len() == 64 && !page.warning.is_empty()
+    run_sql(path, "UPDATE session_v2 SET revert='{}'")?
+    assert read_native(s, 0, "").rows.is_empty()
+  }
+}
+
+priv fn page_of(from: u64, to: u64, before: u64, source: str = "one") -> NativePage {
+    NativePage { source: source.clone(), before, parent: "$source:$before", rows: [Entry { thread: "t", event: "text", source: "r$n", text: "n$n", at: n } for n in from..to] }
+}
+
+test "a refresh keeps the older pages a reader loaded, but not across a gap or a replaced session" {
+    let latest = page_of(2, 4, 2)
+    let saved = latest.preceded(page_of(0, 2, 7))
+    assert texts(saved) == "n0|n1|n2|n3" && saved.before == 7 && saved.parent == "one:7"
+    let more = saved.refreshed(page_of(3, 6, 3), true)
+    assert texts(more) == "n0|n1|n2|n3|n4|n5" && more.before == 7
+    assert texts(saved.refreshed(page_of(9, 11, 9), true)) == "n9|n10"
+    assert texts(saved.refreshed(page_of(3, 5, 3, "two"), true)) == "n3|n4"
+    let busy = NativePage { warning: "Native history busy", busy: true }
+    assert texts(saved.refreshed(busy, true)) == "n0|n1|n2|n3" && saved.refreshed(busy, true).before == 7
+    assert saved.preceded(busy).before == 7
+    let stale = saved.preceded(stale_page("two"))
+    assert texts(stale) == "n0|n1|n2|n3" && stale.before == 0 && !stale.warning.is_empty()
+}
