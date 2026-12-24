@@ -13,7 +13,7 @@ const plan = () => JSON.parse(readFileSync(`${home}/plan`, "utf8"))
 const wait = async ready => { while (!ready()) await new Promise(resolve => setTimeout(resolve, 20)) }
 export function query({ prompt, options }) {
   const session = options.resume || options.sessionId
-  log("options", { args: options.extraArgs, system: options.systemPrompt.append, resume: options.resume })
+  log("options", { args: options.extraArgs, system: options.systemPrompt.append, resume: options.resume, model: options.model })
   const first = plan().commands
   let commands = first, closed = false, cut
   async function* messages() {
@@ -28,7 +28,8 @@ export function query({ prompt, options }) {
       log("prompt", [msg.message.content, msg.priority])
       // A new session's prompt starts with a record of earlier ones.
       const text = msg.message.content.split("\n\n").at(-1)
-      yield { type: "system", subtype: "init", session_id: session, skills: plan().skills }
+      yield { type: "system", subtype: "init", session_id: session, skills: plan().skills,
+        model: options.model || (existsSync(`${home}/default`) ? "new-default" : "first-default") }
       const use = (tool, input, more) => options.canUseTool(tool, input, { toolUseID: tool, ...more })
       if (text.includes("ask me")) {
         const asked = await use("AskUserQuestion", { questions: [{ question: "Which database?", options: [{ label: "sqlite" }, { label: "pg" }] }] })
@@ -211,3 +212,18 @@ run("stop", "pilot")
 until(lambda: not read("show", "pilot")["host"])
 assert seen("control")[had:] == ["interrupt", "close"], seen("control")[had:]
 print("a stop interrupts the turn, then closes Claude", flush=True)
+
+# A Thread that names no model keeps the one its first turn ran on, whatever the default becomes.
+run("new", "plain", "-H", "claude")
+run("new", "named", "-H", "claude", "--model", "opus")
+for name, model in [("plain", "first-default"), ("named", "opus")]:
+    assert answer(run("send", name, "hello", "--ask")) == "ok"
+    assert read("show", name)["model"] == model, read("show", name)["model"]
+assert "model" not in seen("options", "plain")[0]
+(home / "default").touch()
+run("set", "plain", "--instructions", "new text")
+until(lambda: not read("show", "plain")["host"])
+(home / "forget").unlink(missing_ok=True)
+assert answer(run("send", "plain", "again", "--ask")) == "ok"
+assert seen("options", "plain")[1]["model"] == read("show", "plain")["model"] == "first-default"
+print("a Thread keeps the first model its Claude reports", flush=True)

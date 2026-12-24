@@ -160,6 +160,7 @@ async function observe(query) {
         session = msg.session_id
         sessionSkills = msg.skills
         emit("session", session)
+        if (msg.model) emit("model", msg.model)
         for (const id of msg.user_message_uuids || []) if (queued.has(id)) read(id)
         if (!prompt || !named || !queued.has(prompt)) emit(active ? "begun" : "autonomous")
         active = running = true

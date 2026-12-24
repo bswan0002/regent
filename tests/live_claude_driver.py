@@ -1,6 +1,6 @@
 """Drive the installed Claude Code through skills, dialogs, permissions and background work.
 
-    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background|asks|closes|queue]
+    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background|asks|closes|model|queue]
 """
 import json
 from pathlib import Path
@@ -300,6 +300,28 @@ def closes():
             print("no model request after a close during", word, flush=True)
 
 
+def model():
+    """The name Claude gives its default model starts it again on the same one."""
+    asked = []
+    real = live.Model.anthropic
+
+    def anthropic(self, req):
+        asked.append(req["model"])
+        real(self, req)
+    live.Model.anthropic = anthropic
+    with live.scratch("claude") as (r, project, env):
+        show, ask, _ = pilot(r)
+        assert not show()["model"]
+        ask("hello")
+        first, kept = asked[-1], show()["model"]
+        assert kept and kept.startswith(first), (kept, first)
+        r("set", "pilot", "--instructions", "new text")
+        live.until(lambda: not show()["host"])
+        ask("hello again")
+        assert asked[-1] == first and show()["model"] == kept, (asked[-1], first, show()["model"], kept)
+        print("the default model stays:", kept, flush=True)
+
+
 def queue():
     with live.scratch("claude") as (r, project, env):
         show, ask, _ = pilot(r)
@@ -323,5 +345,5 @@ def queue():
             print("interrupted" if urgent else "late steer", ran, flush=True)
 
 
-for part in sys.argv[1:] or ["skills", "dialogs", "background", "asks", "closes", "queue"]:
-    {"skills": skills, "dialogs": dialogs, "background": background, "asks": asks, "closes": closes, "queue": queue}[part]()
+for part in sys.argv[1:] or ["skills", "dialogs", "background", "asks", "closes", "model", "queue"]:
+    {"skills": skills, "dialogs": dialogs, "background": background, "asks": asks, "closes": closes, "model": model, "queue": queue}[part]()
