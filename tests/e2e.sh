@@ -194,6 +194,13 @@ test_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/rex_live.py" --layouts || fail "private Rex layouts"
 }
 
+test_example_create_in() { python3 "$here/examples_integrations.py" create_in || fail "create-in example"; }
+test_example_nudge() { python3 "$here/examples_integrations.py" nudge || fail "nudge example"; }
+test_example_summary() { python3 "$here/examples_integrations.py" summary || fail "summary example"; }
+test_example_rex() {
+  [ "${TEST_REX:-0}" != 1 ] || python3 "$here/examples_integrations.py" rex || fail "layout and chat-zoom examples"
+}
+
 test_relocate() { python3 "$here/relocate.py" || fail "tree drag and move"; }
 test_desk() { python3 "$here/desk.py" || fail "Inbox actions"; }
 test_preferences() { python3 "$here/preferences.py" || fail "Settings and editor"; }
