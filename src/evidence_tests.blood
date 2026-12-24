@@ -190,7 +190,7 @@ test "a server that lost an input it reported gets the whole input again" {
     let base = f.clone()
     f.reclaimed(a, Receipts {})?
     assert f.message("m")?.verdict == "unknown" && !f.message("m")?.continuation
-    f = base.clone()
+    f = base
     f.reclaimed(a, Receipts { complete: false })?
     assert f.message("m")?.verdict == "read" && f.message("m")?.continuation
 }
