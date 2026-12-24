@@ -145,3 +145,89 @@ for _ in range(800):
 
 if __name__ == "__main__" and sys.argv[1:] == ["--layouts"]:
     run_layouts()
+
+
+def run_fleet():
+    """What Rex itself keeps of the Fleet: its program status, and the marks of a Thread
+    whose TUI opens, runs and closes in another tab."""
+    from scratch import cli, config, home, read, run, until
+    with private_server() as (root, command, rx, env):
+        os.environ.clear()
+        os.environ.update(env, REGENT_HOME=str(home), REGENT_CONFIG_DIR=str(config),
+                          REGENT_REX=str(pinned_client(root, command, env)),
+                          REGENT_CLAUDE_SDK=str(Path(__file__).parent / "claude.mjs"), R=str(cli))
+        # Slow to open and to close, as the real one is, so that both can be seen.
+        slow = root / "claude"
+        slow.write_text(f"""#!/bin/sh
+trap 'sleep 1.5; exit 0' TERM HUP INT
+sleep 1.5
+"{Path(__file__).parent}/bin/claude" "$@" &
+wait
+""")
+        slow.chmod(0o700)
+        os.environ["PATH"] = f"{root}:{Path(__file__).parent}/bin:/usr/bin:/bin"
+        project = home / "desk"
+        project.mkdir()
+        run("project", "add", str(project))
+        run("new", "pilot", cwd=project)
+        asker = read("new", "asker", "-H", "none", cwd=project)["id"]
+        names = ["REGENT_HOME", "REGENT_CONFIG_DIR", "REGENT_REX", "REGENT_CLAUDE_SDK", "PATH", "HOME"]
+        opened = json.loads(subprocess.check_output(
+            [*command, "new", "fleet", "--shell=none", "--keep-open", "-c", project,
+             *[part for name in names for part in ("--env", name)], "--json", "--", cli, "tui"],
+            env=dict(os.environ), cwd=root, text=True, timeout=10))
+        session = opened["session_id"]
+        block = opened["initial_windows"][0]["block_ids"][0]
+
+        def call(method):
+            return json.loads(subprocess.check_output([*command, "block", "call", "-s", session, "-b", block, method],
+                                                      env=env, cwd=root, text=True, timeout=10))
+
+        def status():
+            return [(r["state"], r.get("kind"), r.get("app"), r.get("msg")) for r in call("program_status")["records"]]
+
+        def screen():
+            return subprocess.check_output([*command, "capture", "-s", session, "-b", block],
+                                           env=env, cwd=root, text=True, timeout=10)
+
+        def pilot(name="pilot"):
+            return next((line for line in screen().splitlines()[1:-1] if f" {name}" in line), "")
+
+        try:
+            until(lambda: "○ pilot" in screen())
+            assert status() == [], status()
+            first = run("ask", "which way?", actor=asker)
+            until(lambda: status() == [("blocked", "question", "regent", "1 needs you")])
+            second = run("ask", "and then?", actor=asker)
+            until(lambda: status() == [("blocked", "question", "regent", "2 need you")])
+            assert "Inbox 2 · 2 new" in screen() and "asker !2•" in pilot("asker"), screen()
+            run("answer", first, "left")
+            run("answer", second, "stop")
+            until(lambda: status() == [])
+            print("real Rex program status", "1, 2, cleared", flush=True)
+
+            opening = subprocess.Popen([cli, "attach", "desk:pilot", "--layout", "tab", "--rex-block", block, "--no-focus"],
+                                       cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            until(lambda: "pilot ◇" in pilot() and "attaching" in pilot(), 20)
+            until(lambda: "pilot ◆" in pilot() and "attached" in pilot(), 20)
+            assert opening.wait(timeout=30) == 0, opening.stderr.read()
+            assert read("show", "desk:pilot")["block"] != block
+            run("detach", "desk:pilot")
+            until(lambda: "pilot ◇" in pilot() and "closing" in pilot())
+            until(lambda: "headless" == next(row["mode"] for row in read("list", cwd=project) if row["name"] == "pilot"), 20)
+            until(lambda: "◇" not in pilot() and "◆" not in pilot())
+            print("real Rex marks", "attaching, attached, closing, headless", flush=True)
+
+            # Leaving takes the report back while the tab stays open.
+            run("ask", "still there?", actor=asker)
+            until(lambda: status())
+            subprocess.run([*command, "send", "-s", session, "-b", block, "q"], env=env, cwd=root, check=True, timeout=10,
+                           stdout=subprocess.DEVNULL)
+            until(lambda: status() == [])
+            print("real Rex quit", "cleared", flush=True)
+        finally:
+            run("daemon", "stop")
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--fleet"]:
+    run_fleet()

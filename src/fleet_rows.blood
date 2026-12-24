@@ -46,6 +46,15 @@ pub fn FleetFrame.item(f: FleetFrame, id: str) -> Option<Alert> {
     .None
 }
 
+/// The Threads with an item that the user has yet to see. A Message is new until it is read.
+pub fn FleetFrame.fresh(f: FleetFrame) -> Set<str> {
+    let out: Set<str> = Set.new()
+    for a in f.alerts { if a.is_new() { out.insert(a.thread.clone()) } }
+    out
+}
+
+pub fn Alert.is_new(a: Alert) -> bool { a.seen == 0 && a.resolved == 0 }
+
 pub fn FleetFrame.name(f: FleetFrame, id: str) -> str {
     for t in f.rows { if t.id == id { return t.name.clone() } }
     if id.is_empty() { "root" } else { id.clone() }
@@ -66,8 +75,10 @@ pub fn ui_age(now: u64, then: u64) -> str {
     else if seconds < 86400 { "${seconds / 3600}h" } else { "${seconds / 86400}d" }
 }
 
-pub fn ui_mark(row: Status, ascii: bool) -> str {
-    match row.turn_state {
+pub fn ui_mark(row: Status, ascii: bool) -> str { state_mark(row.turn_state, ascii) }
+
+pub fn state_mark(state: str, ascii: bool) -> str {
+    match state {
         "working" => if ascii { "*" } else { "●" }
         "waiting" => if ascii { "~" } else { "◐" }
         "approval" => if ascii { "?" } else { "■" }
@@ -106,7 +117,16 @@ pub struct ViewRow {
     pub children: u64 = 0
     pub attention: u64 = 0
     pub approval: bool = false
+    pub fresh: bool = false
 }
+
+/// ` !2`, or ` !2•` with one among them that the user has yet to see.
+pub fn ViewRow.badge(r: ViewRow, ascii: bool) -> (str, str) {
+    if r.attention == 0 { return ("", "") }
+    (" !${r.attention}", if r.fresh { new_mark(ascii) } else { "" })
+}
+
+pub fn new_mark(ascii: bool) -> str { if ascii { "*" } else { "•" } }
 
 pub struct Scroll {
     pub key: str = ""
@@ -187,14 +207,20 @@ pub fn tree_rows(f: FleetFrame, scope: str, folded: Vec<str>) -> Vec<ViewRow> {
         counts.insert(a.parent.clone(), (counts.lookup(a.parent) ?? 0) + 1)
     }
     let rows: Vec<ViewRow> = []
+    let fresh = f.fresh()
     for project in projects {
         let key = "project/$project"
         let group = by_project.lookup(project) ?? []
         let title = if project.is_empty() { "Unscoped" } else { project.clone() }
         let alerts = 0u64
         let approval = false
-        for a in group { alerts += a.attention; if !a.approvals.is_empty() { approval = true } }
-        rows.push(ViewRow { key: key.clone(), label: title, children: group.len(), project: project.clone(), collapsed: folded.contains(key), attention: alerts, approval })
+        let new = false
+        for a in group {
+            alerts += a.attention
+            if !a.approvals.is_empty() { approval = true }
+            if fresh.contains(a.id) { new = true }
+        }
+        rows.push(ViewRow { key: key.clone(), label: title, children: group.len(), project: project.clone(), collapsed: folded.contains(key), attention: alerts, approval, fresh: new })
         if folded.contains(key) { continue }
         // Each folded or hidden Thread, and the row that stands for it.
         let hidden: Map<str, u64> = Map.new()
@@ -204,20 +230,30 @@ pub fn tree_rows(f: FleetFrame, scope: str, folded: Vec<str>) -> Vec<ViewRow> {
                 hidden.insert(a.id.clone(), at)
                 rows[at].attention += a.attention
                 if !a.approvals.is_empty() { rows[at].approval = true }
+                if fresh.contains(a.id) { rows[at].fresh = true }
                 continue
             }
             if collapse { hidden.insert(a.id.clone(), rows.len()) }
-            rows.push(ViewRow { key: a.id.clone(), thread: a.id.clone(), project: project.clone(), children: counts.lookup(a.id) ?? 0, collapsed: collapse, attention: a.attention, approval: !a.approvals.is_empty() })
+            rows.push(ViewRow { key: a.id.clone(), thread: a.id.clone(), project: project.clone(), children: counts.lookup(a.id) ?? 0, collapsed: collapse, attention: a.attention, approval: !a.approvals.is_empty(), fresh: fresh.contains(a.id) })
         }
     }
     rows
 }
 
+priv fn FleetFrame.in_scope(f: FleetFrame, a: Alert, scope: str) -> bool {
+    scope.is_empty() || (f.thread(a.thread) is .Some(t) && t.project == scope)
+}
+
+/// What the Inbox lists for `scope`, without the items already dealt with.
+pub fn FleetFrame.open_items(f: FleetFrame, scope: str) -> Vec<Alert> {
+    [a.clone() for a in f.alerts if a.resolved == 0 && f.in_scope(a, scope)]
+}
+
 pub fn inbox_rows(f: FleetFrame, scope: str) -> Vec<ViewRow> {
     let rows: Vec<ViewRow> = []
     for a in f.alerts {
+        if !f.in_scope(a, scope) { continue }
         let t = f.thread(a.thread)
-        if !scope.is_empty() && !(t is .Some(thread) && thread.project == scope) { continue }
         let group = if a.resolved > 0 { "Read" } else { match a.kind {
             "message" => "Messages"
             "question" => "Questions"
@@ -225,7 +261,7 @@ pub fn inbox_rows(f: FleetFrame, scope: str) -> Vec<ViewRow> {
             _ => "Problems"
         } }
         let label = if t is .Some(thread) { thread.name.clone() } else { a.thread.clone() }
-        rows.push(ViewRow { key: a.id.clone(), thread: a.thread.clone(), label, group, attention: if a.resolved == 0 { 1 } else { 0 } })
+        rows.push(ViewRow { key: a.id.clone(), thread: a.thread.clone(), label, group, attention: if a.resolved == 0 { 1 } else { 0 }, fresh: a.is_new() })
     }
     rows
 }

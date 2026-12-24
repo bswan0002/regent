@@ -568,7 +568,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
             id: id.clone(), name: a.name.clone(), harness: a.harness.clone(), state, parent: a.parent.clone(),
             preview: if a.busy || !a.turn.is_empty() { a.runtime.preview.clone() } else { "" }, session: a.session.clone(),
             project: a.project.clone(), serving, first_line, started, turn_state, attention: counts.lookup(id) ?? 0,
-            mode: if a.closing_tui { "closing" } else if a.attached { "attached" } else if f.now < a.yield_until { "attaching" } else { "headless" },
+            mode: if a.closing_tui { "closing" } else if a.attached { "attached" } else if f.now < a.yield_until || !a.layout_job.is_empty() { "attaching" } else { "headless" },
             role: a.role.clone(), depth, dir: a.dir.clone(), held, created: a.created, last: a.last,
             effort: a.effort.clone(), permission: a.permission.clone(), open: count, pulls: f.badges(a), approvals: a.approvals.clone(), budget: f.wakes_left(a), activity: if a.blocked.is_empty() { a.activity.clone() } else { a.blocked.clone() }, model: a.model.clone(), branch: a.branch.clone()
         })

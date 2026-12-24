@@ -39,7 +39,7 @@ with Tui(rows=14, cols=72, cwd=home) as t:
     t.send("small","small")
     t.resize(24,12)
     t.expect("number 89")
-    t.send("\x1b","Fleet")
+    t.send("\x1b","all projects")
 
 
 def frame(conn):

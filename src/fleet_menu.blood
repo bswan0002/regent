@@ -176,6 +176,10 @@ pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) n
         }
         return
     }
+    if kind == terminal.MOUSE_PRESS && button == 0 && y == 0 {
+        if tab_at(app.header(), x) is .Some((tab, _, _)) && (tab == "inbox") != app.inbox { app.change_view() }
+        return
+    }
     if kind == terminal.MOUSE_SCROLL_UP { app.scroll.top = offset(app.scroll.top, 3); return }
     if kind == terminal.MOUSE_SCROLL_DOWN { app.scroll.top = std.num.min(offset(app.rows.len(), app.height), app.scroll.top + 3); return }
     if kind != terminal.MOUSE_PRESS || y == 0 || y > app.height || button == 1 { return }

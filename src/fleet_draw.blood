@@ -27,6 +27,13 @@ pub fn linked(mut g: terminal.Grid, start: u64, end: u64, row: u64, url: str) {
     }
 }
 
+/// What needs the user on this row, and whether any of it is new.
+priv fn App.put_badge(app: App, mut u: terminal.Screen, r: ViewRow, x: u64, y: u64, selected: bool) -> u64 {
+    let (count, new) = r.badge(app.ascii)
+    let end = put(mut u, x, y, count, if app.offline { 8 } else if r.approval { 1 } else { 3 }, selected)
+    put(mut u, end, y, new, if app.offline { 8 } else { 6 }, selected)
+}
+
 priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selected: bool) {
     let mark = if selected { if app.ascii { ">" } else { "▌" } } else { " " }
     if !app.moving.mode.is_empty() {
@@ -37,15 +44,15 @@ priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selec
     }
     if app.inbox {
         let .Some(a) = app.frame.item(r.key) else { return }
-        let fresh = if a.seen == 0 && a.resolved == 0 { "*" } else { " " }
+        let fresh = if r.fresh { new_mark(app.ascii) } else { " " }
         let age = ui_age(app.frame.now, a.created)
         paint(mut u, y, "$mark$fresh ${r.group}  ${r.label}   $age   ${a.summary}", if app.offline || a.resolved > 0 { 8 } else if a.kind == "approval" { 3 } else { 255 }, selected)
         return
     }
     let fold = if r.children == 0 { " " } else if r.collapsed { "+" } else { "-" }
     if r.thread.is_empty() {
-        let issue = if r.attention == 0 { "" } else { "   ! ${r.attention}" }
-        paint(mut u, y, "$mark$fold ${r.label}  (${r.children})$issue", if app.offline { 8 } else { 6 }, selected)
+        let x = put(mut u, 0, y, "$mark$fold ${r.label}  (${r.children})", if app.offline { 8 } else { 6 }, selected)
+        let _ = app.put_badge(mut u, r, x, y, selected)
         return
     }
     let .Some(row) = app.frame.thread(r.thread) else { return }
@@ -56,7 +63,7 @@ priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selec
     let shade: u8 = if app.offline || row.state == "archived" { 8 } else if r.attention > 0 { 3 } else { 255 }
     let x = put(mut u, 0, y, "$mark $pad$fold$status ${row.name}$count${ui_attached(row, app.ascii)}", shade, selected)
     // Counts what a fold hides too, so folding never hides a request for input.
-    if r.attention > 0 { x = put(mut u, x, y, " !${r.attention}", if app.offline { 8 } else if r.approval { 1 } else { 3 }, selected) }
+    x = app.put_badge(mut u, r, x, y, selected)
     for p in row.pulls {
         let parts = ui_badge(p, app.ascii).split(" ")
         x = put(mut u, x, y, "  ${parts[0]} ", shade, selected)
@@ -90,26 +97,7 @@ pub fn App.draw(mut app: App, mut u: terminal.Screen) {
     if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
     let h = u.rows.to_u64()
     if h < 3 { paint(mut u, 0, " Regent  q quit", 6, false); return }
-    let count = 0u64
-    let busy = 0u64
-    let pending = 0u64
-    let tally: Map<str, u64> = Map.new()
-    let project = app.scope()
-    for row in app.frame.rows {
-        if !project.is_empty() && row.project != project { continue }
-        count += 1
-        if row.turn_state == "working" { busy += 1 }
-        pending += row.attention
-        tally.insert(row.turn_state.clone(), 1 + (tally.lookup(row.turn_state) ?? 0))
-    }
-    let scope = if project.is_empty() { "All projects" } else { project.clone() }
-    let view = if app.inbox { "Inbox" } else { "Fleet" }
-    let states = ""
-    for word in ["approval", "waiting", "cut-off"] {
-        if tally.lookup(word) is .Some(n) { states = "$states   $n $word" }
-    }
-    let extra = if app.inbox && app.read { "  + read" } else if !app.inbox && app.archived { "  + archived" } else { "" }
-    paint(mut u, 0, " Regent   $view   $scope   $count Threads   $busy working   $pending need you$states$extra", if app.offline { 8 } else { 6 }, false)
+    app.draw_header(mut u)
     if app.rows.is_empty() {
         paint(mut u, 1, if app.inbox { " Inbox clear" } else { " No Threads here. Use regent create to start one." }, 8, false)
     }

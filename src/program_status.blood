@@ -14,8 +14,7 @@ pub fn program_status(open: u64) -> str {
 /// away the last report stands. Nothing is cleared that was never reported.
 pub fn App.status_report(mut app: App) -> str {
     if app.offline { return "" }
-    let open = 0u64
-    for row in inbox_rows(app.frame, app.scope()) { open += row.attention }
+    let open = app.frame.open_items(app.scope()).len()
     if open == app.reported { return "" }
     app.reported = open
     program_status(open)

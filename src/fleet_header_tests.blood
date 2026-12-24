@@ -1,0 +1,82 @@
+namespace regent
+
+priv fn thread_row(id: str, parent: str, state: str) -> Status {
+    Status {
+        id: id.clone(), name: id.clone(), parent: parent.clone(), depth: if parent.is_empty() { 0 } else { 1 }, project: "regent", turn_state: state.clone(), attention: 1,
+        harness: "none", state: "idle", mode: "headless", dir: "/", serving: "", preview: "", session: "", first_line: "", started: 0, role: "", held: 0,
+        last: 0, created: 0, effort: "", permission: "", open: 0, budget: 0, pulls: [], approvals: [], activity: "", model: ""
+    }
+}
+
+priv fn question(id: str, thread: str, seen: u64) -> Alert {
+    Alert { id: id.clone(), key: id.clone(), kind: "question", thread: thread.clone(), summary: "", how: "", seen }
+}
+
+priv fn line(parts: [Part]) -> str { std.text.join([p.text.clone() for p in parts], "") }
+
+priv fn sample(n: [u64], ascii: bool) -> Vec<Vec<Part>> {
+    let f = FleetFrame {}
+    let states = ["working", "waiting", "cut-off", "approval", "idle"]
+    for i in 0..n.len() {
+        for _ in 0..n[i] {
+            f.rows.push(thread_row("x", "", states[i]))
+        }
+    }
+    let gone = f.rows[0].clone()
+    gone.state = "archived"
+    f.rows.push(gone)
+    tallies(f, "regent", ascii)
+}
+
+test "the header gives way in whole groups, as main's does" {
+    let h = Header { scope: "regent", open: 3, right: sample([3, 1, 1, 1, 2], false) }
+    assert line(h.fit(48, false)) == " Regent · regent   Fleet  Inbox 3   ●3 ◐1 ◌1 ■1"
+    assert line(h.fit(60, false)) == " Regent · regent   Fleet  Inbox 3               ●3 ◐1 ◌1 ■1"
+    assert line(h.fit(100, false)) == " Regent · regent   Fleet  Inbox 3               ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval"
+    h.fresh = 1
+    assert line(h.fit(105, false)) == " Regent · regent   Fleet  Inbox 3 · 1 new            ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval"
+    assert line(h.fit(48, false)) == " Regent · regent   Fleet  Inbox 3   ●3 ◐1 ◌1 ■1"
+    h.right = sample([3, 0, 1], true)
+    assert line(h.fit(72, true)) == " Regent - regent   Fleet  Inbox 3 - 1 new      * 3 working  x 1 cut off"
+    h.right = sample([3, 1, 1, 1, 2], false)
+    h.fresh = 0
+    h.more = "+archived"
+    assert line(h.fit(50, false)) == " Regent · regent +archived   Fleet  Inbox 3"
+    assert line(h.fit(40, false)) == " Regent · regent   Fleet  Inbox 3"
+    assert line(h.fit(30, false)) == " Regent · regent +archived"
+    assert line(h.fit(20, false)) == " Regent · regent"
+    assert line(h.fit(12, false)) == " Regent · r…"
+    let all = Header { right: sample([1, 0, 0, 0, 0], false) }
+    assert line(all.fit(60, false)) == " Regent · all projects   Fleet  Inbox           ● 1 working"
+    for width in 30..=140 {
+        for each in [h.clone(), all.clone()] { assert text_cols(line(each.fit(width, false))) <= width }
+    }
+}
+
+test "a tab is its label with the counts, and nothing beside it" {
+    let h = Header { scope: "Fleet", open: 3, fresh: 2, right: sample([1, 0, 0, 0, 0], false) }
+    let parts = h.fit(80, false)
+    let text = line(parts)
+    assert text.starts_with(" Regent · Fleet   Fleet  Inbox 3 · 2 new ")
+    for x in 0..80 {
+        let want = if x >= 18 && x < 23 { "fleet" } else if x >= 25 && x < 40 { "inbox" } else { "" }
+        let got = if tab_at(parts, x) is .Some((name, _, _)) { name } else { "" }
+        assert got == want
+    }
+    assert tab_at(parts, 30) == .Some(("inbox", 25u64, 40u64))
+    // The last thing on the line, with nothing after it.
+    let bare = Header { scope: "p" }.fit(80, false)
+    assert tab_at(bare, 25) is .Some((_, 21, 26)) && tab_at(bare, 26) is .None
+}
+
+test "a new item marks its Thread, the row that hides it and its project, until it is seen" {
+    let f = FleetFrame { rows: [thread_row("a", "", "idle"), thread_row("b", "a", "idle")], alerts: [question("1", "a", 5), question("2", "b", 0)] }
+    let rows = tree_rows(f, "", [])
+    assert rows[0].fresh && !rows[1].fresh && rows[2].fresh
+    assert rows[2].badge(false) == (" !1", "•") && rows[1].badge(false) == (" !1", "")
+    rows = tree_rows(f, "", ["a"])
+    assert rows.len() == 2 && rows[1].badge(false) == (" !2", "•") && rows[1].badge(true) == (" !2", "*")
+    f.alerts[1].seen = 6
+    rows = tree_rows(f, "", ["a"])
+    assert !rows[0].fresh && rows[1].badge(false) == (" !2", "")
+}
