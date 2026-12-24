@@ -148,6 +148,27 @@ def takes_over_tool(p):
     p.answer(mid, "resumed TOOL")
 
 
+def approval_pending(p):
+    """A call that waits for a person makes no one else wait. Its turn goes on in the TUI."""
+    mid = p.ask("TOOL")
+    live.until(lambda: p.show()["approvals"])
+    live.until(lambda: p.show()["using_tool"])
+    start = time.monotonic()
+    before = len(seen)
+    p.open()
+    p.ui.wait(lambda: not p.show()["pid"] or p.show()["attached"], seconds=30)
+    took = time.monotonic() - start
+    p.ui.wait(lambda: p.show()["attached"], seconds=30)
+    assert took < 8, took
+    assert "Waiting for" not in p.ui.text
+    # The cut turn is over: its harness must not go on by itself until it is killed.
+    assert "TOOL" not in seen[before:], f"{len(seen) - before} requests after the attach"
+    p.answer(mid, "resumed TOOL")
+    shown = json.loads(p.r("inbox", "--json"))
+    assert not shown["approvals"] and "approval" not in json.dumps(shown["items"]), shown["items"]
+    assert not (p.project / "tool-started").exists()
+
+
 def typed_then_detached(p):
     """A turn that a person typed goes on headless, before the mail that waited."""
     holding.add("TYPED")
@@ -281,7 +302,7 @@ def daemon_dies(p):
     assert "resumed DAEMON" not in seen
 
 
-CASES = [takes_over_tool, typed_then_detached, typed_then_crashed, delegated_then_closed,
+CASES = [takes_over_tool, approval_pending, typed_then_detached, typed_then_crashed, delegated_then_closed,
          stopped_then_closed, visit_during_request, steered_in_tui, interrupted_in_tui, daemon_dies]
 
 
@@ -293,11 +314,15 @@ def check(harness, names):
         if case is interrupted_in_tui and harness == "claude":
             print("skip claude interrupted_in_tui: its TUI cannot be interrupted from outside", flush=True)
             continue
+        if case is approval_pending and harness == "pi":
+            print("skip pi approval_pending: pi asks for no approvals", flush=True)
+            continue
         holding.clear()
         seen.clear()
         with live.scratch(harness) as (r, project, env):
             extra = ["--model", "loop/claude-sonnet-4-6"] if harness == "pi" else []
-            r("new", "pilot", "-H", harness, "--permission-mode", "auto", *extra)
+            r("new", "pilot", "-H", harness, "--permission-mode",
+              "manual" if case is approval_pending else "auto", *extra)
             harness_pty.prepare(harness, project, env)
             p = Pilot(r, project, env, harness)
             p.answer(p.ask("FIRST"), "ack FIRST")

@@ -200,6 +200,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         a.viewer_at = f.now
         a.hurry = args.has("--now")
         a.yield_until = f.now + 45_000
+        a.make_way()
         f.put_agent(a)
         return result(std.json.encode(a))
     }

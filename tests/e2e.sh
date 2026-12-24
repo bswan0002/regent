@@ -568,6 +568,7 @@ test_urgent_messages_do_not_swap_back() {
 
 state_host_gone() { [ "$(field "$1" host)" = 0 ]; }
 
+test_handoff_approval() { python3 "$here/handoff.py" approval || fail "attach during an approval"; }
 test_attach_that_never_comes() {
   $R new bot > /dev/null
   id=$($R send bot --ask "sh: [ -e $REGENT_HOME/x ] || { touch $REGENT_HOME/x; exec sleep 60; }; echo done")

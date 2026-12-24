@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from scratch import cli, home, read, run, until
 
@@ -126,21 +127,34 @@ def lost_push():
         channel = subprocess.Popen([cli, "_channel"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                                    env=dict(os.environ, **tui.env, REGENT_HOME=proxy.dir.name))
         try:
-            channel.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-            channel.stdin.flush()
             proxy.lose.set()
             mid = run("send", "pilot", "lost once", "--ask")
+            behind = run("send", "pilot", "next in line", "--ask")
             pushes = []
-            reader = threading.Thread(target=lambda: pushes.append(json.loads(channel.stdout.readline())), daemon=True)
-            reader.start()
+
+            def read_pushes():
+                for line in channel.stdout:
+                    pushes.append(json.loads(line)["params"])
+
+            threading.Thread(target=read_pushes, daemon=True).start()
+            channel.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+            channel.stdin.flush()
             until(lambda: pushes)
-            assert proxy.lost and json.loads(proxy.lost[0])["id"] == pushes[0]["params"]["meta"]["id"]
-            text = pushes[0]["params"]["content"]
-            assert "lost once" in text
-            tui.hook("UserPromptSubmit", prompt=text, prompt_id="p1")
-            tui.hook("Stop", last_assistant_message="got it", prompt_id="p1")
-            assert run("wait", mid, "--timeout", "3") == "got it"
-            assert read("show", mid)["deliveries"] == 1
+            first = json.loads(proxy.lost[0])
+            assert first["id"] == pushes[0]["meta"]["id"] and first["prompt"] == pushes[0]["content"]
+            assert "lost once" in first["prompt"] and "next in line" not in first["prompt"]
+            time.sleep(1)
+            waiting = read("show", behind)
+            assert len(pushes) == 1 and waiting["state"] == "Queued" and waiting["deliveries"] == 0
+            for at, (message, text) in enumerate([(mid, "lost once"), (behind, "next in line")]):
+                until(lambda: len(pushes) > at)
+                assert text in pushes[at]["content"]
+                tui.hook("UserPromptSubmit", prompt=pushes[at]["content"], prompt_id=text)
+                tui.hook("Stop", last_assistant_message="got " + text, prompt_id=text)
+                assert run("wait", message, "--timeout", "3") == "got " + text
+                assert read("show", message)["deliveries"] == 1
+            time.sleep(1)
+            assert len(pushes) == 2 and len(proxy.lost) == 1
         finally:
             channel.stdin.close()
             channel.wait(5)
@@ -242,5 +256,27 @@ def stopped():
     until(lambda: read("show", note)["state"] == "Done")
 
 
+def approval():
+    """An attach does not wait for a call that itself waits for a person."""
+    born("pilot")
+    mid = run("send", "pilot", "need approval test tool boundary", "--ask")
+    call, = until(lambda: read("_inbox")["approvals"])
+    until(lambda: read("show", "pilot")["using_tool"])
+    start = time.monotonic()
+    with Lease("pilot", "--idle-wake", "channel") as tui:
+        took = time.monotonic() - start
+        assert took < 5, took
+        shown = read("_inbox")
+        assert not shown["approvals"], shown["approvals"]
+        assert not [i for i in shown["items"] if i["kind"].startswith("approval")], shown["items"]
+        assert "not pending" in run("approve", call["id"], fail=True)
+        delivery = json.loads(until(lambda: deliver(tui)))
+        assert "cut off before it finished" in delivery["prompt"], delivery["prompt"]
+        tui.hook("UserPromptSubmit", prompt=delivery["prompt"], prompt_id="p1")
+        tui.hook("Stop", last_assistant_message="asked here", prompt_id="p1")
+        assert run("wait", mid, "--timeout", "3") == "asked here"
+        assert not [i for i in read("_inbox")["items"] if i["kind"].startswith("approval")]
+
+
 if __name__ == "__main__":
-    dict(lost=lost_push, waiter=waiter, closed=closed, stopped=stopped)[sys.argv[1]]()
+    dict(approval=approval, lost=lost_push, waiter=waiter, closed=closed, stopped=stopped)[sys.argv[1]]()

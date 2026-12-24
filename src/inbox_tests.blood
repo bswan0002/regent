@@ -1598,3 +1598,43 @@ test "an agent that Claude stopped holds no Reply after the next turn's list" {
     a.background_event("holds", "", "[{\"type\":\"local_bash\"}]")?
     assert a.holding.is_empty()
 }
+
+test "attaching while a call waits for approval cuts its turn at once and drops the approval" {
+    for late in [false, true] {
+        let f = world(["a"])
+        let a = f.agent("a")?
+        a.harness = "claude"; a.run = "r"; a.born = true
+        f.put_agent(a)
+        let id = f.post(Draft { from: HUMAN, to: "a", body: "work", kind: .Request })?
+        f.advance("a")?
+        f.pulse("a", Pulse { ack: 1, number: 1, op: "read", id: f.message(id)?.receipt })?
+        f.pulse("a", Pulse { ack: 1, number: 2, op: "begun" })?
+        // The harness names a tool before it asks for it, so that one counts as running.
+        f.pulse("a", Pulse { ack: 1, number: 3, op: "tool", id: "tool", text: "Bash", data: "pwd" })?
+        let ask = Pulse { ack: 1, number: 4, op: "approval", id: "tool", text: "Bash", data: "pwd" }
+        if !late { f.pulse("a", ask)? }
+        let old = f.agent("a")?.approvals.clone()
+        assert old.is_empty() == late
+        // What `_seize` does.
+        a = f.agent("a")?
+        a.lease = "tui"
+        a.yield_until = f.now + 45_000
+        a.make_way()
+        f.put_agent(a)
+        f.advance("a")?
+        assert f.agent("a")?.close_sent != late
+        if late { f.pulse("a", ask)?; f.advance("a")? }
+        assert f.agent("a")?.close_sent && f.agent("a")?.approvals.is_empty()
+        for item in old { assert (try f.decide(item.id, "allow", "", HUMAN)).is_err() }
+        f.pulse("a", Pulse { ack: 1, number: 5, op: "withdraw", id: "tool" })?
+        f.pulse("a", Pulse { ack: 1, number: 6, op: "gone" })?
+        f.inspect(Settings { source: Table { origin: "scratch" } })
+        assert !(f.attention(false).any { item => item.kind.starts_with("approval") })
+        a = f.agent("a")?
+        a.attached = true
+        f.put_agent(a)
+        let turn = f.claim("a")?
+        assert turn.len() == 1 && turn[0].id == id && turn[0].continuation
+        assert f.prompt(a, turn)?.contains("Continue where you left off")
+    }
+}

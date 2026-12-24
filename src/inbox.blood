@@ -585,6 +585,14 @@ pub struct Pulse {
     pub data: str = ""
 }
 
+/// An attach drops the approvals of a host that has to go, as the TUI asks by itself. A call
+/// that waits for a person reaches no tool boundary, so nothing is left to wait for.
+pub fn Agent.make_way(mut a: Agent) {
+    if a.shared() || a.approvals.is_empty() { return }
+    a.approvals = []
+    a.hurry = true
+}
+
 pub fn Fleet.issue(mut f: Fleet, id: str, op: str, key: str, text: str, data: str, skills: SkillInput = SkillInput {}) fails { Fault } {
     let a = f.agent(id)?
     if op == "close" { a.close_sent = true }
@@ -744,6 +752,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 } else if !(a.approvals.any { v => v.key == p.id }) {
                     let key = "approval-${f.sequence()}"
                     a.approvals.push(Approval { id: key, key: p.id.clone(), tool: p.text.clone(), detail: p.data.clone(), at: f.now })
+                    if a.yield_until > f.now { a.make_way() }
                     f.put_agent(a)
                 }
             }
