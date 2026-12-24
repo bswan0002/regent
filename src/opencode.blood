@@ -13,7 +13,7 @@ priv struct OpenCode {
     attached: bool = false
     message: str = ""
     answer: str = ""
-    waiting: Map<str, Ask> = Map.new()
+    waiting: Map<str, OpenCodeAsk> = Map.new()
     tools: Map<str, str> = Map.new()
     /// Unread input by inbox id: regent's, with its receipt, and what a person typed in a TUI.
     inputs: Map<str, str> = Map.new()
@@ -31,7 +31,7 @@ priv struct OpenCode {
 }
 
 /// An approval or a question that waits for a person. A TUI shows both itself.
-priv struct Ask {
+priv struct OpenCodeAsk {
     session: str
     tool: str
     detail: str
@@ -269,11 +269,11 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
     if !x.family.contains(session) { return }
     match event {
         "permission.asked" => {
-            x.waiting.insert(data.str_or("id", "")?, Ask { session: session.clone(), tool: data.str_or("action", "tool")?, detail: open_request(data)? })
+            x.waiting.insert(data.str_or("id", "")?, OpenCodeAsk { session: session.clone(), tool: data.str_or("action", "tool")?, detail: open_request(data)? })
             if !x.attached { x.announce(mut link)? }
         }
         "form.created" => {
-            x.waiting.insert(owner.str_or("id", "")?, Ask { session: session.clone(), tool: "question", detail: open_question(owner)?, form: true })
+            x.waiting.insert(owner.str_or("id", "")?, OpenCodeAsk { session: session.clone(), tool: "question", detail: open_question(owner)?, form: true })
             if !x.attached { x.announce(mut link)? }
         }
         "permission.replied" | "form.replied" | "form.cancelled" => {
