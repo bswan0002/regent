@@ -138,6 +138,8 @@ pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str)
     let work: Vec<str> = []
     for target in all {
         let item = create_one(home, mut f, input, target, actor, project, batch) catch {
+            // Refuses the whole call. The daemon drops the targets already made.
+            OverLimit { text } => fail Fault { text }
             Fault { text } => {
                 if batch.is_empty() { fail Fault { text } }
                 Creation { error: text, name: target.get("--name") ?? target.get("--role") ?? "target" }
@@ -218,7 +220,7 @@ test "an agent gets a workspace command from a role and not from its call" {
     for by in ["thread-1", "hook:x", UNKNOWN] { assert (try workspace_script(own, role, by, true)).is_err() }
 }
 
-priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str) -> Creation needs { std.sys.Host } fails { Fault, OverLimit, std.sys.IoError, std.os.Errno } {
     let cmd = c.words[0].clone()
     let wait = cmd == "run"
     if args.has("--brief") { fail Fault { text: "--brief is for set --harness" } }
@@ -226,7 +228,6 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     if wait && (args.after.is_empty() || !args.rest.is_empty()) { fail Fault { text: "expected -- COMMAND" } }
     if args.has("--no-parent") && args.has("--parent") { fail Fault { text: "choose --parent or --no-parent" } }
     if args.has("--attach") && args.has("--no-attach") { fail Fault { text: "choose --attach or --no-attach" } }
-    let cfg = read_settings(home)?
     let explicit = args.get("--parent") ?? ""
     let parent = if explicit.is_empty() { "" } else { f.find_thread(scope, explicit)?.id }
     let project = if !parent.is_empty() { f.agent(parent)?.project } else { args.get("--project") ?? scope }
@@ -296,12 +297,14 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
         harness, dir, model, effort, args: role.args.clone(), launch_env: role.launch_env.clone(), permission, layout,
         instructions: role.instructions.clone(), creator: speaker.clone(), once: wait,
         isolation, auto_attach: !args.has("--no-attach") && (args.has("--attach") || args.has("--here") || role.attach),
-        created: f.now, budget: cfg.budget, limit: cfg.budget, idle_ms: cfg.idle_ms,
-        max_children: p.file.count("max_live_children", cfg.children)?, max_depth: p.file.count("max_child_depth", cfg.depth)?
+        created: f.now
     }
     if wait { a.deadline = f.now + duration(args.get("--timeout") ?? "2h")? }
     a.order = f.siblings(a.project, a.parent).len()
-    f.validate_parent(a, a.parent, actor)?
+    f.validate_parent(a, a.parent)?
+    // Without a parent, an agent's Thread still counts against the agent. A hook's does not.
+    let owner = if !parent.is_empty() || actor.starts_with("hook:") { parent.clone() } else { actor.clone() }
+    if actor != HUMAN && !owner.is_empty() && !wait { f.fits(a, owner, child_limits(home, f.agent(owner)?)?, "create")? }
     apply(mut a, args)?
     validate_launch(a.harness, a.args, a.effort)?
     if actor.starts_with("hook:") {

@@ -334,7 +334,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 a.turn_origin = "human"
                 f.spoken_to(a.id)?
                 let fresh = f.agent(a.id)?
-                a.budget = fresh.budget
+                a.spent = fresh.spent
                 a.stopped = false
                 a.stop_reason = ""
                 a.failed_resumes = 0

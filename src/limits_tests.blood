@@ -1,0 +1,73 @@
+namespace regent
+
+priv fn family(rows: [(str, str, str)]) -> Fleet {
+    let f = Fleet {}
+    for (id, parent, creator) in rows {
+        f.put_agent(Agent { id: id.clone(), name: id.clone(), harness: "none", dir: "/", parent: parent.clone(), creator: creator.clone() })
+    }
+    f
+}
+
+priv fn room(f: Fleet, id: str, owner: str, children: u64, depth: u64) -> bool {
+    let a = f.agent(id) catch { Fault { .. } => return false }
+    f.fits(a, owner, Limits { children, depth }, "move") catch { OverLimit { .. } | Fault { .. } => return false }
+    true
+}
+
+test "a parentless Thread takes its creator's room and a run takes none" {
+    let f = family([("lead", "", HUMAN), ("loose", "", "lead"), ("under", "lead", HUMAN), ("lent", "other", "lead"), ("other", "", HUMAN), ("new", "", "lead")])
+    assert room(f, "new", "lead", 3, 1) && !room(f, "new", "lead", 2, 1)
+    // A Thread with another parent counts there, and a Thread does not count against itself.
+    assert !room(f, "new", "other", 1, 1) && room(f, "lent", "other", 1, 1)
+    let gone = f.agent("loose")?
+    gone.archived = true
+    f.put_agent(gone)
+    assert room(f, "new", "lead", 2, 1)
+    let task = f.agent("under")?
+    task.once = true
+    f.put_agent(task)
+    assert room(f, "new", "lead", 1, 1) && room(f, "under", "lead", 0, 0)
+}
+
+test "depth is measured from the root to the deepest Thread that moves" {
+    let f = family([("root", "", HUMAN), ("mid", "root", HUMAN), ("top", "", HUMAN), ("low", "top", HUMAN), ("deep", "low", HUMAN)])
+    assert room(f, "top", "mid", 8, 4) && !room(f, "top", "mid", 8, 3)
+    assert room(f, "low", "root", 8, 2) && !room(f, "low", "root", 8, 1)
+}
+
+test "a move is limited only where limits are given and the parent changes" {
+    let f = family([("a", "", HUMAN), ("b", "a", HUMAN), ("c", "", HUMAN)])
+    let full = Limits { children: 0, depth: 4 }
+    let c = f.agent("c")?
+    let under = parse_args(["--parent", "a"], THREAD_OPTIONS)?
+    assert (try f.place(mut c, under, .Some(full))).is_err()
+    f.place(mut c, under, .None)?
+    f.put_agent(c)
+    f.place(mut c, under, .Some(full))?
+    f.place(mut c, parse_args(["--no-parent"], THREAD_OPTIONS)?, .Some(full))?
+    assert c.parent.is_empty()
+}
+
+test "a changed wake limit counts what was spent and never lets mail pass held mail" {
+    let f = family([("a", "", HUMAN), ("b", "", HUMAN), ("own", "", HUMAN)])
+    f.wake_budget = 1
+    let own = f.agent("own")?
+    own.wake_limit = .Some(3)
+    f.put_agent(own)
+    let note = Draft { kind: .Note, to: "a", from: "b", body: "hi" }
+    f.post(note)?
+    assert f.claim("a")?.len() == 1
+    f.settle("a", true, "ok")?
+    let first = f.post(note)?
+    assert f.message(first)?.held
+    f.wake_budget = 5
+    assert f.wakes_left(f.agent("a")?) == 4 && f.wakes_left(f.agent("own")?) == 3
+    let later = f.post(note)?
+    let due = f.post(Draft { kind: .Note, to: "a", from: "b", body: "due", due: 10 })?
+    f.now = 10
+    f.release_due()?
+    assert f.message(later)?.held && f.message(due)?.held && f.claim("a")?.is_empty()
+    assert f.refill("a", false)? == 3 && f.claim("a")?[0].id == first
+    f.wake_budget = 0
+    assert f.wakes_left(f.agent("a")?) == 0
+}

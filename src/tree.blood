@@ -24,41 +24,77 @@ pub fn Fleet.siblings(f: Fleet, project: str, parent: str) -> Vec<str> {
     [row.1.clone() for row in rows]
 }
 
-pub fn Fleet.validate_parent(f: Fleet, a: Agent, parent: str, actor: str) fails { Fault } {
+pub fn Fleet.validate_parent(f: Fleet, a: Agent, parent: str) fails { Fault } {
     if parent.is_empty() { return }
     let p = f.agent(parent)?
     if p.archived || p.project != a.project { fail Fault { text: "the parent must be live in the same project" } }
-    if a.parent == parent && !a.archived && f.agents.contains(a.id) { return }
-    let moving = f.subtree(a.id)
-    if moving.contains(parent) { fail Fault { text: "a thread cannot move under itself or its descendants" } }
-    if actor == HUMAN || a.once { return }
-    let children = [key.clone() for key in f.siblings(p.project, p.id) if f.agents.get_view(key) is .Some(c) && !c.once]
-    if children.len() >= p.max_children { fail Fault { text: "${p.name} reached its child limit" } }
-    let height = 1u64
-    for key in moving {
+    if f.subtree(a.id).contains(parent) { fail Fault { text: "a thread cannot move under itself or its descendants" } }
+}
+
+@derive(Copy)
+pub struct Limits {
+    pub children: u64
+    pub depth: u64
+}
+
+pub struct OverLimit { pub text: str }
+
+/// Read at each use, so an edit reaches Threads that already exist.
+pub fn child_limits(home: str, a: Agent) -> Limits needs { std.sys.Env, std.sys.Fs } fails { Fault, std.sys.IoError } {
+    let cfg = read_settings(home)?
+    let p = project_for(home, a.project, a.dir)?
+    Limits { children: p.file.count("max_live_children", cfg.children)?, depth: p.file.count("max_child_depth", cfg.depth)? }
+}
+
+/// None for the user, who has no limits, and for a change that names no parent.
+pub fn move_limits(home: str, a: Agent, args: Args, actor: str) -> Option<Limits> needs { std.sys.Env, std.sys.Fs } fails { Fault, std.sys.IoError } {
+    if actor == HUMAN || !args.has("--parent") { return .None }
+    .Some(child_limits(home, a)?)
+}
+
+/// Whether `a` and the Threads below it fit under `owner`: its parent, or the agent that
+/// created it when it has none.
+pub fn Fleet.fits(f: Fleet, a: Agent, owner: str, limits: Limits, act: str) fails { Fault, OverLimit } {
+    if a.once { return }
+    let depth = 0u64
+    for key in f.subtree(a.id) {
         let cursor = key.clone()
-        let h = 1u64
+        let level = 0u64
         while cursor != a.id {
             cursor = f.agent(cursor)?.parent
-            h += 1
+            level += 1
         }
-        if h > height { height = h }
+        if level > depth { depth = level }
     }
-    let ancestor = parent.clone()
+    let ancestor = owner.clone()
     while !ancestor.is_empty() {
-        let node = f.agent(ancestor)?
-        if height > node.max_depth { fail Fault { text: "this would exceed ${node.name}'s depth limit" } }
-        ancestor = node.parent.clone()
-        height += 1
+        ancestor = f.agent(ancestor)?.parent
+        depth += 1
+    }
+    if depth > limits.depth {
+        fail OverLimit { text: "max_child_depth (${limits.depth}) refuses this $act: ${a.name} would reach $depth levels below a Thread with no parent" }
+    }
+    let live: Vec<str> = []
+    for key in f.agents.keys_view() {
+        let .Some(c) = f.agents.get_view(key) else { continue }
+        let counted = c.parent == owner || (c.parent.is_empty() && c.creator == owner)
+        if counted && !c.archived && !c.once && c.id != a.id { live.push(c.name.clone()) }
+    }
+    if live.len() >= limits.children {
+        let who = if live.is_empty() { "" } else { " (${std.text.join(live, ", ")})" }
+        fail OverLimit { text: "max_live_children (${limits.children}) refuses this $act: ${f.agent(owner)?.name} already has ${live.len()}$who. Archive finished children to make room." }
     }
 }
 
-pub fn Fleet.place(mut f: Fleet, mut a: Agent, args: Args, actor: str) fails { Fault } {
+pub fn Fleet.place(mut f: Fleet, mut a: Agent, args: Args, limits: Option<Limits>) fails { Fault } {
     if args.has("--parent") && args.has("--no-parent") { fail Fault { text: "choose --parent or --no-parent" } }
     if args.has("--before") && args.has("--after") { fail Fault { text: "choose --before or --after" } }
     let parent = if args.has("--no-parent") { "" }
         else if args.get("--parent") is .Some(p) { f.find_thread(a.project, p)?.id } else { a.parent.clone() }
-    f.validate_parent(a, parent, actor)?
+    f.validate_parent(a, parent)?
+    if !parent.is_empty() && parent != a.parent && limits is .Some(l) {
+        f.fits(a, parent, l, "move") catch { OverLimit { text } => fail Fault { text }, _ => ? }
+    }
     let neighbor = args.get("--before") ?? (args.get("--after") ?? "")
     if neighbor.is_empty() && a.parent == parent && !a.archived { return }
     let side = if neighbor.is_empty() { "" } else { f.find_thread(a.project, neighbor)?.id }
@@ -117,10 +153,11 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
     if cmd == "stop" && actor == a.id { fail Fault { text: "a Thread cannot stop itself" } }
     if cmd == "budget" {
         let released = if args.has("--reset") { f.refill(a.id, false)? } else { 0u64 }
-        let left = f.agent(a.id)?.budget
+        let left = f.wakes_left(f.agent(a.id)?)
+        let limit = f.wakes(a)
         let held = [m.id.clone() for m in f.open_messages() if m.to == a.id && m.held].len()
-        return result(if json { "{\"left\":$left,\"held\":$held,\"released\":$released,\"limit\":${a.limit}}" }
-            else { "${a.name}: $left/${a.limit} wakes, $held held, $released released" })
+        return result(if json { "{\"left\":$left,\"held\":$held,\"released\":$released,\"limit\":$limit}" }
+            else { "${a.name}: $left/$limit wakes, $held held, $released released" })
     }
     let work: Vec<str> = []
     if !a.barrier.is_empty() && cmd != "stop" { fail Fault { text: "waiting for ${a.barrier}" } }
@@ -129,7 +166,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
             if (try f.find_thread(a.project, a.name)).is_ok() { fail Fault { text: "${a.name} is taken" } }
             if !a.run.is_empty() { fail Fault { text: "wait for the host to finish closing" } }
             let _ = project_for(home, a.project, a.dir)?
-            f.place(mut a, args, actor)?
+            f.place(mut a, args, move_limits(home, a, args, actor)?)?
             if !a.checkout.state.is_empty() {
                 if a.checkout.state == "failed" { fail Fault { text: "this workspace failed to start" } }
                 if f.using_workspace(a) && a.checkout.state != "kept" { fail Fault { text: "workspace still in use" } }

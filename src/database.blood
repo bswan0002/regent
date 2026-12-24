@@ -13,6 +13,8 @@ pub struct Fleet {
     pub pauses: Map<str, Pause> = Map.new()
     pub resume_limits: bool = true
     pub limit_fallback: u64 = 1800000
+    pub wake_budget: u64 = 20
+    pub idle_ms: u64 = 120000
     pub cause: Principal = Principal {}
     pub audited: u64 = 0
     pub jobs: Map<str, Job> = Map.new()

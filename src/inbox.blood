@@ -92,7 +92,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
         let a = f.agent(d.to)?
         // What the person says to do instead comes before the turn that was cut.
         if waited && d.from == HUMAN && a.turn.is_empty() { m.now = true }
-        if a.stopped || a.conflict || (costly(m) && (a.budget == 0 || (f.open_messages().any { o => o.to == d.to && o.held }))) {
+        if a.stopped || a.conflict || (costly(m) && f.wakes_free(a) == 0) {
             m.held = true
             m.delivery = "held"
         } else if !f.can_deliver(a, m) { m.delivery = "paused" }
@@ -145,7 +145,7 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     let a = f.agent(id)?
     if !a.turn.is_empty() || a.busy || a.stopped || a.archived || a.conflict { return [] }
     let open = f.open_messages()
-    if a.budget == 0 {
+    if f.wakes_free(a) == 0 {
         for m in mut open {
             if m.to == id && costly(m) && !m.held && m.due <= f.now && m.state is .Queued {
                 m.held = true
@@ -173,7 +173,7 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
             if m.to == id && m.category == "notice" && m.state is .Queued && !m.held { turn.push(m.clone()) }
         }
     }
-    if (turn.any { m => costly(m) }) { a.budget -= 1 }
+    if (turn.any { m => costly(m) }) { a.spent += 1 }
     a.turn = [m.id.clone() for m in turn]
     a.turn_origin = "regent"
     if !a.context_due.is_empty() {
@@ -546,7 +546,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 if a.scheduled <= f.now { a.scheduled = 0 }
                 a.busy = true
                 a.turn_origin = if p.text.is_empty() { "harness" } else { p.text.clone() }
-                if a.turn_origin == "continuation" && a.budget > 0 { a.budget -= 1 }
+                if a.turn_origin == "continuation" { a.spent += 1 }
                 f.put_agent(a)
                 f.record_turn(a, "started", "")
             }
@@ -755,7 +755,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
             let input = m.clone()
             // A steer delivered into an existing turn is free. If it misses
             // that turn, claim charges when it actually wakes this Thread.
-            if costly(input) && a.budget == 0 { input.held = true; input.delivery = "held"; f.put_message(input); continue }
+            if costly(input) && f.wakes_free(a) == 0 { input.held = true; input.delivery = "held"; f.put_message(input); continue }
             let receipt = input.next_receipt(a)
             input.dispatched(receipt)
             input.delivery = "steered"
@@ -771,7 +771,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
     let turn = f.claim(id)?
     if !turn.is_empty() {
         f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, turn[0].receipt, f.skill_input(a,turn)?)?
-    } else if !a.attached && a.yield_until <= f.now && !a.busy && a.approvals.is_empty() && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || a.expired(f.now)) {
+    } else if !a.attached && a.yield_until <= f.now && !a.busy && a.approvals.is_empty() && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || a.expired(f.now, f.idle_ms)) {
         a.exit = true
         f.put_agent(a)
         f.issue(id, "close", "", "", "")?
@@ -829,7 +829,7 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
         a.failed_resumes = 0
         a.reclaim_failures = 0
     }
-    a.budget = a.limit
+    a.spent = 0
     if !a.stopped {
         for m in f.open_messages() {
             if m.to != id || !m.held { continue }
@@ -856,6 +856,18 @@ priv fn Fleet.release(mut f: Fleet, id: str) fails { Fault } {
     }
 }
 
+pub fn Fleet.wakes(f: Fleet, a: Agent) -> u64 { a.wake_limit ?? f.wake_budget }
+
+pub fn Fleet.wakes_left(f: Fleet, a: Agent) -> u64 {
+    let limit = f.wakes(a)
+    if a.spent < limit { limit - a.spent } else { 0 }
+}
+
+/// None while any mail is held, so that a raised limit cannot let a later Message pass it.
+priv fn Fleet.wakes_free(f: Fleet, a: Agent) -> u64 {
+    if (f.pending.any { id => f.messages.get_view(id) is .Some(m) && m.to == a.id && m.held }) { 0 } else { f.wakes_left(a) }
+}
+
 priv fn costly(m: Message) -> bool {
     m.from != HUMAN && !(m.kind is .Reply) && !m.charged && !m.exempt
 }
@@ -868,8 +880,8 @@ pub fn Fleet.release_due(mut f: Fleet) fails { Fault } {
         if m.to != HUMAN {
             let a = f.agent(m.to)?
             // Written before whatever has expired since, so it says nothing about that.
-            if m.from == HUMAN && !a.stopped { f.release(m.to)? }
-            m.held = a.stopped || (costly(m) && a.budget == 0)
+            if m.from == HUMAN && !a.stopped { f.release(m.to)?; a = f.agent(m.to)? }
+            m.held = a.stopped || (costly(m) && f.wakes_free(a) == 0)
         }
         m.delivery = if m.held { "held" } else { "queued" }
         f.put_message(m)
@@ -1003,8 +1015,8 @@ pub fn Fleet.hand_back(mut f: Fleet, a: Agent, text: str) fails { Fault } {
     f.finish(f.message(mid)?, .Done, text, true)
 }
 
-priv fn Agent.expired(a: Agent, now: u64) -> bool {
-    if now < a.last || now - a.last < a.idle_ms { return false }
+priv fn Agent.expired(a: Agent, now: u64, idle_ms: u64) -> bool {
+    if now < a.last || now - a.last < idle_ms { return false }
     if now - a.last >= 14_400_000 { return true }
     a.holding.is_empty() && !a.background && a.scheduled <= now
 }

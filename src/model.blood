@@ -76,11 +76,10 @@ pub struct Agent {
     /// The role's environment when it could last be read. It can hold secrets, so nothing shows it.
     pub launch_env: Vec<str> = []
     pub archived_at: u64 = 0
-    pub max_depth: u64 = 8
-    pub max_children: u64 = 32
     pub restart: bool = false
-    pub budget: u64 = 20
-    pub limit: u64 = 20
+    /// Wakes since the user last spoke. Their limit is the config's unless this Thread has its own.
+    pub spent: u64 = 0
+    pub wake_limit: Option<u64> = Option.None
     pub last: u64 = 0
     pub pending: Vec<Action> = []
     pub received: u64 = 0
@@ -91,7 +90,6 @@ pub struct Agent {
     pub background: bool = false
     pub scheduled: u64 = 0
     pub turn_origin: str = ""
-    pub idle_ms: u64 = 120000
     pub host: u64 = 0
     pub runtime: Runtime = Runtime {}
     pub started: u64 = 0

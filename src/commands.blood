@@ -45,8 +45,8 @@ pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoEr
     if args.has("--clear-effort") && args.has("--effort") { fail Fault { text: "choose an effort or --clear-effort" } }
     if args.has("--clear-effort") { a.effort = ""; a.effort_cleared = true }
     if args.get("--wake-budget") is .Some(limit) {
-        a.limit = std.num.parse_u64(limit) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid budget" } }
-        a.budget = a.limit
+        a.wake_limit = .Some(std.num.parse_u64(limit) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid budget" } })
+        a.spent = 0
     }
     if args.get("--instructions") is .Some(i) { a.instructions = i; a.custom_instructions = true }
     if args.get("--permission-mode") is .Some(permission) { a.permission = permission }
@@ -373,7 +373,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if a.archived { fail Fault { text: "unarchive this thread first" } }
             if a.target is .Some(_) { fail Fault { text: "the outgoing harness is writing a brief" } }
             if args.has("--brief") && (!args.has("--harness") || args.get("--harness") == .Some(a.harness.clone())) { fail Fault { text: "--brief needs a different --harness" } }
-            f.place(mut a, args, actor)?
+            f.place(mut a, args, move_limits(home, a, args, actor)?)?
             let old = a.clone()
             if args.get("--harness") is .Some(h) && h != a.harness {
                 a.model = ""
@@ -537,7 +537,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
             project: a.project.clone(), serving, first_line, started, turn_state, attention: counts.lookup(id) ?? 0,
             mode: if a.closing_tui { "closing" } else if a.attached { "attached" } else if f.now < a.yield_until { "attaching" } else { "headless" },
             role: a.role.clone(), depth, dir: a.dir.clone(), held, created: a.created, last: a.last,
-            effort: a.effort.clone(), permission: a.permission.clone(), open: count, pulls: f.badges(a), approvals: a.approvals.clone(), budget: a.budget, activity: if a.blocked.is_empty() { a.activity.clone() } else { a.blocked.clone() }, model: a.model.clone()
+            effort: a.effort.clone(), permission: a.permission.clone(), open: count, pulls: f.badges(a), approvals: a.approvals.clone(), budget: f.wakes_left(a), activity: if a.blocked.is_empty() { a.activity.clone() } else { a.blocked.clone() }, model: a.model.clone()
         })
     }
     let sorted: Vec<Status> = []
@@ -648,5 +648,5 @@ pub fn thread_json(f: Fleet, a: Agent, actor: str) -> str {
             if f.messages.get_view(key) is .Some(m) && m.to == a.id && m.kind is .Request { id = key.clone(); break }
         }
     }
-    "${raw[0..raw.len()-1].trim()},\n  \"servedRequest\": ${or_null(id)},\n  \"attach\": $attach\n}"
+    "${raw[0..raw.len()-1].trim()},\n  \"budget\": ${f.wakes_left(a)},\n  \"limit\": ${f.wakes(a)},\n  \"servedRequest\": ${or_null(id)},\n  \"attach\": $attach\n}"
 }

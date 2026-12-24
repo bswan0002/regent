@@ -112,6 +112,9 @@ assert read("show", task["id"])["instructions"] == "second"
 parent = read("create", "-H", "none", "--name", "parent", "--project", "demo")
 child = read("create", "-H", "none", "--name", "root", actor=parent["id"])
 assert read("show", child["id"])["parent"] == ""
+# It still takes its creator's room.
+run("create", "-H", "none", "--role", "general", actor=parent["id"], fail=True)
+settings.write_text(settings.read_text().replace("max_live_children=1", "max_live_children=2"))
 child = read("create", "-H", "none", "--name", "child", "--role", "general", actor=parent["id"])
 assert read("show", child["id"])["parent"] == parent["id"]
 run("create", "-H", "none", "--role", "general", actor=parent["id"], fail=True)

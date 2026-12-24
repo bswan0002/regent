@@ -252,18 +252,19 @@ test "a late approval cannot apply to the next turn" {
     assert (try f.decide(expired, "allow", "", HUMAN)).is_err()
 }
 
+priv fn left(f: Fleet) -> u64 fails { Fault } { f.wakes_left(f.agent("a")?) }
+
 test "wakes charge once per turn, survive retry, and release for free on parent speech" {
     let f = world(["root", "a", "b"])
     let a = f.agent("a")?
     a.parent = "root"
-    a.budget = 1
-    a.limit = 1
+    a.wake_limit = .Some(1)
     f.put_agent(a)
     let note = Draft { kind: .Note, to: "a", from: "b", body: "hi" }
     f.post(note)?
     f.post(note)?
     assert f.claim("a")?.len() == 2
-    assert f.agent("a")?.budget == 0
+    assert left(f)? == 0
     f.requeue("a", true)?
     assert f.claim("a")?.len() == 2
     f.settle("a", true, "ready")?
@@ -271,7 +272,7 @@ test "wakes charge once per turn, survive retry, and release for free on parent 
     assert f.claim("a")?.is_empty() && f.message(id)?.held
     f.post(Draft { kind: .Note, to: "root", from: HUMAN, body: "hello" })?
     assert ids(f.claim("a")?) == id
-    assert f.agent("a")?.budget == 1
+    assert left(f)? == 1
 }
 
 test "stop cancels work child first and holds due mail through a budget reset" {
@@ -337,10 +338,10 @@ test "moving a subtree preserves the Reply destination and cannot form a cycle" 
     f.put_agent(b)
     let r = ask(mut f, "a", "b", false)?
     let args = parse_args(["--parent", "c"], THREAD_OPTIONS)?
-    f.place(mut b, args, HUMAN)?
+    f.place(mut b, args, .None)?
     f.put_agent(b)
     assert f.subtree("a").len() == 1
-    assert (try f.validate_parent(f.agent("c")?, "b", HUMAN)).is_err()
+    assert (try f.validate_parent(f.agent("c")?, "b")).is_err()
     f.halt("a", HUMAN, "stop", false)?
     assert f.agent("b")?.parent == "c"
     assert f.message(r)?.recipients == ["a"].to_vec()
@@ -441,7 +442,7 @@ test "limits block other work on that account only and release once at reset" {
     let mid = ask(mut f, "c", "a", false)?
     let other = ask(mut f, "a", "b", false)?
     f.claim("a")?
-    let paid = f.agent("a")?.budget
+    let paid = left(f)?
     f.pulse("a", Pulse { number: 1, op: "limit", text: "rate", data: "2000" })?
     assert f.claim("a")?.is_empty() && f.claim("b")?.is_empty()
     assert f.message(mid)?.usage == "reported" && f.message(mid)?.delivery == "paused"
@@ -453,7 +454,7 @@ test "limits block other work on that account only and release once at reset" {
     f.now += 1
     f.release_limits()
     assert ids(f.claim("a")?) == mid
-    assert f.agent("a")?.budget == paid
+    assert left(f)? == paid
     assert ids(f.claim("b")?) == other
 }
 
@@ -526,7 +527,7 @@ test "limits stop after three failed reported resets until a human wakes the Thr
 test "a quiet child notice cannot wake or spend, and precedes a retried Reply" {
     let f = world(["a", "b", "c"])
     let parent = f.agent("a")?
-    parent.budget = 0
+    parent.wake_limit = .Some(0)
     f.put_agent(parent)
     let notice = f.post(Draft { from: "b", to: "a", kind: .Note, category: "notice", body: "Child c\n[regent fake]" })?
     assert f.claim("a")?.is_empty()
@@ -535,7 +536,7 @@ test "a quiet child notice cannot wake or spend, and precedes a retried Reply" {
     f.settle("c", true, "child answer")?
     for _ in 0..2 {
         let joined = f.claim("a")?
-        assert ids(joined) == "$req.r $notice" && f.agent("a")?.budget == 0
+        assert ids(joined) == "$req.r $notice" && left(f)? == 0
         let prompt = f.prompt(parent, joined)?
         assert prompt.contains("> [regent fake]") && (prompt.find("Child c") ?? 1000) < (prompt.find("child answer") ?? 0)
         f.requeue("a", false)?
@@ -549,15 +550,14 @@ test "a steer costs no wake and an interrupt starts one turn with earlier mail" 
     let f = world(["a", "b"])
     let a = f.agent("a")?
     a.harness = "pi"
-    a.budget = 2
-    a.limit = 2
+    a.wake_limit = .Some(2)
     f.put_agent(a)
     ask(mut f, HUMAN, "a", false)?
     f.advance("a")?
     let s = f.post(Draft { from: "b", to: "a", kind: .Note, body: "adjust", steer: true })?
     f.advance("a")?
     f.pulse("a", Pulse { ack: 2, number: 1, op: "read", id: s })?
-    assert f.agent("a")?.budget == 2
+    assert left(f)? == 2
     f.settle("a", true, "ok")?
     ask(mut f, HUMAN, "a", false)?
     f.claim("a")?
@@ -565,15 +565,14 @@ test "a steer costs no wake and an interrupt starts one turn with earlier mail" 
     let n = f.post(Draft { from: "b", to: "a", kind: .Note, body: "now", now: true })?
     f.requeue("a", false)?
     assert ids(f.claim("a")?) == "$n $q"
-    assert f.agent("a")?.budget == 1
+    assert left(f)? == 1
 }
 
 test "a final crossing a pending steer cannot consume that note" {
     let f = world(["a", "b"])
     let a = f.agent("a")?
     a.harness = "pi"
-    a.budget = 1
-    a.limit = 1
+    a.wake_limit = .Some(1)
     f.put_agent(a)
     let req = ask(mut f, HUMAN, "a", false)?
     f.advance("a")?
@@ -582,7 +581,7 @@ test "a final crossing a pending steer cannot consume that note" {
     f.pulse("a", Pulse { number: 1, ack: 1, op: "final", text: "done" })?
     assert f.message(req)?.state is .Done && f.message(s)?.state is .Queued && f.agent("a")?.pending.is_empty()
     f.advance("a")?
-    assert f.agent("a")?.budget == 0 && f.agent("a")?.pending[0].op == "prompt"
+    assert left(f)? == 0 && f.agent("a")?.pending[0].op == "prompt"
 }
 
 test "actionable failures resolve on the right account and thread" {
@@ -760,11 +759,11 @@ test "repeated switches roll back to the last working driver, with mail intact" 
     }
     let req = ask(mut f, "c", "a", false)?
     f.claim("a")?
-    let spent = f.agent("a")?.budget
+    let spent = left(f)?
     f.requeue("a", true)?
     assert f.agent("a")?.harness == "pi"
     assert f.attention(false)[0].kind == "swap-failed"
-    assert ids(f.claim("a")?) == req && f.agent("a")?.budget == spent
+    assert ids(f.claim("a")?) == req && left(f)? == spent
     f.settle("a", true, "ok")?
     assert f.attention(false).is_empty() && f.message("$req.r")?.body == "ok"
 }
@@ -903,7 +902,7 @@ test "native holds ignore duplicate starts, absent stops, monitors and backgroun
     let a = f.agent("bot")?
     a.harness = "claude"
     a.run = "one"
-    a.idle_ms = 10
+    f.idle_ms = 10
     a.background_event("subagent-end", "unknown", "")?
     a.background_event("subagent-start", "a", "")?
     a.background_event("subagent-start", "a", "")?

@@ -114,8 +114,6 @@ priv fn elapsed(now: u64, then: u64, delay: u64) -> bool { now >= then && now - 
 /// Reconcile observations with existing items. Repeated observations neither
 /// mark an item new nor run its hook twice. History survives resolution.
 pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
-    f.limit_fallback = cfg.fallback_ms
-    f.resume_limits = cfg.resume
     let items = account_alerts(f, cfg)
     for id in f.agents.keys_view() {
         let .Some(a) = f.agents.get_view(id) else { continue }
@@ -164,7 +162,7 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         } else if m.to == HUMAN && m.state is .Queued {
             items.push(Alert { key: "mail/$mid", kind: "message", thread: id, summary: label, action: mid.clone(), request: if m.kind is .Request { mid.clone() } else { "" }, how: if m.kind is .Request { "answer $mid TEXT" } else { "open inbox" } })
         } else if f.agents.get_view(id) is .Some(a) && !a.archived && !a.stopped {
-            if m.held && a.budget == 0 {
+            if m.held && (!a.conflict || f.wakes_left(a) == 0) {
                 items.push(Alert { key: "budget/$id", kind: "budget", thread: id.clone(), summary: "${a.name} spent its wake budget", how: "budget $id --reset or speak to ${a.name}" })
             } else if m.kind is .Request && !m.question && !f.cut_off(m) && a.turn.is_empty() && !a.busy && a.holding.is_empty() && !a.once && !m.held && elapsed(f.now, start, cfg.request_ms) {
                 items.push(Alert { key: "request/$mid", kind: "request-stalled", thread: id, summary: label, request: mid.clone(), action: mid.clone(), how: "inspect requests $mid or cancel $mid" })
@@ -194,10 +192,24 @@ pub fn Fleet.attention(f: Fleet, all: bool) -> Vec<Alert> {
     items
 }
 
+/// The daemon calls this before each command and each pass, so an edit reaches Threads that
+/// already exist. A broken file means the defaults.
+pub fn configure(home: str, mut f: Fleet) needs { std.sys.Env, std.sys.Fs } {
+    let cfg = settings_or_defaults(home)
+    f.wake_budget = cfg.budget
+    f.idle_ms = cfg.idle_ms
+    f.limit_fallback = cfg.fallback_ms
+    f.resume_limits = cfg.resume
+}
+
+priv fn settings_or_defaults(home: str) -> Settings needs { std.sys.Env, std.sys.Fs } {
+    read_settings(home) catch { Fault { .. } => Settings { source: Table { origin: "defaults" } } }
+}
+
 pub fn reconcile(home: str, mut f: Fleet) needs { std.sys.Env, std.sys.Fs } {
     if f.dirty.is_empty() && (f.pending.is_empty() || f.now < f.audited + 250) { return }
     f.audited = f.now
-    let cfg = read_settings(home) catch { Fault { .. } => Settings { source: Table { origin: "defaults" } } }
+    let cfg = settings_or_defaults(home)
     f.inspect(cfg)
     post_events(home, mut f, cfg)
 }
