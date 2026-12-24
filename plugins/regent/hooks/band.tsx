@@ -16,6 +16,13 @@ function age(ms: number) {
   return Math.floor(sec / 86400) + "d"
 }
 
+function parse(line: string): Thread[] | undefined {
+  try {
+    const data = JSON.parse(line)
+    return Array.isArray(data) ? data : undefined
+  } catch { return undefined }
+}
+
 export const register: Register = on => {
   let rows: Thread[] = []
   let cli: string | undefined
@@ -37,8 +44,8 @@ export const register: Register = on => {
             const lines = (left + chunk.text).split("\n")
             left = lines.pop() ?? ""
             for (const line of lines) {
-              const data = JSON.parse(line)
-              if (!Array.isArray(data)) continue
+              const data = parse(line)
+              if (!data) continue
               rows = data
               delay = 1000
               $.ui.invalidate("ui.render")
@@ -72,16 +79,17 @@ export const register: Register = on => {
     return <Box flexDirection="column">
       {shown.map(r => {
         const attached = r.mode === "attached"
-        const name = "  ".repeat(r.depth - depth) + (attached ? "● " : "") + r.name
+        const indent = "  ".repeat(r.depth - depth)
+        const dot = attached ? "● " : ""
         const mode = r.mode === "headless" ? "" : " " + r.mode
         const ageText = r.started ? " " + age(now - r.started) : ""
         const count = r.attention ? " !" + r.attention : ""
-        const used = name.length + r.harness.length + r.turn_state.length + ageText.length + count.length + 2
+        const used = indent.length + dot.length + r.name.length + r.harness.length + r.turn_state.length + ageText.length + count.length + 2
         const suffix = used + mode.length <= e.props.bodyColumns ? mode : ""
         const space = e.props.bodyColumns - used - suffix.length - 1
-        const task = space < 2 ? "" : r.first_line.length <= space ? r.first_line : r.first_line.slice(0, space - 1) + "…"
+        const task = space < 2 ? "" : r.first_line.length <= space ? r.first_line : r.first_line.slice(0, space - 1).trimEnd() + "…"
         return <Button key={r.id} plain onPress={() => open(r)}>
-          {name} <Text dimColor>{r.harness}</Text>{" "}
+          {indent}<Text color="green">{dot}</Text>{r.name} <Text dimColor>{r.harness}</Text>{" "}
           <Text color={colors[r.turn_state] ?? "gray"}>{r.turn_state}</Text>
           <Text dimColor={!attached}>{suffix}</Text>
           <Text dimColor>{task && " " + task}{ageText}</Text>

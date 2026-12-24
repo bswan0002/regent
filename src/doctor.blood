@@ -210,7 +210,7 @@ priv fn Report.plugin(mut report: Report, data: Machine, projects: Vec<str>) nee
         report.add("claude-plugin", "warn", "regent@regent is disabled", "Run claude plugin enable regent@regent. $fallback")
     } else {
         let different = ""
-        for file in [".mcp.json", "hooks/hooks.json", "hooks/launch.sh", "hooks/band.tsx", "hooks/interrupt.json", "hooks/disabled.mjs"] {
+        for file in [".mcp.json", "hooks/hooks.json", "hooks/launch.sh", "hooks/band.tsx", "hooks/interrupt.json", "hooks/disabled.pl"] {
             let copy = small_file("$plugin/$file")
             if copy.is_empty() || copy != small_file("$local/$file") { different = file.clone(); break }
         }
