@@ -207,6 +207,11 @@ test_preferences() { python3 "$here/preferences.py" || fail "Settings and editor
 test_palette() { python3 "$here/palette.py" || fail "stable command palette"; }
 test_chat_log() { python3 "$here/chat_log.py" || fail "Chat history and retries"; }
 test_visits() { python3 "$here/visits.py" || fail "Chat visit lifecycle"; }
+test_search() { python3 "$here/search.py" || fail "file and skill search"; }
+test_chat_files() { python3 "$here/chat_picker.py" files || fail "Chat file picker"; }
+test_chat_skills() { python3 "$here/chat_picker.py" skills || fail "Chat skill picker"; }
+test_chat_slash() { python3 "$here/chat_picker.py" slash || fail "Chat commands"; }
+test_chat_retry() { python3 "$here/chat_picker.py" retry || fail "Chat selections on retry"; }
 test_chat() { python3 "$here/chat.py" || fail "Chat and replies"; }
 test_native() { python3 "$here/native.py" || fail "native history"; }
 test_fleet() { python3 "$here/fleet.py" || fail "interactive fleet"; }

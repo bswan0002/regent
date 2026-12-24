@@ -126,7 +126,6 @@ pub fn matching_skills(skills: [(Mention,str)], query: str) -> Vec<(Mention,str)
 
 pub fn Picker.rows(p: Picker, query: str) -> PickRows {
     let all: Vec<(Mention,str)> = if p.skills is .Some(s) { matching_skills(s.items,query) } else { [] }
-    let named = all.len()
     let answered = false
     if p.paths is .Some(f) {
         answered = f.error.is_empty() && f.query == query

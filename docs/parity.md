@@ -10,7 +10,7 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 
 - [x] D1 One auto-started daemon per private home, versioned Unix API, one bsqlite writer, lock contention, stale sockets, simultaneous clients and long paths. daemon.writer, handshake, daemonLifetime
 - [x] D2 Process-free inbox, atomic transitions and pending actions, crash seeds, command idempotency and bounded event replay. engine, staging, boundedFeed, senderOperations
-- [x] D3 One socket host per working Thread, lease and launch token, capture pid before work, stale process refusal, full duplex large input and log, crash cleanup. processTracker, launchToken, watchedProcess
+- [ ] D3 One socket host per working Thread, lease and launch token, capture pid before work, stale process refusal, full duplex large input and log, crash cleanup. processTracker, launchToken, watchedProcess
 - [x] D4 Same warm Claude session for multiple turns, steer into a running turn, answer an approval, interrupt and continue, observe in Fleet and attach. claude.live, claudeInterrupt.live, chatAttached
 - [x] D5 Restart daemon mid-turn, reconnect to host, replay only unacknowledged results, no second launch or duplicate Reply. daemonRestart, recovery, restart.process
 - [ ] D6 daemon status/stop/restart, preflight incompatible database and build, downgrade guard, exit report, idle timeout, clean shutdown. daemonStop, buildIdentity, cliDaemon
@@ -20,8 +20,8 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 
 - [ ] M1 create idle/task/stdin, name allocation, explicit overrides, branch names, global and scoped IDs, parent defaults/none, notices, creator and recipient independent. createParent, parentNotice
 - [x] M2 Multi-target create including JSON defaults, partial workspace failures, batch handles, all vs each, separate delivery per recipient including none. batchAll, batchHandle, batchWorkspaces
-- [x] M3 send queue/steer/interrupt, first outcome, compound delay, later self-wake, cancellation/stop/hold and due timers across restarts. sendAfter, due, deliveryModes
-- [x] M4 Request/Note/Reply, explicit fail, cancellation chain, no early answer while waiting, late work keeps origin, human turns never answer. responderFail, turnLedger, replyDelivery
+- [ ] M3 send queue/steer/interrupt, first outcome, compound delay, later self-wake, cancellation/stop/hold and due timers across restarts. sendAfter, due, deliveryModes
+- [ ] M4 Request/Note/Reply, explicit fail, cancellation chain, no early answer while waiting, late work keeps origin, human turns never answer. responderFail, turnLedger, replyDelivery
 - [ ] M5 requests open/all/id/batch, wait streaming through restart, timeout 2, summarize once at 120 characters, metadata stays out of prompt. requestSummary, wait
 - [x] M6 Command waits in workspace, detached from harness, log tail, success/failure/timeout/cancel, wake with status, stop cancels. realWait, waits.process
 - [x] M7 ask parent or human by ID, first answer wins, timeout attention and cancellation. questions
@@ -110,6 +110,11 @@ On 2026-12-24 an independent audit ([docs/parity-audit.md](parity-audit.md), gap
 | T1 | 16, 17. Rex Program Status, side pane and details |
 | P7 | 18. What hooks may do |
 | M1, P2 | Fit review: an agent cannot create from a Markdown role with `workspace:`, and that workspace is not recorded |
+| M3, M4 | Correctness review 1–4: a Codex, Claude or OpenCode answer can go to the wrong Request, and an unread Codex steer is lost |
+| D3 | Correctness review 5, 10: a command outlives its killed host, and hosts retry forever once their store is gone |
+| M3 | Correctness review 6: a Request fails when an idle harness dies before the prompt reaches it |
+| M10 | Correctness review 7: an approval raised in a turn without mail is denied |
+| H11 | Correctness review 11: a lost response strands an attached delivery until recovery |
 | H6 | Fit review: `regent_threads` lists every project as JSON, and a reason that starts with `--` is refused |
 
 ## Verification record
