@@ -293,3 +293,22 @@ eighth = ask("eight")
 until(lambda: state(eighth) == "Failed")
 assert any("refused by the fixture" in e["text"] for e in rows("activity"))
 assert pilot()["host"] == host
+
+# Nothing named a model, so Codex ran its own, and the Thread kept the one it reported.
+assert all("model" not in m["params"] for m in heard("thread/start") + heard("turn/start"))
+assert pilot()["model"] == "codex-default"
+# The user's default changes later. A resumed session still gets the Thread's model.
+run("set", "pilot", "--instructions", "Be brief.")
+until(lambda: not pilot()["run"])
+resumed = len(heard("thread/resume"))
+ninth = ask("nine")
+assert sent("thread/resume", resumed + 1)["model"] == "codex-default"
+until(lambda: any("nine" in json.dumps(m) for m in heard("turn/start")))
+assert pilot()["model"] == "codex-default"
+end(begin(heard("turn/start")[-1]["params"]["clientUserMessageId"]), "nine is done")
+assert run("wait", ninth, "--timeout", "9") == "nine is done"
+# A model that somebody named stays, whatever Codex says it runs.
+run("new", "named", "-H", "codex", "--model", "named-model")
+run("send", "named", "hello")
+until(lambda: read("show", "named")["born"])
+assert read("show", "named")["model"] == heard("thread/start")[-1]["params"]["model"] == "named-model"

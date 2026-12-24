@@ -1,6 +1,6 @@
-"""Real Codex on the scripted provider: skills, approvals, modes, background terminals and compaction.
+"""Real Codex on the scripted provider: skills, approvals, modes, background terminals, compaction and its own model.
 
-    python3 tests/live_codex.py [skills] [approvals] [background] [compact]
+    python3 tests/live_codex.py [skills] [approvals] [background] [compact] [model]
 """
 import json
 from pathlib import Path
@@ -13,6 +13,7 @@ import live
 from live import scratch, until
 
 seen = []
+ran = []
 commands = {}
 called = set()
 gate = threading.Event()
@@ -36,6 +37,7 @@ def script(messages):
 
 def send_tool(self, req, answer):
     key = answer.removeprefix("ack ")
+    ran.append((key, req["model"]))
     names = [t.get("name") for t in req.get("tools", [])]
     if key not in commands or key in called or "exec_command" not in names:
         return None
@@ -203,9 +205,28 @@ def compact(r, project, env):
     print("codex compacted in the same session, kept its instructions, and the next prompt carried the changed role", flush=True)
 
 
+def model(r, project, env):
+    r("new", "pilot", "-H", "codex")
+    assert not show(r)["model"]
+    expect(r, r("send", "pilot", "DO_ALPHA", "--ask"), "ALPHA")
+    assert show(r)["model"] == "gpt-5.4"
+    file = Path(env["CODEX_HOME"]) / "config.toml"
+    text = file.read_text()
+    assert 'model = "gpt-5.4"' in text
+    file.write_text(text.replace('model = "gpt-5.4"', 'model = "gpt-5.3-codex"'))
+    r("set", "pilot", "--instructions", "Be brief.")
+    until(lambda: not show(r)["run"], seconds=10)
+    expect(r, r("send", "pilot", "DO_BETA", "--ask"), "BETA")
+    assert show(r)["model"] == "gpt-5.4" and ("BETA", "gpt-5.4") in ran, ran
+    r("new", "later", "-H", "codex")
+    r("wait", r("send", "later", "DO_GAMMA", "--ask"), "--timeout", "20")
+    assert json.loads(r("show", "later", "--json"))["model"] == "gpt-5.3-codex" and ("GAMMA", "gpt-5.3-codex") in ran, ran
+    print("codex named its own model, and the Thread kept it when the user's default changed", flush=True)
+
+
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["skills", "approvals", "background", "compact"]:
-        for state in (seen, commands, called):
+    for name in sys.argv[1:] or ["skills", "approvals", "background", "compact", "model"]:
+        for state in (seen, ran, commands, called):
             state.clear()
         gate.clear()
         held.clear()

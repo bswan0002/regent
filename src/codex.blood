@@ -413,6 +413,8 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
         } else if op == "thread/start" || op == "thread/resume" {
             x.thread = c.field("result")?.field("thread")?.str_or("id", "")?
             if x.thread.is_empty() { fail Fault { text: "Codex gave no thread id" } }
+            let model = c.field("result")?.str_or("model", "")?
+            if !model.is_empty() { link.send("model", "", model, "")? }
             // Naming a new thread persists its rollout. The remote TUI cannot
             // resume an empty thread until that write has completed.
             x.request(fd, "thread/name/set", "{\"threadId\":${j(x.thread)},\"name\":${j("regent ${x.info.agent.name}")}}")?

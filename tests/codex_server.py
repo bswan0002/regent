@@ -18,7 +18,8 @@ import time
 
 folder = Path(os.environ["CODEX_HOME"])
 answers = {
-    "thread/start": {"thread": {"id": "t1"}}, "thread/resume": {"thread": {"id": "t1"}},
+    "thread/start": {"thread": {"id": "t1"}, "model": "codex-default"},
+    "thread/resume": {"thread": {"id": "t1"}, "model": "changed-default"},
     "skills/list": {"data": []}, "turn/start": {"turn": {"id": "u1"}},
     "thread/queue/add": {"queuedSubmission": {"id": "q1"}}, "thread/queue/delete": {"deleted": True},
     "thread/queue/list": {"data": []}, "thread/backgroundTerminals/list": {"data": []},
