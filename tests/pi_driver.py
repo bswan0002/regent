@@ -48,7 +48,9 @@ def peer():
         if state["abort"]:
             emit(type="message_end", message=message("assistant", "", stopReason="aborted"))
         else:
-            emit(type="message_end", message=message("assistant", "pi heard " + text, stopReason="toolUse"))
+            said = message("assistant", "pi heard " + text, stopReason="toolUse")
+            said["content"].append(dict(type="toolCall", id="t1", name="bash", arguments=dict(command="SECRET_ARGUMENT")))
+            emit(type="message_end", message=said)
             emit(type="message_end", message=dict(role="assistant", content=[], stopReason="stop"))
         state.update(running=False)
         emit(type="agent_settled", aborted=state["abort"])
@@ -139,6 +141,9 @@ assert BODY in done(first)
 sent = calls()[-1]["message"]
 assert sent.startswith("/skill:review [regent ") and sent.endswith("\nthe diff"), sent
 assert read("show", first)["verdict"] == "read"
+rows = json.loads(run("history", "pilot", "--json"))["rows"]
+texts = [row["text"] for row in rows if row["event"] == "text"]
+assert len(texts) == 1 and texts[0].startswith("pi heard") and "SECRET_ARGUMENT" not in texts[0], texts
 # Anything else is text with the skill's file, as is a skill pi no longer lists there.
 for body, names, path in (("Use @review here", ["review"], "/s/review"), ("@review it", ["review"], "/moved")):
     done(select(body, *names, path=path))

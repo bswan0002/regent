@@ -264,13 +264,12 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
             if message.str_or("role", "")? != "assistant" { return }
             let before = pi.turn.text.clone()
             let shown = read_line("pi", line, mut pi.turn)
-            // The answer is the last text of the run. A closing message can have none.
-            if pi.turn.text.is_empty() { pi.turn.text = before }
+            if !shown.is_empty() { say(shown)? }
             if message.str_or("stopReason", "")? == "aborted" { pi.interrupted = true }
-            if !shown.is_empty() {
-                say(shown)?
-                let _ = link.send("text", "", shown, "")?
-            }
+            // The answer is the last text of the run. A closing message can have none. Tool calls
+            // have events of their own.
+            if pi.turn.text.is_empty() { pi.turn.text = before }
+            else { let _ = link.send("text", "", pi.turn.text, "")? }
         }
         "tool_execution_start" => {
             let detail = if c.opt_field("args")? is .Some(v) { std.sys.decode_utf8_lossy(v.raw()?.to_vec()) } else { "" }
