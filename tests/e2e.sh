@@ -246,6 +246,14 @@ test_history() { python3 "$here/history.py" history || fail history; }
 test_summaries() { python3 "$here/history.py" summaries || fail summaries; }
 test_streaming() { python3 "$here/history.py" streaming || fail streaming; }
 test_watch() { python3 "$here/history.py" watch || fail watch; }
+test_delegation_follow() { python3 "$here/delegation.py" follow || fail "delegation example: follow"; }
+test_delegation_review() { python3 "$here/delegation.py" review || fail "delegation example: review"; }
+test_delegation_fanout() { python3 "$here/delegation.py" fanout || fail "delegation example: fanout"; }
+test_delegation_ensemble() { python3 "$here/delegation.py" ensemble || fail "delegation example: ensemble"; }
+test_delegation_advisor() { python3 "$here/delegation.py" advisor || fail "delegation example: advisor"; }
+test_delegation_rex() {
+  [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
+}
 test_wait_lifecycle() { python3 "$here/waits.py" || fail "wait lifecycle"; }
 
 test_daemon() {

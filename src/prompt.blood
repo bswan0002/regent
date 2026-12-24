@@ -108,13 +108,13 @@ pub fn tool_catalog(short: bool) -> str {
     let parent = r#""parent":{"type":["string","null"],"description":"A Thread name, project:name or id. Null creates a root."}"#
     let target = r#""task":{"type":"string","description":"Everything the child needs. It starts with this task and its role."},"summary":{"type":"string"},"role":{"type":"string"},"name":{"type":"string"},"branch":{"type":"string"},"isolation":{"type":"string","enum":["isolated","shared"]},"overrides":{"type":"object","properties":{"harness":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"permission_mode":{"type":"string"},"layout":{"type":"string"}}},"attach":{"type":"boolean"},"reply":{"type":"array","items":{"type":"string","enum":["parent","creator","human"]}}"#
     let tools = [
-        schema("${prefix}threads", "List Threads, including the ones you can send a message.", "", []),
+        schema("${prefix}threads", "List the Threads in your project, or outside any project if you are, with each one's harness, state and current Request. The human is always reachable.", "", []),
         schema("${prefix}roles", "List available roles for a new Thread.", "", []),
         schema("${prefix}send", "Send a note to a Thread or human. An optional delay such as 1h30m can also wake your own Thread.",
             "\"to\":$string,\"body\":$string,\"after\":$string,\"mode\":{\"type\":\"string\",\"enum\":[\"queue\",\"steer\",\"interrupt\"]},$retry", ["to", "body"]),
         schema("${prefix}create", "Create a child Thread. A task starts a Request. For several children use targets. With wake all, receive all the Replies in one turn.",
             "$target,$parent,$retry,\"wake\":{\"type\":\"string\",\"enum\":[\"all\",\"each\"]},\"targets\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{$target,$parent}}}", []),
-        schema("${prefix}request", "Look up a Request or batch by id. Omit the id for your open outgoing Requests.", "\"request_id\":$string", []),
+        schema("${prefix}request", "Look up a Request or batch by id. A batch shows its wake policy and how many Requests are open. Omit the id for your open outgoing Requests.", "\"request_id\":$string", []),
         schema("${prefix}cancel", "Cancel a Request or batch that you sent.", "\"request_id\":$string,\"reason\":$string,$retry", ["request_id"]),
         schema("${prefix}ask", "Ask your parent a question, or ask the human if there is no parent. The answer wakes you.", "\"question\":$string,$retry", ["question"]),
         schema("${prefix}answer", "Answer a child's outstanding question by id.", "\"question_id\":$string,\"answer\":$string", ["question_id", "answer"]),
