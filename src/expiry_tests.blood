@@ -347,3 +347,27 @@ test "a call answered just before the TUI closed is quiet until the host hears o
         assert look(mut f).contains("approval-expired") == heard
     }
 }
+
+test "a background call that outlives its turn still holds the next turn when the host dies" {
+    for op in ["allow", "session", ""] {
+        let (f, _) = asked()?
+        let key = f.agent("a")?.approvals[0].id.clone()
+        f.pulse("a", Pulse { ack: 1, number: 4, op: "final", text: "started" })?
+        let id = f.post(Draft { from: "b", to: "a", body: "more" })?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [id.clone()] && f.agent("a")?.approvals[0].id == key
+        // An answer that the host never took allows nothing.
+        if !op.is_empty() { f.decide(key, op, "", HUMAN)? }
+        f.pulse("a", Pulse { ack: 1, number: 5, op: "gone" })?
+        assert f.agent("a")?.approvals.is_empty() && f.agent("a")?.grants.is_empty()
+        assert look(mut f).contains("approval-expired")
+        f.advance("a")?
+        assert prompts(f)? == 0 && f.message(id)?.state is .Queued
+        let said = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "use another path" })?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [said]
+        f.settle("a", true, "ok")?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [id.clone()]
+    }
+}
