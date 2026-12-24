@@ -68,6 +68,35 @@ def creation():
     assert settings("same-as-me", actor=creator) == ("none", "own", "low")
 
 
+def commands():
+    """Words after -- are a command. With a harness they were taken for one, and a task was lost."""
+    roles = config / "roles"
+    roles.mkdir()
+    (roles / "worker.toml").write_text("harness='claude'\n")
+    (roles / "script.toml").write_text("harness='exec'\n")
+    lead = read("new", "lead", "-H", "none")["id"]
+    for who in [None, lead]:
+        count = len(read("list", "--all"))
+        for flags in [["-H", "claude"], ["-r", "worker"], ["-H", "none"], ["-r", "script", "-H", "pi"]]:
+            for args in [["create", *flags], ["create", "a task", *flags], ["new", "lost", *flags]]:
+                said = run(*args, "--", "review this", actor=who, fail=True)
+                assert "is a command" in said and "--harness exec" in said, said
+        said = run("create", "--targets", "-", "--", "review this", actor=who, fail=True,
+                   data=json.dumps([dict(task="one"), dict(task="two", overrides=dict(harness="claude"))]))
+        assert "targets[1]" in said, said
+        assert len(read("list", "--all")) == count
+        tag = "agent" if who else "human"
+        for i, flags in enumerate([[], ["-r", "script"], ["-H", "exec"], ["-r", "worker", "-H", "exec"]]):
+            t = json.loads(run("create", "ready", "--name", f"{tag}-{i}", *flags, "--json", "--", "cat", actor=who))
+            assert read("show", t["id"])["harness"] == "exec"
+            assert run("wait", t["request"], "--timeout", "10s").endswith("ready")
+        run("set", f"{tag}-0", "-H", "claude", "--", "cat", actor=who, fail=True)
+        run("set", f"{tag}-0", "--", "tr", "a-z", "A-Z", actor=who)
+        assert run("send", f"{tag}-0", "again", "--wait").endswith("AGAIN")
+        assert run("create", "-", "--name", f"{tag}-dash", "-H", "none", data="--fix this", actor=who)
+        assert json.loads(run("next", f"{tag}-dash"))[0]["body"] == "--fix this"
+
+
 def reminders():
     run("new", "lead", "-H", "none")
     run("new", "worker", "-H", "none", "--parent", "lead", "--wake-budget", "1")

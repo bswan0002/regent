@@ -49,7 +49,7 @@ write("secret-three", extra="harness='pi'\n")
 assert value()[0] == "secret-three"
 run("new", "plain", "--role", "crew", "-H", "claude")
 assert run("send", "plain", "--wait", 'sh: echo "$EXAMPLE"') == "secret-three"
-run("new", "words", "--role", "crew", "--", "sh", "-c", 'echo "$EXAMPLE $TMUX_PANE"')
+run("new", "words", "--role", "crew", "-H", "exec", "--", "sh", "-c", 'echo "$EXAMPLE $TMUX_PANE"')
 assert run("send", "words", "go", "--wait") == "secret-three role"
 
 # An effort has one source.

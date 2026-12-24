@@ -36,6 +36,25 @@ priv fn dir_of(args: Args, otherwise: str) -> str needs { std.sys.Fs } fails { s
     full
 }
 
+/// A command after `--` takes the place of a harness, so it cannot go with one that the call or the
+/// role names. The words there are often a task, and a Thread that ran them would lose it silently.
+pub fn command_fits(args: Args, role: Role) fails { Fault } {
+    if args.after.is_empty() { return }
+    let harness = args.get("--harness") ?? role.harness
+    if harness.is_empty() || harness == "exec" { return }
+    let whose = if args.has("--harness") { "--harness $harness" } else { "role ${role.name}, which runs on $harness" }
+    fail Fault { text: "what follows -- is a command, and does not go with $whose. Put a task before --, or give it on stdin with -. To run a command, use --harness exec" }
+}
+
+test "a command goes with no harness but exec" {
+    for (line, own, fits) in [("x -- cat", "", true), ("x -- cat", "exec", true), ("x -- cat", "claude", false),
+        ("x -H exec -- cat", "claude", true), ("x -H claude -- cat", "", false), ("x -H none -- cat", "", false),
+        ("x -H claude -- cat", "exec", false), ("x -H claude", "claude", true), ("x", "claude", true)] {
+        let role = Role { name: "worker", harness: own.clone() }
+        assert (try command_fits(parse_args(line.split(" "), THREAD_OPTIONS)?, role)).is_ok() == fits
+    }
+}
+
 /// Puts the options of `new` and `set` into an agent.
 pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
     a.dir = dir_of(args, a.dir)?
@@ -405,6 +424,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if a.archived { fail Fault { text: "unarchive this thread first" } }
             if a.target is .Some(_) { fail Fault { text: "the outgoing harness is writing a brief" } }
             if args.has("--brief") && (!args.has("--harness") || args.get("--harness") == .Some(a.harness.clone())) { fail Fault { text: "--brief needs a different --harness" } }
+            command_fits(args, Role { name: a.role.clone() })?
             f.place(mut a, args, move_limits(home, a, args, actor)?)?
             let old = a.clone()
             if args.get("--harness") is .Some(h) && h != a.harness {

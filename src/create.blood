@@ -266,6 +266,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let p = project_for(home, project, if parent.is_empty() { c.cwd.clone() } else { f.agent(parent)?.dir })?
     let role = if wait { Role { name: "general" } }
         else { resolve_role(home, p, args.get("--role") ?? p.file.string("default_role", "general")?)? }
+    command_fits(args, role)?
     if explicit.is_empty() && actor != HUMAN && !actor.starts_with("hook:") && !args.has("--no-parent") && role.parent == "creator" {
         if scope == project { parent = actor.clone() }
         else if !wait {

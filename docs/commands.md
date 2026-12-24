@@ -231,7 +231,7 @@ These options describe the Thread, and [`new`](#regent-new) takes them too:
 | `--layout NAME` | the role's, then the project's | where the TUI opens |
 | `--rex-block ID` | this terminal's | the Rex block that the layout may open beside |
 
-After `--`, a command takes the place of a harness. It runs once for each turn, with the message on stdin.
+After `--`, a command takes the place of a harness. It runs once for each turn, with the message on stdin. A task goes before `--`: put a task that starts with a dash on stdin, with `-`. Regent refuses a command if `--harness` or the role names a harness other than `exec`. To run a command with such a role, add `--harness exec`.
 
 A Thread that an agent creates below itself takes the agent's harness, model, and effort, unless the role or an option sets them. If the agent has no model or effort of its own, the new Thread has none either: it uses the harness's default, not the project's. This applies only while both run on the same harness.
 

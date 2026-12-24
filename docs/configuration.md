@@ -136,7 +136,7 @@ EXAMPLE = "1"
 
 Two values of `harness` start no coding agent:
 
-- `"exec"` runs a command for each turn. The role does not hold the command, so give it when you create the Thread: `regent new NAME -r ROLE -- COMMAND`.
+- `"exec"` runs a command for each turn. The role does not hold the command, so give it when you create the Thread: `regent new NAME -r ROLE -- COMMAND`. A role with another harness refuses a command, unless you add `--harness exec`.
 - `"none"` starts nothing. You take the turns yourself with [`regent next`](commands.md#regent-next) and [`regent settle`](commands.md#regent-settle).
 
 A project's `[defaults]` accept only the four coding agents.
