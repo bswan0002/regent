@@ -545,6 +545,7 @@ test "attention opens once, seen is not read and resolution retains history" {
 
 test "a batch reaches the human's inbox once every member has ended" {
     let f = world(["a", "b", "c"])
+    f.now = 1
     let cfg = Settings { source: Table { origin: "test" } }
     for id in ["a", "b"] { f.post(Draft { from: HUMAN, to: id.clone(), body: "check", join: true, batch: "b1" })? }
     f.post(Draft { from: HUMAN, to: "c", body: "check", batch: "b2" })?
@@ -553,9 +554,35 @@ test "a batch reaches the human's inbox once every member has ended" {
     f.settle("c", true, "wakes on each")?
     f.inspect(cfg)
     assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each"]
-    f.settle("b", false, "second failed")?
+    f.settle("b", false, "no key")?
     f.inspect(cfg)
-    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each", "first", "second failed"]
+    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each", "a and 1 other ended the Requests of b1"]
+    assert f.message("b1.r")?.body == "Batch b1 is complete: all 2 of its Requests have ended.\n\nReply to m1 from a (\"check\"):\nfirst\n\nm2 to b (\"check\") failed: no key"
+    // Each Reply is still there, but not as news.
+    assert f.message("m1.r")?.body == "first" && f.message("m2.r")?.outcome is .Failed
+    assert !(f.open_messages().any { m => m.id == "m1.r" || m.id == "m2.r" })
+    f.collect("b1.r", HUMAN)?
+    f.inspect(cfg)
+    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each"]
+}
+
+test "a batch's Message holds only the endings that the human has not seen" {
+    let f = world(["a", "b", "c", "boss"])
+    let ids = [f.post(Draft { from: HUMAN, to: id.clone(), body: "check", join: true, batch: "b1" })? for id in ["a", "b", "c"]]
+    for id in ["a", "b"] { f.claim(id)?; f.settle(id, true, "from $id")? }
+    f.collect("${ids[0]}.r", HUMAN)?
+    // Their own cancel ends the batch, and they know of it.
+    f.cancel_for(ids[2], HUMAN, "")?
+    let text = f.message("b1.r")?.body
+    assert text.contains("all 3 ") && text.contains("already know how 2 ") && text.contains("from b") && !text.contains("from a")
+    // Nothing is left to say of a batch that they cancelled whole.
+    let gone = [f.post(Draft { from: HUMAN, to: id.clone(), body: "check", join: true, batch: "b2" })? for id in ["a", "b"]]
+    for id in gone { f.cancel_for(id, HUMAN, "")? }
+    assert !f.messages.contains("b2.r")
+    // An agent's batch still wakes it with each Reply of its own.
+    for id in ["a", "b"] { f.post(Draft { from: "boss", to: id.clone(), body: "check", join: true, batch: "b3" })? }
+    for id in ["a", "b"] { f.claim(id)?; f.settle(id, true, "ok")? }
+    assert !f.messages.contains("b3.r") && f.claim("boss")?.len() == 2
 }
 
 test "a lost wait reports failure and cannot repeat a command" {

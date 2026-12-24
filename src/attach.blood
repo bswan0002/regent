@@ -526,7 +526,9 @@ pub fn begin_tui(mut f: Fleet, c: Call) -> Response fails { Fault } {
     if a.shared() { f.issue(a.id, "attached", "", "", "")? }
     if a.attached_by == HUMAN {
         for m in f.open_messages() {
-            if m.from == a.id && m.to == HUMAN && !(m.kind is .Request) { f.collect(m.id, HUMAN)? }
+            // The Message of a batch also has what other Threads answered.
+            let others = !m.batch.is_empty() && m.re.is_empty()
+            if m.from == a.id && m.to == HUMAN && !(m.kind is .Request) && !others { f.collect(m.id, HUMAN)? }
         }
     }
     result("")

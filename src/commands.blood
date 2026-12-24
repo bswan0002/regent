@@ -217,7 +217,12 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                     for r in f.open_messages() { if r.re == m.id && r.to == actor { f.collect(r.id, actor)? } }
                 }
             }
-            if cmd == "_wait" { return result(std.json.encode(items)) }
+            if cmd == "_wait" {
+                // Whoever waited for a whole batch has read its Message too.
+                let whole = "$ref.r"
+                if f.messages.contains(whole) { f.collect(whole, actor)? }
+                return result(std.json.encode(items))
+            }
             if args.has("--json") { return result("[${std.text.join([request_json(m) for m in items], ",")}]") }
             let lines = ["${m.id} ${f.label(m.from)} → ${f.label(m.to)} ${m.state.label()} ${clip(m.body, 120)} ${m.batch}" for m in items]
             if ref.is_empty() || f.messages.contains(ref) { return result(std.text.join(lines, "\n")) }
@@ -252,6 +257,8 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 let .Some(m) = f.messages.get_view(key) else { continue }
                 let human_question = viewer == HUMAN && m.question && m.state.is_open() && f.opened.contains("question/${m.id}")
                 if (m.to != viewer && !human_question) || m.due > f.now || f.batch_open(m) || (!human_question && !args.has("--all") && !(m.state is .Queued)) { continue }
+                // A batch's one Message to the human stands for these.
+                if m.delivery == "batched" { continue }
                 if viewer != HUMAN && m.kind is .Reply && !m.parent.is_empty() && f.message(m.parent)?.state is .Waiting { continue }
                 mail.push(m.to_owned())
             }

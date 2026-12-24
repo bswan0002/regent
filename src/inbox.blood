@@ -110,7 +110,7 @@ pub fn is_held(m: Message, open: [Message]) -> bool {
     false
 }
 
-/// A batch comes back to the human as it does to an agent: together, once every member has ended.
+/// A Reply to the human that still waits for the rest of its batch.
 pub fn Fleet.batch_open(f: Fleet, m: Message) -> bool {
     m.to == HUMAN && !m.batch.is_empty() && m.state is .Queued && is_held(m, f.open_messages())
 }
@@ -203,6 +203,50 @@ pub fn Fleet.finish(mut f: Fleet, m: Message, state: State, text: str, notify: b
     f.put_message(done)
     if !notify || !(m.kind is .Request) { return }
     for i in 0..m.recipients.len() { f.reply(done, i) }
+    f.close_batch(done)
+}
+
+/// The human reads a batch as one Message, once its last Request has ended. It holds each ending
+/// that they have not read. The Replies stay, so each can still be read by its own id.
+priv fn Fleet.close_batch(mut f: Fleet, last: Message) {
+    if !last.join || last.batch.is_empty() { return }
+    let news: Vec<Message> = []
+    for m in f.open_messages() {
+        if m.batch != last.batch || !m.join { continue }
+        if m.kind is .Request { return }
+        if m.to == HUMAN { news.push(m.clone()) }
+    }
+    if news.is_empty() { return }
+    let total = 0u64
+    for id in f.messages.keys_view() {
+        if f.messages.get_view(id) is .Some(m) && m.batch == last.batch && m.kind is .Request { total += 1 }
+    }
+    let known = total - news.len()
+    let text = "Batch ${last.batch} is complete: all $total of its Requests have ended."
+    if known != 0 { text.push(" You already know how $known of them ended.") }
+    for r in mut news {
+        if f.messages.get_view(r.re) is .Some(m) { text.push("\n\n${f.ending(m.to_owned())}") }
+        r.delivery = "batched"
+        f.finish(r, .Done, "", false)
+    }
+    let first = f.label(news[0].from)
+    let others = news.len() - 1
+    let who = if others == 0 { first } else { "$first and $others other${if others == 1 { "" } else { "s" }}" }
+    let n = f.sequence()
+    f.put_message(Message {
+        id: "${last.batch}.r", n, kind: .Reply, to: HUMAN, from: news[0].from.clone(), body: text, outcome: .Done,
+        batch: last.batch.clone(), summary: "$who ended the Requests of ${last.batch}", delivery: "queued", created: f.now
+    })
+}
+
+/// How a Request ended, for a person: whose it was, what it asked, and the answer or the reason.
+pub fn Fleet.ending(f: Fleet, m: Message) -> str {
+    let task = clip(if m.summary.is_empty() { m.body.lines().get_cloned(0) ?? "" } else { m.summary.clone() }, 120)
+    let about = if task.is_empty() { "" } else { " (\"$task\")" }
+    match m.state {
+        .Done => "Reply to ${m.id} from ${f.label(m.to)}$about:\n${m.reply}"
+        _ => "${m.id} to ${f.label(m.to)}$about ${m.state.label()}: ${m.reply}"
+    }
 }
 
 /// Send a recipient the outcome of `m`: once for each Request that waits for it, as each has its own answer.
@@ -639,6 +683,7 @@ pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fau
             if (m.id == id && notify) || (m.id != id && other) { f.reply(m, i) }
         }
     }
+    for m in ended { if m.kind is .Request { f.close_batch(m) } }
 }
 
 /// Whether `m`, which another Thread or a hook sent, is of use only to `next` and what ends with it.
