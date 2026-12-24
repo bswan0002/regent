@@ -186,7 +186,9 @@ class Terminal:
     def __init__(self, shell, text):
         print("$ " + text + "   (in a terminal)")
         self.master, slave = pty.openpty()
-        control = "import fcntl,os,sys,termios;fcntl.ioctl(0,termios.TIOCSCTTY,0);os.execv('/bin/sh',['sh','-c',sys.argv[1]])"
+        # A shell's background job ignores SIGINT, and so would its children: Ctrl-C must work here.
+        control = ("import fcntl,os,signal,sys,termios;signal.signal(signal.SIGINT,signal.SIG_DFL);"
+                   "fcntl.ioctl(0,termios.TIOCSCTTY,0);os.execv('/bin/sh',['sh','-c',sys.argv[1]])")
         self.child = subprocess.Popen([sys.executable, "-c", control, text], stdin=slave, stdout=slave, stderr=slave,
                                       cwd=shell.demo, env=shell.env, start_new_session=True)
         os.close(slave)
@@ -362,15 +364,19 @@ def role(s):
     script.write_text(pinned("examples/hooks/archive-when-closed.sh"))
     script.chmod(0o755)
     out = s.guide("regent roles")
-    assert f"  model  opus  {reviewer}" in out and f"  permission_mode  manual  {reviewer}" in out and "general (default)" in out
+    rows = {line.split()[0]: line.split()[1:] for line in out.splitlines() if line.startswith("  ")}
+    assert rows["model"] == ["opus", "global", f"({reviewer})"] and rows["permission_mode"][:2] == ["manual", "global"], out
+    assert "\ngeneral (default)" in out and "\nreviewer: " in out, out
     good = reviewer.read_text()
     reviewer.write_text(good.replace('"manual"', '"careful"'))
     out = s.guide("regent roles")
-    assert "disabled" in out and "permission_mode" in out and "general" in out
+    broken = out[out.index("Disabled:"):]
+    assert "  reviewer: " in broken and "permission_mode" in broken and str(reviewer) in broken and "\ngeneral" in out, out
     for bad in ('args = ["--model", "x"]', 'args = ["value"]', 'args = ["--effort", "low"]', 'env = { REGENT_X = "1" }'):
         reviewer.write_text(re.sub(r"(?m)^args = .*$" if bad.startswith("args") else r"(?m)^env = .*$", bad, good))
-        print("launch refuses", bad, "→", s.run("regent roles").splitlines()[-1])
-        assert "disabled" in s.run("regent roles"), bad
+        broken = s.run("regent roles").partition("Disabled:")[2]
+        print("launch refuses", bad, "→", broken.strip())
+        assert "  reviewer: " in broken, bad
     reviewer.write_text(good)
     local = config / "projects/demo.toml"
     local.write_text(local.read_text() + "\n" + fenced(doc, "[roles.reviewer]"))
@@ -575,7 +581,7 @@ def triage(s):
     question = s.attention("question")[0]["action"]
     s.guide(f'regent answer question-… "{ANSWER}"', {"question-…": question})
     until(lambda: "Exported the live rows." in s.run("regent inbox"), 40)
-    s.run(f'regent answer {question} "Too late"', code=2, quiet=False)
+    s.run(f'regent answer {question} "Too late"', code=1, quiet=False)
     s.run(f'regent create "{EXPORT}"')
     until(lambda: s.attention("question"), 40)
     from terminal import Tui
@@ -633,7 +639,7 @@ def triage(s):
     clear("request-stalled")
     idle("general-1")
     settings.write_text('[layouts]\ntab = ["/usr/bin/false"]\n')
-    s.run("regent attach general-1", code=2, quiet=False)
+    s.run("regent attach general-1", code=1, quiet=False)
     item("attach")
     settings.write_text("")
     s.guide("regent attach <thread>", {"<thread>": "general-1"})
@@ -657,9 +663,18 @@ def triage(s):
     clear("usage-limit", 90)
     until(lambda: "Carried on after the limit." in s.run("regent inbox"), 40)
     # usage-limit-loop needs three resets reported by the account, which this provider cannot send.
-    # `blood test -k limits` covers it. approval-expired has no counterpart: an approval outlives
-    # a daemon restart, and a turn that lost its process runs again and asks again.
+    # `blood test -k limits` covers it.
     idle("general-1")
+    cut = s.json(f'regent create --permission-mode manual "{ZOD}"')["name"]
+    old = approval(cut)
+    os.kill(s.show(cut)["host"], signal.SIGKILL)    # this run's own host, by the pid its daemon recorded
+    item("approval-expired")
+    s.run(f"regent approve {old}", code=1, quiet=False)
+    PLANS["Continue where you left off"] = PLANS[ZOD]
+    s.guide("regent send <thread> <text>", {"<thread>": cut, "<text>": '"Carry on"'})
+    clear("approval-expired")
+    s.run(f"regent approve {approval(cut)}", quiet=False)     # the cut turn goes on and asks again
+    idle(cut)
     s.run("regent inbox")
     assert s.guide("regent inbox") == "Your inbox is empty."
 
