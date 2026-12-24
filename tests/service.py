@@ -57,6 +57,19 @@ def service():
     run("settle", "manual", data="done")
     assert not run("next", "manual")
     assert run("wait", mid, "--timeout", "1s") == "done"
+    words = ["send", "manual", "--", "read @a @plain"]
+    picks = [dict(kind="file", target="a", start=5, end=7)]
+    assert wire(words, mentions=[dict(picks[0], start=6)])["code"]
+    assert wire(words, actor="manual", mentions=picks)["code"]
+    selected = wire(words, id="selected", mentions=picks)
+    assert not selected["code"], selected
+    run("daemon", "restart")
+    assert wire(words, id="selected", mentions=picks)["output"] == selected["output"]
+    assert "different arguments" in wire(words, id="selected")["error"]
+    assert read("show",selected["output"])["body"] == words[-1]
+    assert "read `a` @plain" in run("next","manual","--prompt")
+    run("settle","manual",data="done")
+    assert not run("next","manual")
     error = run("daemon", "stop", env={"REGENT_HOOK_CREDENTIAL": "broken"}, fail=True)
     assert "hook" in error or "credential" in error, error
     run("daemon", "stop", actor="manual", fail=True)

@@ -4,6 +4,7 @@ namespace regent
 // in one transaction, and only then acts on the actions in each agent's outbox.
 
 pub struct Draft {
+    pub mentions: Vec<Mention> = []
     pub to: str
     pub from: str
     pub body: str
@@ -58,6 +59,7 @@ pub fn Fleet.serving(f: Fleet, id: str) -> str fails { Fault } {
 }
 
 pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
+    check_mentions(d.body,d.mentions)?
     if d.to != HUMAN && f.agent(d.to)?.archived { fail Fault { text: "thread ${d.to} is archived" } }
     let parent = match d.parent {
         .Some(id) => id.clone()
@@ -66,7 +68,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     let n = f.sequence()
     let recipients = if d.kind is .Request { d.recipients.clone() ?? [d.from.clone()] } else { [] }
     let m = Message {
-        id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(),
+        id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(), mentions: d.mentions.clone(),
         parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
         batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait" || d.category == "notice" || d.category == "brief",
         category: if d.question { "question" } else { d.category.clone() }
@@ -408,12 +410,12 @@ pub struct Pulse {
     pub data: str = ""
 }
 
-pub fn Fleet.issue(mut f: Fleet, id: str, op: str, key: str, text: str, data: str) fails { Fault } {
+pub fn Fleet.issue(mut f: Fleet, id: str, op: str, key: str, text: str, data: str, skills: SkillInput = SkillInput {}) fails { Fault } {
     let a = f.agent(id)?
     if op == "close" { a.close_sent = true }
     if op == "interrupt" { a.interrupt_sent = true }
     a.issued += 1
-    a.pending.push(Action { seq: a.issued, op: op.clone(), id: key.clone(), text: text.clone(), data: data.clone() })
+    a.pending.push(Action { skills: skills.clone(), seq: a.issued, op: op.clone(), id: key.clone(), text: text.clone(), data: data.clone() })
     f.put_agent(a)
 }
 
@@ -670,14 +672,14 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
             f.put_message(input)
             a.turn.push(m.id.clone())
             f.put_agent(a)
-            f.issue(id, "steer", m.id, f.prompt(a, [input.clone()])?, receipt)?
+            f.issue(id, "steer", m.id, f.prompt(a, [input.clone()])?, receipt, f.skill_input(a,[input.clone()])?)?
             return
         }
         return
     }
     let turn = f.claim(id)?
     if !turn.is_empty() {
-        f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, turn[0].receipt)?
+        f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, turn[0].receipt, f.skill_input(a,turn)?)?
     } else if !a.attached && a.yield_until <= f.now && !a.busy && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || a.expired(f.now)) {
         a.exit = true
         f.put_agent(a)
@@ -784,6 +786,7 @@ priv fn Message.next_receipt(m: Message, a: Agent) -> str {
 priv fn Message.dispatched(mut m: Message, receipt: str) {
     m.deliveries += 1
     m.prompt_hash = ""
+    m.skill_hash = ""
     m.checkpoint = FileTip {}
     m.uncertain = m.verdict == "unknown"
     m.receipt = receipt.clone()

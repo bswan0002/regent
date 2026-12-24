@@ -10,6 +10,7 @@ pub const MAX_ATTEMPTS: u64 = 3
 /// A host repeats pending events until acknowledged. It deduplicates commands by sequence.
 @derive(std.Json)
 pub struct Action {
+    pub skills: SkillInput = SkillInput {}
     pub seq: u64 = 0
     pub op: str = ""
     pub id: str = ""
@@ -202,6 +203,7 @@ pub fn State.label(s: State) -> str {
 
 @derive(std.Json)
 pub struct Message {
+    pub mentions: Vec<Mention> = []
     pub id: str
     /// Send order.
     pub n: u64
@@ -229,6 +231,7 @@ pub struct Message {
     pub continuation: bool = false
     pub checkpoint: FileTip = FileTip {}
     pub prompt_hash: str = ""
+    pub skill_hash: str = ""
     pub reminder: str = ""
     pub native_id: str = ""
     pub answered_by: str = ""

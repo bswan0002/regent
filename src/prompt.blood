@@ -73,8 +73,8 @@ pub fn frame(turn: [Message], served: Option<Message>, open: u64) -> str {
     out.trim()
 }
 
-pub fn Fleet.prompt(f: Fleet, a: Agent, turn: [Message]) -> str fails { Fault } {
-    if a.harness == "exec" { return std.text.join([m.body.clone() for m in turn], "\n") }
+pub fn Fleet.prompt(f: Fleet, a: Agent, turn: [Message], form: str = "") -> str fails { Fault } {
+    if a.harness == "exec" { return std.text.join([m.rendered("") for m in turn], "\n") }
     let id = context(turn[0])
     let served: Option<Message> = if id.is_empty() { .None } else { .Some(f.message(id)?) }
     let open: u64 = 0
@@ -83,6 +83,7 @@ pub fn Fleet.prompt(f: Fleet, a: Agent, turn: [Message]) -> str fails { Fault } 
     }
     let display = turn.to_vec()
     for m in mut display {
+        m.body = m.rendered(form)
         if m.from == a.id { m.to = a.name.clone() }
         m.from = f.sender(m.from, a.project)
     }
@@ -221,4 +222,59 @@ $record
 Only the final answer to a Request goes back. A pending regent_wait holds your Reply. A background shell does not. Use regent_fail with a reason if you cannot do the task. Start children with regent_create and give each a self-contained task.
 </regent-context>
 """.trim()
+}
+
+/// The agent gets a path, never the file's contents. In particular a
+/// selected path cannot be mistaken for Claude's @file attachment syntax.
+priv fn code_span(name: str) -> str {
+    let fence = "\u{60}"
+    while name.contains(fence) { fence.push("\u{60}") }
+    if fence.len() == 1 { "$fence$name$fence" } else { "$fence $name $fence" }
+}
+
+priv fn Message.rendered(m: Message, form: str) -> str {
+    if m.mentions.is_empty() || m.continuation { return m.body.clone() }
+    let skills = selected_skills([m.clone()])
+    let text = ""
+    let at = 0u64
+    for item in m.mentions {
+        text.push(m.body[at..item.start])
+        let skill = item.kind == "skill"
+        if skill && form == "command" {
+            at = item.end
+            continue
+        }
+        let path = if !skill && (skills.any { s => s.target == item.target }) { "./${item.target}" } else { item.target.clone() }
+        if skill && form == "codex" { text.push("\u{24}$path") }
+        else { text.push(code_span(path)) }
+        if !item.path.is_empty() && form != "command" && form != "codex" { text.push(" (${code_span(item.path)})") }
+        at = item.end
+    }
+    text.push(m.body[at..])
+    if skills.is_empty() || form == "codex" { return text }
+    if form == "command" { return text.trim() }
+    let names = std.text.join([code_span(s.target) for s in skills],", ")
+    let instruction = if form == "opencode" { "They are already loaded. Use them where the author placed them, in order." }
+        else { "Load each one and use it where the author placed it, in order. If you cannot load one, say so." }
+    "$text\n\n[regent] The author selected these skills: $names. $instruction"
+}
+
+/// Render both deliveries before issuing the action. A driver that cannot
+/// verify the selection in its current session uses the ordinary text.
+pub fn Fleet.skill_input(f: Fleet, a: Agent, turn: [Message]) -> SkillInput fails { Fault } {
+    let selected = selected_skills(turn)
+    if selected.is_empty() || (selected.any { m => m.harness != a.harness }) { return SkillInput {} }
+    if a.shared() {
+        return SkillInput { selected, native: f.prompt(a, turn, a.harness)? }
+    }
+    if a.harness != "claude" && a.harness != "pi" { return SkillInput {} }
+    if turn.len() != 1 || selected.len() != 1 || turn[0].continuation { return SkillInput {} }
+    let pick = selected[0].clone()
+    let name = pick.target.clone()
+    if !turn[0].body[0..pick.start].trim().is_empty() || name.contains(" ") ||
+        name.starts_with("/") || name.contains("\n") || name.contains("\t") { return SkillInput {} }
+    if turn[0].mentions.len() > 1 && [item.clone() for item in turn[0].mentions if item.kind == "skill"].len() != 1 { return SkillInput {} }
+    let command = if a.harness == "pi" { "/skill:$name" } else { "/$name" }
+    let rest = f.prompt(a,turn,"command")?
+    SkillInput { selected, native: "$command $rest" }
 }

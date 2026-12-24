@@ -1,0 +1,87 @@
+namespace regent
+
+/// UTF-8 byte offsets, like the composer cursor. Do not parse an author's
+/// literal @ tokens to reconstruct selections.
+@derive(std.Json)
+pub struct Mention {
+    pub kind: str
+    pub target: str
+    pub path: str = ""
+    pub harness: str = ""
+    pub start: u64 = 0
+    pub end: u64 = 0
+}
+
+@derive(std.Json)
+pub struct SkillInput {
+    pub selected: Vec<Mention> = []
+    pub native: str = ""
+}
+
+pub fn writable_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 4096 || name.contains("�") || terminal.sanitize(name) != name { return false }
+    for control in ["\n","\t","\r","\u{061c}","\u{200e}","\u{200f}","\u{202a}","\u{202b}","\u{202c}","\u{202d}","\u{202e}","\u{2066}","\u{2067}","\u{2068}","\u{2069}"] {
+        if name.contains(control) { return false }
+    }
+    true
+}
+
+pub fn check_mentions(text: str, picks: [Mention]) fails { Fault } {
+    if picks.len() > 256 { fail Fault { text: "at most 256 selections per Message" } }
+    let last = 0u64
+    for item in picks {
+        if item.start < last || item.start >= item.end || item.end > text.len() ||
+            text.floor_char_boundary(item.start) != item.start || text.floor_char_boundary(item.end) != item.end ||
+            !writable_name(item.target) || text[item.start..item.end] != "@${item.target}" {
+            fail Fault { text: "a selection no longer matches its Message" }
+        }
+        if item.kind != "file" && item.kind != "directory" && item.kind != "skill" { fail Fault { text: "unknown selection" } }
+        if !item.path.is_empty() && (item.kind != "skill" || !writable_name(item.path)) { fail Fault { text: "invalid skill source" } }
+        last = item.end
+    }
+}
+
+/// Retain exact, untouched spans on either side of an edit. Undo/redo
+/// restores the original snapshot, including the selected file of a skill.
+pub fn TextPoint.rebase(p: TextPoint, start: u64, end: u64, len: u64) -> Vec<Mention> {
+    let next: Vec<Mention> = []
+    for m in p.mentions {
+        if m.end <= start { next.push(m.clone()) }
+        else if m.start >= end {
+            let item = m.clone()
+            item.start = m.start-end+start+len
+            item.end = m.end-end+start+len
+            next.push(item)
+        }
+    }
+    next
+}
+
+pub fn selected_skills(turn: [Message]) -> Vec<Mention> {
+    let result: Vec<Mention> = []
+    for m in turn {
+        if m.continuation { continue }
+        for item in m.mentions {
+            if item.kind == "skill" && !(result.any { s => s.target == item.target && s.path == item.path }) { result.push(item.clone()) }
+        }
+    }
+    result
+}
+
+test "mentions track surrounding edits and undo recovers their identity" {
+    let mark = Mention { kind: "skill", target: "skill", path: "chosen", start: 4, end: 10 }
+    let box = TextBox { current: TextPoint { text: "界 @skill ", mentions: [mark], at: 11 } }
+    box.replace(0,3,"a")
+    let pick = box.current.mentions[0].clone()
+    assert pick.start == 2 && pick.end == 8 && pick.path == "chosen"
+    check_mentions(box.current.text,box.current.mentions)?
+    box.replace(6,7,"x")
+    assert box.current.mentions.is_empty()
+    box.edit('z',terminal.MOD_CTRL,true)
+    assert box.current.mentions[0].path == "chosen"
+    box.replace(0,box.current.text.len(),"@skill")
+    assert box.current.mentions.is_empty()
+    assert (try check_mentions("界 @skill",[pick.clone()])).is_err()
+    assert (try check_mentions("a @skill",[pick.clone(),pick.clone()])).is_err()
+    assert !writable_name("control\u{202e}.txt")
+}

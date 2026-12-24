@@ -108,7 +108,7 @@ pub fn hash_text(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes
 
 /// Taken in the transaction that hands out an Action, even if its ack is lost.
 /// On retransmission we must keep the first boundary, before any native echo.
-pub fn Fleet.checkpoint(mut f: Fleet, id: str, receipt: str, prompt: str) needs { std.sys.Fs } fails { Fault } {
+pub fn Fleet.checkpoint(mut f: Fleet, id: str, receipt: str, prompt: str, native: str = "") needs { std.sys.Fs } fails { Fault } {
     let a = f.agent(id)?
     if !a.native() || receipt.is_empty() { return }
     let current = snapshot(a.transcript)
@@ -117,6 +117,7 @@ pub fn Fleet.checkpoint(mut f: Fleet, id: str, receipt: str, prompt: str) needs 
         if m.receipt != receipt || !m.prompt_hash.is_empty() { continue }
         m.checkpoint = current.clone()
         m.prompt_hash = hash_text(prompt)
+        if !native.is_empty() { m.skill_hash = hash_text(native) }
         f.put_message(m)
     }
 }
@@ -169,7 +170,8 @@ priv fn witness(a: Agent, m: Message, line: str) -> (str, str) fails { std.json.
         let message = row.field("message")?
         if message.str_or("role", "")? != "user" { return ("", "") }
         let text = native_text(message)?
-        if hash_text(text) == m.prompt_hash || (text.starts_with("<skill ") && hash_text(authored_pi(text)) == m.prompt_hash) { return ("read", row.str_or("id", "")?) }
+        let written = hash_text(authored_pi(text))
+        if hash_text(text) == m.prompt_hash || written == m.prompt_hash || written == m.skill_hash { return ("read", row.str_or("id", "")?) }
         return ("unknown", "")
     }
     ("", "")

@@ -167,6 +167,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
         "list" | "ls" => return listing(f, project, w)?
         "send" | "ask" => {
+            if !c.mentions.is_empty() && (speaker != HUMAN || cmd != "send") { fail Fault { text: "only human Messages can carry selections" } }
             let args = parse_args(w, SEND_OPTIONS)?
             if args.rest.is_empty() && cmd == "send" { fail Fault { text: "expected a recipient and text" } }
             let dest = if cmd == "ask" {
@@ -185,7 +186,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if args.has("--note") && (cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")) { fail Fault { text: "a note cannot request a reply" } }
             let wants = cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")
             let id = f.post(Draft {
-                from: speaker.clone(), to: dest, body: text, kind: if wants { .Request } else { .Note },
+                from: speaker.clone(), to: dest, body: text, mentions: c.mentions.clone(), kind: if wants { .Request } else { .Note },
                 now: mode == "interrupt" || args.has("--now"), steer: mode == "steer", due,
                 question: cmd == "ask", join: args.has("--join"), parent: if speaker == UNKNOWN { .Some("") } else { sent_for(f, c)? },
                 recipients: if speaker == UNKNOWN { .Some([HUMAN].to_vec()) } else { .None }

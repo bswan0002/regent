@@ -48,6 +48,7 @@ pub fn native_source(f: Fleet, thread: Agent, actor: str) -> Response fails { Fa
         if !m.native_id.is_empty() { spec.inputs.push(m.native_id.clone()) }
         if !m.receipt.is_empty() { spec.inputs.push(m.receipt.clone()) }
         if !m.prompt_hash.is_empty() { spec.inputs.push(m.prompt_hash.clone()) }
+        if !m.skill_hash.is_empty() { spec.inputs.push(m.skill_hash.clone()) }
     }
     result(std.json.encode(spec))
 }

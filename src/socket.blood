@@ -7,6 +7,7 @@ pub const VERSION: str = "0.2.0"
 
 @derive(std.Json)
 pub struct Call {
+    pub mentions: Vec<Mention> = []
     pub protocol: u64 = 1
     pub id: str = ""
     pub words: Vec<str> = []

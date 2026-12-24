@@ -2,6 +2,7 @@ namespace regent
 
 /// Positions are UTF-8 byte offsets. Moves and edits snap to whole graphemes.
 pub struct TextPoint {
+    pub mentions: Vec<Mention> = []
     pub text: str = ""
     pub at: u64 = 0
     pub anchor: u64 = 0
@@ -78,7 +79,7 @@ pub fn TextBox.replace(mut box: TextBox, start: u64, end: u64, value: str) {
     if box.undo.len() >= limit { box.undo = box.undo.slice(box.undo.len()+1-limit, box.undo.len()) }
     box.undo.push(p.clone())
     box.redo = []
-    box.current = TextPoint { text, at }
+    box.current = TextPoint { text, at, mentions: p.rebase(start,end,value.len()) }
 }
 
 pub fn TextBox.insert(mut box: TextBox, value: str) {

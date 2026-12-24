@@ -961,3 +961,58 @@ test "only a minute-old, unused attached delivery can be stuck" {
     a.attached = false
     assert !a.stuck(64000)
 }
+
+test "the inbox keeps authored paths and skills with the prompt through delivery and a repeat" {
+    let f = world(["worker"])
+    let a = f.agent("worker")?
+    a.harness = "pi"
+    f.put_agent(a)
+    let items: Vec<Mention> = [
+        Mention { kind: "skill", target: "probe", harness: "pi", start: 0, end: 6 }
+        Mention { kind: "file", target: "a\u{60}b", start: 11, end: 15 }
+    ]
+    let text = "@probe use @a\u{60}b and @plain"
+    let d = Draft { from: HUMAN, to: a.id.clone(), body: text.clone(), mentions: items }
+    let id = f.post(d)?
+    let turn = f.claim(a.id)?
+    let safe = f.prompt(a,turn)?
+    assert safe.contains("Load each one") && safe.contains("@plain") && safe.contains("\u{60}\u{60} a\u{60}b \u{60}\u{60}")
+    let input = f.skill_input(a,turn)?
+    assert input.native.starts_with("/skill:probe ") && !input.native.contains("@probe") && input.native.contains("@plain")
+    assert f.message(id)?.body == text && f.message(id)?.mentions[1].target == "a\u{60}b"
+    a.harness = "claude"
+    assert f.skill_input(a,turn)?.native.is_empty()
+    a.harness = "pi"
+    let retried = turn[0].clone()
+    retried.uncertain = true
+    assert f.skill_input(a,[retried.clone()])?.native.contains("Possible repeat")
+    retried.continuation = true
+    assert f.skill_input(a,[retried.clone()])?.native.is_empty()
+    d.mentions[1].start = 3
+    assert (try f.post(d)).is_err()
+    assert f.open_messages().len() == 1
+}
+
+test "multiple skills stay in order and disambiguate a path bearing the same name" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    for harness in ["codex","opencode","pi"] {
+        a.harness = harness.clone()
+        let marks: Vec<Mention> = [
+            Mention { kind: "skill", target: "a", harness: harness.clone(), start: 4, end: 6 }
+            Mention { kind: "file", target: "a", start: 7, end: 9 }
+            Mention { kind: "skill", target: "b", harness: harness.clone(), start: 10, end: 12 }
+        ]
+        let mid = f.post(Draft { from: HUMAN, to: "a", body: "use @a @a @b", mentions: marks })?
+        let messages = [f.message(mid)?]
+        let input = f.skill_input(a,messages)?
+        assert f.prompt(a,messages)?.contains("Load each one")
+        if harness == "pi" { assert input.native.is_empty() }
+        else {
+            assert input.selected.len() == 2 && input.selected[1].target == "b"
+            assert input.native.contains("./a")
+            if harness == "codex" { assert input.native.contains("\u{24}a") }
+            else { assert input.native.contains("already loaded") }
+        }
+    }
+}

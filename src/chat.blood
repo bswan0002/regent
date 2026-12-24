@@ -146,6 +146,7 @@ priv fn App.deliver_draft(mut app: App, c: Composer) -> bool needs { std.sys.Hos
     call.id = c.receipt.clone()
     if call.id.is_empty() { call.id = new_session("claude")? }
     call.words = c.words()
+    call.mentions = c.box.current.mentions.clone()
     if c.box.current.text == "-" { call.input = "-" }
     if !app.submit(call)? {
         let failed = c.clone()

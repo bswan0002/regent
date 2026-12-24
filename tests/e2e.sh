@@ -566,6 +566,11 @@ run_batch() {
 tests=${*:-$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0")}
 # Each has a store of its own, so they run side by side.
 for t in $tests; do
+  if ! command -v "test_$t" >/dev/null 2>&1; then
+    echo "unknown e2e test: $t" >&2
+    status=1
+    continue
+  fi
   (
     export REGENT_HOME="$root/$t" HOME="$root/profile-$t"
     mkdir -m 700 "$HOME" || exit 1
