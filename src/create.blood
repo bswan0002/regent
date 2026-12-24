@@ -321,9 +321,10 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let model = p.defaults.string("model", "")?
     let effort = p.defaults.string("effort", "")?
     if inherit && f.agent(actor)?.harness == harness {
+        // Even none: the child then runs the harness's own default too, as its creator does.
         let creator = f.agent(actor)?
-        if !creator.model.is_empty() { model = creator.model.clone() }
-        if !creator.effort.is_empty() { effort = creator.effort.clone() }
+        model = creator.model.clone()
+        effort = creator.effort.clone()
     }
     if !role.model.is_empty() { model = role.model.clone() }
     if !role.effort.is_empty() { effort = role.effort.clone() }

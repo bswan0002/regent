@@ -53,6 +53,20 @@ def creation():
     assert read("show", loose["id"])["parent"] == ""
     run("create", "--parent", lead, "--project", "left", actor=creator, fail=True)
 
+    # A creator with no model or effort passes on none, not its project's. Another harness gets the project's.
+    left = config / "projects/left.toml"
+    left.write_text(left.read_text().replace("[defaults]", '[defaults]\neffort = "high"'))
+    def settings(name, **opts):
+        t = read("show", read("create", "--name", name, *opts.pop("flags", []), **opts)["id"])
+        return t["harness"], t["model"], t["effort"]
+    assert settings("sibling", flags=["--project", "left", "-H", "none"]) == ("none", "model-left", "high")
+    run("set", creator, "--model", "", "--clear-effort")
+    assert settings("bare", actor=creator) == ("none", "", "")
+    assert settings("other", flags=["-H", "claude"], actor=creator) == ("claude", "model-left", "high")
+    assert settings("named", flags=["-m", "mine", "-e", "low"], actor=creator) == ("none", "mine", "low")
+    run("set", creator, "--model", "own", "--effort", "low")
+    assert settings("same-as-me", actor=creator) == ("none", "own", "low")
+
 
 def reminders():
     run("new", "lead", "-H", "none")
