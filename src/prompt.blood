@@ -157,6 +157,9 @@ pub fn Fleet.stop_summary(f: Fleet, a: Agent, by: str, why: str) -> str {
     text
 }
 
+/// For a denial with no reason. OpenCode ends the whole turn when the model gets nothing to read.
+pub const DECLINED: str = "The user declined this request."
+
 /// The harnesses' own ways to ask their user something. A child asks its parent instead.
 pub fn dialog_question(method: str) -> bool {
     method == "AskUserQuestion" || method == "item/tool/requestUserInput" || method == "question"

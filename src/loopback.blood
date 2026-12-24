@@ -27,6 +27,13 @@ pub fn Local.connect(l: Local, method: str, path: str, body: str, stream: bool) 
 }
 
 pub fn Local.call(l: Local, method: str, path: str, body: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let (status, text) = l.ask(method, path, body)?
+    if status < 200 || status >= 300 { fail Fault { text: "OpenCode $method $path: $status ${clip(text, 500)}" } }
+    text
+}
+
+/// The status and body, when a refusal is an answer and no reason to stop the host.
+pub fn Local.ask(l: Local, method: str, path: str, body: str) -> (u64, str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let fd = l.connect(method, path, body, false)?
     defer std.sys.Fs.close_quiet(move fd)
     let buffer = std.bytes.Bytes.new()
@@ -44,11 +51,7 @@ pub fn Local.call(l: Local, method: str, path: str, body: str) -> str needs { st
         if buffer.len() > FRAME_LIMIT { fail Fault { text: "oversize response from $path" } }
     }
     let reply = http.parse_reply_bounded(buffer.view_of(), false, FRAME_LIMIT) catch { http.BadReply { at } => fail Fault { text: "bad reply to $path at $at" }, http.BodyTooLarge { .. } => fail Fault { text: "oversize response from $path" } }
-    let text = std.sys.decode_utf8_lossy(reply.body)
-    if reply.status < 200 || reply.status >= 300 {
-        fail Fault { text: "OpenCode $method $path: ${reply.status} ${clip(text, 500)}" }
-    }
-    text
+    (reply.status.to_u64(), std.sys.decode_utf8_lossy(reply.body))
 }
 
 pub struct Feed {

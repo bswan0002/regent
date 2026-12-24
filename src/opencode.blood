@@ -4,17 +4,40 @@ priv struct OpenCode {
     local: Local
     path: str
     session: str
+    dir: str
     running: bool = false
-    sent: bool = false
-    typed: bool = false
+    /// When a prompt went to an idle session that has not started on it. 0 when none did.
+    sent: u64 = 0
+    /// Whose turn runs: regent, human or harness.
+    origin: str = ""
     attached: bool = false
     message: str = ""
     answer: str = ""
-    approvals: Map<str, str> = Map.new()
-    owners: Map<str, str> = Map.new()
+    waiting: Map<str, Ask> = Map.new()
     tools: Map<str, str> = Map.new()
+    /// Unread input by inbox id: regent's, with its receipt, and what a person typed in a TUI.
     inputs: Map<str, str> = Map.new()
+    others: Set<str> = Set.new()
+    /// Receipts of the input that joins whatever turn runs, even a person's.
+    steers: Set<str> = Set.new()
+    /// The receipt of the last prompt, until OpenCode reports it queued.
+    posted: str = ""
+    /// Regent asked for this turn's end.
+    stopping: bool = false
+    /// Work that outlives a turn, by id: a background shell or subagent.
+    jobs: Map<str, str> = Map.new()
     family: Vec<str> = []
+    skills_by: u64 = 0
+}
+
+/// An approval or a question that waits for a person. A TUI shows both itself.
+priv struct Ask {
+    session: str
+    tool: str
+    detail: str
+    form: bool = false
+    told: bool = false
+    refused: u64 = 0
 }
 
 @derive(std.Json)
@@ -60,9 +83,22 @@ priv fn OpenCode.open(x: OpenCode, info: HostConfig, home: str) needs { std.sys.
         let _ = x.local.call("POST", "/api/session", "{\"id\":${j(a.session)},\"location\":{\"directory\":${j(a.dir)}},\"title\":${j("regent ${a.name}")},\"permissions\":${open_rules(a.permission)}$model}")?
     }
     x.local.call("PUT", "/api/experimental/session/${a.session}/instructions/entries/regent", "{\"value\":${j(info.instructions)}}")?
-    let cli = std.sys.Process.self_path()?
-    let _ = x.local.call("PUT", "${x.path}/environment",
-        "{\"variables\":{\"REGENT_THREAD_ID\":${j(a.id)},\"REGENT_HOME\":${j(home)},\"REGENT_RUN\":${j(a.run)},\"REGENT_CLI\":${j(cli)},\"REGENT_OPENCODE_SESSION\":${j(a.session)},\"OPENCODE_CONFIG_CONTENT\":\"{}\"}}")?
+    let env = child_env(home, a)
+    env.push("REGENT_CLI=${std.sys.Process.self_path()?}")
+    env.push("REGENT_OPENCODE_SESSION=${a.session}")
+    let _ = x.local.call("PUT", "${x.path}/environment", "{\"variables\":${open_environment(env)}}")?
+}
+
+/// OpenCode replaces the agent's whole shell environment with this. An `opencode` started from
+/// that shell gets the role's own config, without regent's tools.
+pub fn open_environment(env: [str]) -> str {
+    let set: Vec<str> = []
+    if !(env.any { kv => kv.starts_with("OPENCODE_CONFIG_CONTENT=") }) { set.push("\"OPENCODE_CONFIG_CONTENT\":\"{}\"") }
+    for kv in env {
+        let at = kv.find("=") ?? 0
+        if at > 0 { set.push("${j(kv[0..at])}:${j(kv[at + 1..])}") }
+    }
+    "{${std.text.join(set, ",")}}"
 }
 
 priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool needs { std.sys.Host } fails { Fault, std.sys.IoError } {
@@ -76,11 +112,7 @@ priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool need
         }
         "attached" | "detached" => {
             x.attached = a.op == "attached"
-            if !x.attached {
-                for id in x.approvals.keys_view() {
-                    link.send("approval", id, "OpenCode", x.approvals.lookup(id) ?? "")?
-                }
-            }
+            if !x.attached { x.announce(mut link)? }
         }
         "instructions" => {
             let _ = x.local.call("PUT", "/api/experimental/session/${x.session}/instructions/entries/regent", "{\"value\":${j(a.text)}}")?
@@ -93,53 +125,169 @@ priv fn OpenCode.action(mut x: OpenCode, mut link: Link, a: Action) -> bool need
             }
         }
         "prompt" | "steer" => {
-            let delivery = if x.running && a.op == "prompt" { "queue" } else { "steer" }
-            if !x.running || delivery == "queue" { x.sent = true }
-            let _ = x.local.call("POST", "${x.path}/prompt", "{\"text\":${j(a.text)},\"delivery\":\"$delivery\",\"metadata\":{\"regent\":${j("regent:${a.data}")}}}")?
+            let .Some(skills) = x.skills(a.skills)? else { return true }
+            x.deliver(a, skills)?
         }
         "interrupt" => {
-            if !x.running && x.sent { return true }
-            if x.running { let _ = x.local.call("POST", "${x.path}/interrupt?resume=false", "")? }
-            else { let _ = link.send("interrupted", "", "", "")? }
+            if !x.running && x.sent != 0 && now_ms() < x.sent + 10_000 { return true }
+            // Someone else's turn goes on, unless the inbox names it. Regent's input behind it is
+            // taken back, and OpenCode's events say what became of each: dropped, or read after all.
+            let behind = !x.posted.is_empty() || !x.inputs.is_empty()
+            if x.running && a.data != "typed" && (x.origin == "human" || (x.origin == "harness" && behind)) {
+                for row in x.inputs.keys_view() { let _ = x.local.ask("DELETE", "${x.path}/inbox/${query_arg(row)}", "")? }
+                if behind { return true }
+                let _ = link.send("interrupted", "", "", "")?
+            } else if x.running {
+                x.stopping = true
+                let _ = x.local.call("POST", "${x.path}/interrupt?resume=false", "")?
+            } else { let _ = link.send("interrupted", "", "", "")? }
         }
-        "allow" | "deny" | "session" => {
-            if x.owners.lookup(a.id) is .Some(id) {
-                let decision = if a.op == "deny" { "reject" } else if a.op == "session" { "always" } else { "once" }
-                let _ = x.local.call("POST", "/api/session/$id/permission/${a.id}/reply", "{\"decision\":\"$decision\"${member("message", a.text)}}")?
-                let _ = x.owners.remove(a.id)
-                let _ = x.approvals.remove(a.id)
-            }
-        }
+        "allow" | "deny" | "session" => x.decide(mut link, a)?
         _ => fail Fault { text: "unknown OpenCode action ${a.op}" }
     }
     link.ack = a.seq
     true
 }
 
+/// The ids to load beside the prompt, in the author's order. None while a new server is still
+/// starting the plugins that list them. Empty when it lacks one, so that all go as text.
+priv fn OpenCode.skills(mut x: OpenCode, input: SkillInput) -> Option<Vec<str>> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if input.native.is_empty() { return .Some([]) }
+    let place = "location%5Bdirectory%5D=${query_arg(x.dir)}"
+    let (_, plugins) = x.local.ask("GET", "/api/plugin?$place", "")?
+    let (_, listed) = x.local.ask("GET", "/api/skill?$place", "")?
+    let ids = open_skills(plugins, listed, input.selected) catch { std.json.Bad { .. } => .None }
+    if ids is .None {
+        if x.skills_by == 0 { x.skills_by = now_ms() + 10_000 }
+        if now_ms() < x.skills_by { return .None }
+        ids = .Some([])
+    }
+    x.skills_by = 0
+    ids
+}
+
+pub fn open_skills(plugins: str, listed: str, picks: [Mention]) -> Option<Vec<str>> fails { std.json.Bad } {
+    let .Some(known) = open_catalog(plugins, listed)? else { return .None }
+    let ids: Vec<str> = []
+    for pick in picks {
+        if !(known.any { s => s.0.target == pick.target && (pick.path.is_empty() || pick.path == s.0.path) }) { return .Some([]) }
+        if !ids.contains(pick.target) { ids.push(pick.target.clone()) }
+    }
+    .Some(ids)
+}
+
+priv fn OpenCode.deliver(mut x: OpenCode, a: Action, skills: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let delivery = if x.running && a.op == "prompt" { "queue" } else { "steer" }
+    let rest = "\"delivery\":\"$delivery\",\"metadata\":{\"regent\":${j("regent:${a.data}")}}}"
+    let path = "${x.path}/prompt"
+    let taken = false
+    if !skills.is_empty() {
+        let list = std.text.join(["{\"id\":${j(id)}}" for id in skills], ",")
+        let (status, text) = x.local.ask("POST", path, "{\"text\":${j(a.skills.native)},\"skills\":[$list],$rest")?
+        // A refusal keeps nothing of the prompt, for example when a skill's file has just gone.
+        taken = status == 200
+        if !taken { say("OpenCode refused the skills: $status ${clip(text, 300)}")? }
+    }
+    if !taken { let _ = x.local.call("POST", path, "{\"text\":${j(a.text)},$rest")? }
+    // The event that queued it is still to be read, and so may be the start of a person's turn before it.
+    if a.op == "steer" { let _ = x.steers.insert(a.data.clone()) } else { x.posted = a.data.clone() }
+    if !x.running { x.sent = now_ms() }
+}
+
+pub fn open_decision(op: str, reason: str) -> str {
+    match op {
+        "deny" => "{\"decision\":\"reject\",\"message\":${j(if reason.trim().is_empty() { DECLINED.clone() } else { reason.clone() })}}"
+        "session" => "{\"decision\":\"always\"}"
+        _ => "{\"decision\":\"once\"}"
+    }
+}
+
+priv fn OpenCode.decide(mut x: OpenCode, mut link: Link, a: Action) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let .Some(ask) = x.waiting.lookup(a.id) else { return }
+    let base = "/api/session/${ask.session}"
+    let (status, text) = if ask.form { x.local.ask("DELETE", "$base/form/${a.id}?message=${query_arg(a.text)}", "")? }
+        else { x.local.ask("POST", "$base/permission/${a.id}/reply", open_decision(a.op, a.text))? }
+    let _ = x.waiting.remove(a.id)
+    // Not found or settled: answered in a TUI, or its turn ended, while this answer was on its way.
+    if (status >= 200 && status < 300) || status == 404 || status == 409 { return }
+    ask.refused += 1
+    if ask.refused >= MAX_ATTEMPTS { fail Fault { text: "OpenCode took no answer to ${ask.tool}: $status ${clip(text, 300)}" } }
+    ask.told = false
+    x.waiting.insert(a.id.clone(), ask)
+    if !x.attached { x.announce(mut link)? }
+}
+
+/// Hands what waits for a person to Regent, once each. The inbox denies a form headless.
+priv fn OpenCode.announce(mut x: OpenCode, mut link: Link) needs { std.sys.Host } fails { Fault } {
+    for id in x.waiting.keys_view().to_vec() {
+        let .Some(ask) = x.waiting.lookup(id) else { continue }
+        if ask.told { continue }
+        ask.told = true
+        x.waiting.insert(id.clone(), ask.clone())
+        let _ = link.send(if ask.form { "dialog" } else { "approval" }, id, ask.tool, ask.detail)?
+    }
+}
+
+/// What the person decides on. The request's own ids would make every one look different.
+pub fn open_request(data: std.json.Cursor) -> str fails { std.json.Bad } {
+    let parts: Vec<str> = []
+    for key in ["resources", "message", "metadata"] {
+        if data.opt_field(key)? is .Some(v) { parts.push("${j(key)}:${raw_json(v)?}") }
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+
+pub fn open_question(form: std.json.Cursor) -> str fails { std.json.Bad } {
+    let asked: Vec<str> = []
+    if form.opt_field("fields")? is .Some(fields) {
+        while fields.next_elem()? is .Some(f) {
+            let text = f.str_or("description", f.str_or("title", "")?)?
+            if !text.is_empty() { asked.push(text) }
+        }
+    }
+    if asked.is_empty() { form.str_or("title", "OpenCode asked for input")? } else { std.text.join(asked, "\n") }
+}
+
+/// Input an execution leaves unread stays in OpenCode's inbox until some later turn takes it.
+/// Take it back, and let Regent's inbox send it again.
+priv fn OpenCode.take_back(mut x: OpenCode, mut link: Link) needs { std.sys.Host } fails { std.sys.IoError, std.json.Bad, Fault } {
+    if x.inputs.is_empty() { return }
+    let held = [x.inputs.lookup(row) ?? "" for row in x.inputs.keys_view()]
+    let report = x.read_queue(held)?
+    for key in held { let _ = link.send(if report.read.contains(key) { "read" } else { "dropped" }, key, "", "")? }
+    x.inputs = Map.new()
+}
+
 priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.sys.Host } fails { std.sys.IoError, std.json.Bad, Fault } {
     let c = std.json.Cursor.new(line)
     let event = c.str_or("type", "")?
     let data = c.field("data")?
-    let session = data.str_or("sessionID", "")?
+    let inner = if event == "form.created" { "form" } else if event == "experimental.job.updated" { "info" } else { "" }
+    let owner = if inner.is_empty() { c.field("data")? } else { data.field(inner)? }
+    let session = owner.str_or("sessionID", "")?
     if event == "session.created" && x.family.contains(data.str_or("parentID", "")?) { x.family.push(session.clone()) }
     if !x.family.contains(session) { return }
     match event {
         "permission.asked" => {
-            let id = data.str_or("id", "")?
-            let detail = raw_json(data)?
-            x.owners.insert(id.clone(), session.clone())
-            x.approvals.insert(id.clone(), detail.clone())
-            if !x.attached { let _ = link.send("approval", id, data.str_or("permission", "OpenCode")?, detail)? }
-        }
-        "permission.replied" => {
-            let id = data.str_or("requestID", "")?
-            let _ = x.owners.remove(id)
-            let _ = x.approvals.remove(id)
-            let _ = link.send("withdraw", id, "", "")?
+            x.waiting.insert(data.str_or("id", "")?, Ask { session: session.clone(), tool: data.str_or("action", "tool")?, detail: open_request(data)? })
+            if !x.attached { x.announce(mut link)? }
         }
         "form.created" => {
-            if !x.attached {
-                let _ = x.local.call("DELETE", "/api/session/$session/form/${data.str_or("id", "")?}?message=Headless%20session", "")?
+            x.waiting.insert(owner.str_or("id", "")?, Ask { session: session.clone(), tool: "question", detail: open_question(owner)?, form: true })
+            if !x.attached { x.announce(mut link)? }
+        }
+        "permission.replied" | "form.replied" | "form.cancelled" => {
+            let id = data.str_or("requestID", data.str_or("id", "")?)?
+            if x.waiting.remove(id) is .Some(ask) && ask.told && !ask.form { let _ = link.send("withdraw", id, "", "")? }
+        }
+        "experimental.job.updated" => {
+            let id = owner.str_or("id", "")?
+            let known = x.jobs.contains(id)
+            let runs = owner.str_or("status", "")? == "running"
+            if runs { x.jobs.insert(id.clone(), owner.str_or("kind", "")?) } else { let _ = x.jobs.remove(id) }
+            if runs != known {
+                let tasks = std.text.join(["{\"type\":${j(x.jobs.lookup(key) ?? "")}}" for key in x.jobs.keys_view()], ",")
+                let _ = link.send("background", "", "", "[$tasks]")?
             }
         }
         "session.tool.input.started" => {
@@ -147,7 +295,7 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
         }
         "session.tool.called" => {
             let id = data.str_or("id", "")?
-            let _ = link.send("tool", id, x.tools.lookup(id) ?? "tool", clip(raw_json(data)?, 2048))?
+            let _ = link.send("tool", id, x.tools.lookup(id) ?? "tool", clip(raw_json(data.field("input")?)?, 2048))?
         }
         "session.tool.success" | "session.tool.failed" => {
             let id = data.str_or("id", "")?
@@ -159,24 +307,41 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
     if session != x.session { return }
     match event {
         "session.inbox.enqueued" => {
-            let key = open_ref(data.field("item")?)?
-            if !key.is_empty() { x.inputs.insert(data.str_or("inboxID", "")?, key) }
+            let item = data.field("item")?
+            let row = data.str_or("inboxID", "")?
+            let key = open_ref(item)?
+            if key == x.posted { x.posted = "" }
+            if !key.is_empty() { x.inputs.insert(row, key) }
+            else if item.str_or("type", "")? == "user" { let _ = x.others.insert(row) }
         }
         "session.inbox.delivered" | "session.inbox.cancelled" => {
             let row = data.str_or("inboxID", "")?
-            if x.inputs.lookup(row) is .Some(key) {
-                link.send(if event.ends_with(".delivered") { "read" } else { "dropped" }, key, row, "")?
-                let _ = x.inputs.remove(row)
+            let read = event.ends_with(".delivered")
+            let _ = x.others.remove(row)
+            if x.inputs.remove(row) is .Some(key) {
+                if read && x.running && x.origin != "regent" && !x.steers.contains(key) {
+                    // OpenCode reads queued input at the end of the turn that runs, whoever began it.
+                    if x.origin == "human" { let _ = link.send("typed", "", x.answer, "")? }
+                    x.origin = "regent"
+                    x.answer = ""
+                    x.message = ""
+                    let _ = link.send("begun", "", "", "")?
+                }
+                let _ = link.send(if read { "read" } else { "dropped" }, key, row, "")?
             }
         }
         "session.compaction.ended" => { let _ = link.send("compacted", "", "", "")? }
         "session.execution.started" => {
+            if x.running { return }
             x.running = true
-            x.typed = !x.sent
-            x.sent = false
+            x.sent = 0
+            x.stopping = false
             x.message = ""
             x.answer = ""
-            let _ = link.send(if x.typed { "user" } else { "begun" }, "", "", "")?
+            // With no input of anyone's, OpenCode started it itself, on the result of background work.
+            x.origin = if !x.inputs.is_empty() { "regent" } else if !x.others.is_empty() { "human" } else { "harness" }
+            let op = match x.origin { "regent" => "begun", "human" => "user", _ => "autonomous" }
+            let _ = link.send(op, "", "", "")?
         }
         "session.text.delta" => {
             let message = data.str_or("assistantMessageID", "")?
@@ -197,8 +362,14 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
         }
         "session.execution.succeeded" | "session.execution.failed" | "session.execution.interrupted" => {
             let ok = event.ends_with(".succeeded")
-            let op = if x.typed { if ok { "typed" } else { "typed-failed" } } else if ok { "final" } else if event.ends_with(".failed") { "failed" } else { "interrupted" }
-            let reset = ""
+            let human = x.origin == "human"
+            let cut = event.ends_with(".interrupted")
+            let op = if cut && (x.stopping || !human) { "interrupted" }
+                else if ok { if human { "typed" } else { "final" } }
+                else if human { "typed-failed" } else { "failed" }
+            // Who stopped it: a person's Esc in the TUI is no interrupt of Regent's.
+            let reset = if !cut || x.stopping { "" } else if human { "interrupted" }
+                else if x.attached && data.str_or("reason", "")? == "user" { "human" } else { "" }
             if event.ends_with(".failed") {
                 x.answer = clip(raw_json(data)?, 2000)
                 if data.opt_field("error")? is .Some(e) && e.kind()? is .Object {
@@ -210,18 +381,23 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
                     }
                 }
             }
-            if ok && !x.inputs.is_empty() && !x.typed {
-                let held = [x.inputs.lookup(row) ?? "" for row in x.inputs.keys_view()]
-                let report = x.read_queue(held)?
-                for key in held {
-                    link.send(if report.read.contains(key) { "read" } else { "dropped" }, key, "", "")?
+            x.take_back(mut link)?
+            for id in x.waiting.keys_view().to_vec() {
+                let .Some(ask) = x.waiting.lookup(id) else { continue }
+                // A subagent goes on after the turn, so its approval is still open. Tell it again,
+                // as the end of a turn clears the Thread's approvals.
+                if ask.session == x.session {
+                    let _ = x.waiting.remove(id)
+                } else {
+                    ask.told = false
+                    x.waiting.insert(id.clone(), ask)
                 }
-                x.inputs = Map.new()
             }
             let _ = link.send(op, "", x.answer, reset)?
             x.running = false
-            x.approvals = Map.new()
-            x.owners = Map.new()
+            x.origin = ""
+            x.steers = Set.new()
+            if !x.attached { x.announce(mut link)? }
         }
         _ => ()
     }
@@ -275,7 +451,7 @@ pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } f
     let fd = local.connect("GET", "/api/event", "", true)?
     defer std.sys.Fs.close_quiet(move fd)
     let feed = Feed {}
-    let x = OpenCode { local, session: a.session.clone(), path: "/api/session/${a.session}", family: [a.session.clone()] }
+    let x = OpenCode { local, session: a.session.clone(), path: "/api/session/${a.session}", dir: a.dir.clone(), family: [a.session.clone()] }
     let opened = false
     let last = now_ms()
     let poll_at = 0u64
@@ -389,4 +565,39 @@ priv fn OpenCode.existing_model(x: OpenCode, resume: bool) -> str needs { std.sy
         if !name.is_empty() { return name }
     }
     fail Fault { text: "OpenCode needs a model to set the effort" }
+}
+
+
+test "OpenCode loads the selected skills in order only when it lists each one" {
+    let ready = "{\"data\":[{\"id\":\"skill\"}]}"
+    let listed = "{\"data\":[{\"id\":\"b\"},{\"id\":\"a\"}]}"
+    let pick = Mention { kind: "skill", target: "a", harness: "opencode" }
+    let next = Mention { kind: "skill", target: "b", harness: "opencode" }
+    let .Some(ids) = open_skills(ready, listed, [pick.clone(), next.clone(), pick.clone()])? else { assert false; return }
+    assert ids == ["a", "b"]
+    assert open_skills("{\"data\":[]}", listed, [pick.clone()])? is .None
+    for (target, path) in [("gone", ""), ("b", "/elsewhere/SKILL.md")] {
+        next.target = target.clone()
+        next.path = path.clone()
+        let .Some(none) = open_skills(ready, listed, [pick.clone(), next.clone()])? else { assert false; return }
+        assert none.is_empty()
+    }
+}
+
+test "a denied OpenCode approval always tells the model why" {
+    assert open_decision("deny", "Not on main.") == "{\"decision\":\"reject\",\"message\":\"Not on main.\"}"
+    assert open_decision("deny", " ").contains(DECLINED)
+    assert open_decision("session", "") == "{\"decision\":\"always\"}" && open_decision("allow", "x") == "{\"decision\":\"once\"}"
+}
+
+test "an OpenCode approval shows its subject and a form shows its questions" {
+    let raw = "{\"id\":\"per_1\",\"sessionID\":\"ses_1\",\"action\":\"shell\",\"resources\":[\"ls\"],\"save\":[\"ls *\"]}"
+    assert open_request(std.json.Cursor.new(raw))? == "{\"resources\":[\"ls\"]}"
+    assert open_question(std.json.Cursor.new("{\"title\":\"Questions\",\"fields\":[{\"title\":\"Pick\",\"description\":\"Which?\"},{\"title\":\"Size\"}]}"))? == "Which?\nSize"
+    assert open_question(std.json.Cursor.new("{\"title\":\"Sign in\",\"fields\":[]}"))? == "Sign in"
+}
+
+test "OpenCode's shells keep their environment, and a nested one gets no Regent tools" {
+    assert open_environment(["PATH=/bin", "A=b=\"c\"", "EMPTY="]) == "{\"OPENCODE_CONFIG_CONTENT\":\"{}\",\"PATH\":\"/bin\",\"A\":\"b=\\\"c\\\"\",\"EMPTY\":\"\"}"
+    assert open_environment(["OPENCODE_CONFIG_CONTENT={\"a\":1}"]) == "{\"OPENCODE_CONFIG_CONTENT\":\"{\\\"a\\\":1}\"}"
 }
