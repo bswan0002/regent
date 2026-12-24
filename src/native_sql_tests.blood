@@ -115,6 +115,24 @@ test "a reverted Codex thread refuses a cursor from before it" {
   }
 }
 
+test "a compressed Codex rollout is served from the item database, and never read as lines" {
+  provide { std.sys.Host } {
+    let dir = std.r#test.TempDir.with_prefix("regent-native")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let root = dir.path()
+    // Even with readable content, a name Codex compresses is not a transcript.
+    let file = "${codex_home(root)?}.zst"
+    run_sql("$root/state_5.sqlite", "UPDATE threads SET rollout_path='$file'")?
+    std.sys.write_text(file, "$META${answer("a", "lines")}")?
+    let s = source("codex", root, "$root/thread_history_1.sqlite")
+    let page = read_native(s, 0, "")
+    assert page.rows.is_empty() && page.warning == "Native history unavailable"
+    run_sql(s.path, "CREATE TABLE thread_items(thread_id, item_id, rollout_ordinal INTEGER, created_at_ms INTEGER, item_json); INSERT INTO thread_items VALUES('sess-1','i',1,5,'{\"type\":\"agentMessage\",\"text\":\"indexed\"}')")?
+    page = read_native(s, 0, "")
+    assert texts(page) == "indexed" && page.warning.is_empty()
+  }
+}
+
 test "OpenCode keeps the answer after many calls and shows nothing during an undo" {
   provide { std.sys.Host } {
     let dir = std.r#test.TempDir.with_prefix("regent-native")?
