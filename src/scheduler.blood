@@ -157,23 +157,28 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
 /// A dead host cannot end its harness, so `stop` would not work and the next turn would run beside
 /// this one. Asks the harness's whole group to stop, then kills it. True while the harness runs.
 priv fn end_orphan(mut f: Fleet, a: Agent) -> bool needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    let group = f.heartbeat.lookup("orphan/${a.id}") ?? 0
+    let (group, asked, seen) = ("orphan/${a.id}", "orphan-asked/${a.id}", "orphan-seen/${a.id}")
     if harness_runs(a)? {
-        if group == 0 {
-            // Claude runs in its host's group. Every other harness leads its own.
-            group = if group_of(a.pid)? == a.host { a.host } else { a.pid }
-            f.heartbeat.insert("orphan/${a.id}", group)
-            f.heartbeat.insert("orphaned/${a.id}", f.now)
-            signal_group(group, 15)
-        } else if f.now > (f.heartbeat.lookup("orphaned/${a.id}") ?? 0) + 5000 { signal_group(group, 9) }
+        // Claude runs in its host's group, and every other harness leads its own. The harness that
+        // was just checked is a member, so the id cannot be another group's.
+        let id = group_of(a.pid)?
+        if id != a.pid && id != a.host { return true }
+        f.heartbeat.insert(group, id)
+        f.heartbeat.insert(seen, f.now)
+        if f.heartbeat.lookup(asked) is .Some(at) {
+            if f.now > at + 5000 { signal_group(id, 9) }
+        } else {
+            f.heartbeat.insert(asked, f.now)
+            signal_group(id, 15)
+        }
         return true
     }
-    if group != 0 {
-        f.heartbeat.remove("orphan/${a.id}")
-        f.heartbeat.remove("orphaned/${a.id}")
-        // No new process gets the id of a group that still has members. With no process of that id,
-        // the group can only be what the harness left behind.
-        if started_at(group)? is .None { signal_group(group, 9) }
+    let last = f.heartbeat.remove(seen) ?? 0
+    let _ = f.heartbeat.remove(asked)
+    if f.heartbeat.remove(group) is .Some(id) {
+        // What the harness left behind. No new process gets the id of a group that still has members,
+        // so with no such process the group is still ours, unless a long time has passed.
+        if f.now <= last + 2000 && started_at(id)? is .None { signal_group(id, 9) }
     }
     false
 }
