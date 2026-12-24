@@ -79,6 +79,26 @@ pub fn here() -> std.sys.SpawnOptions {
 }
 
 
+/// What `_wait` returns for each Request.
+@derive(std.Json)
+pub struct Waited { pub ending: str, pub message: Message }
+
+/// A Message to the human as they read it. A Reply says what it answers and whether it failed.
+priv fn Fleet.told(f: Fleet, m: Message) -> str {
+    if m.kind is .Reply && f.messages.get_view(m.re) is .Some(r) { f.ending(r.to_owned()) } else { m.body.clone() }
+}
+
+/// Why the human's new Message does not start a turn at once, or "" when it does.
+priv fn Fleet.wait_note(f: Fleet, m: Message) -> str needs { std.sys.Clock } {
+    let .Some(a) = f.agents.get_view(m.to) else { return "" }
+    match m.delivery {
+        "delayed" => "${m.id} goes to ${a.name} at ${local_time(m.due)}"
+        "steer" => "${m.id} goes into ${a.name}'s running turn"
+        "interrupt" => "${m.id} stops ${a.name}'s running turn and goes next"
+        _ => if a.busy || !a.turn.is_empty() { "${m.id} goes to ${a.name} when its running turn ends" } else { "" }
+    }
+}
+
 pub fn Fleet.label(f: Fleet, id: str) -> str {
     if f.agents.get_view(id) is .Some(a) { return a.name.clone() }
     id.clone()
@@ -172,7 +192,9 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 recipients: if speaker == UNKNOWN { .Some([HUMAN].to_vec()) } else { .None }
             })?
             if args.has("--json") && !args.has("--wait") { return result(std.json.encode(f.message(id)?)) }
-            return result(id)
+            // Not for an agent, whose shell can mix this into the id.
+            if actor != HUMAN { return result(id) }
+            return Response { output: id, format: "aside ${f.wait_note(f.message(id)?)}" }
         }
         "history" | "peek" => {
             let args = parse_args(w, ["--json", "--before=", "--since=", "--limit="])?
@@ -221,10 +243,15 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 // Whoever waited for a whole batch has read its Message too.
                 let whole = "$ref.r"
                 if f.messages.contains(whole) { f.collect(whole, actor)? }
-                return result(std.json.encode(items))
+                return result(std.json.encode([Waited { ending: f.ending(m), message: m.clone() } for m in items]))
             }
             if args.has("--json") { return result("[${std.text.join([request_json(m) for m in items], ",")}]") }
-            let lines = ["${m.id} ${f.label(m.from)} → ${f.label(m.to)} ${m.state.label()} ${clip(m.body, 120)} ${m.batch}" for m in items]
+            if items.is_empty() { return result(if args.has("--all") { "No Requests." } else { "No open Requests." }) }
+            let lines: Vec<str> = []
+            for m in items {
+                let age = if m.state.is_open() { ui_age(f.now, m.created) } else { "ran ${ui_age(m.ended, m.created)}" }
+                lines.push("${m.id} ${f.label(m.from)} → ${f.label(m.to)} ${m.state.label()} $age ${clip(m.body, 120)} ${m.batch}")
+            }
             if ref.is_empty() || f.messages.contains(ref) { return result(std.text.join(lines, "\n")) }
             let open = [m.id.clone() for m in items if m.state.is_open()].len()
             let stands = if open == 0 { "complete." } else { "$open of ${items.len()} Requests open." }
@@ -276,10 +303,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 let lines: Vec<str> = []
                 for item in items {
                     let subject = if item.action.is_empty() { item.id.clone() } else { item.action.clone() }
-                    let desc = if item.kind == "message" || item.kind == "question" { f.message(item.action)?.body } else { item.summary.clone() }
-                    let history = if item.resolved == 0 { "" } else { " (resolved)" }
-                    if item.kind == "approval" { lines.push("$subject $desc$history") }
-                    else { lines.push("=== $subject from ${f.label(item.thread)} (${item.kind})$history\n$desc") }
+                    let desc = if item.kind == "message" || item.kind == "question" { f.told(f.message(item.action)?) } else { item.summary.clone() }
+                    let history = if item.resolved == 0 { "" } else { " (resolved ${local_time(item.resolved)})" }
+                    let mark = if item.kind == "approval" { "" } else { "=== " }
+                    lines.push("$mark$subject from ${f.label(item.thread)} (${item.kind})  ${local_time(item.created)}$history\n$desc")
                     if item.kind != "message" && item.resolved == 0 { lines.push("  ${item.how}") }
                 }
                 return result(std.text.join(lines, "\n"))

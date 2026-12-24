@@ -180,7 +180,7 @@ def responder():
     run("cancel", q, actor="owner")
     run("fail", "stuck", actor="owner")
     run("settle", "owner", data="late text")
-    assert run("wait", main, "--timeout", "2") == "stuck"
+    assert run("wait", main, "--timeout", "2").endswith("failed: stuck")
     assert "stuck" in run("cancel", main)
     run("send", "sub", "new")
     resumed = run("next", "sub", "--prompt")

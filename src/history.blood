@@ -109,12 +109,32 @@ pub fn recent_turns(mut db: bsqlite.Database, r: Response) -> Response needs { s
     result("${s[0..s.len()-1].trim()},\n  \"turns\": ${std.json.encode(page.rows)}\n}")
 }
 
-pub fn entry_line(entry: Entry) -> str {
+/// A stored time as a person reads it, in this computer's time zone.
+pub fn local_time(ms: u64) -> str needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: (std.num.min(ms, 9_223_372_036_854) * 1_000_000).to_i64() }
+    let at = std.time.local(t) catch { std.sys.IoError { .. } => return std.time.format_rfc3339(t) }
+    std.time.format_civil(at, "%Y-%m-%d %H:%M:%S")
+}
+
+pub fn entry_line(entry: Entry) -> str needs { std.sys.Clock } {
     let key = if entry.message.is_empty() { "" } else { " ${entry.message}" }
     let source = if entry.source.is_empty() { "" } else { " ${entry.source}" }
     let detail = if entry.event == "tool" { " ${entry.detail}" } else { "" }
-    terminal.sanitize("${entry.at} ${entry.event}$source$key ${entry.status} ${entry.text}$detail".trim())
+    terminal.sanitize("${local_time(entry.at)} ${entry.event}$source$key ${entry.status} ${entry.text}$detail".trim())
 }
+
+priv fn peek_header(home: str, call: Call, id: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let show = call.clone()
+    show.words = ["show", id.clone()]
+    let r = rpc(home, show)?
+    let t = std.json.decode<Peeked>(r.output) catch { std.json.Bad { .. } => return "Following $id. Ctrl-C stops." }
+    let state = if t.archived { "archived" } else if t.stopped { "stopped" } else if t.busy || !t.turn.is_empty() { "working" } else { "idle" }
+    terminal.sanitize("Following ${t.name} ($id): $state${if t.pid == 0 { "" } else { ", pid ${t.pid}" }}. Ctrl-C stops.")
+}
+
+/// The fields of `show` that peek's first line needs.
+@derive(std.Json)
+priv struct Peeked { name: str, archived: bool = false, stopped: bool = false, busy: bool = false, turn: Vec<str> = [], pid: u64 = 0 }
 
 pub fn peek(home: str, call: Call) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let args = parse_args(call.words[1..], ["--json", "--since=", "--limit=", "--once"])?
@@ -132,7 +152,7 @@ pub fn peek(home: str, call: Call) -> u8 needs { std.sys.Host } fails { std.sys.
         if r.code != 0 { return report(r, json)? }
         let page = std.json.decode<Page>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid history response" } }
         thread = page.thread.clone()
-        if first && !json { say("Following $thread")? }
+        if first && !json { say(peek_header(home, request, thread)?)? }
         if since.is_empty() { since = "0" }
         for row in page.rows {
             say(if json { std.json.encode(row) } else { entry_line(row) })?

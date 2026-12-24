@@ -67,7 +67,12 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
             let _ = rpc(home, call)?
             return 0
         }
-        if !watch { return report(r, json)? }
+        if !watch {
+            let code = report(r, json)?
+            // Said beside the output, which a script keeps.
+            if r.format.starts_with("aside ") && r.format.len() > 6 { std.sys.Stdio.eprintln("regent: ${r.format[6..]}") }
+            return code
+        }
         if previous is .None || (previous ?? "") != r.output {
             say(r.output)?
             previous = .Some(r.output.clone())
@@ -106,18 +111,23 @@ priv fn wait_for(home: str, c: Call, implicit: bool) -> u8 needs { std.sys.Host 
     let call = c.clone()
     call.id = ""
     let done: Vec<str> = []
+    let several = args.rest.len() > 1
     loop {
         let remaining: Vec<str> = []
         for id in args.rest {
             call.words = ["_wait", id.clone()]
             let r = rpc(home, call)?
             if r.code != 0 { return report(r, args.has("--json"))? }
-            let items = std.json.decode<Vec<Message>>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid wait response" } }
-            for m in items {
+            let items = std.json.decode<Vec<Waited>>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid wait response" } }
+            if items.len() > 1 { several = true }
+            for item in items {
+                let m = item.message
                 if m.state.is_open() { remaining.push(m.id.clone()); continue }
                 if done.contains(m.id) { continue }
                 done.push(m.id.clone())
-                if args.has("--json") { say(std.json.encode(m))? } else { say(m.reply)? }
+                if args.has("--json") { say(std.json.encode(m))? } else if several || !(m.state is .Done) { say(item.ending)? }
+                // One answer alone is all that a script asked for.
+                else { say(m.reply)? }
                 if implicit && !(m.state is .Done) { return 1 }
                 if args.has("--any") { return 0 }
             }

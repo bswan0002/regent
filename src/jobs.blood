@@ -55,7 +55,7 @@ pub fn completed(f: Fleet, response: Response) -> Response {
         if job.ended == 0 { return response.clone() }
         done.push(job.to_owned())
     }
-    if response.format == "create" { return creations_done(response.output, done) }
+    if response.format == "create" { return creations_done(f, response.output, done) }
     let r = response.clone()
     r.work = []
     for job in done {
