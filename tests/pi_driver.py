@@ -15,6 +15,7 @@ def peer():
     home = Path(os.environ["REGENT_HOME"])
     session = Path(sys.argv[sys.argv.index("--session") + 1])
     session.touch()
+    files = [session]
     lock = threading.RLock()
     state = dict(running=False, abort=False)
     steers = []
@@ -37,7 +38,14 @@ def peer():
 
     def run(text):
         emit(type="agent_start")
+        if "SWITCH" in text:
+            files.append(session.with_name("moved.jsonl"))
         user = message("user", text)
+        with files[-1].open("a") as rows:
+            print(json.dumps(dict(type="message", id=str(user["timestamp"]), message=user)), file=rows)
+        if "CRASH" in text and not (home / "crashed").exists():
+            (home / "crashed").touch()
+            os._exit(1)
         emit(type="message_start", message=user)
         while "HOLD" in text and not steers and not state["abort"]:
             time.sleep(.02)
@@ -80,7 +88,7 @@ def peer():
         if op == "prompt":
             threading.Thread(target=prompt, args=[call], daemon=True).start()
         elif op == "get_state":
-            answer(call, sessionFile=str(session), isStreaming=state["running"], pendingMessageCount=len(steers))
+            answer(call, sessionFile=str(files[-1]), isStreaming=state["running"], pendingMessageCount=len(steers))
         elif op == "get_commands":
             if (home / "no-list").exists():
                 emit(type="response", command=op, success=False, error="unknown command")
@@ -188,3 +196,16 @@ assert len(calls("abort")) >= 2
 assert "Continue where you left off" in done(late)
 assert sum("LATE" in c["message"] for c in calls()) == 1
 assert read("show", "pilot")["pid"] == process
+
+# An extension moves pi to another file. pi then saves an input there and dies before it says so. The receipt
+# is in the new file, so the input is continued, and the next process opens that file.
+old = Path(read("show", "pilot")["session"])
+run("send", "pilot", "SWITCH", "--wait")
+moved = read("show", "pilot")
+assert moved["session"] == moved["transcript"] == str(old.with_name("moved.jsonl")), moved["transcript"]
+crash = run("send", "pilot", "CRASH", "--ask")
+assert "Continue where you left off" in done(crash)
+assert sum("CRASH" in c["message"] for c in calls()) == 1
+after = read("show", "pilot")
+assert after["session"] == moved["session"] and after["pid"] != process
+assert "Continue where" in Path(after["session"]).read_text() and "CRASH" not in old.read_text()

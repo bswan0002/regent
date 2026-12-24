@@ -36,3 +36,12 @@ test "pi gets a skill command only for one listed skill from the selected file" 
     pick.path = ""
     assert pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill]}"), pick)?
 }
+
+test "pi's receipts are looked for in the file it moved to" {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: "pi", dir: "/", run: "r", session: "/s/old.jsonl", transcript: "/s/old.jsonl" })
+    f.pulse("a", Pulse { number: 1, op: "session", text: "/s/new.jsonl" })?
+    assert f.agent("a")?.session == "/s/new.jsonl" && f.agent("a")?.transcript == "/s/new.jsonl"
+    f.pulse("a", Pulse { number: 2, op: "session" })?
+    assert f.agent("a")?.transcript == "/s/new.jsonl"
+}
