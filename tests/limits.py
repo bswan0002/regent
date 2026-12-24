@@ -159,6 +159,41 @@ def limit_projects():
     assert made("mine", "--project", "beta", actor=None) == ("beta", "")
 
 
+def limit_targets():
+    """One bad target refuses the call, before any Thread, Request or workspace exists."""
+    project("alpha")
+    lead = thread("lead", "alpha")
+    thread("taken", "alpha")
+    make = f'echo run >> "{home}/ran"; pwd'
+    before = names()
+    good = dict(task="fine", name="good")
+    cases = [
+        (dict(task="x", role="missing"), "targets[1]", "missing"),
+        (dict(task="x", name="taken"), 'targets[1] ("taken")', "exists"),
+        (dict(task="x", name="good"), 'targets[1] ("good")', "exists"),
+        (dict(task="x", name="odd", parent="nobody"), 'targets[1] ("odd")', "nobody"),
+        (dict(task="x", overrides=dict(harness="cobol")), "targets[1]", "cobol"),
+        (dict(task="x", reply=["nobody"]), "targets[1]", "nobody"),
+        (dict(name="empty"), "", "task"),
+        (dict(task="x", tsk="typo"), "", "tsk"),
+    ]
+    for actor, extra in [(lead, []), (None, ["--project", "alpha", "--workspace", make])]:
+        for bad, label, why in cases:
+            for targets in [[good, bad], [good, bad, dict(task="last")]]:
+                refused = run("create", "-H", "none", *extra, "--targets", "-", actor=actor,
+                              data=json.dumps(targets), fail=True)
+                assert label in refused and why in refused, (bad, refused)
+    assert names() == before and read("requests", "--all") == []
+    assert not (home / "ran").exists()
+    # A default name steps aside for one that a later target gives.
+    out = read("create", "-H", "none", "--targets", "-", actor=lead,
+               data=json.dumps([dict(task="a"), dict(task="b", name="general-1")]))
+    assert [t["name"] for t in out["targets"]] == ["general-2", "general-1"], out
+    out = read("create", "-H", "none", "--project", "alpha", "--workspace", make, "--targets", "-",
+               data=json.dumps([good, dict(task="b")]))
+    assert (home / "ran").read_text() == "run\nrun\n", out
+
+
 def limit_wakes():
     settings.write_text("wake_budget=2\n")
     run("new", "from", "-H", "none")

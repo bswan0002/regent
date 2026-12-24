@@ -88,9 +88,11 @@ test_delivery() {
 test_batch() {
   $R new parent -H none
   $R new elsewhere -H none
-  json='[{"name":"one","task":"one","reply":["parent","creator"]},{"name":"two","task":"two","reply":["parent"]},{"task":"secret","name":"three","reply":[]},{"name":"four","role":"missing","task":"bad"}]'
-  result=$(echo "$json" | $R create -H none --parent parent --targets - --json) || { fail "batch: $result"; return; }
-  batch=$(echo "$result" | python3 -c 'import json,sys; b=json.load(sys.stdin); assert len(b["targets"])==4 and b["targets"][3]["error"]; print(b["batch"])') || { fail "partial result"; return; }
+  json='[{"name":"one","task":"one","reply":["parent","creator"]},{"name":"two","task":"two","reply":["parent"]},{"task":"secret","name":"three","reply":[]}'
+  echo "$json,{\"name\":\"four\",\"role\":\"missing\",\"task\":\"bad\"}]" | $R create -H none --parent parent --targets - 2>/dev/null && fail "a bad target"
+  $R show one >/dev/null 2>&1 && fail "a refused batch made a Thread"
+  result=$(echo "$json]" | $R create -H none --parent parent --targets - --json) || { fail "batch: $result"; return; }
+  batch=$(echo "$result" | python3 -c 'import json,sys; b=json.load(sys.stdin); assert len(b["targets"])==3 and not any(t["error"] for t in b["targets"]); print(b["batch"])') || { fail "batch result"; return; }
   $R set one --parent elsewhere
   $R next one >/dev/null; echo first | $R settle one
   is waiting "$($R next parent)" ""

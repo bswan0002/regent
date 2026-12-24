@@ -37,8 +37,6 @@ pub struct Limits {
     pub depth: u64
 }
 
-pub struct OverLimit { pub text: str }
-
 /// Read at each use, so an edit reaches Threads that already exist.
 pub fn child_limits(home: str, a: Agent) -> Limits needs { std.sys.Env, std.sys.Fs } fails { Fault, std.sys.IoError } {
     let cfg = read_settings(home)?
@@ -54,7 +52,7 @@ pub fn move_limits(home: str, a: Agent, args: Args, actor: str) -> Option<Limits
 
 /// Whether `a` and the Threads below it fit under `owner`: its parent, or the agent that
 /// created it when it has none.
-pub fn Fleet.fits(f: Fleet, a: Agent, owner: str, limits: Limits, act: str) fails { Fault, OverLimit } {
+pub fn Fleet.fits(f: Fleet, a: Agent, owner: str, limits: Limits, act: str) fails { Fault } {
     if a.once { return }
     let depth = 0u64
     for key in f.subtree(a.id) {
@@ -72,7 +70,7 @@ pub fn Fleet.fits(f: Fleet, a: Agent, owner: str, limits: Limits, act: str) fail
         depth += 1
     }
     if depth > limits.depth {
-        fail OverLimit { text: "max_child_depth (${limits.depth}) refuses this $act: ${a.name} would reach $depth levels below a Thread with no parent" }
+        fail Fault { text: "max_child_depth (${limits.depth}) refuses this $act: ${a.name} would reach $depth levels below a Thread with no parent" }
     }
     let live: Vec<str> = []
     for key in f.agents.keys_view() {
@@ -81,8 +79,8 @@ pub fn Fleet.fits(f: Fleet, a: Agent, owner: str, limits: Limits, act: str) fail
         if counted && !c.archived && !c.once && c.id != a.id { live.push(c.name.clone()) }
     }
     if live.len() >= limits.children {
-        let who = if live.is_empty() { "" } else { " (${std.text.join(live, ", ")})" }
-        fail OverLimit { text: "max_live_children (${limits.children}) refuses this $act: ${f.agent(owner)?.name} already has ${live.len()}$who. Archive finished children to make room." }
+        live.push(a.name.clone())
+        fail Fault { text: "max_live_children (${limits.children}) refuses this $act: ${f.agent(owner)?.name} would have ${live.len()} live children (${std.text.join(live, ", ")}). Archive finished children to make room." }
     }
 }
 
@@ -92,9 +90,7 @@ pub fn Fleet.place(mut f: Fleet, mut a: Agent, args: Args, limits: Option<Limits
     let parent = if args.has("--no-parent") { "" }
         else if args.get("--parent") is .Some(p) { f.find_thread(a.project, p)?.id } else { a.parent.clone() }
     f.validate_parent(a, parent)?
-    if !parent.is_empty() && parent != a.parent && limits is .Some(l) {
-        f.fits(a, parent, l, "move") catch { OverLimit { text } => fail Fault { text }, _ => ? }
-    }
+    if !parent.is_empty() && parent != a.parent && limits is .Some(l) { f.fits(a, parent, l, "move")? }
     let neighbor = args.get("--before") ?? (args.get("--after") ?? "")
     if neighbor.is_empty() && a.parent == parent && !a.archived { return }
     let side = if neighbor.is_empty() { "" } else { f.find_thread(a.project, neighbor)?.id }

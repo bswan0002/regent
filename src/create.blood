@@ -133,20 +133,25 @@ pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str)
     if args.has("--here") && all.len() != 1 { fail Fault { text: "--here opens a single Thread" } }
     let wake = args.get("--wake") ?? "all"
     if wake != "all" && wake != "each" { fail Fault { text: "use --wake all or each" } }
+    // One bad target refuses the call. Workspaces, layouts and hosts start only from a commit,
+    // so going back to this copy leaves nothing behind.
+    let before: Option<Fleet> = if all.len() > 1 { .Some(f.clone()) } else { .None }
     let batch = if all.len() > 1 { "batch-${f.sequence()}" } else { "" }
+    let named = [n for t in all if t.get("--name") is .Some(n)]
     let out: Vec<Creation> = []
     let work: Vec<str> = []
-    for target in all {
-        let item = create_one(home, mut f, input, target, actor, project, batch) catch {
-            // Refuses the whole call. The daemon drops the targets already made.
-            OverLimit { text } => fail Fault { text }
+    for i in 0..all.len() {
+        let item = create_one(home, mut f, input, all[i], actor, project, batch, named) catch {
             Fault { text } => {
-                if batch.is_empty() { fail Fault { text } }
-                Creation { error: text, name: target.get("--name") ?? target.get("--role") ?? "target" }
+                let .Some(old) = before else { fail Fault { text } }
+                f = old
+                let label = if all[i].get("--name") is .Some(n) { "targets[$i] (${j(n)})" } else { "targets[$i]" }
+                fail Fault { text: "$label: $text" }
             }
             std.sys.IoError { kind, path } => {
-                if batch.is_empty() { fail std.sys.IoError { kind, path } }
-                Creation { error: "$kind: $path", name: target.get("--name") ?? "target" }
+                let .Some(old) = before else { fail std.sys.IoError { kind, path } }
+                f = old
+                fail Fault { text: "targets[$i]: $kind: $path" }
             }
             _ => ?
         }
@@ -220,7 +225,7 @@ test "an agent gets a workspace command from a role and not from its call" {
     for by in ["thread-1", "hook:x", UNKNOWN] { assert (try workspace_script(own, role, by, true)).is_err() }
 }
 
-priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str) -> Creation needs { std.sys.Host } fails { Fault, OverLimit, std.sys.IoError, std.os.Errno } {
+priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str, named: [str]) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
     let cmd = c.words[0].clone()
     let wait = cmd == "run"
     if args.has("--brief") { fail Fault { text: "--brief is for set --harness" } }
@@ -268,7 +273,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
         i += 1
         let prefix = if wait { "run" } else { role.name.clone() }
         let candidate = "$prefix-$i"
-        if (try f.find_thread(project, candidate)).is_ok() { continue }
+        if (named.any { n => n == candidate }) || (try f.find_thread(project, candidate)).is_ok() { continue }
         // An archived Thread can leave its branch behind, and a command names one after the Thread.
         if !script.is_empty() && git_probe(dir, ["rev-parse", "--verify", "--quiet", "refs/heads/$candidate"])?.status is .Code(0) { continue }
         name = candidate

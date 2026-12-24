@@ -10,8 +10,7 @@ priv fn family(rows: [(str, str, str)]) -> Fleet {
 
 priv fn room(f: Fleet, id: str, owner: str, children: u64, depth: u64) -> bool {
     let a = f.agent(id) catch { Fault { .. } => return false }
-    f.fits(a, owner, Limits { children, depth }, "move") catch { OverLimit { .. } | Fault { .. } => return false }
-    true
+    (try f.fits(a, owner, Limits { children, depth }, "move")).is_ok()
 }
 
 test "a parentless Thread takes its creator's room and a run takes none" {
