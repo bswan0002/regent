@@ -30,7 +30,7 @@ Other commands ran as printed, with this run's ids and texts in place of the gui
 | `regent attach general-1` | Claude Code opened in a new Rex tab with the conversation. A typed turn ran, and `list` said `attached` |
 | `/exit` | Headless again, on the same session |
 | `regent send general-1 "Now add a CONTRIBUTING.md"` | Ran headless. The model got both the first task and the typed turn as context |
-| Attach in the middle of a turn | The TUI opened after the running tool, finished the turn, and the Request ended with its answer |
+| Attach in the middle of a turn | The TUI waited for the running tool, opened when it ended, finished the turn, and the Request ended with its answer |
 
 ## Write a role
 
@@ -82,6 +82,7 @@ Claude Code 2.1.357 asks in the TUI before it trusts an `--add-dir` directory, s
 - `create` left out the model, effort, permission mode, workspace, branch and where the Reply goes.
 - `peek` printed times in milliseconds since 1970. Inbox entries had no time, and `requests` no age.
 - The inbox and `wait` printed a failed Request's reason as if it were an answer.
+- In Rex, an attach while a tool ran was cancelled at once, without a word. Rex reports its size in a sequence that starts with Esc, and Esc cancels that wait.
 
 ## Still different
 

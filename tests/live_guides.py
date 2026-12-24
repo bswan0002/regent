@@ -140,6 +140,8 @@ class Shell:
         tools.mkdir()
         (tools / "regent").write_text(f'#!/bin/sh\nexec "{live.REGENT}" "$@"\n')
         (tools / "regent").chmod(0o700)
+        (tools / "wait-for-go").write_text(f'#!/bin/sh\nuntil [ -e "{root}/go" ]; do sleep .1; done\n')
+        (tools / "wait-for-go").chmod(0o700)
         env.update(PATH=f"{tools}:{env['PATH']}", REGENT_CONFIG_DIR=str(root / ".config/regent"), SHELL="/bin/sh")
         (root / ".gitconfig").write_text("[user]\nname=Fixture\nemail=fixture@invalid\n[init]\ndefaultBranch=main\n")
         (self.demo / "package.json").write_text('{"scripts":{"test":"node --test"}}\n')
@@ -260,8 +262,10 @@ def trust(shell, *more):
 
     Auto mode's safety check does not run against a scripted model, and Claude then denies Bash.
     These rules allow the few commands that the plans use in auto mode."""
-    (Path(shell.env["CLAUDE_CONFIG_DIR"]) / "settings.json").write_text(json.dumps(
-        dict(permissions=dict(allow=["Bash(git add:*)", "Bash(git commit:*)"]))))
+    path = Path(shell.env["CLAUDE_CONFIG_DIR"]) / "settings.json"
+    settings = json.loads(path.read_text()) if path.exists() else {}     # init enabled the plugin here
+    path.write_text(json.dumps(dict(settings, permissions=dict(
+        allow=["Bash(git add:*)", "Bash(git commit:*)", "Bash(wait-for-go)"]))))
     for path in (shell.demo, *more):
         harness_pty.prepare("claude", path, shell.env)
 
@@ -272,8 +276,7 @@ def first(s):
                      'I\'ve added README.md with a "Running the tests" section.']
     PLANS["Now add a CONTRIBUTING.md"] = [write("CONTRIBUTING.md", "Run the tests first.\n"), "Added CONTRIBUTING.md."]
     PLANS["TYPED which script runs them?"] = ["npm test runs them."]
-    PLANS["ONE MORE long task"] = [lambda cwd: tool("Read", file_path=f"{cwd}/README.md"), hold("more"),
-                                   lambda cwd: tool("Read", file_path=f"{cwd}/package.json"), hold("last"), "Finished in the TUI."]
+    PLANS["ONE MORE long task"] = [tool("Bash", command="wait-for-go", description="Wait"), hold("last"), "Finished in the TUI."]
     assert "regent init --model sonnet" in s.doc
     t = Terminal(s, "regent init --model sonnet")
     t.expect("project root?")
@@ -316,23 +319,23 @@ def first(s):
     assert README in context and "TYPED which script" in context
     # As main documents, attaching read the first Reply. A note asks for none.
     assert "I've added README.md" in s.run("regent inbox --all", quiet=False)
-    # Attaching in the middle of a turn: the TUI finishes it.
+    # Attaching while a tool runs: the TUI opens when the tool ends, and finishes the turn.
     mid = s.run('regent send general-1 "ONE MORE long task" --ask', quiet=False)
-    until(lambda: any(k == "ONE MORE long task" for k, *_ in seen))
-    # Claude declines channels in a profile with no login, so messages need the hook wake here.
-    opening = threading.Thread(target=lambda: s.changed(
-        "regent attach general-1", "regent attach general-1 --idle-wake hook", "no channel in a scratch profile"))
-    opening.start()
+    until(lambda: s.show("general-1")["using_tool"])
+    s.guide("regent attach general-1")
     time.sleep(2)
-    assert s.row("general-1")["mode"] != "attached"
-    gates["more"].set()
-    opening.join(60)
+    assert s.row("general-1")["mode"] == "attaching" and s.show("general-1")["using_tool"]
+    (s.root / "go").touch()
     pane = Pane(s, "general-1")
     gates["last"].set()
     pane.expect("Finished in the TUI.")
     until(lambda: s.show(mid)["state"] == "Done")
-    print("the last request of that turn came from the TUI:", seen[-1][2], [t for *_, t in seen])
-    assert seen[-1][2], "the headless host finished the turn"
+    assert any(tui for key, _, tui in seen if key == "ONE MORE long task"), "the headless host finished the turn"
+    # Claude turns channels down in a profile with no login, so Messages came through the hooks.
+    assert s.show("general-1")["idle_wake"] == "hook"
+    PLANS["Say it once"] = ["Said once."]
+    s.run('regent send general-1 "Say it once" --wait')
+    assert json.dumps(seen[-1][1]["messages"]).count("Say it once") == 1 and seen[-1][2]
     pane.type("/exit")
     until(lambda: s.row("general-1")["mode"] == "headless")
 
