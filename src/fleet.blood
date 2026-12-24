@@ -252,7 +252,6 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
     defer app.clear_status()
     let find = Finders.new()
     defer Finders.close(move find)
-    defer app.clear_status()
     app.drive(mut jobs, mut find)?
     0
 }

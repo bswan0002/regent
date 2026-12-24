@@ -123,6 +123,9 @@ priv fn pump(mut link: Link, mut child: std.sys.IoChild, input: str, mut t: Turn
         if sent == bytes.len() { child.close_stdin() }
         chunk.clear()
         let quiet = false
+        // A command can print its last line and exit right after a read gave up. Only a read that
+        // began after the exit shows that nothing is left, as a child of its own can hold the pipe.
+        let over = exit is .Some(_)
         if !closed {
             let n = child.read_stdout_within(mut chunk, if sent < bytes.len() { 2_000_000 } else { 50_000_000 }) catch {
                 std.sys.IoError { kind: .TimedOut, .. } => {
@@ -135,7 +138,7 @@ priv fn pump(mut link: Link, mut child: std.sys.IoChild, input: str, mut t: Turn
             closed = n == 0 && !quiet
         }
         if exit is .None { exit = if closed { child.wait_within(50_000_000)? } else { child.try_wait()? } }
-        if exit is .Some(_) && (closed || quiet) {
+        if exit is .Some(_) && (closed || (quiet && over)) {
             if line.len() > 0 { take_lines(b"\n", mut line, mut t)? }
             return exit
         }

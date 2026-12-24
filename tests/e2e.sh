@@ -550,6 +550,7 @@ test_closed_output_still_wakes_others() {
   is "answer" "$(cat "$REGENT_HOME/got")" hi
 }
 
+test_last_line() { python3 "$here/last_line.py" || fail "last line of a command"; }
 test_background_work_keeps_its_request() {
   $R new a -- sh -c '
     if [ "$REGENT_MESSAGE" = m1 ]; then (sleep 1; "$R" send human late) < /dev/null > /dev/null 2>&1 & else sleep 2; fi
