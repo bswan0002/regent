@@ -174,7 +174,9 @@ It takes the settings of a TOML role, except for hooks, which need TOML. These a
 
 A setting with no value counts as not set. Regent disables a role that sets a key twice.
 
-A Markdown role has one more setting, `workspace`: a shell command that makes the Thread's directory and prints it on its last line, as in `git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"`. Regent does not remove that directory. Only you can create a Thread from a role that has a `workspace` command. For Threads that agents create, use `isolation: isolated`.
+A Markdown role has one more setting, `workspace`: a shell command that makes the Thread's directory and prints it on its last line, as in `git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"`. Agents can create Threads from such a role too. `--isolation` on the command line replaces it.
+
+If the directory is a Git worktree that the command made, `regent archive` and `regent unarchive` treat it like [one of Regent's own](#workspaces). Regent leaves any other directory in place.
 
 ## Workspaces
 
