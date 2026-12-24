@@ -242,6 +242,10 @@ def pane():
                 until(lambda: not read("show", "bot")["using_tool"])
             else:
                 if action == "finish":
+                    # Rex reports its size in a sequence that starts with Esc. That is no Esc key.
+                    os.write(master, b"\x1b[48;24;80;384;640t")
+                    time.sleep(.5)
+                    assert wrapper.poll() is None, "a terminal's report cancelled the attach"
                     signal.touch()
                 else:
                     os.write(master, b"\x03")

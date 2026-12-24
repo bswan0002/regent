@@ -59,8 +59,9 @@ priv fn wait_tool(home: str, c: Call, a: Agent) -> bool needs { std.sys.Host, te
     for _ in 0..300 {
         let n = h.read(h.now() + 100_000_000, mut buf)
         if n < 0 { return false }
+        // A terminal's own reports, such as its size, also start with Esc.
+        if n == 1 && buf[0] == 27 { return false }
         for key in buf[0..n.to_u64()] {
-            if key == 27 { return false }
             if key == 3 {
                 let hurry = c.clone()
                 hurry.words = ["_hurry"]
