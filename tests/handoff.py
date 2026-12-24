@@ -91,7 +91,7 @@ class Proxy:
                 daemon.sendall(request)
                 answer = self.frame(daemon)
                 words = json.loads(request)["words"]
-                if self.lose.is_set() and words == ["_deliver"] and json.loads(answer).get("output"):
+                if self.lose.is_set() and words[:1] == ["_deliver"] and json.loads(answer).get("output"):
                     self.lose.clear()
                     self.lost.append(json.loads(answer)["output"])
                     continue
