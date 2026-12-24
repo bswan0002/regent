@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -163,6 +164,65 @@ def emergency():
     s = read("daemon", "status", env={"REGENT_DAEMON_IDLE_SECONDS": "1"})
     until(lambda: not endpoint().exists(), seconds=5)
     assert read("daemon", "status")["pid"] != s["pid"]
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def removed():
+    """Open mail and running work keep a daemon, but not once its store is gone."""
+    root = home / "gone"
+    env = {"REGENT_HOME": str(root)}
+    run("new", "manual", "-H", "none", env=env)
+    run("send", "manual", "--ask", "never answered", env=env)
+    note = home / "work-pid"
+    run("new", "worker", "--", "/bin/sh", "-c", f"cat >/dev/null; echo $$ > '{note}'; exec sleep 40", env=env)
+    run("send", "worker", "hold", env=env)
+    until(lambda: note.exists() and note.read_text().strip())
+    work = int(note.read_text())
+    daemon = read("daemon", "status", env=env)["pid"]
+    assert alive(daemon) and alive(work)
+    shutil.rmtree(root)
+    until(lambda: not alive(daemon), seconds=6)
+    until(lambda: not alive(work), seconds=6)
+    assert not root.exists()
+
+
+def replaced():
+    """A daemon that outlives its store leaves the files of the one that took its place alone."""
+    for name in ("swapped", "swapped under a long path " * 5):
+        root, aside = home / name.strip(), home / "aside"
+        env = {"REGENT_HOME": str(root), "REGENT_DAEMON_IDLE_SECONDS": "1"}
+        run("new", "before", "-H", "none", env=env)
+        old, before = read("daemon", "status", env=env)["pid"], endpoint(root)
+        # Hold this test's own daemon still, so that its cleanup always follows the replacement.
+        os.kill(old, signal.SIGSTOP)
+        try:
+            root.rename(aside)
+            env["REGENT_DAEMON_IDLE_SECONDS"] = "600"
+            run("new", "after", "-H", "none", env=env)
+            new = read("daemon", "status", env=env)["pid"]
+            files = {path: path.read_text() for path in (root / "generation", root / "live-build")}
+            assert new != old
+        finally:
+            os.kill(old, signal.SIGCONT)
+        until(lambda: not alive(old), seconds=6)
+        assert all(path.exists() and path.read_text() == text for path, text in files.items()), files
+        assert endpoint(root).is_socket() and not (root / "daemon.error").exists()
+        assert before == endpoint(root) or not before.parent.exists()
+        assert read("daemon", "status", env=env)["pid"] == new
+        assert [a["name"] for a in read("list", "--all", env=env)] == ["after"]
+        run("daemon", "stop", env=env)
+        assert not (root / "generation").exists() and not (root / "live-build").exists()
+        env["REGENT_HOME"] = str(aside)
+        assert [a["name"] for a in read("list", "--all", env=env)] == ["before"]
+        run("daemon", "stop", env=env)
+        shutil.rmtree(aside)
 
 
 globals()[sys.argv[1]]()

@@ -237,6 +237,8 @@ test_tui() {
 test_service() { python3 "$here/service.py" service || fail service; }
 test_long_path() { python3 "$here/service.py" long_path || fail "long paths"; }
 test_versions() { python3 "$here/service.py" versions || fail versions; }
+test_store_removed() { python3 "$here/service.py" removed || fail "removed store"; }
+test_store_replaced() { python3 "$here/service.py" replaced || fail "replaced store"; }
 test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
 test_launch_environment() { python3 "$here/launch_environment.py" || fail launch_environment; }
 test_compact() { python3 "$here/compact.py" || fail compact; }

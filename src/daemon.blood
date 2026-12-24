@@ -13,6 +13,16 @@ priv fn emergency(path: str) needs { std.sys.Fs, std.tasks.Tasks, std.os.Libc } 
     }
 }
 
+/// The lock is on a file, not on its name. Once a store is removed or replaced, the name leads
+/// nowhere or to another daemon's lock, and every other file under that path is not ours either.
+priv fn holds(lock: std.os.Fd, home: str) -> bool needs { std.sys.Fs } {
+    let .Ok(mine) = try std.sys.Fs.stat_fd(lock) else { return true }
+    match (try std.sys.Fs.lstat("$home/daemon.lock")) {
+        .Ok(now) => now.file_id() == mine.file_id()
+        .Err(std.sys.IoError { kind, .. }) => !(kind is .NotFound)
+    }
+}
+
 pub fn daemon(home: str) needs { std.tasks.Tasks, std.sys.Host, std.sys.ProcSys, std.os.Libc } fails { std.sys.IoError, std.os.Errno, Fault } {
     let lock = std.sys.Fs.open("$home/daemon.lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -20,9 +30,10 @@ pub fn daemon(home: str) needs { std.tasks.Tasks, std.sys.Host, std.sys.ProcSys,
         std.sys.IoError { kind: .WouldBlock, .. } => return
         _ => ?
     }
+    if !holds(lock, home) { return }
     let key = new_session("claude")?
     std.sys.Fs.write_atomic("$home/generation", key)?
-    defer std.sys.Fs.remove("$home/generation") catch { std.sys.IoError { .. } => () }
+    defer { if holds(lock, home) { std.sys.Fs.remove("$home/generation") catch { std.sys.IoError { .. } => () } } }
     let path = "$home/stop-$key"
     std.sys.Fs.remove("$home/daemon.error") catch { std.sys.IoError { .. } => () }
     scope {
@@ -30,7 +41,7 @@ pub fn daemon(home: str) needs { std.tasks.Tasks, std.sys.Host, std.sys.ProcSys,
         defer std.tasks.Task.cancel(move watcher)
         let patch = daemon_overlay(home)
         let error = try {
-            provide { std.sys.Env.Overlay(move patch) } { serve(home)? }
+            provide { std.sys.Env.Overlay(move patch) } { serve(home, lock)? }
             ""
         } catch {
             std.sys.IoError { kind, path } => "$kind: $path"
@@ -39,13 +50,13 @@ pub fn daemon(home: str) needs { std.tasks.Tasks, std.sys.Host, std.sys.ProcSys,
             e => "database: $e"
         }
         if !error.is_empty() {
-            std.sys.Fs.write_atomic("$home/daemon.error", error)?
+            if holds(lock, home) { std.sys.Fs.write_atomic("$home/daemon.error", error)? }
             fail Fault { text: error }
         }
     }
 }
 
-priv fn serve(home: str) needs { std.sys.Host, std.sys.ProcSys, std.os.Libc } fails { std.sys.IoError, std.os.Errno, bsqlite.Error, Fault } {
+priv fn serve(home: str, lock: std.os.Fd) needs { std.sys.Host, std.sys.ProcSys, std.os.Libc } fails { std.sys.IoError, std.os.Errno, bsqlite.Error, Fault } {
     let db = bsqlite.Database.open_rw("$home/regent.db")?
     defer bsqlite.Database.close(move db)
     let stored = storage_version(mut db)?
@@ -58,7 +69,7 @@ priv fn serve(home: str) needs { std.sys.Host, std.sys.ProcSys, std.os.Libc } fa
     }
     let service = Service { pid: std.sys.Process.pid(), build: current_build(), started: f.now }
     std.sys.Fs.write_atomic("$home/live-build", service.build)?
-    defer std.sys.Fs.remove("$home/live-build") catch { std.sys.IoError { .. } => () }
+    defer { if holds(lock, home) { std.sys.Fs.remove("$home/live-build") catch { std.sys.IoError { .. } => () } } }
     let fd = bind_api(home)?
     defer std.sys.Fs.close_quiet(move fd)
     let path = socket_path(home)?
@@ -78,6 +89,8 @@ priv fn serve(home: str) needs { std.sys.Host, std.sys.ProcSys, std.os.Libc } fa
     let stop = false
     while !stop {
         f.now = now_ms()
+        // Nobody can reach a daemon without its store, so open mail is no reason to stay.
+        if !holds(lock, home) { break }
         if may_sleep(f, idle, last) { break }
         // An agent's stop closes its own shell, so nobody may be left to ask for the end of it.
         if f.draining && f.drained() && (f.now > last + 1000 || f.now >= f.drain_until) { break }
