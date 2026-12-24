@@ -98,7 +98,9 @@ Agents use the same API as the human, through the CLI or eleven tools, so there 
 
 This keeps the record honest when a shell outlives its turn or a harness starts another one. It is not a security boundary. Every process runs as the same user and can read the database.
 
-A few commands are for the human only: the ones that edit project files, remove a workspace, stop the daemon, or mark mail as read. The `workspace` command of a Markdown role is one more. The caller's client runs it, and an agent's client may be in a sandbox. Agents use a project's workspace provider instead, which a worker runs.
+An agent can do what the human can. Its harness already decides what it may run, and a second gate in Regent would only stop work that the human allowed. The exceptions are few. An agent cannot pass a workspace command of its own, because Regent would run it outside every harness. It also cannot uninstall Regent.
+
+A hook has nobody in front of it, so what it may run is a list. It cannot answer for the human, reset a budget, change settings, or take over a terminal.
 
 ## Harnesses
 

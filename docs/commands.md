@@ -28,7 +28,7 @@ A name is free again once its Thread is archived, so a script that may run later
 
 ### Text and stdin
 
-Where a command takes `TEXT`, use `-` to read it from stdin. Put `--` before text that starts with a dash.
+Where a command takes `TEXT`, use `-` to read it from stdin. Put `--` before text that starts with a dash. For a reason, write `--reason=TEXT`.
 
 ### Durations
 
@@ -49,28 +49,35 @@ A duration is a number and a unit: `s`, `m`, `h`, or `d`. Units combine, as in `
 
 | Code | Meaning |
 | --- | --- |
-| `0` | the command worked. `wait` also returns `0` when a Request failed, so read what it prints. |
-| `1` | `send --wait`, when the Request failed or was cancelled |
-| `1` | `doctor`, when a check failed |
-| `1` | `daemon restart`, when it leaves a message stuck on its way to a TUI |
-| `1` | a file or the system failed, such as a file that is not there |
-| `2` | `wait --timeout`, when the time ran out |
-| `2` | `archive --if-idle` and `detach`, when they leave the Thread as it was |
-| `2` | Regent refused the command, for example for an unknown Thread or option |
+| `0` | The command worked. `wait` also returns `0` for a Request that failed, so read what it prints. |
+| `1` | Something failed: Regent refused the command, a file or the system failed, or `doctor` found a problem. `send --wait` and `ask --wait` return it when the Request failed or was cancelled. |
+| `2` | Nothing failed, and Regent left something as it was |
 
-With `--json`, an error is an object with an `error` field on stdout.
+Only three commands return `2`:
+
+- `wait --timeout`, when the time ran out
+- `archive --if-idle` and `rm`, when a Thread is not idle
+- `detach` from an agent or a hook, when it leaves your TUI open
+
+So a script can allow for a busy Thread and still notice a mistake: `regent archive fixer --if-idle || [ $? -eq 2 ]`.
+
+The reason goes to stderr. With `--json`, it goes to stdout as an object with an `error` field. `attach --here` returns the code of the harness.
 
 ### Callers
 
 An agent can run the same commands as you, and a command knows which Thread it runs in. A message from an agent's shell comes from that agent.
 
-Only you can run `init`, `doctor`, `uninstall`, `daemon stop`, `daemon restart`, `project add`, `project rename`, `project rm`, `workspace rm`, `seen`, `read`, `history --native`, and a `create` or `new` that has a workspace command.
+An agent can do what you can, within its harness's permissions, with three exceptions. Only you can run `uninstall`, pass `--workspace` to `create` or `new`, and open the configuration files from the Fleet.
 
-A hook can use only `create`, `send`, `list`, `show`, `inbox`, `roles`, `stop`, `archive`, `attach`, `detach`, `requests`, `hooks`, `history`, `peek`, `log`, `budget`, `cancel`, `pr`, and `summarize`.
+A hook can use fewer commands, because nobody reads what it does:
+
+- It can use `create`, `send`, `rename`, `stop`, `archive`, `unarchive`, `attach`, `detach`, `summarize`, and `pr`.
+- It can read with `list`, `show`, `inbox`, `roles`, `requests`, `wait`, `hooks`, `history`, `peek`, `log`, `budget`, `doctor`, `project list`, and `daemon status`.
+- It cannot use `--here`, `budget --reset`, or `history --native`.
 
 ### Your own commands
 
-`regent NAME` runs a program called `regent-NAME` from your `PATH` when there is no built-in command of that name. It receives the remaining arguments and the terminal, and its exit code becomes Regent's.
+`regent NAME` runs a program called `regent-NAME` from your `PATH` when there is no built-in command of that name. It receives the remaining arguments and the terminal, and its exit code becomes Regent's. If a signal ends it, the code is 128 plus the number of the signal.
 
 ## Setup
 
@@ -267,7 +274,7 @@ Stops a Thread and everything below it, takes them out of the Fleet, and frees t
 
 | Option | Meaning |
 | --- | --- |
-| `--if-idle` | do nothing if a Thread is busy or has open Requests, or if you typed in its TUI in the last 30 minutes |
+| `--if-idle` | do nothing if a Thread is working, has mail or open Requests, or is about to open a TUI, or if you typed in its TUI in the last 30 minutes |
 | `--force` | close a TUI that would otherwise prevent it |
 
 An agent cannot archive an attached Thread without `--force`.
@@ -411,7 +418,7 @@ Answers a question. The first answer counts. An agent can also use it to finish 
 
     regent requests [REQUEST | BATCH] [--mine] [--all]
 
-Lists the open Requests, or one Request or batch.
+Lists the open Requests, or one Request or batch. A batch starts with how its Replies arrive and how many of its Requests are open.
 
 | Option | Meaning |
 | --- | --- |
