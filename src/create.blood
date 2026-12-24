@@ -190,6 +190,34 @@ priv fn display_creation(r: CreateResult) -> Response {
     result(std.text.join(lines, "\n"))
 }
 
+/// The shell command that makes this Thread's directory, or "" for none. Regent runs it outside
+/// any harness, so an agent may choose a role that has one, but not the command or where it runs.
+priv fn workspace_script(args: Args, role: Role, speaker: str, placed: bool) -> str fails { Fault } {
+    if args.get("--workspace") is .Some(own) {
+        if !own.is_empty() && speaker != HUMAN { fail Fault { text: "only the human can pass --workspace. Use a role that has a workspace command" } }
+        return own
+    }
+    // An isolation named in the call replaces the role's own way to make a workspace.
+    if role.workspace.is_empty() || args.has("--isolation") { return "" }
+    if speaker != HUMAN && (args.has("--dir") || !placed) {
+        fail Fault { text: "the workspace command of role ${role.name} runs in its project or parent's directory, so give it one and no --dir" }
+    }
+    role.workspace.clone()
+}
+
+test "an agent gets a workspace command from a role and not from its call" {
+    let role = Role { name: "worker", workspace: "make" }
+    let own = parse_args(["-w", "mine"], THREAD_OPTIONS)?
+    let none = parse_args([], THREAD_OPTIONS)?
+    assert workspace_script(own, role, HUMAN, false)? == "mine"
+    assert workspace_script(none, role, HUMAN, false)? == "make"
+    assert workspace_script(none, role, "thread-1", true)? == "make"
+    assert workspace_script(parse_args(["--isolation", "shared"], THREAD_OPTIONS)?, role, "thread-1", true)?.is_empty()
+    assert (try workspace_script(none, role, "thread-1", false)).is_err()
+    assert (try workspace_script(parse_args(["-d", "/x"], THREAD_OPTIONS)?, role, "thread-1", true)).is_err()
+    for by in ["thread-1", "hook:x", UNKNOWN] { assert (try workspace_script(own, role, by, true)).is_err() }
+}
+
 priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
     let cmd = c.words[0].clone()
     let wait = cmd == "run"
@@ -213,13 +241,30 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let isolation = args.get("--isolation") ?? role.isolation
     if isolation != "shared" && isolation != "isolated" { fail Fault { text: "use --isolation shared or isolated" } }
     if isolation == "shared" && args.has("--branch") { fail Fault { text: "--branch needs isolated work" } }
+    let script = workspace_script(args, role, speaker, !project.is_empty() || !parent.is_empty())?
+    let shell = parent.is_empty() && !wait && (actor == HUMAN || actor.starts_with("hook:"))
+    if shell && isolation == "shared" && script.is_empty() && !project.is_empty() && !args.has("--project") && !args.has("--dir") {
+        let tree = p.worktree_at(c.cwd)
+        if !tree.is_empty() {
+            let branch = git_probe(tree, ["symbolic-ref", "--short", "--quiet", "HEAD"])?.stdout.trim()
+            let adopt = if branch.is_empty() { "a branch checked out there and --isolation isolated --branch BRANCH" } else { "--isolation isolated --branch $branch" }
+            fail Fault { text: "$tree is a worktree of project $project, and a shared Thread would run in ${p.info.root}. To run in this worktree, use $adopt. To run in the root, use --project $project" }
+        }
+    }
+    if !parent.is_empty() {
+        let above = f.agent(parent)?
+        if above.checkout.provider == SCRIPT && above.checkout.state == "creating" { fail Fault { text: "the workspace of ${above.name} is not ready" } }
+    }
     let name = if cmd == "new" { one(args, "name")? } else { args.get("--name") ?? "" }
     let i = 0u64
     while name.is_empty() {
         i += 1
         let prefix = if wait { "run" } else { role.name.clone() }
         let candidate = "$prefix-$i"
-        if (try f.find_thread(project, candidate)).is_err() { name = candidate }
+        if (try f.find_thread(project, candidate)).is_ok() { continue }
+        // An archived Thread can leave its branch behind, and a command names one after the Thread.
+        if !script.is_empty() && git_probe(dir, ["rev-parse", "--verify", "--quiet", "refs/heads/$candidate"])?.status is .Code(0) { continue }
+        name = candidate
     }
     validate_name(name)?
     if (try f.find_thread(project, name)).is_ok() { fail Fault { text: "$name already exists" } }
@@ -266,15 +311,11 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let task = if cmd == "create" && !args.rest.is_empty() { body(args.rest, "")? } else { "" }
     let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? role.reply }, parent, actor)?
     let origin = sent_for(f, c)?
-    let make = args.get("--workspace") ?? role.workspace
     a.account = account_key(a, role.launch_env)
     a.session = session_ref(home, a)?
-    if !make.is_empty() {
-        if actor != HUMAN { fail Fault { text: "use a configured workspace provider" } }
-        a.dir = workspace(make, a.dir, name)?
-    }
     if a.auto_attach && !args.has("--here") { let _ = request_layout(home, f, a, args, actor, c.origin, "")? }
     plan_workspace(mut f, mut a, p, args)?
+    if !script.is_empty() { plan_script(mut f, mut a, script) }
     if args.has("--here") { a.yield_until = f.now + 60_000 }
     else if a.auto_attach { let _ = queue_layout(home, mut f, mut a, args, actor, c.origin)? }
     name = a.name.clone()

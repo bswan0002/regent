@@ -556,13 +556,13 @@ obey" --wait > /dev/null
 }
 
 test_refusals() {
-  $R new 'a/b' 2> /dev/null && fail "a bad name"
+  $R new 'a//b' 2> /dev/null && fail "a bad name"
   $R new human 2> /dev/null && fail "the name human"
   $R send nobody hi 2> /dev/null && fail "an unknown agent"
   $R new x -H cobol 2> /dev/null && fail "an unknown harness"
   $R show ../lock 2> /dev/null && fail "a path as an id"
   $R new x > /dev/null; $R new x 2> /dev/null && fail "a taken name"
-  $R new Bot 2> /dev/null && fail "a name in capitals"
+  $R new Human 2> /dev/null && fail "the human's name in capitals"
   $R new m1 2> /dev/null && fail "a name that is a message's"
   $R _run ../x --after 2> /dev/null && fail "a path as an agent"
   $R new echoer -- cat > /dev/null

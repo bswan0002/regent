@@ -76,9 +76,30 @@ pub fn Fleet.place(mut f: Fleet, mut a: Agent, args: Args, actor: str) fails { F
     if side.is_empty() { a.order = index }
 }
 
+/// A Thread can have its branch's name, so `feat/x` and `ABC-12` are names. These are git's rules,
+/// without the characters that could confuse an address, a terminal or a message's heading.
+priv fn branch_like(name: str) -> bool {
+    if name.len() > 128 || name == "HEAD" || name.ends_with(".") || name.contains("..") { return false }
+    for part in name.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.starts_with("-") || part.ends_with(".lock") { return false }
+        for c in std.bytes.of_str(part) {
+            let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+test "a thread can be named after a branch" {
+    for good in ["fix-12.b_c", "feat/x", "CLDYFE-4739-send", "a/b/c"] { validate_name(good)? }
+    for bad in ["", ".x", "-x", "/x", "x/", "a//b", "a/../b", "../x", "a/.b", "a/-b", "x.lock", "x.", "a:b", "a b", "a\"]", "é", "HEAD", "human", "Human", "m12", "thread-1"] {
+        assert (try validate_name(bad)).is_err()
+    }
+}
+
 pub fn validate_name(name: str) fails { Fault } {
-    let reserved = name == HUMAN || is_message_id(name) || name.starts_with("thread-") || name.starts_with("batch-")
-    if !valid_name(name) || reserved { fail Fault { text: "invalid thread name $name" } }
+    let reserved = std.text.lower(name) == HUMAN || is_message_id(name) || name.starts_with("thread-") || name.starts_with("batch-")
+    if !branch_like(name) || reserved { fail Fault { text: "invalid thread name $name" } }
 }
 
 pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {

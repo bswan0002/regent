@@ -24,6 +24,10 @@ pub struct Workspace {
     pub repos: Vec<Checkout> = []
 }
 
+/// The provider of a workspace made by a role's `workspace` command or by `--workspace`.
+pub const SCRIPT: str = "script"
+
+/// `target` is the new name for a rename, and the shell command for a script's create.
 @derive(std.Json)
 priv struct WorkPlan {
     project: str, name: str, workspace: Workspace, force: bool = false, target: str = ""
@@ -139,7 +143,7 @@ pub fn plan_workspace(mut f: Fleet, mut a: Agent, p: Project, args: Args) needs 
     if !explicit {
         let stem = branch.clone()
         let n = 1u64
-        while (branches.any { b => collision(b, branch) }) || std.sys.Fs.exists(slot(root, branch))? || (try f.find_thread(a.project, branch)).is_ok() {
+        while (branches.any { b => collision(b, branch) || slot(root, b) == slot(root, branch) }) || std.sys.Fs.exists(slot(root, branch))? || (try f.find_thread(a.project, branch)).is_ok() {
             n += 1
             if n > 1000 { fail Fault { text: "no free branch for $stem" } }
             branch = "$stem-$n"
@@ -161,6 +165,13 @@ pub fn plan_workspace(mut f: Fleet, mut a: Agent, p: Project, args: Args) needs 
     a.dir = ws.path.clone()
     a.checkout = ws
     a.barrier = f.workspace_job(a, "create", false, "")
+}
+
+/// Its directory is known once the command has printed it. Its branch was the command's choice,
+/// so a rename leaves it alone.
+pub fn plan_script(mut f: Fleet, mut a: Agent, script: str) {
+    a.checkout = Workspace { state: "creating", provider: SCRIPT, root: a.dir.clone(), explicit: true }
+    a.barrier = f.workspace_job(a, "create", false, script)
 }
 
 pub fn Fleet.workspace_job(mut f: Fleet, a: Agent, op: str, force: bool, target: str) -> str {
@@ -189,6 +200,51 @@ priv fn verify_checkout(c: Checkout, branch: str) needs { std.sys.Host } fails {
     }
     let origin = git_in(c.repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?
     if git_in(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"])? != origin { fail Fault { text: "$path belongs to a different repository" } }
+}
+
+/// The directory named by the last line that a create command printed.
+priv fn printed_dir(out: str, cwd: str) -> str needs { std.sys.Fs } fails { Fault } {
+    let path = ""
+    for line in out.lines() { if !line.trim().is_empty() { path = line.trim() } }
+    if path.is_empty() { fail Fault { text: "workspace create did not print its directory" } }
+    directory(if path.starts_with("/") { path } else { std.path.join(cwd, path) })?
+}
+
+priv fn run_provider(mut cmd: std.sys.Command, op: str, cwd: str, move env: Vec<str>) -> str needs { std.sys.Host } fails { Fault } {
+    std.sys.in_dir(mut cmd, cwd)
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 600_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, .. } => fail Fault { text: "workspace $op: $kind" } }
+    if !(out.status is .Code(0)) { fail Fault { text: "workspace $op failed: ${out.stderr.trim()} [${out.status}]" } }
+    out.stdout.clone()
+}
+
+/// Regent removes only what the command made: a new linked worktree, on a branch, of the
+/// repository it ran in. Any other directory is used and left alone.
+priv fn scripted_workspace(mut plan: WorkPlan) needs { std.sys.Host } fails { Fault } {
+    let cwd = plan.workspace.root.clone()
+    let known = git_probe(cwd, ["worktree", "list", "--porcelain", "-z"])?
+    let heads = git_probe(cwd, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"])?.stdout.lines()
+    let env = clean_env()
+    env.push("REGENT_NAME=${plan.name}")
+    let cmd = captured(["/bin/sh", "-c", plan.target.clone()])
+    let path = printed_dir(run_provider(mut cmd, "create", cwd, move env)?, cwd)?
+    let ws = Workspace { provider: SCRIPT, root: cwd.clone(), path: path.clone(), explicit: true }
+    if known.status is .Code(0) && known.stdout.starts_with("worktree ") {
+        let fields = known.stdout.split("\u{0}")
+        let branch = git_probe(path, ["symbolic-ref", "--short", "--quiet", "HEAD"])?.stdout.trim()
+        let made = Checkout {
+            repo: fields[0][9..].clone(), path: path.clone(), source: cwd, made: !heads.contains(branch),
+            tip: if branch.is_empty() { "" } else { resolve_ref(path, "HEAD")? }
+        }
+        if !made.tip.is_empty() && !fields.contains("worktree $path") && (try verify_checkout(made, branch)).is_ok() {
+            ws.state = "ready"
+            ws.root = made.repo.clone()
+            ws.branch = branch
+            ws.repos.push(made)
+        }
+    }
+    plan.workspace = ws
 }
 
 priv fn provider_command(plan: WorkPlan, provider: Provider, op: str, existing: bool) -> str needs { std.sys.Host } fails { Fault } {
@@ -224,20 +280,11 @@ priv fn provider_command(plan: WorkPlan, provider: Provider, op: str, existing: 
     if existing { env.push("REGENT_WORKSPACE_BRANCH_EXISTS=1") }
     if op != "create" { env.push("REGENT_WORKSPACE_PATH=${ws.path}") }
     if plan.force { env.push("REGENT_WORKSPACE_FORCE=1") }
-    std.sys.in_dir(mut cmd, cwd)
-    cmd.env = .Some(move env)
-    cmd.timeout_ns = 600_000_000_000
-    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, .. } => fail Fault { text: "workspace $op: $kind" } }
-    if !(out.status is .Code(0)) { fail Fault { text: "workspace $op failed: ${out.stderr.trim()} [${out.status}]" } }
+    let out = run_provider(mut cmd, op, cwd, move env)?
     if op != "create" { return "" }
-    let path = ""
-    if preset {
-        path = std.json.Cursor.new(out.stdout).field("path")?.as_str()? catch { std.json.Bad { .. } => fail Fault { text: "wt did not return a path" } }
-    } else {
-        for line in out.stdout.lines() { if !line.trim().is_empty() { path = line.trim() } }
-    }
-    if path.is_empty() { fail Fault { text: "workspace create did not print its directory" } }
-    directory(if path.starts_with("/") { path } else { std.path.join(cwd, path) })?
+    if !preset { return printed_dir(out, cwd)? }
+    let path = std.json.Cursor.new(out).field("path")?.as_str()? catch { std.json.Bad { .. } => fail Fault { text: "wt did not return a path" } }
+    printed_dir(path, cwd)?
 }
 
 priv fn update_paths(mut ws: Workspace, root: str) {
@@ -363,7 +410,8 @@ priv fn remove_workspace(mut plan: WorkPlan, provider: Provider, automatic: bool
         ws.repos[i].tip = tip.clone()
         if plan.force { continue }
         let integrated = merged_into(c.repo, tip, c.repo, branch)? || (c.source != c.repo && std.sys.Fs.exists(c.source)? && merged_into(c.repo, tip, c.source, branch)?)
-        if integrated { prune.push(c.repo.clone()) }
+        // A command can check out a branch that was there before it. Keep that one.
+        if integrated { if ws.provider != SCRIPT || c.made { prune.push(c.repo.clone()) } }
         else if automatic && git_in(c.repo, ["for-each-ref", "--count=1", "--contains", tip, "--format=%(refname)", "refs/remotes"])?.is_empty() {
             fail Fault { text: "$branch has unpushed commits in ${c.repo}" }
         }
@@ -425,10 +473,16 @@ priv fn rename_workspace(mut plan: WorkPlan) needs { std.sys.Host } fails { Faul
 
 pub fn run_workspace(home: str, job: Job) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     let plan = std.json.decode<WorkPlan>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid workspace plan" } }
-    let p = project_for(home, plan.project, "")?
-    if p.info.root != plan.workspace.root { fail Fault { text: "project root changed" } }
-    let settings = provider(p)?
+    let settings = Provider { name: plan.workspace.provider.clone(), preset: "", base: "", create: "", remove: "", restore: "" }
+    let removing = job.op == "remove" || job.op == "archive"
+    // Git can remove a worktree without the project's file, which may be gone by then.
+    if plan.workspace.provider != SCRIPT && !(removing && plan.workspace.provider != "command") {
+        let p = project_for(home, plan.project, "")?
+        if p.info.root != plan.workspace.root { fail Fault { text: "project root changed" } }
+        settings = provider(p)?
+    }
     match job.op {
+        "create" if plan.workspace.provider == SCRIPT => scripted_workspace(mut plan)?
         "create" | "restore" => {
             let made: Vec<Checkout> = []
             make_workspace(mut plan, settings, job.op == "restore", mut made) catch {

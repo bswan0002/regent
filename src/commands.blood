@@ -67,23 +67,6 @@ pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoEr
     if a.harness == "exec" && a.command.is_empty() { fail Fault { text: "exec needs a command after --" } }
 }
 
-/// Runs a shell command that makes a directory for `name`, and takes its last line as the path.
-pub fn workspace(make: str, dir: str, name: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let cmd = captured(["/bin/sh", "-c", make.clone()])
-    std.sys.in_dir(mut cmd, dir)
-    let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "REGENT_NAME"]
-    env.push("REGENT_NAME=$name")
-    cmd.env = .Some(move env)
-    let out = std.sys.Process.run_status(cmd)?
-    if !(out.status is .Code(0)) { fail Fault { text: "the workspace command failed [${out.status}]\n${out.stderr.trim()}" } }
-    let path = ""
-    for line in out.stdout.lines() { if !line.trim().is_empty() { path = line.trim() } }
-    let full = std.sys.Fs.resolve(if path.starts_with("/") { path.clone() } else { std.path.join(dir, path) }) catch { std.sys.IoError { .. } => fail Fault { text: "the workspace command printed no directory: $path" } }
-    if path.is_empty() { fail Fault { text: "the workspace command printed no directory" } }
-    if !(std.sys.Fs.stat(full)?.kind is .Dir) { fail Fault { text: "the workspace command printed no directory: $path" } }
-    full
-}
-
 pub fn bytes_of(s: str) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.new()
     b.push_str(s)

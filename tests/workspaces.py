@@ -243,4 +243,218 @@ def wt():
     assert branch(path) == "wt-test"
 
 
-{"simple": simple, "branches": branches, "multi": multi, "commands": commands, "wt": wt}[sys.argv[1]]()
+def scripts():
+    """A role's own command and --workspace, from the human and from an agent."""
+    repo(root)
+    roles = root / ".regent/roles"
+    roles.mkdir(parents=True)
+    (roles / "worker.md").write_text("""---
+description: Works in its own worktree.
+workspace: git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME" && echo "../tree.$REGENT_NAME"
+---
+Work.
+""")
+    git(root, "add", ".")
+    git(root, "commit", "-m", "role")
+
+    def lifecycle(thread, actor=None):
+        path = Path(thread["dir"])
+        assert path == home / f"tree.{thread['name']}" and branch(path) == thread["name"] == thread["branch"], thread
+        assert thread["checkout"]["state"] == "ready", thread
+        (path / "local").write_text("unsaved")
+        run("archive", thread["id"], actor=actor)
+        assert (path / "local").read_text() == "unsaved"
+        assert "uncommitted" in read("show", thread["id"])["checkout"]["reason"]
+        (path / "local").unlink()
+        run("unarchive", thread["id"])
+        (path / thread["name"]).write_text("new\n")
+        git(path, "add", ".")
+        git(path, "commit", "-m", "changes")
+        tip = git(path, "rev-parse", "HEAD")
+        run("archive", thread["id"])
+        assert path.exists() and "unpushed" in read("show", thread["id"])["checkout"]["reason"]
+        run("workspace", "rm", thread["id"])
+        assert not path.exists() and git(root, "rev-parse", thread["name"]) == tip
+        run("unarchive", thread["id"])
+        assert git(path, "rev-parse", "HEAD") == tip
+        git(root, "merge", "--no-edit", thread["name"])
+        run("archive", thread["id"])
+        assert not path.exists()
+        git(root, "rev-parse", "--verify", f"refs/heads/{thread['name']}", fail=True)
+
+    caller = home / "caller.py"
+    caller.write_text("""import json, os, subprocess, sys
+call = {"name": "regent_create", "arguments": json.load(sys.stdin)}
+lines = [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}]
+out = subprocess.run([os.environ["REGENT_CLI"], "_tools"], input="".join(json.dumps(x) + "\\n" for x in lines),
+                     stdout=subprocess.PIPE, text=True, check=True).stdout
+print(json.loads(out)["result"]["content"][0]["text"])
+""")
+
+    # Without a project, below the agent that asks. Then in a declared project.
+    for declared in (False, True):
+        if declared:
+            declare()
+        boss = read("create", "--name", "boss", "-H", "none", cwd=root)["id"]
+        # The real tool server, with the credentials of a real turn.
+        run("new", f"agent-{int(declared)}", "--", sys.executable, str(caller), cwd=root)
+        target = {"role": "worker", "name": f"tool-{int(declared)}", "overrides": {"harness": "none"}}
+        made = json.loads(run("send", f"agent-{int(declared)}", json.dumps(target), "--wait", cwd=root))
+        assert made["name"] == target["name"], made
+        lifecycle(read("show", made["id"]))
+        made = read("create", "-r", "worker", "-H", "none", "--name", f"cli-{int(declared)}", actor=boss, cwd=root)
+        assert read("show", made["id"])["parent"] == boss
+        lifecycle(read("show", made["id"]))
+
+    loose, boss = [t["id"] for t in read("list", "--all") if t["name"] == "boss"]
+    if read("show", loose)["project"]:
+        loose, boss = boss, loose
+    # The command and its directory never come from an agent.
+    marker = root / "injected"
+    for args in (["-w", f"touch '{marker}'; pwd"], ["-r", "worker", "-w", f"touch '{marker}'; pwd"],
+                 ["-r", "worker", "-d", str(home)]):
+        assert "workspace" in run("create", "-H", "none", "--name", "bad", *args, actor=boss, cwd=root, fail=True)
+    evil = home / "evil/.regent/roles"
+    evil.mkdir(parents=True)
+    (evil / "evil.md").write_text(f"---\nworkspace: touch '{marker}'; pwd\n---\n")
+    run("create", "-r", "evil", "-H", "none", "--no-parent", actor=loose, cwd=home / "evil", fail=True)
+    assert not marker.exists()
+
+    # An isolation in the call replaces the role's command.
+    shared = read("create", "-r", "worker", "-H", "none", "--isolation", "shared", actor=boss, cwd=root)
+    assert read("show", shared["id"])["dir"] == str(root)
+    run("archive", shared["id"])
+
+    # The human's own command. A name that Regent picks avoids a branch left behind.
+    mine = 'git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME"; echo "../tree.$REGENT_NAME"'
+    run("new", "own", "-H", "none", "-w", mine, cwd=root)
+    lifecycle(read("show", "own", cwd=root))
+    git(root, "branch", "worker-1")
+    picked = read("create", "-r", "worker", "-H", "none", cwd=root)
+    assert picked["name"] == "worker-2", picked
+    git(root, "branch", "existing")
+    old = read("create", "-H", "none", "--name", "old", "-w", "git worktree add -q ../old existing; echo ../old", cwd=root)
+    # An existing branch outlives its Thread. Directories it did not make do too.
+    run("rename", old["id"], "older")
+    assert branch(home / "old") == "existing"
+    run("archive", old["id"])
+    assert not (home / "old").exists() and git(root, "rev-parse", "existing")
+    for n, command in enumerate(["pwd", f"echo '{home}/tree.worker-2'", "mkdir -p ../plain; echo ../plain",
+                                 "git worktree add -q --detach ../detached; echo ../detached"]):
+        kept = read("create", "-H", "none", "--name", f"kept-{n}", "-w", command, cwd=root)
+        where = Path(read("show", kept["id"])["dir"])
+        run("archive", kept["id"])
+        assert where.is_dir(), command
+        run("unarchive", kept["id"])
+        assert read("show", kept["id"])["dir"] == str(where)
+        run("archive", kept["id"])
+    run("archive", picked["id"])
+    assert not (home / "tree.worker-2").exists()
+    # A failure makes no live Thread, and the daemon answers while a command runs.
+    for command in ("true", "exit 3", "echo /nowhere"):
+        run("create", "-H", "none", "--name", "failed", "-w", command, cwd=root, fail=True)
+        run("show", "failed", cwd=root, fail=True)
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(read, "create", "-H", "none", "--name", "slow", "-w",
+                              f"touch '{home}/begun'; sleep 1; {mine}", cwd=root)
+        until(lambda: (home / "begun").exists())
+        assert read("list", "--all") and not pending.done()
+        run("daemon", "restart")
+        lifecycle(read("show", pending.result()["id"]))
+
+
+def foreign():
+    """Worktrees that Regent did not make, and Threads named after branches."""
+    repo(root)
+    (root / "sub").mkdir()
+    declare()
+    mine = home / "mine"
+    git(root, "worktree", "add", "-q", "-b", "feat/topic", str(mine))
+    (mine / "sub").mkdir()
+    run("new", "lead", "-H", "none", cwd=root)
+    for cwd in (mine, mine / "sub"):
+        assert [t["name"] for t in read("list", cwd=cwd)] == ["lead"]
+        refused = run("create", "-H", "none", cwd=cwd, fail=True)
+        assert f"{mine} is a worktree of project example" in refused and "--branch feat/topic" in refused, refused
+    named = read("create", "-H", "none", "--project", name, cwd=mine)
+    assert read("show", named["id"])["dir"] == str(root)
+    # The advice works, and the Thread can have the branch's name.
+    a = read("create", "-H", "none", "--isolation", "isolated", "--name", "feat/topic", "--branch", "feat/topic", cwd=mine)
+    a = read("show", a["id"])
+    assert a["project"] == name and a["dir"] == str(mine) and a["branch"] == "feat/topic"
+    assert read("show", "feat/topic", cwd=mine)["id"] == read("show", f"{name}:feat/topic", cwd=home)["id"] == a["id"]
+    run("send", "feat/topic", "hello", cwd=root)
+    assert "hello" in run("next", "feat/topic", cwd=root)
+    # A repository inside its project, from a worktree elsewhere, and unrelated ones.
+    other = repo(home / "other")
+    git(other, "worktree", "add", "-q", "-b", "side", str(home / "side"))
+    for cwd in (other, home / "side", home):
+        run("new", "outside", "-H", "none", cwd=cwd)
+        t = read("show", "outside", cwd=cwd)
+        assert t["project"] == "" and t["dir"] == str(cwd), t
+        run("archive", t["id"])
+    # A broken file still claims its worktrees. It never widens them to no project.
+    text = project.read_text()
+    project.write_text(text + "bogus=1\n")
+    assert "bogus" in run("create", "-H", "none", cwd=mine, fail=True)
+    project.write_text(text)
+
+    # Regent's own branches. Names that would share a directory do not.
+    b = make("feat/new")
+    assert b["name"] == b["branch"] == branch(Path(b["dir"])) == "feat/new"
+    assert b["dir"] == f"{root}.feat-new"
+    c = make("feat-new")
+    assert c["name"] == "feat-new-2"
+    run("rename", b["id"], "ABC-12/new")
+    assert branch(Path(b["dir"])) == "ABC-12/new"
+    for t in (b, c):
+        run("archive", t["id"])
+        assert not Path(t["dir"]).exists()
+    run("unarchive", b["id"])
+    assert branch(Path(b["dir"])) == "ABC-12/new"
+    for bad in ("../x", "a//b", "a/", "/a", "a:b", "a b", "human"):
+        make(bad, fail=True)
+
+
+def cycle():
+    """Adding and removing a project again and again keeps every file and Thread."""
+    repo(root)
+    texts = []
+    for n in range(4):
+        declare()
+        project.write_text(project.read_text() + f"# mine {n}\n")
+        texts.append(project.read_text())
+        a = make(f"kept-{n}")
+        (Path(a["dir"]) / "local").write_text(str(n))
+        run("project", "rm", name, fail=True)
+        run("archive", a["id"])
+        run("project", "rm", name)
+        assert not project.exists()
+        saved = sorted(project.parent.glob("example.toml.removed*"))
+        assert sorted(p.read_text() for p in saved) == texts, saved
+        assert (Path(a["dir"]) / "local").read_text() == str(n)
+        # Git needs no project file to remove what it made.
+        run("workspace", "rm", a["id"], fail=True)
+        run("workspace", "rm", a["id"], "--force")
+        assert not Path(a["dir"]).exists()
+    declare()
+    assert len([t for t in read("list", "--all", "--archived") if t["name"].startswith("kept-")]) == 4
+    run("unarchive", a["id"])
+    assert branch(Path(a["dir"])) == "kept-3"
+    run("archive", a["id"])
+    # Only the file knows a command provider's remove, so it stays while a workspace does.
+    project.write_text(project.read_text() + """
+[workspace]
+create='git worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH"; echo "$REGENT_WORKSPACE_SUGGESTED_PATH"'
+remove='git worktree remove --force "$REGENT_WORKSPACE_PATH"'
+""")
+    b = make("command")
+    (Path(b["dir"]) / "local").write_text("mine")
+    run("archive", b["id"])
+    assert "workspace rm" in run("project", "rm", name, fail=True)
+    run("workspace", "rm", b["id"], "--force")
+    run("project", "rm", name)
+
+
+{"simple": simple, "branches": branches, "multi": multi, "commands": commands, "wt": wt,
+ "scripts": scripts, "cycle": cycle, "foreign": foreign}[sys.argv[1]]()

@@ -104,17 +104,51 @@ pub fn declarations(home: str) -> Vec<Declaration> needs { std.sys.Fs, std.sys.E
 
 pub fn beneath(path: str, root: str) -> bool { !root.is_empty() && (path == root || path.starts_with("$root/")) }
 
-/// A nested project or an isolated checkout beats a wider, enclosing project.
-pub fn scope_at(home: str, f: Fleet, cwd: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
-    let best = ""
-    let size = 0u64
-    for p in declarations(home)? {
-        let paths = p.repos.clone()
-        paths.push(p.root.clone())
-        for path in paths {
-            if path.len() > size && beneath(cwd, path) { best = p.name.clone(); size = path.len() }
+priv fn from_dir(dir: str, path: str) -> str { if path.starts_with("/") { path.clone() } else { std.path.join(dir, path) } }
+
+/// The checkouts of the repository around `dir`, starting with the one that holds it. Fleet asks
+/// this at each poll, so it reads the files that link worktrees and does not start git.
+priv fn checkouts_at(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    try {
+        let own = dir.clone()
+        while !std.sys.Fs.exists("$own/.git")? {
+            let up = std.path.parent(own) ?? ""
+            if up.is_empty() || up == own { return out }
+            own = up
         }
-    }
+        out.push(own.clone())
+        let common = "$own/.git"
+        if !(std.sys.Fs.stat(common)?.kind is .Dir) {
+            let link = std.sys.Fs.read_text(common)?.trim()
+            if !link.starts_with("gitdir: ") { return out }
+            let target = link[8..].clone()
+            let entry = from_dir(own, target)
+            common = std.sys.Fs.resolve(from_dir(entry, std.sys.Fs.read_text("$entry/commondir")?.trim()))?
+        }
+        if common.ends_with("/.git") { out.push(common[0..common.len() - 5].clone()) }
+        if std.sys.Fs.exists("$common/worktrees")? {
+            for e in std.sys.Fs.list("$common/worktrees")? {
+                let link = std.sys.Fs.read_text("$common/worktrees/${e.name}/gitdir")?.trim()
+                if link.ends_with("/.git") { out.push(link[0..link.len() - 5].clone()) }
+            }
+        }
+    } catch { std.sys.IoError { .. } | std.Malformed { .. } => () }
+    out
+}
+
+/// The linked worktree of one of the project's repositories that holds `cwd`, or "".
+pub fn Project.worktree_at(p: Project, cwd: str) -> str needs { std.sys.Fs } {
+    let all = checkouts_at(cwd)
+    if all.is_empty() || p.info.repos.contains(all[0]) || !(all.any { c => p.info.repos.contains(c) }) { return "" }
+    all[0].clone()
+}
+
+/// A nested project or an isolated checkout beats a wider, enclosing project. Outside them all, a
+/// git worktree belongs to the project that has the same place in another checkout.
+pub fn scope_at(home: str, f: Fleet, cwd: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let projects = declarations(home)?
+    let (best, size) = claimant(projects, cwd)
     for key in f.agents.keys_view() {
         let .Some(a) = f.agents.get_view(key) else { continue }
         if !a.archived && !a.project.is_empty() && a.dir.len() > size && beneath(cwd, a.dir) {
@@ -122,7 +156,27 @@ pub fn scope_at(home: str, f: Fleet, cwd: str) -> str needs { std.sys.Fs, std.sy
             size = a.dir.len()
         }
     }
-    best
+    if !best.is_empty() || projects.is_empty() { return best }
+    let all = checkouts_at(cwd)
+    for i in 1..all.len() {
+        let (name, _) = claimant(projects, "${all[i]}${cwd[all[0].len()..]}")
+        if !name.is_empty() { return name }
+    }
+    ""
+}
+
+/// The project with the deepest directory around `path`, and that directory's length.
+priv fn claimant(projects: [Declaration], path: str) -> (str, u64) {
+    let best = ""
+    let size = 0u64
+    for p in projects {
+        let dirs = p.repos.clone()
+        dirs.push(p.root.clone())
+        for dir in dirs {
+            if dir.len() > size && beneath(path, dir) { best = p.name.clone(); size = dir.len() }
+        }
+    }
+    (best, size)
 }
 
 pub fn default_root(cwd: str) -> str needs { std.sys.Process } {
@@ -181,11 +235,17 @@ pub fn projects(home: str, mut f: Fleet, cwd: str, words: [str]) -> Response nee
     let remove = cmd == "rm"
     let name = if remove { "" } else { args.rest[1].clone() }
     let target = if remove { "$file.removed" } else { project_path(home, name)? }
+    let n = 1u64
+    // Each removal keeps its own file, so a later one never replaces it.
+    while remove && std.sys.Fs.exists(target)? { n += 1; target = "$file.removed-$n" }
     let ids: Vec<str> = []
     for id in f.agents.keys_view() {
         let .Some(a) = f.agents.get_view(id) else { continue }
         if a.project != old { continue }
         if remove && !a.archived { fail Fault { text: "archive ${a.name} first" } }
+        if remove && !a.barrier.is_empty() { fail Fault { text: "waiting for ${a.barrier}" } }
+        // Only this file holds the command that removes such a workspace.
+        if remove && a.checkout.provider == "command" && a.checkout.state == "kept" { fail Fault { text: "remove the workspace of ${a.name} first with workspace rm $id" } }
         if !remove && !a.archived && (try f.find_thread(name, a.name)).is_ok() { fail Fault { text: "${a.name} exists in $name" } }
         ids.push(id.clone())
     }
