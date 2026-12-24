@@ -147,17 +147,55 @@ test "a usage limit in a typed shared turn frees the Thread" {
     assert !f.agent("bot")?.busy && f.paused("shared")
 }
 
-test "input that joined a typed shared turn is Regent's from there, and its end frees the Thread" {
-    for how in ["final", "interrupted"] {
-        let f = on_server()?
-        let mid = ask(mut f, HUMAN, "bot", false)?
-        f.claim("bot")?
-        f.pulse("bot", Pulse { number: 1, op: "user" })?
-        if how == "interrupted" { f.cancel_for(mid, HUMAN, "")? }
-        f.pulse("bot", Pulse { number: 2, op: "begun" })?
-        f.pulse("bot", Pulse { number: 3, op: how.clone(), text: "both" })?
-        assert !f.agent("bot")?.busy && f.agent("bot")?.turn.is_empty()
-        assert !f.message(mid)?.state.is_open()
+/// Codex joined Regent's Request to the turn that the person just typed.
+priv fn joined_turn() -> (Fleet, str) fails { Fault } {
+    let f = on_server()?
+    let a = f.agent("bot")?
+    a.run = "r"
+    f.put_agent(a)
+    let mid = ask(mut f, HUMAN, "bot", false)?
+    f.claim("bot")?
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    f.pulse("bot", Pulse { number: 2, op: "begun" })?
+    f.pulse("bot", Pulse { number: 3, op: "read", id: f.message(mid)?.receipt.clone() })?
+    assert f.serving("bot")? == mid
+    (f, mid)
+}
+
+test "cancelling input that joined a typed shared turn leaves the turn running" {
+    for end in ["typed", "typed-failed", "final"] {
+        let (f, mid) = joined_turn()?
+        f.pulse("bot", Pulse { number: 4, op: "approval", id: "7", text: "command", data: "touch x" })?
+        f.cancel_for(mid, HUMAN, "")?
+        f.advance("bot")?
+        let held = f.agent("bot")?.pending
+        let stop = held[held.len() - 1].clone()
+        assert stop.op == "interrupt" && stop.data.is_empty()
+        // The turn can also end before its host hears of that.
+        if end != "final" {
+            f.pulse("bot", Pulse { number: 5, ack: stop.seq, op: "interrupted" })?
+            let a = f.agent("bot")?
+            assert a.busy && a.typed_turn() && a.turn.is_empty() && !a.interrupt && a.approvals.len() == 1
+        }
+        f.pulse("bot", Pulse { number: if end == "final" { 5 } else { 6 }, op: end.clone(), text: "theirs" })?
+        assert !f.agent("bot")?.busy && f.agent("bot")?.turn.is_empty() && !f.agent("bot")?.interrupt
+        assert f.message(mid)?.state is .Cancelled
+    }
+}
+
+test "the end of a turn that Regent's input joined answers it and frees the Thread" {
+    for end in ["final", "failed", "limit", "esc", "now"] {
+        let (f, mid) = joined_turn()?
+        if end == "now" {
+            f.post(Draft { to: "bot", from: "peer", body: "now", now: true })?
+            f.advance("bot")?
+            assert f.agent("bot")?.pending[0].op == "interrupt" && f.agent("bot")?.pending[0].data == "typed"
+        }
+        let op = if end == "esc" || end == "now" { "interrupted" } else { end.clone() }
+        f.pulse("bot", Pulse { number: 4, op, text: "both", data: if end == "esc" { "human" } else { "" } })?
+        assert !f.agent("bot")?.busy && f.agent("bot")?.turn.is_empty() && !f.agent("bot")?.runtime.stopping_typed
+        assert f.message(mid)?.state.is_open() == (end != "final" && end != "failed" && end != "limit")
+        assert end != "final" || f.message("$mid.r")?.body == "both"
     }
 }
 

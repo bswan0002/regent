@@ -33,6 +33,8 @@ priv struct Codex {
     unclaimed: bool = false
     /// Regent asked for this turn's interruption. Any other is the user's Esc.
     stopping: bool = false
+    /// The user typed this turn, which Regent's input can still join.
+    typed: bool = false
     /// Regent's prompt in Codex's queue, behind a turn that the user typed.
     queue_id: str = ""
     /// The prompt that Codex has and has not begun, by its receipt.
@@ -254,7 +256,7 @@ priv fn Codex.claim_turn(mut x: Codex, mut link: Link, client: str) needs { std.
         x.starting = false
         x.queue_id = ""
         x.sent = ""
-    }
+    } else { x.typed = !client.is_empty() }
     // Codex starts a turn by itself too, which is nobody speaking.
     let _ = link.send(if x.own { "begun" } else if client.is_empty() { "autonomous" } else { "user" }, x.turn, "", "")?
 }
@@ -294,8 +296,12 @@ priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> 
             }
             if x.starting { return true }
             if x.refresh_until > 0 { x.refresh_until = 0; x.turn = "" }
-            // The user's own turn stops only for a Message that was sent to interrupt it.
-            if x.own || (a.data == "typed" && !x.turn.is_empty()) {
+            // The user's own turn stops only for a Message that was sent to interrupt it. Regent's
+            // input that joined it cannot be taken out, so from here the turn is only theirs.
+            if x.own && x.typed && a.data != "typed" {
+                x.own = false
+                let _ = link.send("interrupted", "", "", "")?
+            } else if x.own || (a.data == "typed" && !x.turn.is_empty()) {
                 x.stopping = true
                 x.request(fd, "turn/interrupt", "{$thread,\"turnId\":${j(x.turn)}}")?
                 x.request(fd, "thread/backgroundTerminals/clean", "{$thread}")?
@@ -438,6 +444,7 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             x.turn = p.field("turn")?.str_or("id", "")?
             x.unclaimed = true
             x.own = false
+            x.typed = false
             x.stopping = false
             x.steers = []
             x.fatal = ""

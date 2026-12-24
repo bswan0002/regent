@@ -121,6 +121,7 @@ class Case:
     def attach(self):
         self.ui = NativeUI(live.REGENT, self.project, self.env, self.r, self.harness)
         self.until(lambda: self.show()["attached"])
+        self.esc_at = 0
         self.drawn = False
         self.settle(1.5)
 
@@ -163,13 +164,15 @@ class Case:
     def esc(self):
         """Each TUI only stops a turn that it shows as running. OpenCode asks twice."""
         if self.harness == "opencode":
-            self.settle(.8)
+            # Its count of Esc keys goes back to 0 five seconds after each key, also between two later ones.
+            self.settle(max(.8, self.esc_at + 6 - time.monotonic()))
             self.ui.text = ""
             self.key(b"\x1b")
             self.seen("again to interrupt", "again", seconds=5)
         else:
             self.settle(.8)
         self.key(b"\x1b")
+        self.esc_at = time.monotonic()
 
     def proof(self, key):
         return (self.project / f"proof-{key}").exists()
@@ -401,11 +404,13 @@ def withdraws_behind_a_typed_turn(c):
     c.settle(.6)
     c.r("cancel", mid)
     if c.harness == "codex":
-        # The host sent this input before it knew of the person's turn. Codex then answers both in one turn
-        # and cannot take one back, so that turn stops. tests/codex_driver.py covers what waits in its queue.
+        # The host sent this input before it knew of the person's turn. Codex answers both in that turn and
+        # cannot take one back, so the turn goes on. tests/codex_driver.py covers what waits in its queue.
         c.settle(1)
         open_gates["HOLD14"].set()
         c.until(lambda: not c.show()["busy"] and not c.show()["turn"] and not c.show()["pending"])
+        ended = c.turns()[-1]
+        assert ended["status"] == "done" and not ended["message"] and ended["text"].startswith("ack "), ended
         assert c.message(mid)["state"] == "Cancelled"
         c.done(c.ask("NEXT14"), "NEXT14")
         c.same_server(start)

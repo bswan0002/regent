@@ -54,7 +54,7 @@ pub fn Fleet.serving(f: Fleet, id: str) -> str fails { Fault } {
         if a.busy && a.turn_origin != "human" { return f.waiting_for(id) }
         return ""
     }
-    if (a.attached && !a.begun) || a.turn_origin == "human" { return "" }
+    if !a.begun && (a.attached || a.turn_origin == "human") { return "" }
     context(f.message(a.turn[0])?)
 }
 
@@ -426,10 +426,19 @@ priv fn Fleet.end_typed(mut f: Fleet, id: str, status: str, text: str) fails { F
     f.put_agent(a)
 }
 
+/// Codex can join Regent's input to the turn that the person just typed. It is theirs while it
+/// runs, so withdrawing that input leaves it alone. Its end, with nothing withdrawn, is Regent's.
+priv fn Fleet.part(mut f: Fleet, mut a: Agent) {
+    if !a.typed_turn() || !a.begun { return }
+    a.turn_origin = ""
+    f.put_agent(a)
+}
+
 /// Esc on a delivered turn keeps its Request open, as in end_attached_turn. Their stop
 /// also holds the inbox, or the server would run the same input again at once.
 priv fn Fleet.person_stopped(mut f: Fleet, id: str) fails { Fault } {
     let a = f.agent(id)?
+    f.part(mut a)
     if a.target is .Some(_) { f.settle(id, false, "stopped in the TUI")? }
     else if a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.verdict == "read" { f.end_turn(id, true, "", true)? }
     else { f.requeue(id, false)? }
@@ -771,8 +780,6 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "begun" => {
                 if a.scheduled <= f.now { a.scheduled = 0 }
                 a.begun = true
-                // Codex joined Regent's input to the person's turn, whose end now answers that input.
-                if a.typed_turn() { a.turn_origin = "" }
                 f.put_agent(a)
             }
             "deferred" => {
@@ -867,6 +874,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "limit" => {
+                f.part(mut a)
                 if a.interrupt {
                     if a.typed_turn() { f.end_typed(id, "failed", p.text)? }
                     f.requeue(id, false)?
@@ -878,6 +886,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 else { f.requeue(id, false)? }
             }
             "final" | "failed" => {
+                f.part(mut a)
                 if a.interrupt { f.requeue(id, false)? }
                 else {
                     if a.once && !a.turn.is_empty() {

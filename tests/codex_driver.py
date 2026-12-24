@@ -205,6 +205,47 @@ read_by(typed, row["clientUserMessageId"])
 end(typed, "both answered")
 assert run("wait", queued, "--timeout", "9") == "both answered"
 
+# It can also go out as a turn of its own, before Regent hears that the user started one. Codex joins the
+# two and has no call to take one back, so cancelling Regent's leaves the user's turn alone.
+for order in ("read, then cancelled", "cancelled, then read"):
+    queued = ask(order)
+    after += 1
+    row = sent("turn/start", after)
+    typed = begin("tui-" + order)
+    until(lambda: pilot()["busy"] and pilot()["turn_origin"] == "human")
+    if order.startswith("read"):
+        read_by(typed, row["clientUserMessageId"])
+        until(lambda: pilot()["begun"])
+    run("cancel", queued)
+    if order.startswith("cancelled"):
+        time.sleep(.4)
+        read_by(typed, row["clientUserMessageId"])
+    until(lambda: not pilot()["turn"] and not pilot()["pending"])
+    time.sleep(.3)
+    assert pilot()["busy"] and pilot()["turn_origin"] == "human" and not heard("turn/interrupt"), order
+    end(typed, "for the user, " + order)
+    until(lambda: not pilot()["busy"])
+    last = rows("turn")[-1]
+    assert (last["status"], last["text"], last["message"]) == ("done", "for the user, " + order, ""), last
+    assert state(queued) == "Cancelled"
+
+# Only a Message that says so stops such a turn.
+queued = ask("joined again")
+after += 1
+row = sent("turn/start", after)
+typed = begin("tui-now")
+read_by(typed, row["clientUserMessageId"])
+until(lambda: pilot()["begun"])
+urgent = ask("urgent", "--now")
+assert sent("turn/interrupt")["turnId"] == typed
+end(typed, status="interrupted")
+after += 1
+end(begin(sent("turn/start", after)["clientUserMessageId"]), "urgent answer")
+assert run("wait", urgent, "--timeout", "9") == "urgent answer"
+after += 1
+end(begin(sent("turn/start", after)["clientUserMessageId"]), "joined answer")
+assert run("wait", queued, "--timeout", "9") == "joined answer"
+
 # Codex can start a turn by itself. Nobody has spoken.
 before = pilot()["user_at"]
 turn = begin(None)
