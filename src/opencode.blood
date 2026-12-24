@@ -233,7 +233,7 @@ priv fn OpenCode.announce(mut x: OpenCode, mut link: Link) needs { std.sys.Host 
         if ask.told { continue }
         ask.told = true
         x.waiting.insert(id.clone(), ask.clone())
-        let _ = link.send(if ask.form { "dialog" } else { "approval" }, id, ask.tool, ask.detail)?
+        let _ = link.send(if ask.form { "dialog" } else if ask.session == x.session { "approval" } else { "side-approval" }, id, ask.tool, ask.detail)?
     }
 }
 
@@ -405,14 +405,8 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
             x.take_back(mut link)?
             for id in x.waiting.keys_view().to_vec() {
                 let .Some(ask) = x.waiting.lookup(id) else { continue }
-                // A subagent goes on after the turn, so its approval is still open. Tell it again,
-                // as the end of a turn clears the Thread's approvals.
-                if ask.session == x.session {
-                    let _ = x.waiting.remove(id)
-                } else {
-                    ask.told = false
-                    x.waiting.insert(id.clone(), ask)
-                }
+                // A subagent goes on after the turn, so its approval is still open, also in the inbox.
+                if ask.session == x.session { let _ = x.waiting.remove(id) }
             }
             let _ = link.send(op, "", x.answer, reset)?
             x.running = false

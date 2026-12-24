@@ -119,7 +119,7 @@ pub fn Fleet.limited(mut f: Fleet, id: str, text: str, reset: u64) fails { Fault
         return f.settle(id, false, "Stopped after hitting the usage limit right after each of 3 resets. Send a message to try again.")?
     }
     f.put_agent(a)
-    if a.attached || !f.resume_limits || a.turn.is_empty() {
+    if a.attached || !f.resume_limits || a.turn.is_empty() || a.typed_turn() {
         f.settle(id, false, text)?
     } else {
         f.requeue(id, false)?

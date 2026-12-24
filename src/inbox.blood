@@ -54,7 +54,7 @@ pub fn Fleet.serving(f: Fleet, id: str) -> str fails { Fault } {
         if a.busy && a.turn_origin != "human" { return f.waiting_for(id) }
         return ""
     }
-    if a.attached && !a.begun { return "" }
+    if (a.attached && !a.begun) || a.turn_origin == "human" { return "" }
     context(f.message(a.turn[0])?)
 }
 
@@ -82,12 +82,12 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
             f.resolve_notice("dialog/${d.to}")
         }
         let a = f.agent(d.to)?
-        if a.stopped || a.conflict || (costly(m) && f.wakes_free(a) == 0) {
+        if a.stopped || a.conflict || a.runtime.user_stop || (costly(m) && f.wakes_free(a) == 0) {
             m.held = true
             m.delivery = "held"
         } else if !f.can_deliver(a, m) { m.delivery = "paused" }
         else if a.target is .Some(_) { m.delivery = "queued" }
-        else if d.now && !a.turn.is_empty() && !a.attached {
+        else if d.now && !a.turn.is_empty() && !a.attached && !a.typed_turn() {
             a.interrupt = true
             f.put_agent(a)
             m.delivery = "interrupt"
@@ -140,6 +140,7 @@ pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
 pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     let a = f.agent(id)?
     if !a.turn.is_empty() || a.busy || a.stopped || a.archived || a.conflict { return [] }
+    if a.runtime.user_stop && a.target is .None { return [] }
     let open = f.open_messages()
     if f.wakes_free(a) == 0 {
         for m in mut open {
@@ -366,18 +367,9 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
     f.end_turn(id, ok, text, false)?
 }
 
-priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: bool) fails { Fault } {
-    let a = f.agent(id)?
-    if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
-    let asking = a.asks_on()
-    if !asking { f.expire(mut a, "its turn ended") }
-    if ok {
-        f.recovered(a)
-        a.consumed = true
-        a.failed_resumes = 0
-    }
-    // A final can cross a steer in the host stream. A steer still in the
-    // outbox was never acknowledged and must wake the next turn instead.
+/// A final can cross a steer in the host stream. A steer still in the
+/// outbox was never acknowledged and must wake the next turn instead.
+priv fn Fleet.recall_steers(mut f: Fleet, mut a: Agent) fails { Fault } {
     for action in a.pending {
         if action.op != "steer" || !a.turn.contains(action.id) { continue }
         let waiting = f.message(action.id)?
@@ -389,6 +381,78 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
         }
         a.turn = [mid.clone() for mid in a.turn if mid != action.id]
     }
+}
+
+/// An answer that dies with the turn. A subagent on a shared server outlives it, and still waits.
+priv fn Agent.turn_answer(a: Agent, p: Action) -> bool {
+    (p.op == "allow" || p.op == "session" || p.op == "deny") && !a.runtime.side_calls.contains(p.id)
+}
+
+/// A turn the person typed in a TUI, on a server that Regent can also steer and interrupt.
+pub fn Agent.typed_turn(a: Agent) -> bool { a.shared() && a.busy && a.turn_origin == "human" }
+
+/// The end of a turn the person typed in a TUI on a shared server. A steer it read is done.
+/// Its text belongs to the person, never to a Request.
+priv fn Fleet.end_typed(mut f: Fleet, id: str, status: str, text: str) fails { Fault } {
+    let a = f.agent(id)?
+    f.recall_steers(mut a)?
+    let left: Vec<str> = []
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if m.kind is .Note && m.verdict == "read" { f.finish(m, .Done, "", false) } else { left.push(mid.clone()) }
+    }
+    // A turn that Regent was told to stop is quiet, not one behind which its input is withdrawn.
+    let asked = a.interrupt
+    a.interrupt = false
+    let why = if a.runtime.stopping_typed { "" } else if status == "crashed" { "its host exited" } else { "its turn ended" }
+    f.expire(mut a, why, "", a.exit || status == "crashed")
+    a.interrupt = asked
+    a.pending = [p.clone() for p in a.pending if p.op != "steer" && !a.turn_answer(p)]
+    // The host still has to withdraw input of Regent's that is queued behind this turn.
+    if left.is_empty() || a.runtime.stopping_typed {
+        a.pending = [p.clone() for p in a.pending if p.op != "interrupt"]
+        a.interrupt = false
+        a.interrupt_sent = false
+    }
+    a.turn = []
+    a.turn_origin = HUMAN.clone()
+    f.record_turn(a, status, text)
+    a.turn = move left
+    a.turn_origin = ""
+    a.busy = false
+    a.begun = false
+    a.runtime.stopping_typed = false
+    a.activity = ""; a.runtime.preview = ""
+    f.put_agent(a)
+}
+
+/// Esc on a delivered turn keeps its Request open, as in end_attached_turn. Their stop
+/// also holds the inbox, or the server would run the same input again at once.
+priv fn Fleet.person_stopped(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if a.target is .Some(_) { f.settle(id, false, "stopped in the TUI")? }
+    else if a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.verdict == "read" { f.end_turn(id, true, "", true)? }
+    else { f.requeue(id, false)? }
+    f.hold_for_person(id)?
+}
+
+priv fn Fleet.hold_for_person(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    a.runtime.user_stop = true
+    f.put_agent(a)
+}
+
+priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: bool) fails { Fault } {
+    let a = f.agent(id)?
+    if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
+    let asking = a.asks_on()
+    if !asking { f.expire(mut a, "its turn ended", "", false) }
+    if ok {
+        f.recovered(a)
+        a.consumed = true
+        a.failed_resumes = 0
+    }
+    f.recall_steers(mut a)?
     // One that was accepted says nothing until its host names it read, dropped or unknown.
     if a.native() && !a.attached {
         for mid in a.turn.clone() {
@@ -410,7 +474,7 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
         a.turn = []
         a.pending = [p.clone() for p in a.pending if p.op != "prompt"]
     }
-    a.pending = [p.clone() for p in a.pending if p.op != "steer" && (asking || (p.op != "allow" && p.op != "session" && p.op != "deny"))]
+    a.pending = [p.clone() for p in a.pending if p.op != "steer" && (asking || !a.turn_answer(p))]
     f.record_turn(a, if interrupted { "interrupted" } else if ok { "done" } else { "failed" }, text)
     if ok && a.turn.is_empty() && a.busy && a.turn_origin != "human" { f.hand_back(a, text)? }
     if !a.turn.is_empty() {
@@ -459,8 +523,18 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
 
 pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     let a = f.agent(id)?
-    if crashed || !a.asks_on() { f.expire(mut a, if crashed { "its host exited" } else { "its turn was cut off" }) }
-    f.put_agent(a)
+    // An interrupt can also only withdraw Regent's input. The person's turn then goes on.
+    let typed = a.typed_turn()
+    if typed && (crashed || a.exit || a.run.is_empty() || a.runtime.stopping_typed) {
+        f.end_typed(id, if crashed { "crashed" } else { "interrupted" }, "")?
+        a = f.agent(id)?
+        typed = false
+    }
+    if !typed {
+        if crashed || !a.asks_on() { f.expire(mut a, if crashed { "its host exited" } else { "its turn was cut off" }, "", crashed) }
+        f.put_agent(a)
+    }
+    let kept: Vec<str> = []
     if crashed && a.target is .Some(_) && !a.turn.is_empty() {
         return f.settle(id, false, "the host exited before writing a brief")?
     }
@@ -471,6 +545,7 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     if !a.turn.is_empty() { f.record_turn(a, if crashed { "crashed" } else { "interrupted" }, "") }
     for m in f.open_messages() {
         if m.to != id || !(m.state is .Running) { continue }
+        if typed && m.kind is .Note && m.verdict == "read" { kept.push(m.id.clone()); continue }
         if a.once {
             // A command can have side effects. Its missing result is not permission to run it twice.
             f.finish(m, .Failed, if crashed { "wait host exited without reporting status" } else { "wait interrupted" }, true)
@@ -502,15 +577,17 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
             f.put_message(again)
         }
     }
-    a.turn = []
-    a.turn_origin = ""
-    a.busy = false
+    a.turn = move kept
     a.begun = false
     a.interrupt = false
     a.interrupt_sent = false
-    a.activity = ""; a.runtime.preview = ""
-    a.using_tool = false
-    a.tools = []
+    if !typed {
+        a.turn_origin = ""
+        a.busy = false
+        a.activity = ""; a.runtime.preview = ""
+        a.using_tool = false
+        a.tools = []
+    }
     a.pending = [p.clone() for p in a.pending if p.op != "prompt" && p.op != "steer" && p.op != "interrupt"]
     f.put_agent(a)
 }
@@ -604,7 +681,12 @@ pub fn Fleet.issue(mut f: Fleet, id: str, op: str, key: str, text: str, data: st
 
 pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     let a = f.agent(id)?
+    if a.typed_turn() {
+        f.end_typed(id, if a.exit { "interrupted" } else { "crashed" }, "")?
+        a = f.agent(id)?
+    }
     f.expire(mut a, "its host exited")
+    a.runtime.side_calls = []
     a.run = ""
     a.host = 0
     a.endpoint = ""
@@ -628,6 +710,8 @@ pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     a.reclaiming = false
     a.exit = false
     a.interrupt_sent = false
+    // The TUI was a client of the server that just ended.
+    if a.shared() && a.attached { a.closing_tui = true }
     a.holding = []
     a.background = false
     a.scheduled = 0
@@ -687,6 +771,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "begun" => {
                 if a.scheduled <= f.now { a.scheduled = 0 }
                 a.begun = true
+                // Codex joined Regent's input to the person's turn, whose end now answers that input.
+                if a.typed_turn() { a.turn_origin = "" }
                 f.put_agent(a)
             }
             "deferred" => {
@@ -723,15 +809,14 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "typed" | "typed-failed" => {
+                let ours = a.runtime.stopping_typed
+                let stopped = p.data == "interrupted" || ours
                 if p.op == "typed" { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
-                else { f.turn_failure(a, p.data, p.text) }
-                f.expire(mut a, "its turn ended")
-                f.record_turn(a, if p.op == "typed" { "done" } else { "failed" }, p.text)
-                a.turn_origin = ""
-                a.busy = false
-                a.begun = false
-                a.activity = ""; a.runtime.preview = ""
+                else if !stopped { f.turn_failure(a, p.data, p.text) }
                 f.put_agent(a)
+                f.end_typed(id, if p.op == "typed" { "done" } else if stopped { "interrupted" } else { "failed" }, p.text)?
+                // Esc is a TUI's. Without one, nobody is there to say what comes next.
+                if stopped && !ours && a.attached { f.hold_for_person(id)? }
             }
             "activity" | "tool" | "text" | "tool-end" => {
                 f.record(Entry { thread: id.clone(), event: p.op.clone(), message: a.turn.get_cloned(0) ?? "", text: p.text.clone(), detail: p.data.clone(), source: p.id.clone() })
@@ -743,9 +828,16 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 }
                 f.put_agent(a)
             }
-            "approval" => {
+            "approval" | "side-approval" => {
                 // Work the harness started itself asks too, so there may be no mail behind this.
-                if a.interrupt || a.exit {
+                let side = p.op == "side-approval"
+                if side && !a.runtime.side_calls.contains(p.id) {
+                    a.runtime.side_calls.push(p.id.clone())
+                    f.put_agent(a)
+                }
+                // Withdrawing Regent's input from behind a typed turn does not end that turn's calls.
+                let cut = a.interrupt && !side && (!a.typed_turn() || a.runtime.stopping_typed)
+                if cut || a.exit {
                     f.issue(id, "deny", p.id, "turn ended", "")?
                 } else if a.grants.contains("${p.text}\n${p.data}") {
                     f.issue(id, "allow", p.id, "", "")?
@@ -771,13 +863,20 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 // OpenCode says how a call was answered elsewhere. That one did not expire.
                 let answered = p.data == "once" || p.data == "always" || p.data == "reject"
                 f.expire(mut a, if answered { "" } else { "the harness withdrew it" }, p.id)
+                a.runtime.side_calls = [k.clone() for k in a.runtime.side_calls if k != p.id]
                 f.put_agent(a)
             }
             "limit" => {
-                if a.interrupt { f.requeue(id, false)? }
+                if a.interrupt {
+                    if a.typed_turn() { f.end_typed(id, "failed", p.text)? }
+                    f.requeue(id, false)?
+                }
                 else { f.limited(id, p.text, std.num.parse_u64(p.data) ?? 0)? }
             }
-            "interrupted" => f.requeue(id, false)?
+            "interrupted" => {
+                if p.data == "human" { f.person_stopped(id)? }
+                else { f.requeue(id, false)? }
+            }
             "final" | "failed" => {
                 if a.interrupt { f.requeue(id, false)? }
                 else {
@@ -791,6 +890,10 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 }
             }
             "gone" => {
+                if a.typed_turn() {
+                    f.end_typed(id, if a.exit { "interrupted" } else { "crashed" }, "")?
+                    a = f.agent(id)?
+                }
                 f.expire(mut a, "its host exited")
                 f.put_agent(a)
                 let missing = a.born && lost_error(a.harness, p.text)
@@ -849,19 +952,20 @@ pub fn Fleet.cut_off(f: Fleet, m: Message) -> bool { m.deliveries > 0 && f.expir
 priv fn Agent.asks_on(a: Agent) -> bool { a.harness == "claude" && !a.run.is_empty() && !a.attached && !a.interrupt }
 
 /// The calls that waited for an answer, or whose answer the host never took, did not run.
-/// With `key`, only that call. Without a `reason` it says nothing. It is silent too when someone
-/// stopped or interrupted the Thread, or takes its session into a TUI, which asks again itself.
-/// A shared server withdraws what its own TUI answered, so that is silent as well.
-priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "") {
+/// With `key`, only that call. Without `side`, not those of subagents that go on. Without a
+/// `reason` it says nothing. It is silent too when someone stopped or interrupted the Thread, or
+/// takes its session into a TUI, which asks again itself. A shared server withdraws what its own
+/// TUI answered, so that is silent as well.
+priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "", side: bool = true) {
     let calls: Vec<str> = []
     let waiting: Vec<Approval> = []
     for p in a.approvals {
-        if key.is_empty() || p.key == key { calls.push(clip("${p.tool} ${p.detail}".replace("\n", " "), 240)) } else { waiting.push(p.clone()) }
+        if (key.is_empty() || p.key == key) && (side || !a.runtime.side_calls.contains(p.key)) { calls.push(clip("${p.tool} ${p.detail}".replace("\n", " "), 240)) } else { waiting.push(p.clone()) }
     }
     let pending: Vec<Action> = []
     for p in a.pending {
         let answer = (p.op == "allow" || p.op == "session" || p.op == "deny") && !p.data.is_empty()
-        if answer && (key.is_empty() || p.id == key) { calls.push(clip(p.data.replace("\n", " "), 240)) } else { pending.push(p.clone()) }
+        if answer && (key.is_empty() || p.id == key) && (side || !a.runtime.side_calls.contains(p.id)) { calls.push(clip(p.data.replace("\n", " "), 240)) } else { pending.push(p.clone()) }
     }
     a.approvals = move waiting
     a.pending = move pending
@@ -908,7 +1012,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
         return
     }
     if a.shared() && f.now < a.yield_until && a.run.is_empty() && a.pending.is_empty() { f.issue(id, "connect", "", "", "")?; return }
-    if !a.turn.is_empty() {
+    if !a.turn.is_empty() || a.typed_turn() {
         if a.interrupt {
             if !a.interrupt_sent { f.issue(id, "interrupt", "", "", "")? }
             return
@@ -918,8 +1022,10 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
             if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) || !f.can_deliver(a, m) { continue }
             if m.now {
                 a.interrupt = true
+                a.runtime.stopping_typed = a.typed_turn()
                 f.put_agent(a)
-                f.issue(id, "interrupt", "", "", "")?
+                // Otherwise an interrupt only withdraws Regent's input and leaves the person's turn alone.
+                f.issue(id, "interrupt", "", "", if a.typed_turn() { "typed" } else { "" })?
                 return
             }
             if !m.steer || !(m.kind is .Note) || a.harness == "exec" { continue }
@@ -1053,6 +1159,7 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
     let count = 0u64
     if speech {
         a.stopped = false
+        a.runtime.user_stop = false
         if a.conflict {
             a.conflict = false
             a.lost = true
@@ -1063,7 +1170,7 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
         a.reclaim_failures = 0
     }
     a.spent = 0
-    if !a.stopped {
+    if !a.stopped && !a.runtime.user_stop {
         for m in f.open_messages() {
             if m.to != id || !m.held { continue }
             let free = m.clone()
@@ -1121,7 +1228,7 @@ pub fn Fleet.release_due(mut f: Fleet) fails { Fault } {
             let a = f.agent(m.to)?
             // Written before whatever has expired since, so it says nothing about that.
             if m.from == HUMAN && !a.stopped { f.release(m.to)?; a = f.agent(m.to)? }
-            m.held = a.stopped || (costly(m) && f.wakes_free(a) == 0)
+            m.held = a.stopped || a.runtime.user_stop || (costly(m) && f.wakes_free(a) == 0)
         }
         m.delivery = if m.held { "held" } else { "queued" }
         f.put_message(m)
