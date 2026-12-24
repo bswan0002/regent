@@ -119,17 +119,23 @@ priv fn echo_kind(e: Entry) -> str {
     if e.event == "turn" && e.status == "done" { "text" } else { e.event.clone() }
 }
 
-priv fn ChatHistory.merged(log: ChatHistory) -> Vec<Entry> {
+// Live and saved rows of one tool share its id, though Codex names it
+// differently in each. Nothing else has an id in both.
+priv fn echo_key(kind: str, e: Entry) -> str {
+    if kind == "tool" && !e.source.is_empty() { "tool/${e.source}" } else { "$kind/${hash_text(e.text)}" }
+}
+
+pub fn ChatHistory.merged(log: ChatHistory) -> Vec<Entry> {
     let all = log.rows.clone()
     let echoes: Map<str,u64> = Map.new()
     for e in log.rows {
         let kind = echo_kind(e)
         if kind != "text" && kind != "user" && kind != "tool" && kind != "compaction" { continue }
-        let key = "$kind/${hash_text(e.text)}"
+        let key = echo_key(kind, e)
         echoes.insert(key.clone(), 1 + (echoes.lookup(key) ?? 0))
     }
     for e in log.saved.rows {
-        let key = "${e.event}/${hash_text(e.text)}"
+        let key = echo_key(e.event, e)
         let matches = echoes.lookup(key) ?? 0
         if matches > 0 { echoes.insert(key, matches-1) }
         else { all.push(e.clone()) }
