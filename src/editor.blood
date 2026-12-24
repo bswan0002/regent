@@ -11,8 +11,11 @@ pub struct EditFile {
 
 pub fn Palette.edit(mut p: Palette, label: str, target: EditFile) {
     let index = p.files.len()
+    // The directories say nothing about a file, and could hold any letters.
+    let parts = target.path.split("/")
+    let file = parts[parts.len()-1].clone()
     p.files.push(target.clone())
-    p.entries.push(Choice { title: label.clone(), action: "edit", aliases: "config settings open ${target.path}", file: index })
+    p.entries.push(Choice { title: label.clone(), action: "edit", aliases: "config edit settings open ${target.scope} ${file}", file: index })
 }
 
 pub fn App.config_files(app: App, mut p: Palette) needs { std.sys.Host } {
