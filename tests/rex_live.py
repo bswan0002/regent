@@ -159,7 +159,7 @@ def run_fleet():
         # Slow to open and to close, as the real one is, so that both can be seen.
         slow = root / "claude"
         slow.write_text(f"""#!/bin/sh
-trap 'sleep 1.5; exit 0' TERM HUP INT
+trap 'sleep 3; exit 0' TERM HUP INT
 sleep 1.5
 "{Path(__file__).parent}/bin/claude" "$@" &
 wait

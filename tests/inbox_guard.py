@@ -34,7 +34,8 @@ def approvals():
     run("new", "bot")
     run("new", "other")
     tail = "rm -rf /tmp/fixture-tail"
-    long = {"command": "echo " + "padding " * 180 + "; " + tail}
+    # Too long for Chat at 24 rows, however short the path of the store below it is.
+    long = {"command": "echo " + "padding " * 230 + "; " + tail}
     message = ask("bot", long)
     with Tui(cols=80, rows=24, cwd=home) as t:
         t.expect("bot")
