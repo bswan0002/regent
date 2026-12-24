@@ -685,7 +685,9 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 }
             }
             "withdraw" => {
-                f.expire(mut a, "the harness withdrew it", p.id)
+                // OpenCode says how a call was answered elsewhere. That one did not expire.
+                let answered = p.data == "once" || p.data == "always" || p.data == "reject"
+                f.expire(mut a, if answered { "" } else { "the harness withdrew it" }, p.id)
                 f.put_agent(a)
             }
             "limit" => {
@@ -758,9 +760,9 @@ pub fn Fleet.expired(f: Fleet, id: str) -> bool { f.opened.contains("expired/$id
 pub fn Fleet.cut_off(f: Fleet, m: Message) -> bool { m.deliveries > 0 && f.expired(m.to) }
 
 /// The calls that waited for an answer, or whose answer the host never took, did not run.
-/// With `key`, only that call. Silent when someone stopped or interrupted the Thread, or takes
-/// its session into a TUI, which asks again itself. A shared server withdraws what its own TUI
-/// answered, so that is silent too.
+/// With `key`, only that call. Without a `reason` it says nothing. It is silent too when someone
+/// stopped or interrupted the Thread, or takes its session into a TUI, which asks again itself.
+/// A shared server withdraws what its own TUI answered, so that is silent as well.
 priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "") {
     let calls: Vec<str> = []
     let waiting: Vec<Approval> = []
@@ -775,7 +777,7 @@ priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "") {
     a.approvals = move waiting
     a.pending = move pending
     let tui = if a.shared() { a.attached && !key.is_empty() } else { a.attached || a.yield_until > f.now }
-    if calls.is_empty() || a.interrupt || a.stopped || a.archived || tui { return }
+    if calls.is_empty() || reason.is_empty() || a.interrupt || a.stopped || a.archived || tui { return }
     let text = std.text.join(calls, "; ")
     f.record(Entry { thread: a.id.clone(), event: "approval", status: "expired", text: reason.clone(), detail: text.clone() })
     f.notice(Alert { key: "expired/${a.id}", kind: "approval-expired", thread: a.id.clone(), sticky: true,

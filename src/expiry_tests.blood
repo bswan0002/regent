@@ -283,3 +283,29 @@ test "a typed turn whose approvals were all settled ends without an item" {
         assert !look(mut f).contains("approval")
     }
 }
+
+// OpenCode answers some calls itself. Allowing one for the session allows every waiting call that
+// the new rule covers, and declining one declines the others of its message.
+test "a call that was answered elsewhere has not expired" {
+    for reply in ["once", "always", "reject", "", "unheard of"] {
+        for asked_too in [false, true] {
+            let answered = reply == "once" || reply == "always" || reply == "reject"
+            let (f, id) = asked("opencode")?
+            f.pulse("a", Pulse { ack: 1, number: 4, op: "approval", id: "twin", text: "Bash", data: "pwd -P" })?
+            // The person's own answer to it can still be on its way.
+            if asked_too { f.decide(f.agent("a")?.approvals[1].id, "allow", "", HUMAN)? }
+            f.pulse("a", Pulse { ack: 1, number: 5, op: "withdraw", id: "twin", data: reply.clone() })?
+            assert look(mut f).contains("approval-expired") != answered
+            let left = f.agent("a")?.approvals
+            assert left.len() == 1 && left[0].key == "tool"
+            assert !(f.agent("a")?.pending.any { p => p.id == "twin" })
+            f.pulse("a", Pulse { ack: 1, number: 6, op: "withdraw", id: "tool", data: "once" })?
+            // Nothing is left to expire with the host, and an answered call holds no turn back.
+            f.pulse("a", Pulse { ack: 1, number: 7, op: "gone" })?
+            f.pulse("a", Pulse { number: 1, op: "reclaimed", data: "{}" })?
+            f.advance("a")?
+            assert look(mut f).contains("approval-expired") != answered
+            assert f.agent("a")?.turn == (if answered { [id.clone()] } else { [] })
+        }
+    }
+}
