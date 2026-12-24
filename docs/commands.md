@@ -286,6 +286,8 @@ Stops a Thread and everything below it, takes them out of the Fleet, and frees t
 
 An agent cannot archive an attached Thread without `--force`.
 
+If the Thread is already archived, the command fails. With `--if-idle` it succeeds and changes nothing, so a hook can run it twice. Name the Thread by its id there, because its name stops working once it is archived.
+
 `regent rm` is the same as `regent archive --if-idle`.
 
 ### regent unarchive
