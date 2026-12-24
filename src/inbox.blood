@@ -865,7 +865,9 @@ priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "") {
     }
     a.approvals = move waiting
     a.pending = move pending
-    let tui = if a.shared() { a.attached && !key.is_empty() } else { a.attached || a.yield_until > f.now }
+    // Until the host takes "detached", what it withdraws was answered in the TUI.
+    let leaving = a.attached || a.pending.any { p => p.op == "detached" }
+    let tui = if a.shared() { leaving && !key.is_empty() } else { a.attached || a.yield_until > f.now }
     if calls.is_empty() || reason.is_empty() || a.interrupt || a.stopped || a.archived || tui { return }
     let text = std.text.join(calls, "; ")
     f.record(Entry { thread: a.id.clone(), event: "approval", status: "expired", text: reason.clone(), detail: text.clone() })

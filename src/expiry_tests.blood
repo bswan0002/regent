@@ -334,3 +334,16 @@ test "a background agent of Claude's still waits for its answer after the turn" 
         assert g.agent("a")?.approvals.is_empty() && look(mut g).contains("approval-expired")
     }
 }
+
+test "a call answered just before the TUI closed is quiet until the host hears of the detach" {
+    for heard in [false, true] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: "codex", dir: "/", run: "r", born: true, attached: true })
+        f.pulse("a", Pulse { number: 1, op: "approval", id: "7", text: "Bash", data: "pwd" })?
+        provide { std.sys.MemFs } { f.detach("a")? }
+        assert f.agent("a")?.pending[0].op == "detached"
+        f.pulse("a", Pulse { ack: if heard { 1 } else { 0 }, number: 2, op: "withdraw", id: "7" })?
+        assert f.agent("a")?.approvals.is_empty()
+        assert look(mut f).contains("approval-expired") == heard
+    }
+}
