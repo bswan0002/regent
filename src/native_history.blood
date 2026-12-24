@@ -153,11 +153,10 @@ pub fn NativePage.refreshed(saved: NativePage, latest: NativePage, loaded: bool)
     let first = latest.rows[0].source.clone()
     let out = latest.clone()
     out.rows = []
-    let joined = false
-    for e in saved.rows {
-        if e.source == first { joined = true; break }
+    let joined = for e in saved.rows {
+        if e.source == first { break true }
         out.rows.push(e.clone())
-    }
+    } else { false }
     if !joined { return latest.clone() }
     for e in latest.rows { out.rows.push(e.clone()) }
     out.before = saved.before

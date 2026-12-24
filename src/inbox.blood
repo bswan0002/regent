@@ -937,7 +937,9 @@ pub fn Fleet.reclaimed(mut f: Fleet, agent: Agent, report: Receipts) fails { Fau
         let .Some(item) = f.messages.get_view(mid) else { continue }
         if item.to != a.id || !a.reclaim.contains(item.receipt) || !(item.state is .Queued) { continue }
         let m = item.to_owned()
-        if m.verdict != "read" { m.verdict = report.verdict(m.receipt) }
+        let saved = report.verdict(m.receipt)
+        // It was reported as read, and the server died before it saved it.
+        if m.verdict != "read" { m.verdict = saved.clone() } else if saved == "unread" { m.verdict = "unknown"; m.continuation = false }
         if m.verdict == "read" {
             a.consumed = true
             m.continuation = m.usage.is_empty()
@@ -946,7 +948,7 @@ pub fn Fleet.reclaimed(mut f: Fleet, agent: Agent, report: Receipts) fails { Fau
         m.resumed = m.verdict != "unread" || m.continuation
         if m.usage.is_empty() { m.delivery = m.verdict.clone() }
         f.put_message(m)
-        f.record(Entry { thread: a.id.clone(), event: "reclaimed", message: mid.clone(), source: m.receipt.clone(), status: m.verdict.clone(), detail: report.verdict(m.receipt) })
+        f.record(Entry { thread: a.id.clone(), event: "reclaimed", message: mid.clone(), source: m.receipt.clone(), status: m.verdict.clone(), detail: saved })
     }
     a.reclaim = []
     a.reclaiming = false

@@ -53,9 +53,13 @@ priv fn NativePage.open_message(mut page: NativePage, s: NativeSource, id: str, 
 /// moment, which says nothing about what we already read.
 pub fn read_sql(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } {
     sql_history(s, before, parent) catch {
-        bsqlite.Error.Busy => NativePage { warning: "Native history busy", busy: true }
-        _ => NativePage { warning: "Native history unavailable" }
+        why => sql_failed(why)
     }
+}
+
+priv fn sql_failed(why: bsqlite.Error) -> NativePage {
+    let busy = why is .Busy
+    NativePage { warning: "Native history ${if busy { "busy" } else { "unavailable" }}", busy }
 }
 
 priv fn sql_history(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -136,8 +140,7 @@ pub fn codex_history(s: NativeSource, before: u64, parent: str) -> NativePage ne
     let state = "$dir/state_5.sqlite"
     if snapshot(state).ino == 0 { return missing }
     let file = rollout_path(state,s.session) catch {
-        bsqlite.Error.Busy => return NativePage { warning: "Native history busy", busy: true }
-        _ => return missing
+        why => return sql_failed(why)
     }
     if !file.contains("/sessions/") && !file.contains("/archived_sessions/") { return missing }
     if !file.starts_with("/") || (!file.ends_with(".jsonl") && !file.ends_with(".jsonl.zst")) { return missing }

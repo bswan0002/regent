@@ -81,6 +81,15 @@ test "Claude's ids are found in a rewritten transcript, and their absence there 
     let base = f.clone()
     f.recover_file("a")?
     assert f.message("m")?.verdict == "unread"
+    // Claude said that it took the prompt, and died before it saved it.
+    f = base.clone()
+    f.evidence(f.agent("a")?, "uuid-1", "read", "uuid-1")?
+    f.recover_file("a", true)?
+    assert f.message("m")?.verdict == "read"
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == "unknown"
+    f.requeue("a", true)?
+    assert !f.message("m")?.continuation && f.message("m")?.state is .Queued
     // The same length or longer, in the same inode.
     rewrite(path, "${claude_line("uuid-1")}${claude_line("after")}")?
     f = base.clone()
@@ -166,4 +175,22 @@ test "only a prompt from elsewhere holds a cold session, and a replaced file los
     f.native_ready(dir.path(), "a")?
     assert !f.agent("a")?.born && f.agent("a")?.transcript.is_empty()
   }
+}
+
+test "a server that lost an input it reported gets the whole input again" {
+    let f = world_on("", "codex")
+    let a = f.agent("a")?
+    a.reclaim = ["uuid-1"]
+    f.put_agent(a)
+    let m = f.message("m")?
+    m.verdict = "read"
+    m.continuation = true
+    m.state = .Queued
+    f.put_message(m)
+    let base = f.clone()
+    f.reclaimed(a, Receipts {})?
+    assert f.message("m")?.verdict == "unknown" && !f.message("m")?.continuation
+    f = base.clone()
+    f.reclaimed(a, Receipts { complete: false })?
+    assert f.message("m")?.verdict == "read" && f.message("m")?.continuation
 }

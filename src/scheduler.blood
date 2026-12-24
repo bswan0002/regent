@@ -247,7 +247,7 @@ pub fn from_host(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.H
         return result(std.json.encode(HostConfig { agent: a, instructions }))
     }
     let p = std.json.decode<Pulse>(c.input) catch { std.json.Bad { .. } => fail Fault { text: "bad host event" } }
-    if (p.op == "gone" || p.op == "interrupted") && p.number > a.received { f.recover_file(a.id)? }
+    if (p.op == "gone" || p.op == "interrupted") && p.number > a.received { f.recover_file(a.id, p.op == "interrupted")? }
     let next = f.pulse(a.id, p)?
     if next.op == "prompt" || next.op == "steer" { f.checkpoint(a.id, next.data, next.text, next.skills.native)? }
     result(std.json.encode(next))

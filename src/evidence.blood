@@ -351,8 +351,26 @@ priv fn Message.wrote(m: Message, row: PiRow) -> bool {
     m.before(row) && (row.hashes.any { h => h == m.prompt_hash || h == m.skill_hash })
 }
 
+/// A harness reports an input as read before it saves it. If it died in between,
+/// the session does not have the input, so never ask it to continue from there.
+pub fn Fleet.unsaved(mut f: Fleet, mid: str) fails { Fault } {
+    let m = f.message(mid)?
+    if m.verdict != "read" { return }
+    m.verdict = "unknown"
+    m.delivery = "unknown"
+    m.native_id = ""
+    f.put_message(m)
+}
+
+priv fn Fleet.settle_file(mut f: Fleet, a: Agent, m: Message, verdict: str, row: str, live: bool) fails { Fault } {
+    if m.verdict != "read" || verdict == "read" { return f.evidence(a, m.receipt, verdict, row)? }
+    // An attached TUI can take an input in a form of its own.
+    if live || a.attached { return }
+    for mid in a.turn { if f.message(mid)?.receipt == m.receipt { f.unsaved(mid)? } }
+}
+
 /// Settles what the session file shows about the inputs of the current turn.
-/// `live` says that the TUI holding them still runs.
+/// `live` says that the process holding them still runs and can write more.
 pub fn Fleet.recover_file(mut f: Fleet, id: str, live: bool = false) needs { std.sys.Fs } fails { Fault } {
     let a = f.agent(id)?
     if a.transcript.is_empty() { return }
@@ -366,13 +384,13 @@ pub fn Fleet.recover_file(mut f: Fleet, id: str, live: bool = false) needs { std
     }
     if a.harness == "claude" {
         for m in sent {
-            if m.verdict == "read" { continue }
+            if m.verdict == "read" && (live || a.attached) { continue }
             let found = scan(a.transcript, m.checkpoint, true, [m.receipt.clone()]) catch { std.sys.IoError { .. } => .None }
             let .Some(s) = found else { continue }
             let (verdict, row) = proof_after(a, m, std.text.join([r.text.clone() for r in s.rows], "\n"), live)
-            f.evidence(a, m.receipt, if s.held || verdict == "read" { verdict } else { "unknown" }, row)?
+            f.settle_file(a, m, if s.held || verdict == "read" { verdict } else { "unknown" }, row, live)?
         }
-    } else if a.harness == "pi" && (sent.any { m => m.verdict != "read" }) {
+    } else if a.harness == "pi" && !sent.is_empty() {
         let start = sent[0].checkpoint.clone()
         for m in sent { if m.checkpoint.size < start.size { start = m.checkpoint.clone() } }
         let found = scan(a.transcript, start, false, ["\"user\""]) catch { std.sys.IoError { .. } => .None }
@@ -382,7 +400,7 @@ pub fn Fleet.recover_file(mut f: Fleet, id: str, live: bool = false) needs { std
             let proofs = pi_proofs(sent, rows)
             for i in 0..sent.len() {
                 let (verdict, row) = proofs[i]
-                f.evidence(a, sent[i].receipt, verdict, row)?
+                f.settle_file(a, sent[i], verdict, row, live)?
             }
         }
     }
@@ -482,6 +500,8 @@ pub fn Fleet.native_ready(mut f: Fleet, home: str, id: str) -> bool needs { std.
             f.put_message(again)
         }
     } else if a.harness == "codex" { a.session = "" }
+    // Claude refuses to begin a session under an id that has a file, even an empty one.
+    else if a.harness == "claude" && !snapshot(a.transcript).missing { a.session = session_ref(home, a)? }
     a.tip = FileTip {}
     a.reclaim = []
     a.reclaiming = false
