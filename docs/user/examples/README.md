@@ -19,6 +19,6 @@ Workflows made of roles, hooks, layouts and skills. Regent ships none of them: c
 | A TUI opens in a float, a minimized float, a split or the next tab | `layouts/*.sh`, each as a role's or project's `layout`, or named under `[layouts]` in `config.toml` for `regent attach --layout NAME` |
 | Chat zooms its Rex pane while it is open | `rex/chat-zoom.sh`, as both `chat_enter` and `chat_leave` under `[tui]` in `config.toml` |
 
-A worker's own Reply waits for a review that a hook started, as it does for one it asked for. It has to end its turn with something still open, such as `regent_wait` on its checks, or its Reply goes first and the review wakes it afterwards.
+A worker's own Reply waits for a review that a hook started, as it does for one it asked for. It has to end its turn with something still open, such as `regent_wait` on its checks, or its Reply goes first and the review wakes it afterwards. If it serves several Requests, the review holds each of them, and wakes it once for each.
 
 `regent detach` and `regent archive --if-idle` exit with 2 when they leave a Thread as it is, and with 1 when they fail. A hook that accepts 2 still reports a failure.

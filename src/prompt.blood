@@ -86,10 +86,8 @@ pub fn Fleet.prompt(f: Fleet, a: Agent, turn: [Message], form: str = "") -> str 
     if a.harness == "exec" { return std.text.join([m.rendered("") for m in turn], "\n") }
     let id = context(turn[0])
     let served: Option<Message> = if id.is_empty() { .None } else { .Some(f.message(id)?) }
-    let open: u64 = 0
-    for m in f.open_messages() {
-        if m.parent == id && !(m.kind is .Note) && !(m.state is .Running && m.to == a.id) { open += 1 }
-    }
+    let given = [m.id.clone() for m in turn]
+    let open: u64 = if served is .Some(r) { f.awaited(r, given).len() } else { 0 }
     let display = turn.to_vec()
     for m in mut display {
         m.body = m.rendered(form)
@@ -243,7 +241,7 @@ pub fn Fleet.reminder(f: Fleet, a: Agent, why: str, skip: str) -> str {
             let recipients = [f.sender(r, a.project) for r in m.recipients]
             let who = if recipients.is_empty() { "No Reply is due." } else { "The Reply goes to ${std.text.join(recipients, ", ")}." }
             route = "Serving ${m.id} from $source. $who"
-        } else if m.from == a.id {
+        } else if m.from == a.id || m.recipients.contains(a.id) {
             let target = f.sender(m.to, a.project)
             let batch = if m.batch.is_empty() { "" } else { " Batch ${m.batch} wakes ${if m.join { "once for all" } else { "on each Reply" }}." }
             route = "Outstanding ${m.id} to $target.$batch"

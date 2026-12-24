@@ -10,6 +10,17 @@ priv fn ask(mut f: Fleet, from: str, to: str, join: bool) -> str fails { Fault }
     f.post(Draft { to: to.clone(), from: from.clone(), body: "do it", join })?
 }
 
+priv fn promise(mut f: Fleet, from: str, to: str, recipients: [str]) -> str fails { Fault } {
+    f.post(Draft { to: to.clone(), from: from.clone(), body: "do it", recipients: .Some(recipients.to_vec()) })?
+}
+
+/// Runs one turn, and returns what woke it.
+priv fn step(mut f: Fleet, who: str, text: str) -> str fails { Fault } {
+    let turn = f.claim(who)?
+    f.settle(who, true, text)?
+    ids(turn)
+}
+
 priv fn state_of(f: Fleet, id: str) -> State fails { Fault } { f.message(id)?.state }
 
 priv fn ids(turn: [Message]) -> str { std.text.join([m.id.clone() for m in turn], " ") }
@@ -173,7 +184,13 @@ priv fn random_step(mut f: Fleet, name: str, mut d: Dice, mut budget: u64) -> bo
         if budget == 0 { break }
         budget -= 1
         let to = ["a", "b", "c", "d"][d.roll(4)].clone()
-        let id = ask(mut f, name, to, d.roll(2) == 0)?
+        let other = ["a", "b", "c", "d"][d.roll(4)].clone()
+        let id = match d.roll(6) {
+            0 => promise(mut f, "hook:review", to, [other.clone()])?
+            1 => promise(mut f, name, to, [other.clone(), if other == name { HUMAN.clone() } else { name.clone() }])?
+            2 => promise(mut f, name, to, [other.clone()])?
+            _ => ask(mut f, name, to, d.roll(2) == 0)?
+        }
         if d.roll(8) == 0 { f.cancel_for(id, name, "")? }
         // What `wait` and `inbox` do with an answer that came during the turn.
         if d.roll(4) == 0 { for m in f.open_messages() { if m.kind is .Reply { f.collect(m.id, name)? } } }
@@ -327,8 +344,130 @@ test "a Request promised to another Thread holds that Thread and not its sender"
     f.settle("maker", true, "handed over")?
     f.settle("main", true, "waiting")?
     assert state_of(f, made)? is .Done && state_of(f, owed)? is .Waiting
+    // Only `main` waits for it, so it ends with what `main` was asked.
     f.cancel_for(owed, HUMAN, "stop")?
-    assert state_of(f, work)? is .Cancelled
+    assert state_of(f, work)? is .Cancelled && f.open_messages().all { m => m.to == HUMAN }
+}
+
+test "a review holds every Request its recipient serves, and each is answered after it" {
+    let f = world(["worker", "reviewer", "ci"])
+    let one = ask(mut f, HUMAN, "worker", false)?
+    let two = ask(mut f, HUMAN, "worker", false)?
+    f.claim("worker")?
+    let checks = ask(mut f, "worker", "ci", false)?
+    f.settle("worker", true, "watching checks")?
+    f.claim("worker")?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    f.settle("worker", true, "waiting for the review")?
+    assert state_of(f, one)? is .Waiting && state_of(f, two)? is .Waiting
+    // One that arrives during the review waits for it too, as does a turn for another Reply.
+    let three = ask(mut f, HUMAN, "worker", false)?
+    assert step(mut f, "worker", "waiting too")? == three && state_of(f, three)? is .Waiting
+    step(mut f, "ci", "green")?
+    assert step(mut f, "worker", "still waiting")? == "$checks.r" && state_of(f, one)? is .Waiting
+    step(mut f, "reviewer", "one problem")?
+    for id in [one, two, three] {
+        let turn = f.claim("worker")?
+        assert turn.len() == 1 && turn[0].re == review && turn[0].body == "one problem" && f.serving("worker")? == id
+        f.settle("worker", true, "fixed for $id")?
+        assert f.message("$id.r")?.body == "fixed for $id"
+    }
+    assert f.claim("worker")?.is_empty()
+}
+
+test "a Reply that goes to the sender and to another Thread holds what both serve" {
+    let f = world(["maker", "main", "child"])
+    let made = ask(mut f, HUMAN, "maker", false)?
+    let first = ask(mut f, HUMAN, "main", false)?
+    let second = ask(mut f, HUMAN, "main", false)?
+    f.claim("maker")?
+    f.claim("main")?
+    let work = promise(mut f, "maker", "child", ["main", "maker"])?
+    f.settle("maker", true, "asked")?
+    f.settle("main", true, "waiting")?
+    step(mut f, "main", "waiting")?
+    for id in [made.clone(), first.clone(), second.clone()] { assert state_of(f, id)? is .Waiting }
+    step(mut f, "child", "done")?
+    assert f.message("$work.r")?.to == "main" && f.message("$work.r1")?.to == "maker"
+    assert step(mut f, "maker", "made")? == "$work.r1" && f.message(made)?.reply == "made"
+    step(mut f, "main", "first")?
+    assert f.message(first)?.reply == "first" && state_of(f, second)? is .Waiting
+    step(mut f, "main", "second")?
+    assert f.message(second)?.reply == "second" && f.claim("main")?.is_empty()
+}
+
+test "a review that is cancelled or fails lets go of all it held" {
+    for how in ["cancelled", "failed", "sender", "stopped"] {
+        let f = world(["maker", "worker", "reviewer"])
+        let made = ask(mut f, HUMAN, "maker", false)?
+        let one = ask(mut f, HUMAN, "worker", false)?
+        let two = ask(mut f, HUMAN, "worker", false)?
+        f.claim("maker")?
+        let review = promise(mut f, "maker", "reviewer", ["worker", "maker"])?
+        step(mut f, "worker", "waiting")?
+        step(mut f, "worker", "waiting")?
+        f.claim("reviewer")?
+        match how {
+            "cancelled" => f.cancel_for(review, "worker", "")?
+            "failed" => f.settle("reviewer", false, "broke")?
+            // Its own Request ends, and takes the review with it.
+            "sender" => f.cancel_for(made, HUMAN, "")?
+            _ => f.halt("reviewer", HUMAN, "stop", false)?
+        }
+        assert !state_of(f, review)?.is_open()
+        for id in [one, two] {
+            assert state_of(f, id)? is .Waiting
+            step(mut f, "worker", "went on")?
+            assert f.message(id)?.reply == "went on"
+        }
+    }
+}
+
+test "cancelling one held Request leaves the review to the other" {
+    let f = world(["worker", "reviewer"])
+    let one = ask(mut f, HUMAN, "worker", false)?
+    let two = ask(mut f, HUMAN, "worker", false)?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    step(mut f, "worker", "waiting")?
+    step(mut f, "worker", "waiting")?
+    f.cancel_for(one, HUMAN, "")?
+    assert state_of(f, review)?.is_open()
+    step(mut f, "reviewer", "fine")?
+    assert step(mut f, "worker", "done")? == "$review.r" && f.message(two)?.reply == "done"
+    assert f.claim("worker")?.is_empty()
+}
+
+test "a review does not hold what it waits for itself" {
+    let f = world(["worker", "reviewer", "helper"])
+    let top = ask(mut f, HUMAN, "worker", false)?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    step(mut f, "worker", "waiting")?
+    f.claim("reviewer")?
+    let help = ask(mut f, "reviewer", "helper", false)?
+    f.settle("reviewer", true, "asked")?
+    f.claim("helper")?
+    let why = ask(mut f, "helper", "worker", false)?
+    f.settle("helper", true, "asked")?
+    assert step(mut f, "worker", "because")? == why
+    assert f.message(why)?.reply == "because" && state_of(f, top)? is .Waiting
+    step(mut f, "helper", "helped")?
+    assert f.message(help)?.reply == "helped"
+    step(mut f, "reviewer", "fine")?
+    assert step(mut f, "worker", "done")? == "$review.r" && f.message(top)?.reply == "done"
+}
+
+test "a Thread cannot fail a Request, or be told it is the last turn, while a review is open" {
+    let f = world(["worker", "reviewer", "ci"])
+    ask(mut f, HUMAN, "worker", false)?
+    f.claim("worker")?
+    let checks = ask(mut f, "worker", "ci", false)?
+    f.settle("worker", true, "waiting")?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    step(mut f, "ci", "green")?
+    let turn = f.claim("worker")?
+    let a = f.agent("worker")?
+    assert ids(turn) == "$checks.r" && f.prompt(a, turn)?.contains("1 more to come")
+    assert f.reminder(a, "compact", "").contains("Outstanding $review")
 }
 
 test "moving a subtree preserves the Reply destination and cannot form a cycle" {

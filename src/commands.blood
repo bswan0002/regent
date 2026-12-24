@@ -214,10 +214,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if cmd == "_wait" {
                 for m in items {
                     if m.state.is_open() { continue }
-                    for i in 0..m.recipients.len() {
-                        let key = if i == 0 { "${m.id}.r" } else { "${m.id}.r$i" }
-                        if m.recipients[i] == actor && f.messages.contains(key) { f.collect(key, actor)? }
-                    }
+                    for r in f.open_messages() { if r.re == m.id && r.to == actor { f.collect(r.id, actor)? } }
                 }
             }
             if cmd == "_wait" { return result(std.json.encode(items)) }
@@ -310,7 +307,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             if id.is_empty() { fail Fault { text: "not serving a request" } }
             let m = f.message(id)?
             if !(m.kind is .Request) || m.to != actor || !m.state.is_open() || m.question { fail Fault { text: "not serving an open request" } }
-            let open = [r.id.clone() for r in f.open_messages() if r.from == actor && r.kind is .Request && r.parent == id]
+            let open = [r.id.clone() for r in f.awaited(m, []) if r.kind is .Request]
             if !open.is_empty() { fail Fault { text: "wait for or cancel ${std.text.join(open, ", ")} first" } }
             m.ended_by = actor.clone()
             f.finish(m, .Failed, body(text_words(args, true), c.input)?, true)
