@@ -55,6 +55,7 @@ State is three tables: the current value of each record, the history of each Thr
 - A Request always ends. Its end and its Replies commit together. A Reply's id follows from its Request's: `m12` is answered by `m12.r`.
 - A message sent during a turn gets that turn's Request as its parent. A Reply inherits it, so an agent's later turns still know whose work they do.
 - A turn that ends while its Request has open children, or background work in the harness, answers nothing. The Request waits, and the final text of a later turn becomes the Reply.
+- A Request also waits when its turn ends with no text, or when a pi extension handles its prompt. The final text of a later turn then becomes the Reply, also when the harness started that turn itself. Regent cannot tell whether that text is about the Request. In pi, text from before pi took the prompt never counts.
 - A turn that the human typed is never a Reply.
 - A batch can hold its Replies until all have ended. The parent then wakes once and not once for each.
 - Messages from agents and hooks spend the recipient's wake budget. Replies, command results, and human messages are free, because a loop needs agents that wake each other with new work.
@@ -65,7 +66,7 @@ A Thread has an id that never changes and a name that can. Parents, recipients, 
 
 ## Delivery and crashes
 
-The daemon commits a launch token before it starts a host. The child records its pid under that token and only then becomes the harness with `exec`. After a crash, the daemon knows which process to stop, and it does not start a second harness in a session that the first may still hold. An event with an old token is refused.
+The daemon commits a launch token before it starts a host. The child records its pid under that token and only then becomes the harness with `exec`. After a crash, the daemon knows which process to stop, and it does not start a second harness in a session that the first may still hold. An event with an old token is refused. Each harness's process group also holds a guard. When the host dies, the guard ends its own group, and the daemon starts the harness again only after that. So a command that ignores the signal cannot run on beside its own retry, and nobody signals a group from a stored pid.
 
 After a crash the hard question is whether the harness read the message. The answer decides between losing work and doing it twice. Regent looks for the message in the harness's own session record:
 
