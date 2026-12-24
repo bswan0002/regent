@@ -13,25 +13,25 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 - [x] D3 One socket host per working Thread, lease and launch token, capture pid before work, stale process refusal, full duplex large input and log, crash cleanup. processTracker, launchToken, watchedProcess
 - [x] D4 Same warm Claude session for multiple turns, steer into a running turn, answer an approval, interrupt and continue, observe in Fleet and attach. claude.live, claudeInterrupt.live, chatAttached
 - [x] D5 Restart daemon mid-turn, reconnect to host, replay only unacknowledged results, no second launch or duplicate Reply. daemonRestart, recovery, restart.process
-- [x] D6 daemon status/stop/restart, preflight incompatible database and build, downgrade guard, exit report, idle timeout, clean shutdown. daemonStop, buildIdentity, cliDaemon
+- [ ] D6 daemon status/stop/restart, preflight incompatible database and build, downgrade guard, exit report, idle timeout, clean shutdown. daemonStop, buildIdentity, cliDaemon
 - [x] D7 Command agent, manual next/settle, Markdown role, custom workspace, nested fan-out and preserved crash and prompt protections from #964. tests/e2e.sh
 
 ### Threads, messages and time
 
-- [x] M1 create idle/task/stdin, name allocation, explicit overrides, branch names, global and scoped IDs, parent defaults/none, notices, creator and recipient independent. createParent, parentNotice
+- [ ] M1 create idle/task/stdin, name allocation, explicit overrides, branch names, global and scoped IDs, parent defaults/none, notices, creator and recipient independent. createParent, parentNotice
 - [x] M2 Multi-target create including JSON defaults, partial workspace failures, batch handles, all vs each, separate delivery per recipient including none. batchAll, batchHandle, batchWorkspaces
 - [x] M3 send queue/steer/interrupt, first outcome, compound delay, later self-wake, cancellation/stop/hold and due timers across restarts. sendAfter, due, deliveryModes
 - [x] M4 Request/Note/Reply, explicit fail, cancellation chain, no early answer while waiting, late work keeps origin, human turns never answer. responderFail, turnLedger, replyDelivery
-- [x] M5 requests open/all/id/batch, wait streaming through restart, timeout 2, summarize once at 120 characters, metadata stays out of prompt. requestSummary, wait
+- [ ] M5 requests open/all/id/batch, wait streaming through restart, timeout 2, summarize once at 120 characters, metadata stays out of prompt. requestSummary, wait
 - [x] M6 Command waits in workspace, detached from harness, log tail, success/failure/timeout/cancel, wake with status, stop cancels. realWait, waits.process
 - [x] M7 ask parent or human by ID, first answer wins, timeout attention and cancellation. questions
-- [x] M8 Wake budget, agent and hook charges, exempt Replies and waits, human subtree refill, reset releases held inbox. wakeBudget, drainHeld
+- [ ] M8 Wake budget, agent and hook charges, exempt Replies and waits, human subtree refill, reset releases held inbox. wakeBudget, drainHeld
 - [x] M9 Account pause, scheduled reset and growing fallback, implausible reset, optional continuation, user bypass and early success. accountPauseFallback, usageLimitLoop
-- [x] M10 Approval once/session/deny reason, expire withdrawn calls, stale decision refused and hook restrictions. approvals, permissionCap
-- [x] M11 inbox ordering and history, attention deduplication/auto-resolve/seen vs read, silence thresholds for idle/tool/request, adapter, session, workspace, failure and hook diagnostics. attentionSeen, turnSilent, failureAttention
+- [ ] M10 Approval once/session/deny reason, expire withdrawn calls, stale decision refused and hook restrictions. approvals, permissionCap
+- [ ] M11 inbox ordering and history, attention deduplication/auto-resolve/seen vs read, silence thresholds for idle/tool/request, adapter, session, workspace, failure and hook diagnostics. attentionSeen, turnSilent, failureAttention
 - [x] M12 list project/all/archived/descendants/watch, show leases, waits, turns, hooks and messages, peek activity, changes only and clean broken pipe. listWatch, cliText, fleetScope
-- [x] M13 set parent/order and subtree restrictions, limits, same workspace and promised recipients after move, rename without changing identity. moveThread, unarchive
-- [x] M14 stop child first with reason, no stray work, idle until human wake, archive subtree, attached guards/force and if-idle exit 2, unarchive by ID, reusable name. cancelStop, archiveAttached, archiveIfIdle
+- [ ] M13 set parent/order and subtree restrictions, limits, same workspace and promised recipients after move, rename without changing identity. moveThread, unarchive
+- [ ] M14 stop child first with reason, no stray work, idle until human wake, archive subtree, attached guards/force and if-idle exit 2, unarchive by ID, reusable name. cancelStop, archiveAttached, archiveIfIdle
 
 ### Sessions and tools
 
@@ -40,9 +40,9 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 - [ ] H3 Codex shared app-server, native attach, MCP, sandbox, approvals, steer, interrupt, turn overrides, resume and compaction. codexTransport, attachCodex.live, contextReinjection
 - [ ] H4 OpenCode shared server, attach, model/variant and permissions live, MCP, approvals, steering, abort, resume. openCodeServer, openCode.live
 - [x] H5 Agent shell and MCP identity, credentials, retries, safe quoting, unidentified agent accounting, no sandbox inheritance. agentScope, agentShell.live, shellIdentity
-- [x] H6 Tools regent_{threads,roles,create,send,request,cancel,ask,answer,fail,stop,wait} from every harness. AdapterModule, AgentLink, pi/extension
+- [ ] H6 Tools regent_{threads,roles,create,send,request,cancel,ask,answer,fail,stop,wait} from every harness. AdapterModule, AgentLink, pi/extension
 - [ ] H7 Per-delivery receipts and native evidence, lost, dropped and identical prompts, possible repeat warning, transcript changes and recovery, skill expansion. ADRs 17 and 28, *Evidence, settle, transcriptTip
-- [x] H8 Idle timeout, model/effort/clear/permission changes, idle harness swap, brief and rollback, session birth and resume failure, external writers. harnessSwap, sessionChanges, resume
+- [ ] H8 Idle timeout, model/effort/clear/permission changes, idle harness swap, brief and rollback, session birth and resume failure, external writers. harnessSwap, sessionChanges, resume
 - [ ] H9 Claude plugin marketplace, channel inert outside Regent, hooks, turn origin, interrupt and live child band with click. plugins/regent, channelServer, claudeBand.live
 - [ ] H10 Launch args/env, login PATH, colour, cwd, role refresh, instructions at first typed prompt and after compaction, headless dialog handling. launchEnv.live, roleInstructions.live
 - [ ] H11 Claude and pi attach, tool-boundary handoff, attached delivery, user turns, delegated work continues after close/crash, restart. attachClaude, piExtension, detachOnClose.live
@@ -50,26 +50,26 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 
 ### Projects, configuration and integrations
 
-- [x] P1 TOML reload, unknown keys and scoped errors, project add/list/rename/rm including manual rename and disabled entries, git root and deepest project, projectless cwd and missing directory. projectCli, projectless
-- [x] P2 roles and provenance, general/default, inheritance and layer precedence, parent/reply, launch validation, role hooks and project overrides. roles, launchEnv, create
+- [ ] P1 TOML reload, unknown keys and scoped errors, project add/list/rename/rm including manual rename and disabled entries, git root and deepest project, projectless cwd and missing directory. projectCli, projectless
+- [ ] P2 roles and provenance, general/default, inheritance and layer precedence, parent/reply, launch validation, role hooks and project overrides. roles, launchEnv, create
 - [x] P3 Shared and isolated single/multi-repo git worktrees, inherited base, existing branches, safe rename, concurrent create, rollback. workspaces, workspaceProviders
 - [x] P4 Command and wt providers, environment, repo-owned defaults without executable commands, restore hook and failed restore rollback. workspaces.live, unarchive
-- [x] P5 Keep dirty, unpushed or in-use workspace, attention and workspace rm/force, branch rules, restore at same path. workspaces, archiveIfIdle
+- [ ] P5 Keep dirty, unpushed or in-use workspace, attention and workspace rm/force, branch rules, restore at same path. workspaces, archiveIfIdle
 - [x] P6 hooks list/test, sources and exact inputs for pre-start and ten post events across global/project/role. hookConfig, hookLayers, modeHooks
-- [x] P7 Ordered durable hooks, timeouts, recursion bound, failure recovery, principal and permission cap, pre-start attach barrier. hookPrincipal, hooks.process, preStart.live
-- [x] P8 attach here/dry-run/role/project/override and named layout JSON, Rex tab/float, origin, session, focus, fallback binary, readiness, block watch. fakeLayout, defaultLayout.live, rexScratch.live
+- [ ] P7 Ordered durable hooks, timeouts, recursion bound, failure recovery, principal and permission cap, pre-start attach barrier. hookPrincipal, hooks.process, preStart.live
+- [ ] P8 attach here/dry-run/role/project/override and named layout JSON, Rex tab/float, origin, session, focus, fallback binary, readiness, block watch. fakeLayout, defaultLayout.live, rexScratch.live
 - [x] P9 Pane first, cancellable wait, failure/timeout, detach guard for user activity, idempotent close, human-only read receipts. attachPaneFirst, attachOpenTimeout, detach
 - [x] P10 gh workspace PR discovery, polling after turns, branch and owner matching, link/unlink/refresh, state, badge, URL, hooks only for genuine workspace transitions. pullRequestMatch, pullRequestLinks, pullRequestHooks
-- [x] P11 init interactive and unattended, plugin handling, doctor dependencies/adapters/trust/stuck delivery fix and actionable output. doctor, cliProjects
+- [ ] P11 init interactive and unattended, plugin handling, doctor dependencies/adapters/trust/stuck delivery fix and actionable output. doctor, cliProjects
 - [x] P12 Managed install/upgrade by ref, rollback, restart report, retained active builds, pruning safeguards and uninstall. upgrade, get-started/install
-- [x] P13 Help/version, JSON success and failure, stdin and flag validation, completions, wizard/log controls, regent-<name> extension precedence and status. cliReference, customSubcommands
+- [ ] P13 Help/version, JSON success and failure, stdin and flag validation, completions, wizard/log controls, regent-<name> extension precedence and status. cliReference, customSubcommands
 
 ### Fleet, Inbox and Chat
 
-- [x] T1 Live scoped tree, modes, state, details, badges, counts, ages, PR links, refresh and ASCII, fold, archive visibility, reconnect and retry. tuiFeed, tuiRows, tuiDetail
+- [ ] T1 Live scoped tree, modes, state, details, badges, counts, ages, PR links, refresh and ASCII, fold, archive visibility, reconnect and retry. tuiFeed, tuiRows, tuiDetail
 - [x] T2 Keyboard and mouse bindings, scroll and hidden selection safety, jump to attention, contextual menu/layout, wait cancel, archive confirmation and help. tuiBindings, tuiTreeScroll, tuiMenu
 - [x] T3 Drag and keyboard reorder/reparent, validation, confirmation, unfold, autoscroll, cross-client order. tuiMove
-- [x] T4 Inbox groups, read and seen receipts, detail safety, approvals, denial and reply composer, questions, reset, chat/attach. tuiInbox, tuiSeen
+- [ ] T4 Inbox groups, read and seen receipts, detail safety, approvals, denial and reply composer, questions, reset, chat/attach. tuiInbox, tuiSeen
 - [x] T5 Stable command palette, fuzzy search, scope and commands filter, waiting/recent, no stale row actions. tuiCommandPalette
 - [x] T6 Settings open/click/hints, atomic edits preserving comments and symlinks, errors, theme and config editor with terminal restore. editSettings, tuiSettings, tuiEditor.process
 - [x] T7 Chat native history and Regent timeline, streaming, tool activity, delivery and read receipts, paging, truncation and anchors. nativeHistory, tuiChatHistory, chatFinals
@@ -78,12 +78,39 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 - [ ] T10 Slash commands, @file and directory search, ignore rules, harness skill discovery, selected mentions and invocation or safe fallback. tuiChatPicker, skillDiscovery.live, skillInvocation.live
 - [x] T11 Visit-local enter/leave commands with opaque state, limits, no agent execution, safe terminal restore. tuiChatLifecycle, tuiExit.process
 
+### Shipped documents and first install
+
+- [ ] R1 A user gets a first build from a release or a checkout, installs it and passes doctor, on a clean profile. main's release workflow, get-started/install
+- [ ] R2 User docs cover what this version does: guides, concepts, CLI and config reference. What is dropped on purpose is named here.
+- [ ] R3 The examples ship as files that run against this version: roles, hooks, layouts, scripts and skills.
+
 ### Whole workflows and release evidence
 
 - [ ] V1 Walk get-started/first-thread, write-a-role, hand-off-and-walk-away and triage on scratch state.
 - [ ] V2 Compose examples including reviewer follows parent, PR review, UI fan-out, ensemble, advisor, cross-project create, nudge, summary and layouts.
 - [ ] V3 Real Claude Code, pi, Codex and OpenCode. Record versions and results per mode. No shared settings, live data or installed Regent.
 - [ ] V4 scripts/check.sh, extended crash run, macOS and Linux CI, benchmark method and ranges, two independent reviews with disposition.
+
+## Reopened rows
+
+On 2026-12-24 an independent audit ([docs/parity-audit.md](parity-audit.md), gaps numbered below) and a fit review found gaps in rows that were ticked. Each stays open until its fix is on this branch and verified. The older evidence in the record below still stands for the parts it names.
+
+| Rows | Gap |
+| --- | --- |
+| P1, P2, M8, M13, H8 | 1. Limits, Wake budget and idle timeout are copied at create |
+| M13, P2 | 2. `--no-parent` escapes the child limit |
+| P8 | 3, 19. Project layout paths, and the Rex version check at attach |
+| P2 | 4, 5, 11, 12. Role env and args after a change, conflicting effort, values in `roles`. Also TOML layers replacing a Markdown role |
+| P13, M5, M14 | 6. Errors exit 2 where main exits 1. Also the wake policy missing from `requests BATCH` |
+| P1, P5, P11, D6 | 7. Commands refused to agents |
+| P1, P5 | 8, 9. Project scope in a foreign worktree, and removing a project whose workspace is kept. Also removing a project twice |
+| P1, M1 | 10. Names with `/` |
+| M10, M11 | 13. Approvals that expire with their harness, and dialogs that a headless harness raises |
+| T4 | 14, 15. Allowing a call that is not fully shown, and items seen in passing |
+| T1 | 16, 17. Rex Program Status, side pane and details |
+| P7 | 18. What hooks may do |
+| M1, P2 | Fit review: an agent cannot create from a Markdown role with `workspace:`, and that workspace is not recorded |
+| H6 | Fit review: `regent_threads` lists every project as JSON, and a reason that starts with `--` is refused |
 
 ## Verification record
 
