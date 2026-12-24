@@ -106,16 +106,18 @@ class Variant:
         """Back to only the idle Threads. Node also lists an archived one until its Reply is read."""
         names = [t["name"] for t in threads(created)]
         with ThreadPoolExecutor(4) as pool: list(pool.map(lambda name: self.run("archive", name), names))
-        self.run("inbox")
-        left = threads(json.loads(self.run("list", "--json")[0]))
-        if len(left) != AGENTS: raise RuntimeError(f"{self.name}: lists {len(left)} Threads after archiving {names}")
         deadline = time.monotonic() + 30
-        while self.processes()[1] or len(self.processes()[0]) > 1:
-            if time.monotonic() > deadline: raise RuntimeError(f"{self.name}: processes left after archive")
+        while True:  # a cancelled Request's Reply can come after its archive
+            self.run("inbox")
+            left = [t["name"] for t in threads(json.loads(self.run("list", "--json")[0]))]
+            own, fakes = self.processes()
+            if len(left) == AGENTS and not fakes and len(own) == 1: return
+            if time.monotonic() > deadline: raise RuntimeError(f"{self.name}: after archiving {names}: Threads {left}, processes {own + fakes}")
             time.sleep(.1)
 
     def close(self):
-        """Stops the daemon, and reports as an error whatever it left behind."""
+        """Stops the daemon, and reports as an error whatever it left behind. It signals only what this
+        run's own store recorded at the start: the daemon and the stand-ins. The rest, known from `ps`, it names."""
         if hasattr(self, "pid"): self.processes()
         try: self.run("daemon", "stop")
         finally:
@@ -123,9 +125,14 @@ class Variant:
             deadline = time.monotonic() + 10
             while alive() and time.monotonic() < deadline: time.sleep(.1)
             left = alive()
-            for pid in left: os.kill(pid, signal.SIGKILL)
+            recorded = {getattr(self, "pid", 0), *map(int, (self.dir / "pi.pids").read_text().split())}
+            report = []
+            for pid in left:
+                command = sp.run(["/bin/ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+                if pid in recorded and pid in alive(): os.kill(pid, signal.SIGKILL)
+                report.append(f"  {pid} {'killed' if pid in recorded else 'STILL RUNNING'}: {command}")
             if not left: shutil.rmtree(self.dir)
-        if left: raise RuntimeError(f"{self.name}: `daemon stop` left {left}, now killed. Logs: {self.dir}")
+        if left: raise RuntimeError("\n".join([f"{self.name}: `daemon stop` left processes. Logs: {self.dir}", *report]))
 
 def find(value, key):
     """The first value under `key`, at any depth: the two print different JSON for a create."""
