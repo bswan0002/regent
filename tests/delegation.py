@@ -65,8 +65,8 @@ while True:
                               env=dict(os.environ, CLAUDE_CODE_SESSION_ID=session))
         hook("Stop", last_assistant_message="to the person")
         note("typed", done.stdout or done.stderr)
-    waiter = subprocess.Popen([os.environ["REGENT_CLI"], "_rewake", str(os.getpid())], text=True, stdin=subprocess.PIPE,
-                              stderr=subprocess.PIPE)
+    waiter = subprocess.Popen([os.environ["REGENT_CLI"], "_rewake", str(os.getpid())], text=True,
+                              stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     waiter.stdin.write(json.dumps(dict(session_id=session)))
     waiter.stdin.close()
     while waiter.poll() is None and not (home / f"type-{name}").exists():
@@ -312,10 +312,14 @@ export const query = ({{ prompt, options }}) => real({{ options, prompt: (async 
     until(lambda: read("show", name)["reviews"]["linked"]["state"] == "open")
     turn = until(lambda: read("show", name)["turn"], 20)
     assert read("show", turn[0])["body"] == f"Review pull request {URL}. Its branch is fix; compare it with main."
+    # Another Request, taken while the review is open, waits for it like the first.
+    also = run("send", fix, "--ask", "Also update the notes.")
+    until(lambda: any("Also update the notes." in p for p in prompts("fix")), 20)
+    until(lambda: state(also) == "Waiting", 20)
     (home / "checks").touch()
     until(lambda: any("checks passed" in p for p in prompts("fix")), 20)
     until(lambda: not read("show", fix)["turn"])
-    assert state(made["request"]) == "Waiting", "the open review holds the worker's Reply"
+    assert state(made["request"]) == state(also) == "Waiting", "the open review holds each Reply"
     # The same event again, as after a daemon that died: no second reviewer.
     event, = read("hooks", "test", "post-pr-change", fix)
     for _ in range(2):
@@ -324,11 +328,38 @@ export const query = ({{ prompt, options }}) => real({{ options, prompt: (async 
     (home / "reviewed").touch()
     reply = run("wait", made["request"], "--timeout", "30s", timeout=35)
     assert "fix-review-demo-8" in reply and "Review pull request" in reply, reply
+    assert "Review pull request" in run("wait", also, "--timeout", "30s", timeout=35)
+    assert sum("Review pull request" in p for p in prompts("fix")) == 2, "a turn for each"
     pull(merged="2099-01-01T00:00:00Z")
     run("pr", "refresh", fix)
     until(lambda: read("show", fix)["reviews"]["pulls"][0]["state"] == "merged", 20)
     settled(fix)
     assert len(read("list", "--all")) == 2
+
+
+def shared():
+    """A Reply that goes to the parent and the creator holds what both of them serve."""
+    for name in ("lead", "maker"):
+        run("new", name, "-H", "none")
+    owed = [run("send", name, "--ask", "Finish it.") for name in ("lead", "lead", "maker")]
+    states = lambda: [read("show", ident)["state"] for ident in owed]
+    def turn(name, answer):
+        given = run("next", name)
+        run("settle", name, data=answer)
+        return given
+    run("next", "maker")
+    run("create", "--name", "check", "-H", "none", "--parent", "lead", "--reply", "parent,creator",
+        "Check it.", actor="maker")
+    run("settle", "maker", data="waiting")
+    turn("lead", "waiting")
+    turn("lead", "waiting")
+    assert states() == ["Waiting"] * 3
+    turn("check", "It is correct.")
+    for name, ident in (("maker", owed[2]), ("lead", owed[0]), ("lead", owed[1])):
+        assert read("show", ident)["state"] == "Waiting"
+        assert "It is correct." in turn(name, f"{name} is done")
+        assert read("show", ident)["reply"] == f"{name} is done"
+    assert states() == ["Done"] * 3 and not run("next", "lead")
 
 
 def fanout():
@@ -505,4 +536,4 @@ exec "{command[0]}" -S "{endpoint}" --autostart=false "$@"
             run("daemon", "stop")
 
 
-{"follow": follow, "review": review, "fanout": fanout, "ensemble": ensemble, "advisor": advisor, "rex": rex}[sys.argv[1]]()
+{"follow": follow, "review": review, "shared": shared, "fanout": fanout, "ensemble": ensemble, "advisor": advisor, "rex": rex}[sys.argv[1]]()
