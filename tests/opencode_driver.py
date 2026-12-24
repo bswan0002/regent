@@ -26,7 +26,7 @@ class Double:
         self.feeds, self.inbox, self.messages, self.log = [], [], [], []
         self.sid, self.running, self.count, self.plugins_at = "", False, 0, 0
         self.answered = threading.Event()
-        self.reply, self.failed = None, False
+        self.reply, self.failed, self.model = None, False, None
 
     def emit(self, kind, **data):
         line = b"data: " + json.dumps(dict(type=kind, data=dict(dict(sessionID=self.sid), **data))).encode() + b"\n\n"
@@ -55,6 +55,8 @@ class Double:
         """One execution: it reads all of the inbox, unless its first turn is cut short."""
         self.running = True
         self.emit("session.execution.started")
+        chosen = STATE / "default"
+        self.emit("session.step.started", model=self.model or dict(providerID="loop", id=chosen.read_text() if chosen.exists() else "first", variant="high"))
         while self.inbox:
             row = self.inbox.pop(0)
             self.messages.append(row)
@@ -135,10 +137,15 @@ class Double:
 
     def request(self, method, path, body):
         route, _, query = path.partition("?")
+        if route.startswith("/api/session/"):
+            self.sid = self.sid or route.split("/")[3]  # A new server of a session that exists.
         if route.endswith("/prompt"):
             return self.prompt(body)
         if route == "/api/session":
-            self.sid = body["id"]
+            self.sid, self.model = body["id"], body.get("model")
+        elif route.endswith("/model"):
+            self.model = body["model"]
+            self.record(model=body["model"])
         elif route.endswith("/environment"):
             given = body["variables"]  # The developer's own. Only what this test names goes to the store.
             self.record(names=[k for k in NAMES if k in given], environment={k: given.get(k) for k in ("REGENT_THREAD_ID", "OPENCODE_CONFIG_CONTENT")})
@@ -340,7 +347,19 @@ def environment(b):
     assert names == list(NAMES[:4]), names
 
 
-CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, form, skills, background, environment]
+def model(b):
+    """A Thread that nothing named a model for keeps the first one, whatever the default becomes."""
+    b.answer(b.ask("ONE"))
+    assert b.show()["model"] == "loop/first", b.show()["model"]
+    (STATE / "default").write_text("second")
+    host = b.show()["host"]
+    run("set", b.name, "--instructions", "Be brief.")
+    b.answer(b.ask("TWO"))
+    assert b.show()["host"] != host and b.show()["model"] == "loop/first"
+    assert b.log("model")[-1] == dict(providerID="loop", id="first"), b.log("model")
+
+
+CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, form, skills, background, environment, model]
 
 
 def main():

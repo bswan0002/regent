@@ -234,18 +234,37 @@ def background(p):
     print("opencode stayed warm for a background shell, and its result was no person's turn", flush=True)
 
 
+def model(p):
+    def ran(name, tag):
+        p.r("wait", p.r("send", name, "#" + tag, "--ask"), "--timeout", "25")
+        return requests[-1]["model"], p.show(name)["model"]
+
+    for name in ("first", "later"):
+        p.r("new", name, "-H", "opencode")
+    assert not p.show("first")["model"]
+    assert ran("first", "one") == ("fixture", "loop/fixture")
+    # The user's default changes: the daemon and every server after it get this.
+    config = json.loads(p.env["OPENCODE_CONFIG_CONTENT"])
+    p.env["OPENCODE_CONFIG_CONTENT"] = json.dumps(dict(config, model="loop/alternative"))
+    p.r("daemon", "restart")
+    p.r("set", "first", "--instructions", "Be brief.")
+    assert ran("first", "two") == ("fixture", "loop/fixture")
+    assert ran("later", "three") == ("alternative", "loop/alternative")
+    print("opencode named its own model, and the Thread kept it when the user's default changed", flush=True)
+
+
 def turns(p):
     rows = json.loads(p.r("history", "pilot", "--json", "--limit", "128"))["rows"]
     return [row for row in rows if row["event"] == "turn"]
 
 
 CASES = dict(skills=(skills, "auto"), approvals=(approvals, "manual"), abort=(abort, "manual"),
-             settings=(settings, "manual"), background=(background, "bypassPermissions"))
+             settings=(settings, "manual"), background=(background, "bypassPermissions"), model=(model, "manual"))
 
 
 def main():
     names = sys.argv[1:] or list(CASES)
-    sys.argv[1:] = ["--settings"] if "settings" in names else []  # Gives live.py a second model.
+    sys.argv[1:] = ["--settings"] if {"settings", "model"} & set(names) else []  # Gives live.py a second model.
     if len(names) > 1:
         # live.py keeps its state in the module, so each case has a process of its own.
         runs = [(name, subprocess.Popen([sys.executable, __file__, name])) for name in names]

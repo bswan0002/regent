@@ -8,6 +8,8 @@ priv struct OpenCode {
     running: bool = false
     /// When a prompt went to an idle session that has not started on it. 0 when none did.
     sent: u64 = 0
+    /// The last model it reported.
+    model: str = ""
     /// Whose turn runs: regent, human or harness.
     origin: str = ""
     attached: bool = false
@@ -340,6 +342,15 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
                 let _ = link.send(if read { "read" } else { "dropped" }, key, row, "")?
             }
         }
+        "session.step.started" | "session.model.selected" => {
+            if data.opt_field("model")? is .Some(m) && m.kind()? is .Object {
+                let model = open_model_name(m)?
+                if !model.is_empty() && model != x.model {
+                    x.model = model.clone()
+                    let _ = link.send("model", "", model, "")?
+                }
+            }
+        }
         "session.compaction.ended" => { let _ = link.send("compacted", "", "", "")? }
         "session.execution.started" => {
             if x.running { return }
@@ -553,14 +564,19 @@ priv fn OpenCode.read_queue(x: OpenCode, refs: [str]) -> Receipts needs { std.sy
     fail Fault { text: "OpenCode message pagination did not terminate" }
 }
 
+/// As `-m` takes it. The variant is the Thread's effort, so it is left out.
+priv fn open_model_name(model: std.json.Cursor) -> str fails { std.json.Bad } {
+    let provider = model.str_or("providerID", "")?
+    let id = model.str_or("id", "")?
+    if id.is_empty() || provider.is_empty() { "" } else { "$provider/$id" }
+}
+
 priv fn open_selection(raw: str, existing: bool) -> str fails { std.json.Bad } {
     let value = std.json.Cursor.new(raw).field("data")?
     if existing {
         let .Some(model) = value.opt_field("model")? else { return "" }
         if !(model.kind()? is .Object) { return "" }
-        let provider = model.str_or("providerID", "")?
-        let id = model.str_or("id", "")?
-        return if id.is_empty() || provider.is_empty() { "" } else { "$provider/$id" }
+        return open_model_name(model)?
     }
     let provider = value.str_or("providerID", "")?
     let id = value.str_or("modelID", "")?
