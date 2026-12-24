@@ -2,10 +2,11 @@
 // translates the SDK stream and callbacks. The daemon chooses what to do with them.
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { readFileSync, existsSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { createConnection } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
+import { findClaude, launchArgs } from "./claude-launch.mjs"
 
 // Node version managers may have prepended their own bin directory.
 if (process.env.REGENT_LAUNCH_PATH) {
@@ -47,7 +48,7 @@ async function call(verb, input = "") {
 
 let ack = 0, number = 0, active = false, interrupted = false, closing = false
 const events = [], decisions = new Map(), wakeups = new Set()
-let childClosed = Promise.resolve(), effortPinned = false
+let childClosed = Promise.resolve(), effortPinned = false, stderrTail = "", lost = ""
 const emit = (op, text = "", id = "", data = "") => events.push({ number: ++number, op, text, id, data })
 const pending = []
 let wake
@@ -56,6 +57,47 @@ async function* input() {
     if (!pending.length) await new Promise(resolve => { wake = resolve })
     while (pending.length) yield pending.shift()
   }
+}
+
+// Rejects when Claude does not answer a control request.
+function within(promise, what, ms = 10_000) {
+  let timer
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Claude did not answer ${what}`)), ms) })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+// The skills that the last turn opened with, and the commands Claude has not marked as its own.
+let sessionSkills
+const custom = new Set()
+const note = commands => { for (const c of commands) if (!c.builtin) custom.add(c.name) }
+
+// Whether `/name` runs the skill its author selected. Claude keeps a removed skill in its list until
+// a reload, and the same name can then be a built-in: `/clear` would drop the conversation.
+async function runsAsCommand(q, name) {
+  try {
+    note((await within(q.initializationResult(), "with its commands")).commands)
+    await within(q.reloadSkills(), "the skill reload")
+    const commands = await within(q.supportedCommands(), "with its commands")
+    note(commands)
+    const named = commands.filter(c => c.name === name)
+    // A claude.ai skill's full name can be an alias. A plain alias can belong to something else.
+    const found = named.length || !name.includes(":") ? named : commands.filter(c => c.aliases?.includes(name))
+    if (found.length !== 1) return false
+    if (found[0].builtin && (!sessionSkills || custom.has(found[0].name))) return false
+    return sessionSkills?.includes(name) ?? true
+  } catch (error) {
+    console.error(String(error))
+    return false
+  }
+}
+
+// Requests for a person that are no approval, in words the human can read in the inbox.
+const DIALOGS = {
+  AskUserQuestion: input => (Array.isArray(input.questions) ? input.questions : []).map(q => {
+    const labels = (Array.isArray(q?.options) ? q.options : []).map(o => o?.label).filter(Boolean)
+    return `${q?.question || ""}${labels.length ? ` (${labels.join(" / ")})` : ""}`
+  }).join("\n"),
+  ExitPlanMode: input => String(input.plan || ""),
 }
 
 function canUseTool(tool, input, context) {
@@ -71,9 +113,13 @@ function canUseTool(tool, input, context) {
       decisions.delete(id)
       resolve(action.op === "deny"
         ? { behavior: "deny", message: action.text || "Denied", toolUseID: id }
-        : { behavior: "allow", updatedInput: input, toolUseID: id })
+        : { behavior: "allow", updatedInput: input, toolUseID: id,
+            ...(action.op === "session" && { updatedPermissions: context.suggestions?.length
+              ? context.suggestions.map(rule => ({ ...rule, destination: "session" }))
+              : [{ type: "addRules", rules: [{ toolName: tool }], behavior: "allow", destination: "session" }] }) })
     })
-    emit("approval", tool, id, JSON.stringify(input))
+    if (Object.hasOwn(DIALOGS, tool)) emit("dialog", tool, id, DIALOGS[tool](input).slice(0, 2000))
+    else emit("approval", tool, id, JSON.stringify(input))
     if (context.signal?.aborted) withdraw()
     else context.signal?.addEventListener("abort", withdraw, { once: true })
   })
@@ -89,14 +135,17 @@ async function observe(query) {
         if (["cancelled", "discarded", "refused"].includes(msg.state)) emit("dropped", "", msg.command_uuid)
       }
       if (msg.type === "system" && msg.subtype === "init") {
-        emit("session", msg.session_id)
+        session = msg.session_id
+        sessionSkills = msg.skills
+        emit("session", session)
         emit(active ? "begun" : "autonomous")
         active = true
       }
       if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
         emit("background", "", "", JSON.stringify(msg.tasks || []))
       }
-      if (msg.type === "rate_limit_event" && msg.rate_limit_info?.status === "rejected") {
+      if (msg.type === "system" && msg.subtype === "commands_changed") note(msg.commands || [])
+      if (msg.type === "rate_limit_event" && msg.rate_limit_info?.status === "rejected" && msg.rate_limit_info.resetsAt) {
         reset = msg.rate_limit_info.resetsAt * 1000
       }
       if (msg.type === "stream_event" && !msg.parent_tool_use_id) {
@@ -125,7 +174,7 @@ async function observe(query) {
         }
       }
       if (msg.type === "user" && !msg.parent_tool_use_id && msg.uuid) emit("read", msg.uuid, msg.uuid)
-      if (msg.type === "user" && Array.isArray(msg.message?.content)) {
+      if (msg.type === "user" && !msg.parent_tool_use_id && Array.isArray(msg.message?.content)) {
         for (const part of msg.message.content) {
           if (part.type !== "tool_result") continue
           if (wakeups.delete(part.tool_use_id)) emit("scheduled", "", "", String(msg.tool_use_result?.scheduledFor || 0))
@@ -133,6 +182,10 @@ async function observe(query) {
         }
       }
       if (msg.type === "result") {
+        // A steer can cut a response short. Only an interrupt we sent ends the turn that way.
+        if (!interrupted && ["aborted_streaming", "aborted_tools"].includes(msg.terminal_reason)) continue
+        lost = msg.errors?.find(text => text.startsWith("No conversation found")) || ""
+        if (lost) break
         const detail = msg.result || msg.errors?.join("\n") || ""
         const status = msg.api_error_status
         const failed = msg.is_error || msg.subtype !== "success" || status === 429 || status === 529
@@ -143,38 +196,30 @@ async function observe(query) {
         active = interrupted = false
       }
     }
-    if (!closing) emit("gone", "Claude stream ended")
+    if (!closing) emit("gone", lost || "Claude stream ended")
   } catch (error) {
-    if (!closing) emit("gone", String(error))
+    // A failed resume can be on stderr alone. The daemon replaces the session when it sees this.
+    lost ||= stderrTail.match(/No conversation found.*/)?.[0]
+    if (!closing) emit("gone", lost || String(error))
   }
-}
-
-function launchArgs(flags) {
-  const extraArgs = {}, additionalDirectories = [], plugins = []
-  for (let i = 0; i < flags.length; i++) {
-    const [name, ...inline] = flags[i].replace(/^--/, "").split("=")
-    const value = inline.length ? inline.join("=") : flags[i + 1] && !flags[i + 1].startsWith("-") ? flags[++i] : null
-    if (name === "add-dir") additionalDirectories.push(value)
-    else if (name === "plugin-dir") plugins.push({ type: "local", path: value })
-    else extraArgs[name] = value
-  }
-  return { extraArgs, additionalDirectories, plugins }
 }
 
 async function start({ agent: a, instructions }) {
   const { query } = await import(process.env.REGENT_CLAUDE_SDK || "@anthropic-ai/claude-agent-sdk")
-  const path = process.env.PATH.split(":").map(dir => join(dir, "claude")).find(file => existsSync(file))
+  const path = findClaude(process.env.PATH)
   if (!path) throw new Error("claude is missing from PATH")
   const env = { CLAUDE_CODE_ARTIFACT: "1", ...process.env }
   if (a.effort) delete env.CLAUDE_CODE_EFFORT_LEVEL
   effortPinned = !!env.CLAUDE_CODE_EFFORT_LEVEL
+  const role = launchArgs(a.args)
+  const { "append-system-prompt": extra, ...extraArgs } = role.extraArgs
   const q = query({ prompt: input(), options: {
     cwd: a.dir, pathToClaudeCodeExecutable: path, includePartialMessages: true,
     ...(a.born ? { resume: a.session } : { sessionId: a.session }),
     ...(a.model && { model: a.model }), ...(a.effort && { effort: a.effort }),
-    ...launchArgs(a.args), permissionMode: a.permission === "manual" ? "default" : a.permission,
+    ...role, extraArgs, permissionMode: a.permission === "manual" ? "default" : a.permission,
     allowDangerouslySkipPermissions: a.permission === "bypassPermissions",
-    systemPrompt: { type: "preset", preset: "claude_code", append: instructions },
+    systemPrompt: { type: "preset", preset: "claude_code", append: extra ? `${instructions}\n\n${extra}` : instructions },
     settingSources: ["user", "project", "local"], canUseTool,
     env,
     hooks: {
@@ -191,15 +236,24 @@ async function start({ agent: a, instructions }) {
     mcpServers: { regent: { command: cli, args: ["_tools"],
       env: { REGENT_HOME: home, REGENT_THREAD_ID: actor, REGENT_RUN: run } } },
     allowedTools: ["mcp__regent__*"],
-    onElicitation: async () => ({ action: "cancel" }),
-    onUserDialog: async () => ({ behavior: "cancelled" }),
+    onElicitation: async request => {
+      emit("dialog", "MCP elicitation", "", `${request.serverName}: ${request.message}${request.url ? `\n${request.url}` : ""}`.slice(0, 2000))
+      return { action: "cancel" }
+    },
+    onUserDialog: async request => {
+      emit("dialog", "Claude dialog", "", String(request.dialogKind || ""))
+      return { behavior: "cancelled" }
+    },
     spawnClaudeCodeProcess({ command, args, env, cwd, signal }) {
       const child = spawn("/bin/sh", ["-c", '"$0" _begin $$ && exec "$@"', cli, command, ...args],
         { cwd: cwd || a.dir, env: { ...env, REGENT_HOME: home, REGENT_THREAD_ID: actor, REGENT_RUN: run }, signal, stdio: "pipe" })
       // Claude flushes the last transcript entries on exit. Handing back
       // the session before close makes that write look like another client.
       childClosed = new Promise(resolve => child.once("close", resolve))
-      child.stderr.on("data", data => process.stderr.write(data))
+      child.stderr.on("data", data => {
+        stderrTail = (stderrTail + data).slice(-2000)
+        process.stderr.write(data)
+      })
       return child
     },
   }})
@@ -208,7 +262,7 @@ async function start({ agent: a, instructions }) {
 }
 
 const config = await call("_hello")
-let q
+let q, session = config.agent.session
 try {
   q = await start(config)
   let idle = 0
@@ -221,23 +275,28 @@ try {
     if (action.seq > ack) {
       idle = 0
       switch (action.op) {
-        case "prompt": case "steer":
+        case "prompt": case "steer": {
+          // Claude takes no command into a running turn, so a steer or a turn it started has the text.
+          const { selected = [], native = "" } = action.skills || {}
+          const command = native && action.op === "prompt" && !active && await runsAsCommand(q, selected[0].target)
+          const content = command && !active ? native : action.text
           active = true
-          pending.push({ type: "user", session_id: config.agent.session, uuid: action.data, priority: action.op === "steer" ? "next" : "later",
-            message: { role: "user", content: action.text }, parent_tool_use_id: null })
+          pending.push({ type: "user", session_id: session, uuid: action.data, priority: action.op === "steer" ? "next" : "later",
+            message: { role: "user", content }, parent_tool_use_id: null })
           wake?.()
           break
+        }
         case "allow": case "session": case "deny":
           decisions.get(action.id)?.(action)
           break
         case "settings": {
           const settings = JSON.parse(action.data)
           try {
-            if (settings.model_changed) await q.setModel(settings.model)
-            if (settings.permission_changed) await q.setPermissionMode(settings.permission === "manual" ? "default" : settings.permission)
+            if (settings.model_changed) await within(q.setModel(settings.model), "the model change")
+            if (settings.permission_changed) await within(q.setPermissionMode(settings.permission === "manual" ? "default" : settings.permission), "the permission change")
             if (settings.effort_changed) {
               if (effortPinned) throw new Error("CLAUDE_CODE_EFFORT_LEVEL takes effect at launch")
-              await q.applyFlagSettings({ effortLevel: settings.effort })
+              await within(q.applyFlagSettings({ effortLevel: settings.effort }), "the effort change")
             }
           } catch (error) {
             emit("deferred", String(error))
@@ -245,7 +304,7 @@ try {
           break
         }
         case "interrupt":
-          if (active) { interrupted = true; await q.interrupt() }
+          if (active) { interrupted = true; await within(q.interrupt(), "the interrupt") }
           else emit("interrupted")
           break
         case "close":
