@@ -42,7 +42,7 @@ pub fn literal(s: str) -> str {
 }
 
 /// Codex can name a directory for one command. Otherwise a call runs in the Thread's.
-priv fn call_dir(p: Approval, dir: str) -> str {
+pub fn call_dir(p: Approval, dir: str) -> str {
     let named = try { std.json.Cursor.new(std.bytes.of_str(p.detail)).str_or("cwd", "")? } catch { std.json.Bad { .. } => "" }
     if named.is_empty() { dir.clone() } else { named }
 }

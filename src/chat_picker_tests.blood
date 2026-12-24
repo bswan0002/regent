@@ -218,3 +218,23 @@ test "a selection run into other text is text again" {
     box.replace(0,1,"me")
     assert box.current.mentions.is_empty()
 }
+
+test "a call can be allowed only once every row of it was shown" {
+    let s = CardSeen {}
+    s.show("a",80,3,0,3)
+    assert s.ready
+    s.show("b",80,10,6,4)
+    assert !s.ready && s.from == 6
+    // Rows skipped by a jump were never read.
+    s.show("b",80,10,0,4)
+    assert s.from == 6
+    s.show("b",80,10,3,4)
+    s.show("b",80,10,0,4)
+    assert s.from == 0 && !s.ready
+    s.show("b",80,10,6,4)
+    assert s.ready
+    s.show("b",40,20,16,4)
+    assert !s.ready
+    s.show("c",40,0,0,0)
+    assert !s.ready
+}

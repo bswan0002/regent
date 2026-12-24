@@ -9,6 +9,38 @@ pub struct Drafts {
     pub failed: Vec<Composer> = []
 }
 
+/// What the frames so far showed of the selected call. A choice to allow it
+/// refers to this, never to rows that were cut or scrolled past.
+pub struct CardSeen {
+    pub action: str = ""
+    pub width: u64 = 0
+    pub total: u64 = 0
+    /// Every row from here to the end has been on screen.
+    pub from: u64 = 0
+    pub height: u64 = 0
+    /// All of it was, and its end is beside the choices in the last frame.
+    pub ready: bool = false
+}
+
+pub fn CardSeen.show(mut s: CardSeen, action: str, width: u64, total: u64, start: u64, shown: u64) {
+    if s.action != action || s.width != width || s.total != total { s = CardSeen { action: action.clone(), width, total, from: total } }
+    s.height = shown
+    if shown > 0 && start+shown >= s.from { s.from = std.num.min(s.from,start) }
+    s.ready = shown > 0 && s.from == 0 && start+shown == total
+}
+
+/// Main's bounds. A smaller pane can deny a call but not allow it.
+pub fn App.card_fits(app: App) -> bool { app.lines >= 7 && app.width >= 28 }
+
+priv fn App.can_allow(mut app: App) -> bool {
+    let c = app.chat.card
+    if c.ready && c.action == app.chat.drafts.active.action { return true }
+    app.notice = if !app.card_fits() { "Too small to allow a call. Enlarge, or d deny." }
+        else if c.from > 0 { "Read the whole call first with PgUp." } else { "Back at the call. Choose again." }
+    app.chat.review = 0
+    false
+}
+
 pub struct Chat {
     pub id: str = ""
     pub log: ChatHistory = ChatHistory {}
@@ -16,6 +48,7 @@ pub struct Chat {
     pub targets: Vec<Composer> = []
     pub decision: str = ""
     pub review: u64 = 0
+    pub card: CardSeen = CardSeen {}
     pub select: ChatSelection = ChatSelection {}
     pub input: Vec<ChatLine> = []
     pub input_top: u64 = 0
@@ -178,6 +211,8 @@ priv fn App.send_chat(mut app: App) needs { std.sys.Host } fails { std.os.Errno 
     if c.closed(app.frame) { app.notice = "Already closed. Tab to move on."; return }
     if c.is_card() {
         if app.chat.decision.is_empty() || app.offline { return }
+        // The pane or the call may have changed since the choice.
+        if app.chat.decision != "deny" && !app.can_allow() { app.chat.decision = ""; return }
         let words: Vec<str> = ["approve", c.action.clone()]
         if app.chat.decision == "session" { words.push("--session") }
         if app.chat.decision == "deny" { words = ["deny", c.action.clone(), "--", c.box.current.text.clone()] }
@@ -222,7 +257,8 @@ pub fn App.chat_key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std
         return
     }
     if code == terminal.KEY_PAGE_UP || code == terminal.KEY_PAGE_DOWN {
-        app.chat.scroll(code == terminal.KEY_PAGE_UP, app.chat.log.height)
+        let page = if app.chat.drafts.active.is_card() { std.num.max(1u64,offset(app.chat.card.height,1)) } else { app.chat.log.height }
+        app.chat.scroll(code == terminal.KEY_PAGE_UP, page)
         return
     }
     if ctrl && (code == 'l' || code == terminal.KEY_END) { app.chat.log.follow = true; app.chat.review = 0; return }
@@ -240,8 +276,7 @@ pub fn App.chat_key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std
     }
     if c.is_card() && app.chat.decision != "deny" {
         if !repeat && !ctrl && mods & (terminal.MOD_ALT | terminal.MOD_SUPER) == 0 && !c.closed(app.frame) {
-            if code == 'y' { app.chat.decision = "once" }
-            if code == 'Y' { app.chat.decision = "session" }
+            if (code == 'y' || code == 'Y') && app.can_allow() { app.chat.decision = if code == 'y' { "once" } else { "session" } }
             if code == 'd' { app.chat.decision = "deny" }
         }
         return
