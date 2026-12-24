@@ -73,7 +73,8 @@ pub struct Agent {
     pub backup: Option<Driver> = Option.None
     pub target: Option<Driver> = Option.None
     pub brief_id: str = ""
-    pub role_args: bool = true
+    /// The role's environment when it could last be read. It can hold secrets, so nothing shows it.
+    pub launch_env: Vec<str> = []
     pub archived_at: u64 = 0
     pub max_depth: u64 = 8
     pub max_children: u64 = 32

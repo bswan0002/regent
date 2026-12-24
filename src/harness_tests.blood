@@ -63,6 +63,14 @@ test "each harness starts a session once and resumes it after" {
     assert args[0] == "exec" && args[1] == "resume" && args[args.len() - 2] == "s1" && args[args.len() - 1] == "-"
 }
 
+test "a role's own system prompt joins Claude's guide" {
+    let a = Agent { name: "a", harness: "claude", dir: "/", session: "s", args: ["--append-system-prompt", "one", "--chrome", "--append-system-prompt=two"] }
+    let args = tui_launch(a, "GUIDE").args
+    assert args.contains("GUIDE\n\none\n\ntwo") && args.contains("--chrome") && [x.clone() for x in args if x.starts_with("--append")].len() == 1
+    a.harness = "pi"
+    assert tui_launch(a, "GUIDE").args.contains("one")
+}
+
 test "clip cuts between characters" {
     assert clip("aé", 2) == "a…"
     assert clip("abc", 3) == "abc"

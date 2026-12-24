@@ -125,15 +125,17 @@ priv fn overlay(mut r: Role, t: Table) fails { Fault } {
     }
 }
 
-pub fn validate_launch(driver: str, args: [str]) fails { Fault } {
+/// Refuses arguments that Regent sets itself or cannot pass on. `effort` is the Thread's, which has one source.
+pub fn validate_launch(driver: str, args: [str], effort: str) fails { Fault } {
     let reserved = match driver {
         "pi" => "--continue -c --export --fork --list-models --mode --model --provider --no-extensions -ne --no-session --print -p --resume -r --session --session-id"
         "codex" => "--listen --stdio --remote --ws-auth --ws-token-file --ws-token-sha256 --ws-shared-secret-file --ws-issuer --ws-audience --ws-max-clock-skew-seconds -C --cd -m --model --print-startup-config --startup-sign-out --startup-client-info"
         "opencode" => "--hostname --port --cors --service --stdio --standalone --server --session -s --continue -c --prompt -p --auto --wizard --completions"
-        "claude" => "--session-id --resume -r --continue -c --fork-session --resume-session-at --no-session-persistence --from-pr --remote --teleport --model --effort --permission-mode --dangerously-skip-permissions --allow-dangerously-skip-permissions --permission-prompt-tool --setting-sources --settings --system-prompt --system-prompt-file --channels --dangerously-load-development-channels --print -p --output-format --input-format --include-partial-messages --replay-user-messages --sdk-url --bare --worktree -w --tmux"
+        "claude" => "--session-id --resume -r --continue -c --fork-session --resume-session-at --no-session-persistence --from-pr --remote --teleport --model --permission-mode --dangerously-skip-permissions --allow-dangerously-skip-permissions --permission-prompt-tool --setting-sources --settings --system-prompt --system-prompt-file --channels --dangerously-load-development-channels --print -p --output-format --input-format --include-partial-messages --replay-user-messages --sdk-url --bare --worktree -w --tmux"
         _ => return
     }
     let controlled = "--help -h --version -v -V $reserved".split(" ")
+    let thinking = if driver == "claude" { "--effort" } else if driver == "pi" { "--thinking" } else { "" }
     let seen: Vec<str> = []
     let i = 0u64
     while i < args.len() {
@@ -141,7 +143,9 @@ pub fn validate_launch(driver: str, args: [str]) fails { Fault } {
         let flag = a.split("=")[0].clone()
         if !flag.starts_with("-") || flag == "-" || flag == "--" || flag.contains(" ") { fail Fault { text: "launch.args: unexpected positional argument $a" } }
         if controlled.contains(flag) { fail Fault { text: "launch.args: Regent sets $flag on $driver" } }
+        if flag == thinking && !effort.is_empty() { fail Fault { text: "launch.args: $flag and the effort $effort both set the effort. Use one" } }
         if driver == "claude" {
+            if flag == "--append-system-prompt-file" { fail Fault { text: "launch.args: use --append-system-prompt for $flag" } }
             if !flag.starts_with("--") { fail Fault { text: "launch.args: use a long option for $flag" } }
             if seen.contains(flag) && flag != "--add-dir" && flag != "--plugin-dir" { fail Fault { text: "launch.args: repeated $flag" } }
         }
@@ -166,7 +170,7 @@ pub fn resolve_role(home: str, p: Project, name: str) -> Role needs { std.sys.En
     else if name == "general" { r.sources.push("isolation=built-in") }
     if local.has(name) { overlay(mut r, local.sub(name)?)? }
     if !r.harness.is_empty() {
-        validate_launch(r.harness, r.args) catch { Fault { text } => fail Fault { text: "role $name (${global.origin}, ${p.file.origin}): $text" } }
+        validate_launch(r.harness, r.args, r.effort) catch { Fault { text } => fail Fault { text: "role $name (${global.origin}, ${p.file.origin}): $text" } }
     }
     r
 }
@@ -198,31 +202,43 @@ test "layer role values and replace launch as a whole" {
     overlay(mut r, parse_file("project", "model='b'\n[launch]\nargs=['--flag']")?)?
     assert r.harness == "pi" && r.model == "b" && r.launch_env.is_empty()
     assert r.sources.contains("model=project") && !r.sources.contains("model=global")
-    assert (try validate_launch("codex", ["--listen=stdio"])).is_err()
-    assert (try validate_launch("claude", ["--resume", "a"])).is_err()
-    assert (try validate_launch("pi", ["--mode=rpc"])).is_err()
-    assert (try validate_launch("opencode", ["--port", "992"])).is_err()
-    assert (try validate_launch("claude", ["--add-dir", "a", "--add-dir", "b"])).is_ok()
+    assert (try validate_launch("codex", ["--listen=stdio"], "")).is_err()
+    assert (try validate_launch("claude", ["--resume", "a"], "")).is_err()
+    assert (try validate_launch("pi", ["--mode=rpc"], "")).is_err()
+    assert (try validate_launch("opencode", ["--port", "992"], "")).is_err()
+    assert (try validate_launch("claude", ["--add-dir", "a", "--add-dir", "b"], "")).is_ok()
+    assert (try validate_launch("claude", ["--append-system-prompt-file", "a"], "")).is_err()
+    for (driver, flag) in [("claude", "--effort"), ("pi", "--thinking")] {
+        assert (try validate_launch(driver, [flag.clone(), "low"], "")).is_ok()
+        assert (try validate_launch(driver, ["$flag=low"], "high")).is_err()
+    }
 }
 
+/// The role as its files say now. `.None` when it is gone or cannot be read, so that a mistake
+/// in an edit strips nothing from the Threads that have it.
+priv fn role_now(home: str, a: Agent) -> Option<Role> needs { std.sys.Fs, std.sys.Env } {
+    if a.role.is_empty() { return .None }
+    try { .Some(resolve_role(home, project_for(home, a.project, a.dir)?, a.role)?) } catch { std.sys.IoError { .. } | Fault { .. } => .None }
+}
+
+/// Takes the role's current instructions and environment for a launch, whatever harness the Thread
+/// has moved to. Its arguments are the ones the Thread was created with.
 pub fn refresh_role(home: str, mut a: Agent) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
     let _ = directory(a.dir)?
     if a.once { return [] }
-    let p = project_for(home, a.project, a.dir)?
-    let r = resolve_role(home, p, a.role)?
-    if !a.custom_instructions { a.instructions = r.instructions.clone() }
-    if !r.harness.is_empty() && r.harness != a.harness { return [] }
-    if a.role_args {
-        validate_launch(a.harness, r.args)?
-        a.args = r.args.clone()
+    if role_now(home, a) is .Some(r) {
+        if !a.custom_instructions { a.instructions = r.instructions.clone() }
+        a.launch_env = r.launch_env.clone()
     }
-    r.launch_env.clone()
+    a.launch_env.clone()
 }
 
 pub fn launch_env(home: str, a: Agent, extras: [str]) -> Vec<str> needs { std.sys.Env } {
     let env = [s.clone() for s in child_env(home, a) if !s.starts_with("REX_SERVER=") && !s.starts_with("CLAUDE_CODE_ARTIFACT=") && !s.starts_with("CLAUDE_CODE_BRIDGE_CHILD_ARTIFACT=")]
-    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
-    for kv in extras {
+    let extra = extras.to_vec()
+    // Claude puts this variable before its --effort, so the Thread's own effort replaces it.
+    if a.harness == "claude" && !a.effort.is_empty() { extra.push("CLAUDE_CODE_EFFORT_LEVEL=${a.effort}") }
+    for kv in extra {
         let key = kv.split("=")[0].clone()
         env = [pair.clone() for pair in env if !pair.starts_with("$key=")]
         if key == "PATH" {
@@ -236,9 +252,6 @@ pub fn launch_env(home: str, a: Agent, extras: [str]) -> Vec<str> needs { std.sy
 }
 
 pub fn current_instructions(home: str, a: Agent) -> str needs { std.sys.Fs, std.sys.Env } {
-    if a.custom_instructions || a.role.is_empty() { return a.instructions.clone() }
-    try {
-        let p = project_for(home, a.project, a.dir)?
-        resolve_role(home, p, a.role)?.instructions
-    } catch { std.sys.IoError { .. } | Fault { .. } => a.instructions.clone() }
+    if a.custom_instructions { return a.instructions.clone() }
+    if role_now(home, a) is .Some(r) { r.instructions.clone() } else { a.instructions.clone() }
 }

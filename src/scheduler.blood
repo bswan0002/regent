@@ -242,7 +242,8 @@ pub fn from_host(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.H
     if c.words[0] == "_hello" {
         a.pending = []
         a.creator = f.label(a.creator)
-        let instructions = guide(a, std.sys.Process.self_path()?)
+        let (args, instructions) = joined_guide(a, guide(a, std.sys.Process.self_path()?))
+        a.args = args
         return result(std.json.encode(HostConfig { agent: a, instructions }))
     }
     let p = std.json.decode<Pulse>(c.input) catch { std.json.Bad { .. } => fail Fault { text: "bad host event" } }

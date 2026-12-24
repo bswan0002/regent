@@ -85,6 +85,7 @@ pub fn tui_launch(a: Agent, guide: str) -> Launch {
 
 /// The model, the effort, the guide and the agent's own arguments, in the harness's words.
 pub fn settings(a: Agent, guide: str, mut args: Vec<str>) {
+    let (own, guide) = joined_guide(a, guide)
     if a.harness == "codex" {
         if !a.model.is_empty() { flag(mut args, "-m", a.model) }
         if !a.effort.is_empty() { flag(mut args, "-c", "model_reasoning_effort=${std.json.encode(a.effort)}") }
@@ -96,7 +97,25 @@ pub fn settings(a: Agent, guide: str, mut args: Vec<str>) {
         if !a.effort.is_empty() { flag(mut args, if a.harness == "pi" { "--thinking" } else { "--effort" }, a.effort) }
         flag(mut args, "--append-system-prompt", guide)
     }
-    for extra in a.args { args.push(extra.clone()) }
+    for extra in own { args.push(extra.clone()) }
+}
+
+/// Claude keeps only its last --append-system-prompt, so a role's text joins the guide. Answers the
+/// arguments left and the guide. pi takes the option again and again.
+pub fn joined_guide(a: Agent, guide: str) -> (Vec<str>, str) {
+    if a.harness != "claude" { return (a.args.clone(), guide.clone()) }
+    let name = "--append-system-prompt"
+    let args: Vec<str> = []
+    let text = guide.clone()
+    let i = 0u64
+    while i < a.args.len() {
+        let arg = a.args[i].clone()
+        i += 1
+        if arg.starts_with("$name=") { text.push("\n\n${arg[name.len() + 1..]}") }
+        else if arg == name && i < a.args.len() { text.push("\n\n${a.args[i]}"); i += 1 }
+        else { args.push(arg) }
+    }
+    (args, text)
 }
 
 priv fn flag(mut args: Vec<str>, name: str, value: str) {

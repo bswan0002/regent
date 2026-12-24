@@ -18,7 +18,6 @@ pub struct Driver {
     pub args: Vec<str>
     pub command: Vec<str>
     pub grants: Vec<str>
-    pub role_args: bool
 }
 
 pub fn Agent.native(a: Agent) -> bool { a.harness != "exec" && a.harness != "none" }
@@ -28,8 +27,7 @@ pub fn Agent.driver(a: Agent) -> Driver {
         harness: a.harness.clone(), session: a.session.clone(), born: a.born,
         tip: a.tip.clone(), transcript: a.transcript.clone(), consumed: a.consumed,
         model: a.model.clone(), effort: a.effort.clone(), effort_cleared: a.effort_cleared, permission: a.permission.clone(),
-        account: a.account.clone(), args: a.args.clone(), command: a.command.clone(), grants: a.grants.clone(),
-        role_args: a.role_args
+        account: a.account.clone(), args: a.args.clone(), command: a.command.clone(), grants: a.grants.clone()
     }
 }
 
@@ -50,7 +48,6 @@ pub fn Agent.switch_to(mut a: Agent, d: Driver) {
     a.args = d.args.clone()
     a.command = d.command.clone()
     a.grants = d.grants.clone()
-    a.role_args = d.role_args
     a.diagnostic = ""
     a.trouble = ""
     a.restart = false

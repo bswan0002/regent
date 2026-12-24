@@ -54,7 +54,7 @@ pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoEr
         fail Fault { text: "unknown permission mode ${a.permission}" }
     }
     let extra = args.all("--arg")
-    if !extra.is_empty() { a.args = extra; a.role_args = false }
+    if !extra.is_empty() { a.args = extra }
     if !args.after.is_empty() {
         a.harness = "exec"
         a.command = args.after.clone()
@@ -386,11 +386,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                 a.effort_cleared = false
                 a.args = []
                 a.command = []
-                a.role_args = false
                 a.grants = []
             }
             apply(mut a, args)?
-            validate_launch(a.harness, a.args)?
+            validate_launch(a.harness, a.args, a.effort)?
             if a.harness != old.harness || a.model != old.model || a.args != old.args {
                 let extra = refresh_role(home, mut a)?
                 a.account = account_key(a, extra)
@@ -595,6 +594,7 @@ priv fn listing(f: Fleet, project: str, words: [str]) -> Response fails { Fault 
 pub fn public_agent(a: Agent, actor: str) -> Agent {
     let out = a.clone()
     out.credential = ""
+    out.launch_env = []
     out.run = ""
     out.lease = ""
     if actor != HUMAN { out.attached_cause = Principal {} }

@@ -25,34 +25,66 @@ priv fn marked_value(output: str, name: str) -> str {
     ""
 }
 
-/// A login shell can print arbitrary startup text. Keep two delimited values
-/// and no other output. The environment layer is local to this daemon.
-pub fn login_overlay(home: str) -> std.sys.EnvPatch needs { std.sys.Host } {
-    let empty = std.sys.EnvPatch.new()
-    let shell = std.sys.Env.var_non_empty("SHELL") ?? (if (std.sys.Fs.exists("/bin/zsh") ?? false) { "/bin/zsh" } else { "/bin/bash" })
-    if !shell.starts_with("/") { return move empty }
+/// What the login shell runs. `/bin/sh` prints the values, so any shell that can start a program
+/// will do, a profile that leaves PATH without `printenv` too. A trap that echoes each command
+/// shows this as one line, so it cannot pass for the markers.
+priv fn capture() -> str {
     let script = ""
     for key in ["PATH", "__MISE_DIFF"] {
-        script.push("printf '\\n%s\\n' '__REGENT_ENV_${key}_START__'; /usr/bin/printenv $key; printf '%s\\n' '__REGENT_ENV_${key}_END__'; ")
+        script.push("printf \"\\n%s\\n%s\\n%s\\n\" __REGENT_ENV_${key}_START__ \"\u{24}$key\" __REGENT_ENV_${key}_END__; ")
     }
+    "/bin/sh -c '$script'"
+}
+
+/// `$SHELL`, else the account's own shell: launchd and some supervisors set none.
+priv fn login_shell(home: str) -> str needs { std.sys.Host } {
+    let shell = (std.sys.Env.var("SHELL") ?? "").trim()
+    if !shell.is_empty() { return shell }
+    let lookup = "id -P 2>/dev/null || getent passwd \"\u{24}(id -u)\""
+    let row = run_script(Script { args: ["/bin/sh", "-c", lookup], cwd: home.clone(), env: ["PATH=/usr/bin:/bin"], timeout_ms: 2000 }) catch {
+        Fault { .. } | std.sys.IoError { .. } => ""
+    }
+    let fields = row.trim().split(":")
+    if fields.len() > 6 && fields[fields.len() - 1].starts_with("/") { return fields[fields.len() - 1].clone() }
+    if std.sys.Fs.exists("/bin/zsh") ?? false { "/bin/zsh" } else { "/bin/bash" }
+}
+
+/// A login shell can print arbitrary startup text. Keep two delimited values
+/// and no other output. The environment layer is local to this daemon. When the shell
+/// gives no PATH, the daemon keeps its own, and its log says why.
+pub fn login_overlay(home: str) -> std.sys.EnvPatch needs { std.sys.Host } {
+    let shell = login_shell(home)
+    let own = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
     let env = ["${p.0}=${p.1}" for p in std.sys.Env.vars() if !p.0.starts_with("REGENT_") && !nested(p.0)]
-    let output = run_script(Script { args: [shell.clone(), "-ilc", script], env, cwd: home.clone(), timeout_ms: 5000, limit: 262144 }) catch {
-        Fault { .. } | std.sys.IoError { .. } => return move empty
+    let (output, problem) = try {
+        (run_script(Script { args: [shell.clone(), "-ilc", capture()], env, cwd: home.clone(), timeout_ms: 5000, limit: 262144 })?, "")
+    } catch {
+        Fault { text } => ("", text)
+        std.sys.IoError { kind, .. } => ("", "$shell: $kind")
     }
     let path = marked_value(output, "PATH")
-    if path.is_empty() || path.contains("\n") { return move empty }
-    let full = search_path(path, std.sys.Env.var("PATH") ?? "/usr/bin:/bin")
+    if path.is_empty() || path.contains("\n") {
+        if problem.is_empty() { problem = "$shell printed no PATH" }
+        std.sys.Stdio.eprintln("login shell: $problem. The daemon keeps the PATH it started with: $own")
+        return std.sys.EnvPatch.new()
+    }
+    let full = search_path(path, own)
+    std.sys.Stdio.eprintln("login shell: PATH from $shell: $full")
     let diff = marked_value(output, "__MISE_DIFF")
     try {
-        let patch = std.sys.EnvPatch.set(move empty, "PATH", full)?
-        if diff.is_empty() { std.sys.EnvPatch.unset(move patch, "__MISE_DIFF") }
-        else { std.sys.EnvPatch.set(move patch, "__MISE_DIFF", diff)? }
+        let patch = std.sys.EnvPatch.set(std.sys.EnvPatch.new(), "PATH", full)?
+        // mise's record of what it added goes with the PATH that holds it. The inherited
+        // entries are still in PATH, so without a new record theirs stays.
+        if diff.is_empty() { patch } else { std.sys.EnvPatch.set(move patch, "__MISE_DIFF", diff)? }
     } catch { std.Malformed { .. } => std.sys.EnvPatch.new() }
 }
 
 test "login PATH has no duplicate directories or incidental profile output" {
     assert search_path("/mine:/bin:/bin", "/bin:/system") == "/mine:/bin:/system"
     assert marked_value("banner\n__REGENT_ENV_PATH_START__\n/root/bin\n__REGENT_ENV_PATH_END__\nother", "PATH") == "/root/bin"
+    assert marked_value("__REGENT_ENV_PATH_START__\n/a:__REGENT_ENV_PATH_END__x\n__REGENT_ENV_PATH_END__\n", "PATH") == "/a:__REGENT_ENV_PATH_END__x"
+    assert search_path("/usr/bin::/x", "/usr/bin:/bin") == "/usr/bin:/x:/bin"
+    assert marked_value(capture(), "PATH").is_empty()
     assert marked_value("noise __REGENT_ENV_PATH_START__\nsecret\n", "PATH").is_empty()
 }
 

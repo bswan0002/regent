@@ -293,7 +293,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     if args.has("--here") && (args.has("--layout") || args.has("--no-attach")) { fail Fault { text: "--here cannot use --layout or --no-attach" } }
     let a = Agent {
         id: id.clone(), name: name.clone(), parent: parent.clone(), project: project.clone(), role: role.name.clone(),
-        harness, dir, model, effort, args: role.args.clone(), permission, layout,
+        harness, dir, model, effort, args: role.args.clone(), launch_env: role.launch_env.clone(), permission, layout,
         instructions: role.instructions.clone(), creator: speaker.clone(), once: wait,
         isolation, auto_attach: !args.has("--no-attach") && (args.has("--attach") || args.has("--here") || role.attach),
         created: f.now, budget: cfg.budget, limit: cfg.budget, idle_ms: cfg.idle_ms,
@@ -303,7 +303,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     a.order = f.siblings(a.project, a.parent).len()
     f.validate_parent(a, a.parent, actor)?
     apply(mut a, args)?
-    validate_launch(a.harness, a.args)?
+    validate_launch(a.harness, a.args, a.effort)?
     if actor.starts_with("hook:") {
         if !args.after.is_empty() || args.has("--workspace") || args.has("--dir") { fail Fault { text: "hook create requires a configured launch" } }
         a.permission = capped(a.permission, f.cause.cap, args.has("--permission-mode"))?
