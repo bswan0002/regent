@@ -30,23 +30,17 @@ pub fn App.config_files(app: App, mut p: Palette) needs { std.sys.Host } {
     let .Some(t) = selected else { return }
     p.edit("Edit workspace .regent.toml    ${t.name}", EditFile { path: "${t.dir}/.regent.toml", scope: "workspace", thread: id.clone() })
     if !valid_name(t.role) { return }
-    let global = "$dir/roles/${t.role}.toml"
-    let local = !name.is_empty() && (try { read_table(name)?.sub("roles")?.has(t.role) }) is .Ok(true)
-    let label = "Edit role definition   ${t.role}"
-    if local {
-        p.edit(label, EditFile { path: name.clone(), project: project.clone(), scope: "project", thread: id.clone() })
-        if std.sys.Fs.exists(global) ?? false {
-            p.edit("Edit global role definition   ${t.role}", EditFile { path: global, scope: "role", thread: id.clone() })
-        }
-    } else {
-        let path = global.clone()
-        if !(std.sys.Fs.exists(global) ?? false) {
-            let resolved: Option<Role> = try markdown_role(app.home, t.dir, t.role)
-            if resolved is .Some(role) && !role.sources.is_empty() && role.sources[0].starts_with("markdown=") {
-                path = role.sources[0][9..].clone()
-            }
-        }
-        p.edit(label, EditFile { path, scope: "role", thread: id.clone() })
+    // A project file that is broken still leaves the role's other files to edit.
+    let files = try { role_files(app.home, project_for(app.home, project, t.dir)?, t.role)? } catch {
+        std.sys.IoError { .. } | Fault { .. } => try { role_files(app.home, project_for(app.home, "", t.dir)?, t.role)? } catch { std.sys.IoError { .. } | Fault { .. } => [] }
+    }
+    if files.is_empty() { files.push("$dir/roles/${t.role}.toml") }
+    files.reverse()
+    for path in files {
+        let kind = if path == files[0] { "" } else if path.ends_with(".md") { "Markdown " } else { "global " }
+        let label = "Edit ${kind}role definition   ${t.role}"
+        if path == name { p.edit(label, EditFile { path: path.clone(), project: project.clone(), scope: "project", thread: id.clone() }) }
+        else { p.edit(label, EditFile { path: path.clone(), scope: "role", thread: id.clone() }) }
     }
 }
 

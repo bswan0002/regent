@@ -58,6 +58,9 @@ proj = config/"projects/desk.toml"
 proj.write_text(proj.read_text() + '\n[roles.reviewer]\nmodel="test"\n')
 (config/"roles").mkdir(exist_ok=True)
 (config/"roles/reviewer.toml").write_text('harness="claude"\n')
+markdown = root/".regent/roles/reviewer.md"
+markdown.parent.mkdir(parents=True)
+markdown.write_text("Review it.\n")
 agent = read("new","worker","-r","reviewer",cwd=root)["id"]
 with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor") as t:
     t.expect("worker")
@@ -86,12 +89,15 @@ with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor
     t.send("\x1b","Search")
     t.send("\x1b","Fleet")
     for label,path in [("edit global config",settings),("edit project config",proj),
-                       ("edit role definition",proj),("edit global role",config/"roles/reviewer.toml"),
+                       ("edit role definition",proj),("edit global role",config/"roles/reviewer.toml"),("edit markdown role",markdown),
                        ("edit workspace",root/".regent.toml"),("open config directory",config)]:
         count = 0 if not out.exists() else len(out.read_text().splitlines())
+        screens = t.raw.count(b"\x1b[?1049h")
         t.send("\x10>"+label+"\r")
         until(lambda:out.exists() and len(out.read_text().splitlines())>count)
         assert json.loads(out.read_text().splitlines()[-1]) == ["literal *", "$HOME", str(path)]
+        # The last editor's notice can still show, so wait for Regent to take the terminal back.
+        t.check(lambda t:t.raw.count(b"\x1b[?1049h")>screens)
         t.expect("Closed")
     assert not (root/".regent.toml").exists()
     (config/"break").touch()

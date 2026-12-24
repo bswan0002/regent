@@ -68,6 +68,38 @@ for disabled in ["bad", "danger", "collision"]:
     assert items[disabled]["error"]
     run("create", "--role", disabled, fail=True)
 assert any("demo.toml" in s for s in items["build"]["sources"])
+text = run("roles", "--project", "demo")
+rows = {tuple(line.split()[:2]): line for line in text.splitlines() if line.startswith("  ")}
+assert "Roles in project demo:" in text and "\nbuild (default): Builds\n" in text, text
+assert rows["model", "local"].endswith(f"project ({p})") and rows["instructions", "first"].endswith(f"global ({r})"), text
+assert "env EXAMPLE PATH" in rows["launch", "args"] and "changed" not in text and "/extra" not in text, text
+assert "(the creator's when it is the parent, else the project's)" in text and "(the project's)" in text
+assert text.index("Disabled:") < text.index("  bad: ") and "bad.toml" in text and "--resume" in text
+# Markdown, the global file and the project's table each change only the keys they set.
+mine = project / ".regent/roles"
+mine.mkdir(parents=True)
+review = mine / "review.md"
+review.write_text("---\ndescription: Reviews\nharness: pi\nmodel: base\neffort: low\nisolation: isolated\nargs: --x 1\n---\nReview it.\n\nWell.\n")
+def role(name="review"):
+    return next(x for x in read("roles", "--project", "demo") if x["name"] == name)
+one = role()
+assert (one["harness"], one["model"], one["isolation"], one["args"]) == ("pi", "base", "isolated", ["--x", "1"]), one
+before = p.read_text()
+p.write_text(before + '\n[roles.review]\nmodel = "local"\n')
+one = role()
+assert (one["description"], one["harness"], one["model"], one["instructions"]) == ("Reviews", "pi", "local", "Review it.\n\nWell."), one
+(roles / "review.toml").write_text('model = "global"\neffort = "high"\n')
+one = role()
+assert (one["harness"], one["model"], one["effort"], one["isolation"]) == ("pi", "local", "high", "isolated"), one
+assert f"harness={review}" in one["sources"] and f"effort={roles / 'review.toml'}" in one["sources"] and f"model={p}.roles.review" in one["sources"]
+text = run("roles", "--project", "demo")
+assert f"Markdown ({review})" in text and '"Review it."…' in text, text
+p.write_text(before)
+assert role()["model"] == "global" and role()["instructions"] == "Review it.\n\nWell."
+(mine / "general.md").write_text("Be brief.\n")
+assert role("general")["instructions"] == "Be brief."
+(mine / "general.md").unlink()
+assert "no role named nope" in run("create", "--role", "nope", "--project", "demo", fail=True)
 task = read("create", "--name", "build", "--project", "demo", "--model", "flag")
 info = read("show", task["id"])
 assert (info["model"], info["instructions"], info["permission"], info["budget"]) == ("flag", "first", "manual", 2)

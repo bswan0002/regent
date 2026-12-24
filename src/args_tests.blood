@@ -40,11 +40,14 @@ test "names are safe as file names" {
 }
 
 test "a role is settings and instructions" {
-    let r = parse_role("w", "---\nharness: pi\nmodel: a:b\nargs: --x  1\n# why\n---\nDo it.\n\nWell.\n")?
+    let r = Role { name: "w" }
+    overlay_markdown(mut r, "w.md", "---\nharness: pi\nmodel: a:b\nargs: --x  1\n# why\n---\nDo it.\n\nWell.\n")?
     assert r.harness == "pi" && r.model == "a:b" && r.args == ["--x", "1"] && r.instructions == "Do it.\n\nWell."
-    assert parse_role("w", "Only text.")?.instructions == "Only text."
+    let plain = Role { name: "w" }
+    overlay_markdown(mut plain, "w.md", "Only text.")?
+    assert plain.instructions == "Only text."
     let text = try {
-        parse_role("w", "---\nmodle: x\n---\n")?
+        overlay_markdown(mut r, "w.md", "---\nmodle: x\n---\n")?
         ""
     } catch { Fault { text } => text }
     assert text.contains("modle")

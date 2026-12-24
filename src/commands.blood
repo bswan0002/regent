@@ -361,12 +361,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let p = project_for(home, args.get("--project") ?? project, c.cwd)?
             let roles = load_roles(home, p)?
             if w.contains("--json") { return result(std.json.encode(roles)) }
-            let lines: Vec<str> = []
-            for r in roles {
-                let desc = if r.error.is_empty() { "${r.description}  ${std.text.join(r.sources, ", ")}" } else { "disabled: ${r.error}" }
-                lines.push("${r.name}: $desc")
-            }
-            return result(std.text.join(lines, "\n"))
+            return result(describe_roles(p, roles)?)
         }
         "set" => {
             let args = parse_args(w, [

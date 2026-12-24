@@ -1,7 +1,7 @@
 namespace regent
 
-/// A starting point for an agent: a Markdown file of `key: value` lines between `---` lines, with
-/// the agent's instructions below them.
+/// A starting point for an agent. A Markdown file, the user's TOML file and the project's table can
+/// each describe it, and each one changes only the keys that it sets.
 @derive(std.Json)
 pub struct Role {
     pub name: str
@@ -24,35 +24,58 @@ pub struct Role {
     pub error: str = ""
 }
 
-pub fn parse_role(name: str, text: str) -> Role fails { Fault } {
-    let role = Role { name: name.clone() }
+/// Lays a Markdown role over `r`: `key: value` lines between `---` lines, with the agent's
+/// instructions below them. The keys and values are those of a TOML role, with these differences:
+/// lists are words, `args` and `env` need no launch table, and hooks need TOML.
+pub fn overlay_markdown(mut r: Role, path: str, text: str) fails { Fault } {
     let lines = text.lines()
-    if lines.is_empty() || lines[0].trim() != "---" {
-        role.instructions = text.trim()
-        return role
-    }
-    let i: u64 = 1
-    while i < lines.len() && lines[i].trim() != "---" {
-        let line = lines[i].trim()
-        i += 1
-        if line.is_empty() || line.starts_with("#") { continue }
-        let at = line.find(":") catch { NotFound { .. } => fail Fault { text: "role $name: expected `key: value`, not `$line`" } }
-        let key = line[0..at].trim()
-        let value = line[at + 1..].trim()
-        match key {
-            "description" => role.description = value
-            "harness" => role.harness = value
-            "model" => role.model = value
-            "effort" => role.effort = value
-            "args" => role.args = [w.clone() for w in value.split(" ") if !w.is_empty()]
-            "workspace" => role.workspace = value
-            _ => fail Fault { text: "role $name: no setting named $key" }
+    let entries: Vec<toml.Entry> = []
+    let args: Vec<toml.Value> = []
+    let env: Vec<toml.Entry> = []
+    let seen: Vec<str> = []
+    let i: u64 = 0
+    if !lines.is_empty() && lines[0].trim() == "---" {
+        i = 1
+        while i < lines.len() && lines[i].trim() != "---" {
+            let line = lines[i].trim()
+            i += 1
+            if line.is_empty() || line.starts_with("#") { continue }
+            let at = line.find(":") catch { NotFound { .. } => fail Fault { text: "$path: expected `key: value`, not `$line`" } }
+            let key = line[0..at].trim()
+            let value = line[at + 1..].trim()
+            if key != "env" && seen.contains(key) { fail Fault { text: "$path: $key is set twice" } }
+            seen.push(key.clone())
+            if value.is_empty() { continue }
+            match key {
+                "description" | "harness" | "model" | "effort" | "permission_mode" | "isolation" | "parent" => entries.push(toml.Entry { key, value: .Str { v: value } })
+                "attach" => entries.push(toml.Entry { key, value: if value == "true" || value == "false" { .Bool { v: value == "true" } } else { .Str { v: value } } })
+                "layout" => entries.push(toml.Entry { key, value: .Array { items: words(value) } })
+                "reply" => entries.push(toml.Entry { key, value: .Array { items: words(value.replace(",", " ")) } })
+                "args" => args = words(value)
+                "env" => {
+                    let eq = value.find("=") catch { NotFound { .. } => fail Fault { text: "$path: expected `env: NAME=value`" } }
+                    let content = value[eq + 1..].clone()
+                    env.push(toml.Entry { key: value[0..eq].clone(), value: .Str { v: content } })
+                }
+                "workspace" => r.workspace = value
+                _ => fail Fault { text: "$path: no setting named $key" }
+            }
         }
+        if i == lines.len() { fail Fault { text: "$path: its settings have no closing `---`" } }
+        i += 1
     }
-    if i == lines.len() { fail Fault { text: "role $name: its settings have no closing `---`" } }
-    role.instructions = std.text.join(lines.slice(i + 1, lines.len()), "\n").trim()
-    role
+    let body = std.text.join(lines.slice(i, lines.len()), "\n").trim()
+    entries.push(toml.Entry { key: "instructions", value: .Str { v: body } })
+    if !args.is_empty() || !env.is_empty() {
+        entries.push(toml.Entry { key: "launch", value: .Table { entries: [
+            toml.Entry { key: "args", value: .Array { items: args } }, toml.Entry { key: "env", value: .Table { entries: env } }
+        ] } })
+    }
+    overlay(mut r, Table { origin: path.clone(), value: .Table { entries } })?
+    if !r.workspace.is_empty() { r.sources.push("workspace=$path") }
 }
+
+priv fn words(s: str) -> Vec<toml.Value> { [.Str { v: w.clone() } for w in s.split(" ") if !w.is_empty()] }
 
 /// Where roles come from: the user's own, then the project's, in `.regent/roles` of `dir` or the
 /// nearest directory above it. A project cannot replace a role of the user's.
@@ -71,19 +94,18 @@ pub fn role_dirs(home: str, dir: str) -> Vec<str> needs { std.sys.Fs } fails { s
     }
 }
 
-pub fn markdown_role(home: str, dir: str, name: str) -> Role needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
-    if valid_name(name) {
-        for d in role_dirs(home, dir)? {
-            let path = "$d/$name.md"
-            if std.sys.Fs.exists(path)? {
-                let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail Fault { text: "$path is not UTF-8" }, _ => ? }
-                let role = parse_role(name, text)?
-                role.sources.push("markdown=$path")
-                return role
-            }
-        }
+/// The files that describe a role, from the one that counts least to the one that counts most.
+/// It reads none of them, so a broken one can still be found and edited.
+pub fn role_files(home: str, p: Project, name: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    if !valid_name(name) { fail Fault { text: "invalid role name $name" } }
+    let out: Vec<str> = []
+    for d in role_dirs(home, p.info.root)? {
+        if out.is_empty() && std.sys.Fs.exists("$d/$name.md")? { out.push("$d/$name.md") }
     }
-    fail Fault { text: "no role named $name" }
+    let global = "${config_dir(home)}/roles/$name.toml"
+    if std.sys.Fs.exists(global)? { out.push(global) }
+    if p.file.sub("roles")?.has(name) { out.push(p.file.origin.clone()) }
+    out
 }
 
 priv fn overlay(mut r: Role, t: Table) fails { Fault } {
@@ -161,20 +183,26 @@ pub fn role_table(home: str, name: str) -> Table needs { std.sys.Env, std.sys.Fs
 }
 
 pub fn resolve_role(home: str, p: Project, name: str) -> Role needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
-    let global = role_table(home, name)?
-    let local = p.file.sub("roles")?
-    let present = std.sys.Fs.exists(global.origin)?
-    if !present && !local.has(name) && name != "general" { return markdown_role(home, p.info.root, name)? }
+    let files = role_files(home, p, name)?
+    if files.is_empty() && name != "general" { fail Fault { text: "no role named $name" } }
     let r = Role { name: name.clone() }
-    if present { overlay(mut r, global)? }
-    else if name == "general" { r.sources.push("isolation=built-in") }
-    if local.has(name) { overlay(mut r, local.sub(name)?)? }
+    if name == "general" { r.sources.push("isolation=built-in") }
+    for path in files {
+        if path == p.file.origin { overlay(mut r, p.file.sub("roles")?.sub(name)?)? }
+        else if path.ends_with(".md") {
+            let text = std.sys.Fs.read_text(path) catch { std.Malformed { .. } => fail Fault { text: "$path is not UTF-8" }, _ => ? }
+            overlay_markdown(mut r, path, text)?
+        }
+        else { overlay(mut r, read_table(path)?)? }
+    }
     if !r.harness.is_empty() {
-        validate_launch(r.harness, r.args, r.effort) catch { Fault { text } => fail Fault { text: "role $name (${global.origin}, ${p.file.origin}): $text" } }
+        validate_launch(r.harness, r.args, r.effort) catch { Fault { text } => fail Fault { text: "role $name (${std.text.join(files, ", ")}): $text" } }
     }
     r
 }
 
+/// Every role with its values and where each came from. Of the launch environment it keeps only the
+/// names, because the values can be secrets.
 pub fn load_roles(home: str, p: Project) -> Vec<Role> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
     let names: Vec<str> = ["general"]
     for name in entries_in("${config_dir(home)}/roles", ".toml")? { if !names.contains(name) { names.push(name.clone()) } }
@@ -189,11 +217,83 @@ pub fn load_roles(home: str, p: Project) -> Vec<Role> needs { std.sys.Env, std.s
             Fault { text } => Role { name: name.clone(), error: text }
             _ => ?
         }
-        // Environment values can contain secrets. List the field's source only.
-        r.launch_env = []
+        r.launch_env = [kv.split("=")[0].clone() for kv in r.launch_env]
         out.push(r)
     }
     out
+}
+
+/// The roles as a person reads them: each setting, its value and its source.
+pub fn describe_roles(p: Project, roles: [Role]) -> str fails { Fault } {
+    let first = p.file.string("default_role", "general")?
+    let out: Vec<str> = [if p.info.name.is_empty() { "Global roles (run inside a project's directory, or pass --project, to see its roles):" } else { "Roles in project ${p.info.name}:" }]
+    let broken: Vec<str> = []
+    for r in roles {
+        if !r.error.is_empty() { broken.push("  ${r.name}: ${r.error}"); continue }
+        let mark = if r.name == first { " (default)" } else { "" }
+        out.push("\n${r.name}$mark${if r.description.is_empty() { "" } else { ": ${r.description}" }}")
+        let rows: Vec<(str, str, str)> = []
+        for (key, value, unset) in [
+            ("harness", r.harness.clone(), "the creator's when it is the parent, else the project's")
+            ("model", r.model.clone(), "the creator's when it is the parent on the same harness, else the project's, else the harness's own")
+            ("effort", r.effort.clone(), "")
+            ("permission_mode", r.permission.clone(), "the creator's when it is the parent, else the project's")
+            ("isolation", r.isolation.clone(), "shared")
+            ("attach", if r.attach { "true" } else { "false" }, "")
+            ("layout", std.json.encode(r.layout), "the project's")
+            ("parent", r.parent.clone(), "")
+            ("reply", r.reply.clone(), "")
+            ("workspace", r.workspace.clone(), "")
+            ("instructions", first_line(r.instructions), "")
+            ("launch", launch_text(r), "")
+        ] {
+            let from = r.sources.filter { s => s.starts_with("$key=") }
+            if !from.is_empty() { rows.push((key.clone(), if value.is_empty() { "\"\"" } else { value.clone() }, source_text(p, r.name, from[0][key.len() + 1..]))) }
+            else if !unset.is_empty() { rows.push((key.clone(), "($unset)", "-")) }
+        }
+        if !r.hooks.is_empty() { rows.push(("hooks", std.text.join(r.hooks, ", "), "see regent hooks")) }
+        for (key, value, from) in rows { out.push("  ${padded(key, 16)} ${padded(value, 24)}  $from") }
+    }
+    if !broken.is_empty() {
+        out.push("\nDisabled:")
+        for line in broken { out.push(line.clone()) }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn padded(s: str, width: u64) -> str {
+    let out = s.clone()
+    for _ in text_cols(s)..std.num.max(width, text_cols(s)) { out.push(" ") }
+    out
+}
+
+priv fn first_line(s: str) -> str {
+    let lines = s.lines()
+    if lines.len() > 1 || s.len() > 60 { "${std.json.encode(clip(lines[0], 60).replace("…", ""))}…" } else { s.clone() }
+}
+
+priv fn launch_text(r: Role) -> str {
+    let names = std.text.join(r.launch_env, " ")
+    "args ${std.json.encode(r.args)}${if names.is_empty() { "" } else { ", env $names" }}"
+}
+
+priv fn source_text(p: Project, name: str, origin: str) -> str {
+    if origin == "built-in" { return "built in" }
+    if origin == "${p.file.origin}.roles.$name" { return "project (${p.file.origin})" }
+    if origin.ends_with(".md") { "Markdown ($origin)" } else { "global ($origin)" }
+}
+
+test "a Markdown role takes the settings of a TOML role, and TOML lies over it" {
+    let r = Role { name: "w" }
+    overlay_markdown(mut r, "w.md", "---\nharness: pi\nisolation: isolated\nattach: true\nreply: creator, human\nargs: --x 1\nenv: A=b c\nenv: D=e=f\npermission_mode: plan\n---\nDo it.")?
+    assert r.isolation == "isolated" && r.attach && r.reply == "creator,human" && r.permission == "plan"
+    assert r.args == ["--x", "1"] && r.launch_env == ["A=b c", "D=e=f"]
+    overlay(mut r, parse_file("w.toml", "model='m'\nisolation='shared'")?)?
+    assert r.harness == "pi" && r.instructions == "Do it." && r.model == "m" && r.isolation == "shared" && r.args.len() == 2
+    assert r.sources.contains("harness=w.md") && r.sources.contains("model=w.toml") && !r.sources.contains("isolation=w.md")
+    for bad in ["harness: none", "attach: maybe", "reply: nobody", "env: A", "env: REGENT_RUN=x", "model: a\nmodel: b", "hooks: x"] {
+        assert (try overlay_markdown(mut r, "w.md", "---\n$bad\n---\n")).is_err()
+    }
 }
 
 test "layer role values and replace launch as a whole" {
