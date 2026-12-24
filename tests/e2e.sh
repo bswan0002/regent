@@ -11,7 +11,7 @@ export REGENT_CLAUDE_SDK="$here/claude.mjs"
 # Resolve version-manager shims once, before changing HOME to each fixture.
 node=$(node -p process.execPath) || exit 1
 export R SHELL="$here/bin/login-shell" PATH="$here/bin:$(dirname "$node"):$PATH"
-unset REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
+unset CLAUDE_CODE_SESSION_ID REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
 export REGENT_DAEMON_IDLE_SECONDS=5
 failures=0
 
