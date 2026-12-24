@@ -277,6 +277,11 @@ pub fn Chat.pick_row(mut chat: Chat, query: str, m: Mention) {
     }
 }
 
+pub fn Picker.shares_name(p: Picker, m: Mention) -> bool {
+    let .Some(s) = p.skills else { return false }
+    s.items.count { it => it.0.target == m.target } > 1
+}
+
 /// What to say with no row to show, and beside the rows of the other source.
 pub fn Picker.status(p: Picker) -> (str,str) {
     let skills_failed = p.skills is .Some(s) && !s.error.is_empty()

@@ -179,7 +179,9 @@ test "picker tells two skills of one name apart" {
     let c = picking()
     c.type_text("@tdd")
     c.answer([])
-    c.skills(["tdd=/a/SKILL.md","tdd=/b/SKILL.md"])
+    c.skills(["tdd=/a/SKILL.md","tdd=/b/SKILL.md","one=/c/SKILL.md"])
+    let shared = c.picker.rows("tdd").items[0].0.clone()
+    assert c.picker.shares_name(shared) && !c.picker.shares_name(Mention { kind: "skill", target: "one", path: "/c/SKILL.md" })
     let _ = c.pick_key(terminal.KEY_DOWN,0,false)
     let _ = c.pick_key(terminal.KEY_ENTER,0,false)
     assert c.drafts.active.box.current.mentions[0].path == "/b/SKILL.md"

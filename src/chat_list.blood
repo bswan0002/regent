@@ -50,7 +50,7 @@ pub fn App.place_list(mut app: App, end: u64) {
             let m = item.0
             let skill = m.kind == "skill"
             // Only the file tells two skills of one name apart.
-            let about = if m.path.is_empty() { item.1.clone() } else { m.path.clone() }
+            let about = if skill && app.chat.picker.shares_name(m) { m.path.clone() } else { item.1.clone() }
             l.rows.push(ListRow { name: "@${m.target}", about, label: if skill { "skill" } else { "" }, pick: .Some(m.clone()) })
         }
         if !v.items.is_empty() { l.hints = "Enter insert   " }
@@ -136,7 +136,8 @@ priv fn App.run_slash(mut app: App, name: str) needs { std.sys.Host } fails { st
     let id = app.chat.id.clone()
     match name {
         "keys" => app.menu = chat_keys()
-        "settings" => app.open_settings(0)
+        // Closing them comes back here, not to a palette nobody opened.
+        "settings" => { app.open_settings(0); app.menu.target = "chat" }
         "attach" => { app.visit(id); let _ = app.command(["attach",id.clone()])? }
         _ => ()
     }

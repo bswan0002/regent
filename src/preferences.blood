@@ -178,7 +178,7 @@ pub fn App.open_settings(mut app: App, index: u64) needs { std.sys.Host } {
 
 pub fn App.settings_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host, std.os.Libc } {
     if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) {
-        app.menu = Panel { kind: "palette" }
+        app.menu = if app.menu.target == "chat" { Panel {} } else { Panel { kind: "palette" } }
         app.notice = ""
         return
     }

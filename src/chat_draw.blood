@@ -200,7 +200,7 @@ pub fn App.draw_chat(mut app: App, mut u: terminal.Screen) {
     // A refresh leaves a drag alone while it still holds the same text.
     let held = if app.chat.select.area == "history" { app.chat.selection() } else { "" }
     app.chat.log.layout(app.frame,t,app.width,height)
-    if app.chat.select.area == "history" && app.chat.selection() != held { app.chat.select = ChatSelection {} }
+    if app.chat.select.area == "history" && (app.chat.paging || app.chat.selection() != held) { app.chat.select = ChatSelection {} }
     if app.chat.paging {
         app.chat.log.top = offset(app.chat.log.top,height)
         app.chat.paging = false
