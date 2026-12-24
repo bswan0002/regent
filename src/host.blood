@@ -69,8 +69,9 @@ priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { s
     let action = link.poll()?
     if action.op != "prompt" { return }
     if a.once { return run_wait(mut link, a, action, cli)? }
-    let launch = turn_launch(a, info.instructions)
-    let cmd = recorded(cli, launch)
+    let args = a.command.slice(1, a.command.len())
+    for extra in a.args { args.push(extra.clone()) }
+    let cmd = recorded(cli, Launch { program: a.command[0].clone(), args })
     std.sys.in_dir(mut cmd, a.dir)
     let env = child_env(link.home, a)
     env.push("REGENT_MESSAGE=${action.id}")
@@ -81,9 +82,8 @@ priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { s
         stdin: .Pipe, stdout: .Capture, stderr: .File { path: errors.clone() }, own_group: true, reset_sigpipe: true
     })?
     link.ack = action.seq
-    let input = if guide_in_prompt(a.harness) && !a.born { "${info.instructions}\n\n${action.text}" } else { action.text.clone() }
     let t = Turn {}
-    let exit = pump(mut link, mut child, a.harness, input, mut t) catch {
+    let exit = pump(mut link, mut child, action.text, mut t) catch {
         Fault { text } => {
             std.sys.IoChild.abort(move child)
             fail Fault { text }
@@ -98,16 +98,13 @@ priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { s
         return
     }
     let status = std.sys.IoChild.wait(move child)?
-    let clean = status is .Code(0)
-    let ok = clean && t.error.is_empty() && (a.harness == "exec" || t.ended || !t.text.is_empty())
-    let answer = if ok { t.text.trim() }
-        else if !t.error.is_empty() { t.error.clone() }
-        else { "${a.harness} ended [$status]\n${t.text.trim()}\n${tail(errors)?}".trim() }
+    let ok = status is .Code(0)
+    let answer = if ok { t.text.trim() } else { "exec ended [$status]\n${t.text.trim()}\n${tail(errors)?}".trim() }
     let _ = link.send(if ok { "final" } else { "failed" }, action.id, answer, "")?
 }
 
 /// Drain in both directions even if a command fills stdout before reading its input.
-priv fn pump(mut link: Link, mut child: std.sys.IoChild, harness: str, input: str, mut t: Turn) -> Option<std.sys.Exit> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+priv fn pump(mut link: Link, mut child: std.sys.IoChild, input: str, mut t: Turn) -> Option<std.sys.Exit> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let bytes = std.bytes.of_str(input)
     let sent = 0u64
     let line = std.bytes.Bytes.new()
@@ -115,7 +112,6 @@ priv fn pump(mut link: Link, mut child: std.sys.IoChild, harness: str, input: st
     let closed = false
     let exit: Option<std.sys.Exit> = .None
     let checked = std.sys.Clock.now()
-    let born = false
     loop {
         if sent < bytes.len() {
             sent += child.write_some(bytes[sent..]) catch {
@@ -135,16 +131,12 @@ priv fn pump(mut link: Link, mut child: std.sys.IoChild, harness: str, input: st
                 }
                 _ => ?
             }
-            if n > 0 { take_lines(harness, chunk, mut line, mut t)? }
+            if n > 0 { take_lines(chunk, mut line, mut t)? }
             closed = n == 0 && !quiet
-            if t.began && !born {
-                link.send("session", "", t.session, "")?
-                born = true
-            }
         }
         if exit is .None { exit = if closed { child.wait_within(50_000_000)? } else { child.try_wait()? } }
         if exit is .Some(_) && (closed || quiet) {
-            if line.len() > 0 { take_lines(harness, b"\n", mut line, mut t)? }
+            if line.len() > 0 { take_lines(b"\n", mut line, mut t)? }
             return exit
         }
         if exit is .Some(_) || std.sys.Clock.now() - checked < 50_000_000 { continue }
@@ -157,10 +149,10 @@ priv fn pump(mut link: Link, mut child: std.sys.IoChild, harness: str, input: st
     }
 }
 
-priv fn take_lines(harness: str, chunk: [u8], mut line: std.bytes.Bytes, mut t: Turn) needs { std.sys.Stdio } fails { std.sys.IoError } {
+priv fn take_lines(chunk: [u8], mut line: std.bytes.Bytes, mut t: Turn) needs { std.sys.Stdio } fails { std.sys.IoError } {
     for b in chunk {
         if b != '\n' { line.push_byte(b); continue }
-        let text = read_line(harness, std.sys.decode_utf8_lossy(line.view_of().to_vec()), mut t)
+        let text = read_line("exec", std.sys.decode_utf8_lossy(line.view_of().to_vec()), mut t)
         if !text.is_empty() { say(text)? }
         line.clear()
     }
