@@ -372,6 +372,20 @@ trust_level = "trusted"
                 thread.join()
 
 
+def codex_sandbox(project, env):
+    """Exit 77 when Codex cannot start its own sandbox here, such as inside another one."""
+    probe = subprocess.run(["codex", "sandbox", "--", "/usr/bin/true"], cwd=project, env=env, capture_output=True, text=True, timeout=12)
+    if "sandbox_apply" in probe.stderr:
+        print("BLOCKED: Codex sandbox cannot start here:", probe.stderr.strip()[-300:], flush=True)
+        raise SystemExit(77)
+    assert not probe.returncode, probe.stderr[-600:]
+
+
+def unsandboxed(item):
+    """Whether Codex asks to run a command again without its sandbox. No check may allow that."""
+    return "without sandbox" in item["detail"]
+
+
 def check_warm(harness):
     with scratch(harness) as (r, project, env):
         extra = ["--model", "loop/claude-sonnet-4-6"] if harness == "pi" else []
@@ -597,19 +611,26 @@ def check_warm(harness):
             print(harness, "usage limit and continuation through restart", flush=True)
             return
         if "--shell" in sys.argv:
+            if harness == "codex":
+                codex_sandbox(project, env)
             mid = ask("SHELL")
+            allowed, refused = [], []
             def answered():
                 a = show()
                 for item in a["approvals"]:
                     assert "SHELL_RECEIPT" in item["detail"], item["tool"]
-                    r("approve", item["id"])
+                    again = harness == "codex" and (allowed or unsandboxed(item))
+                    (refused if again else allowed).append(item["detail"])
+                    r("deny" if again else "approve", item["id"])
                 return not a["turn"] and not a["busy"]
             until(answered)
+            assert not refused, ("Codex asked for more than the one sandboxed command", refused)
             expect(mid, "SHELL")
             messages = json.loads(r("_inbox", "--json"))["messages"]
             hits = [m["from"] for m in messages if m["body"] == "SHELL_RECEIPT"]
-            if harness == "codex" and "SHELL_DENIED" in trace:
-                assert not hits
+            if harness == "codex":
+                assert not hits, "the shell reached the daemon, so it ran outside Codex's sandbox"
+                assert "SHELL_DENIED" in trace, "the command's result shows no denial at the daemon's socket"
                 print(harness, "workspace-write shell denied at socket as expected", flush=True)
             else:
                 assert hits == [before["id"]], (harness, hits)
@@ -708,5 +729,10 @@ def check_warm(harness):
 
 
 if __name__ == "__main__":
+    blocked = 0
     for harness in [arg for arg in sys.argv[1:] if not arg.startswith("--")] or ["claude"]:
-        check_warm(harness)
+        try:
+            check_warm(harness)
+        except SystemExit as stop:
+            blocked = stop.code
+    sys.exit(blocked)

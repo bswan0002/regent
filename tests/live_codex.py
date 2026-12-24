@@ -1,6 +1,6 @@
 """Real Codex on the scripted provider: skills, approvals, modes, background terminals, compaction and its own model.
 
-    python3 tests/live_codex.py [skills] [approvals] [background] [compact] [model]
+    python3 tests/live_codex.py [skills] [approvals] [sandbox] [background] [compact] [model]
 """
 import json
 from pathlib import Path
@@ -15,6 +15,8 @@ from live import scratch, until
 seen = []
 ran = []
 commands = {}
+results = {}
+PATCH = "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: patched.txt\n+made\n*** End Patch\nEOF"
 called = set()
 gate = threading.Event()
 held = threading.Event()
@@ -39,6 +41,8 @@ def send_tool(self, req, answer):
     key = answer.removeprefix("ack ")
     ran.append((key, req["model"]))
     names = [t.get("name") for t in req.get("tools", [])]
+    if key in called:
+        results.setdefault(key, json.dumps(req["input"][-1:]))
     if key not in commands or key in called or "exec_command" not in names:
         return None
     called.add(key)
@@ -123,43 +127,82 @@ def skills(r, project, env):
     print("codex steered with the skill's file as text", flush=True)
 
 
-def approvals(r, project, env):
-    proof = project / "proof.txt"
-    patch = "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: patched.txt\n+made\n*** End Patch\nEOF"
-    commands.update(TOUCH=dict(cmd="touch proof.txt"), AGAIN=dict(cmd="touch proof.txt"), PATCH=dict(cmd=patch),
-                    DENIED=dict(cmd="touch denied.txt"), PLAN=dict(cmd="touch planned.txt"),
-                    BYPASS=dict(cmd="touch bypassed.txt"), NEVER=dict(cmd="touch /private/var/regent-never.txt"))
-    r("new", "pilot", "-H", "codex", "--permission-mode", "manual")
+def answer(r, key, decision, *flags):
+    """Answers the one request that a command makes, and refuses any other."""
+    mid = r("send", "pilot", "DO_" + key, "--ask")
+    item, = until(lambda: show(r)["approvals"])
+    print("codex asked", key, item["tool"], item["detail"][:300], flush=True)
+    if live.unsandboxed(item):
+        r("deny", item["id"])
+        raise AssertionError(item)
+    r(decision, item["id"], *flags)
+    quiet(r, mid, key)
+    return item
 
-    def asked(key, answer, *flags):
-        mid = r("send", "pilot", "DO_" + key, "--ask")
-        item, = until(lambda: show(r)["approvals"])
-        print("codex asked", key, item["tool"], item["detail"][:300], flush=True)
-        r(answer, item["id"], *flags)
-        expect(r, mid, key)
-        return item
 
-    item = asked("TOUCH", "approve", "--session")
-    assert item["tool"] == "command" and "touch proof.txt" in json.loads(item["detail"])["command"]
-    assert proof.exists()
-    expect(r, r("send", "pilot", "DO_AGAIN", "--ask"), "AGAIN")
-    item = asked("PATCH", "approve")
-    assert item["tool"] == "fileChange" and json.loads(item["detail"])["files"][0].endswith("patched.txt"), item
-    assert (project / "patched.txt").read_text() == "made\n"
-    asked("DENIED", "deny")
-    assert not (project / "denied.txt").exists()
-    print("codex asked for a command and a patch, kept a session grant and obeyed a denial", flush=True)
-    first = show(r)
-    for mode, key, name in (("plan", "PLAN", "planned.txt"), ("bypassPermissions", "BYPASS", "bypassed.txt"), ("dontAsk", "NEVER", "")):
-        r("set", "pilot", "--permission-mode", mode)
-        expect(r, r("send", "pilot", "DO_" + key, "--ask"), key)
+def quiet(r, mid, key):
+    """Waits for a turn that must not ask, so that nothing runs again outside the sandbox."""
+    def ended():
         now = show(r)
-        assert not now["approvals"] and now["session"] == first["session"] and now["host"] != first["host"]
-        if name:
-            assert (project / name).exists() == (mode == "bypassPermissions"), mode
+        for item in now["approvals"]:
+            r("deny", item["id"])
+        assert not now["approvals"], (key, now["approvals"])
+        return not now["turn"] and not now["busy"]
+    until(ended, seconds=30)
+    expect(r, mid, key)
+
+
+def approvals(r, project, env):
+    """Needs no sandbox: nothing here runs that Codex would put in one."""
+    commands.update(TOUCH=dict(cmd="touch denied.txt"), PATCH=dict(cmd=PATCH), BYPASS=dict(cmd="touch bypassed.txt"))
+    r("new", "pilot", "-H", "codex", "--permission-mode", "manual")
+    item = answer(r, "TOUCH", "deny")
+    assert item["tool"] == "command" and "touch denied.txt" in json.loads(item["detail"])["command"]
+    item = answer(r, "PATCH", "deny")
+    assert item["tool"] == "fileChange" and json.loads(item["detail"])["files"][0].endswith("patched.txt"), item
+    assert not (project / "denied.txt").exists() and not (project / "patched.txt").exists()
+    kept = [e["status"] for e in json.loads(r("history", "pilot", "--json", "--limit", "128"))["rows"] if e["event"] == "approval"]
+    assert kept == ["deny", "deny"], kept
+    print("codex asked for a command and a patch, and obeyed both denials", flush=True)
+    first = show(r)
+    r("set", "pilot", "--permission-mode", "bypassPermissions")
+    quiet(r, r("send", "pilot", "DO_BYPASS", "--ask"), "BYPASS")
+    now = show(r)
+    assert (project / "bypassed.txt").exists() and now["session"] == first["session"] and now["host"] != first["host"]
+    print("codex ran without asking in the same session once permissions were bypassed", flush=True)
+
+
+def sandbox(r, project, env):
+    """What Codex runs in its own sandbox, and what that sandbox refuses."""
+    live.codex_sandbox(project, env)
+    with open(Path(env["CODEX_HOME"]) / "config.toml", "a") as config:
+        # The scratch folder is in /tmp, where workspace-write may otherwise write.
+        config.write("[sandbox_workspace_write]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n")
+    outside = project.parent / "outside"
+    outside.mkdir()
+    (outside / "ours.txt").touch()
+    commands.update(TOUCH=dict(cmd="touch proof.txt"), AGAIN=dict(cmd="touch proof.txt"), PATCH=dict(cmd=PATCH),
+                    PLAN=dict(cmd="touch planned.txt"), NEVER=dict(cmd=f"touch '{outside}/never.txt'"))
+    r("new", "pilot", "-H", "codex", "--permission-mode", "manual")
+    answer(r, "TOUCH", "approve", "--session")
+    assert (project / "proof.txt").exists(), results["TOUCH"]
+    (project / "proof.txt").unlink()
+    quiet(r, r("send", "pilot", "DO_AGAIN", "--ask"), "AGAIN")
+    assert (project / "proof.txt").exists(), results["AGAIN"]
+    answer(r, "PATCH", "approve")
+    assert (project / "patched.txt").read_text() == "made\n"
+    print("codex ran an approved command and patch in its sandbox, and kept a session grant", flush=True)
+    first = show(r)
+    for mode, key, file in (("plan", "PLAN", project / "planned.txt"), ("dontAsk", "NEVER", outside / "never.txt")):
+        r("set", "pilot", "--permission-mode", mode)
+        quiet(r, r("send", "pilot", "DO_" + key, "--ask"), key)
+        now = show(r)
+        assert now["session"] == first["session"] and now["host"] != first["host"]
+        # Ordinary permissions allow both files, so only the sandbox refuses them this way.
+        assert "touch: " in results[key] and "Operation not permitted" in results[key] and "sandbox_apply" not in results[key], results[key]
+        assert not file.exists(), mode
         first = now
-    assert not Path("/private/var/regent-never.txt").exists()
-    print("codex changed modes on the same session: plan could not write, bypass did, dontAsk never asked", flush=True)
+    print("codex's sandbox refused a write in plan, and one outside the project in dontAsk, without asking", flush=True)
 
 
 def background(r, project, env):
@@ -229,10 +272,15 @@ def model(r, project, env):
 
 
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["skills", "approvals", "background", "compact", "model"]:
-        for state in (seen, ran, commands, called):
+    blocked = 0
+    for name in sys.argv[1:] or ["skills", "approvals", "sandbox", "background", "compact", "model"]:
+        for state in (seen, ran, commands, results, called):
             state.clear()
         gate.clear()
         held.clear()
-        with scratch("codex") as (r, project, env):
-            globals()[name](r, project, env)
+        try:
+            with scratch("codex") as (r, project, env):
+                globals()[name](r, project, env)
+        except SystemExit as stop:
+            blocked = stop.code
+    sys.exit(blocked)
