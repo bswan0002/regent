@@ -77,7 +77,20 @@ After a crash the hard question is whether the harness read the message. The ans
 
 A turn that loses its host three times fails its Request. A command wait never runs twice, because Regent cannot know what the command did.
 
-If another program wrote to a session file, Regent holds the Thread and tells you, because two writers can corrupt a session. If the file is gone, the Thread gets a new session with a short account of its last turns.
+"Not read" needs a complete record without the message in it. Where the record leaves doubt, the answer is "unknown", because a warning costs less than work that is lost or done twice without one:
+
+- Claude's session file was replaced, and the message's id is not in the new one.
+- The last line of the file was cut off, and could have been the message.
+- Several identical prompts to pi match the file's rows equally well.
+- The harness said that it read the message, but died before it saved it.
+- Claude changed the text of a message that a hook delivered. Such a message has no id to look for.
+
+Before it opens a session again, Regent checks whether another program added a prompt to it, because two writers can corrupt a session. If the file changed in the last five minutes, Regent holds the Thread until you send it a message. If the file has been quiet for longer, Regent continues the session and leaves a notice. If the file is gone or is no longer the same session, the Thread gets a new session with a short account of its last turns.
+
+Chat and `history --native` read the harness's own files and databases, a page at a time. Two limits apply to Codex threads that it has not moved to its item database:
+
+- A compressed rollout (`.jsonl.zst`) shows as unavailable.
+- If Codex rolls a thread back while you page through it, an older page says that the history changed only if the rollback is within 1 MB after that page. The latest page always leaves out what was rolled back.
 
 ## Who is calling
 
