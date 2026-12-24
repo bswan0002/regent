@@ -8,9 +8,8 @@ export default function (pi) {
     pi.registerTool({
       name: tool.name, label: tool.name, description: tool.description,
       parameters: tool.inputSchema, exposure: "direct",
-      async execute(id, args, signal) {
-        const body = { ...args };
-        if (tool.inputSchema.properties.client_request_id && !body.client_request_id) body.client_request_id = id;
+      // The call's id is no request id: a provider may use the same one in a later answer.
+      async execute(_id, args, signal) {
         const child = spawn(cli, ["_tool", tool.name], { stdio: "pipe", signal });
         let out = "", error = "";
         child.stdout.setEncoding("utf8").on("data", s => { out += s });
@@ -20,7 +19,7 @@ export default function (pi) {
           child.on("error", reject);
           child.on("close", resolve);
         });
-        child.stdin.end(JSON.stringify(body));
+        child.stdin.end(JSON.stringify(args));
         if (await status !== 0) throw new Error(error || "Regent command failed");
         return { content: [{ type: "text", text: out.trim() }], details: {} };
       },

@@ -209,3 +209,21 @@ assert sum("CRASH" in c["message"] for c in calls()) == 1
 after = read("show", "pilot")
 assert after["session"] == moved["session"] and after["pid"] != process
 assert "Continue where" in Path(after["session"]).read_text() and "CRASH" not in old.read_text()
+
+# A provider may number its tool calls afresh in each answer, so two calls can carry one id. Each still sends.
+adapter = home / "adapter.mjs"
+adapter.write_text((Path(__file__).parents[1] / "adapters/pi.ts").read_text())
+(home / "calls.mjs").write_text("""
+import load from "./adapter.mjs";
+const tools = {};
+load({ registerTool: (tool) => { tools[tool.name] = tool; }, on() {} });
+const send = (body, more) => tools.regent_send.execute("call_0", { to: "human", body, ...more })
+  .catch((error) => console.log("refused", body, error.message));
+for (const body of ["same note", "same note", "other note"]) await send(body);
+for (const _ of [1, 2]) await send("retried note", { client_request_id: "mine" });
+console.log("sent");
+""")
+run("new", "caller", "--", "node", str(home / "calls.mjs"))
+assert "sent" in run("send", "caller", "go", "--wait")
+notes = [m["body"] for m in read("_inbox", "--json")["messages"]]
+assert [n for n in notes if n.endswith(" note")] == ["same note", "same note", "other note", "retried note"], notes

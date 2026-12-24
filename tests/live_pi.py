@@ -1,5 +1,6 @@
-"""Real pi with a scripted model: skills through native expansion, and an extension that
-delays, handles, rewrites and asks. Run: python3 tests/live_pi.py"""
+"""Real pi with a scripted model: skills through native expansion, an extension that delays,
+handles, rewrites and asks, and tool calls that share one id. Run: python3 tests/live_pi.py"""
+import itertools
 import json
 import os
 from pathlib import Path
@@ -43,7 +44,14 @@ def script(messages):
     return "ack " + case
 
 
+def send_tool(model, req, answer):
+    """In answer to each CASE_TOOL, one call of regent_send, always the same."""
+    if answer == "ack CASE_TOOL" and "tool_result" not in json.dumps(req["messages"][-1:]):
+        return "regent_send", dict(to="human", body="TOOL_NOTE")
+
+
 live.script = script
+live.Model.send_tool = send_tool
 
 
 def main():
@@ -142,6 +150,15 @@ def main():
         for field in ("host", "session", "pid"):
             assert before[field] == after[field], field
         print("the extension's own run ended and the next Request was answered, same process and session", flush=True)
+
+        live.seq = itertools.repeat(7)
+        for _ in range(2):
+            expect(send("CASE_TOOL"), "CASE_TOOL")
+        ids = re.findall(r'"toolCallId": ?"([^"]+)"', Path(show()["session"]).read_text())
+        assert ids == ["toolu_000007"] * 2, ids
+        notes = [m["body"] for m in json.loads(r("_inbox", "--json"))["messages"]]
+        assert notes.count("TOOL_NOTE") == 2, notes
+        print("two tool calls with one id each sent their Message", flush=True)
 
         # Refused for want of a key: the Request fails with pi's reason.
         models = Path(env["PI_CODING_AGENT_DIR"]) / "models.json"
