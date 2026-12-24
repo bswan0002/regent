@@ -482,8 +482,16 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
         } else if p.op == "text" || p.op == "begun" || p.op == "user" || p.op == "tool" { a.runtime.preview = "" }
         a.last = f.now
         f.put_agent(a)
-        match p.op {
+        let ends = p.op == "final" || p.op == "failed" || p.op == "limit"
+        // Claude can end a turn of its own, or a late steer's, while the prompt we sent still waits in
+        // its queue. Its host names the prompt that a result answers.
+        let other = ends && a.harness == "claude" && !p.id.is_empty() && !a.turn.is_empty() && !f.was_sent(a, p.id)?
+        match if other { "aside" } else { p.op.clone() } {
             "preview" => ()
+            "aside" => {
+                f.record(Entry { thread: id.clone(), event: "activity", text: clip(p.text, 400), status: "own turn" })
+                if p.op == "final" { f.hand_back(a, p.text)? }
+            }
             "compacted" => {
                 a.context_due = "compact"
                 f.put_agent(a)
@@ -823,6 +831,11 @@ priv fn Message.dispatched(mut m: Message, receipt: str) {
     m.read_at = 0
     m.verdict = ""
     m.native_id = ""
+}
+
+priv fn Fleet.was_sent(f: Fleet, a: Agent, receipt: str) -> bool fails { Fault } {
+    for mid in a.turn { if f.message(mid)?.receipt == receipt { return true } }
+    false
 }
 
 /// A matching observation may arrive more than once, including after a restart.

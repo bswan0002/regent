@@ -2,7 +2,7 @@
 // translates the SDK stream and callbacks. The daemon chooses what to do with them.
 import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { createConnection } from "node:net"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -49,7 +49,16 @@ async function call(verb, input = "") {
 let ack = 0, number = 0, active = false, interrupted = false, closing = false
 const events = [], decisions = new Map(), wakeups = new Set()
 let childClosed = Promise.resolve(), effortPinned = false, stderrTail = "", lost = ""
-const emit = (op, text = "", id = "", data = "") => events.push({ number: ++number, op, text, id, data })
+const emit = (op, text = "", id = "", data = "") => events.push({ op, text, id, data })
+// Numbered when sent, so that an event can still go ahead of others.
+const pulse = event => call("_pulse", JSON.stringify({ ack, ...(event && { ...event, number: event.number ??= ++number }) }))
+
+// Claude can run a turn of its own, or a steer that came too late, while the next prompt waits in its
+// queue. It names the inputs that each turn read: `prompt` is the one the daemon waits for, `queued`
+// those that Claude has not read, and `running` whether it is in any turn.
+let prompt = "", running = false, named = false
+const queued = new Set()
+const read = (id, row = "") => { queued.delete(id); emit("read", row, id) }
 const pending = []
 let wake
 async function* input() {
@@ -131,15 +140,18 @@ async function observe(query) {
     for await (const msg of query) {
       if (closing) break
       if (msg.type === "command_lifecycle" && msg.command_uuid) {
-        if (msg.state === "started") emit("read", "", msg.command_uuid)
-        if (["cancelled", "discarded", "refused"].includes(msg.state)) emit("dropped", "", msg.command_uuid)
+        named = true
+        if (msg.state === "started") { running = true; read(msg.command_uuid) }
+        // An interrupted turn's own prompt is cancelled too, after Claude read it.
+        if (["cancelled", "discarded", "refused"].includes(msg.state) && queued.delete(msg.command_uuid)) emit("dropped", "", msg.command_uuid)
       }
       if (msg.type === "system" && msg.subtype === "init") {
         session = msg.session_id
         sessionSkills = msg.skills
         emit("session", session)
-        emit(active ? "begun" : "autonomous")
-        active = true
+        for (const id of msg.user_message_uuids || []) if (queued.has(id)) read(id)
+        if (!prompt || !named || !queued.has(prompt)) emit(active ? "begun" : "autonomous")
+        active = running = true
       }
       if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
         emit("background", "", "", JSON.stringify(msg.tasks || []))
@@ -162,7 +174,7 @@ async function observe(query) {
       if (msg.type === "assistant") {
         if (msg.parent_tool_use_id) continue
         for (const id of msg.user_message_uuids || [msg.user_message_uuid]) {
-          if (id) emit("read", msg.uuid || "", id)
+          if (id) read(id, msg.uuid || "")
         }
         if (msg.error) error = msg.error
         for (const part of msg.message.content) {
@@ -173,7 +185,7 @@ async function observe(query) {
           }
         }
       }
-      if (msg.type === "user" && !msg.parent_tool_use_id && msg.uuid) emit("read", msg.uuid, msg.uuid)
+      if (msg.type === "user" && !msg.parent_tool_use_id && msg.uuid) read(msg.uuid, msg.uuid)
       if (msg.type === "user" && !msg.parent_tool_use_id && Array.isArray(msg.message?.content)) {
         for (const part of msg.message.content) {
           if (part.type !== "tool_result") continue
@@ -191,9 +203,20 @@ async function observe(query) {
         const failed = msg.is_error || msg.subtype !== "success" || status === 429 || status === 529
         const limit = error === "rate_limit" || status === 429 && (!error || error === "unknown")
         const op = interrupted ? "interrupted" : !failed ? "final" : limit ? "limit" : "failed"
-        emit(op, detail || error || "", "", op === "limit" ? String(Number.isSafeInteger(reset) ? reset : 0) : error || "")
+        for (const id of msg.user_message_uuids || [msg.user_message_uuid]) if (queued.has(id)) read(id)
+        running = false
+        // Which prompt it answers, for a daemon that may have sent the next one by now.
+        const own = !interrupted && (!prompt || named && queued.has(prompt))
+        // Claude runs a steer that missed this turn next, before we could take it back.
+        if (!own) {
+          if (named) for (const id of queued) read(id)
+          queued.clear()
+        }
+        emit(op, detail || error || "", own ? "own" : prompt, op === "limit" ? String(Number.isSafeInteger(reset) ? reset : 0) : error || "")
+        if (!own) prompt = ""
+        active = !!prompt
+        interrupted = false
         error = reset = undefined
-        active = interrupted = false
       }
     }
     if (!closing) emit("gone", lost || "Claude stream ended")
@@ -269,18 +292,25 @@ try {
   for (;;) {
     const event = events[0]
     if (event?.op === "gone") { q.close(); await childClosed }
-    const action = await call("_pulse", JSON.stringify({ ack, ...event }))
+    const action = await pulse(event)
     if (event) events.shift()
     if (event?.op === "gone" || action.op === "closed") break
     if (action.seq > ack) {
       idle = 0
       switch (action.op) {
         case "prompt": case "steer": {
+          if (action.op === "steer" && !active) {
+            // The turn ended first. Say so ahead of its final, which would settle this unread.
+            events.unshift({ op: "dropped", text: "", id: action.data, data: "" })
+            break
+          }
           // Claude takes no command into a running turn, so a steer or a turn it started has the text.
           const { selected = [], native = "" } = action.skills || {}
           const command = native && action.op === "prompt" && !active && await runsAsCommand(q, selected[0].target)
           const content = command && !active ? native : action.text
           active = true
+          queued.add(action.data)
+          if (action.op === "prompt") prompt = action.data
           pending.push({ type: "user", session_id: session, uuid: action.data, priority: action.op === "steer" ? "next" : "later",
             message: { role: "user", content }, parent_tool_use_id: null })
           wake?.()
@@ -304,8 +334,16 @@ try {
           break
         }
         case "interrupt":
-          if (active) { interrupted = true; await within(q.interrupt(), "the interrupt") }
-          else emit("interrupted")
+          // Whatever Claude has not read goes back to the inbox, so it must not run here as well.
+          interrupted = active
+          if (active) {
+            const receipt = await within(q.interrupt({ cancelQueued: true }), "the interrupt")
+            // Cancelled between two turns, the prompt gets no result.
+            if (!interrupted || running || !receipt?.cancelled?.includes(prompt)) break
+          }
+          emit("interrupted")
+          prompt = ""
+          active = interrupted = false
           break
         case "close":
           closing = true
@@ -327,7 +365,7 @@ try {
   q?.close()
   await childClosed
   emit("gone", String(error))
-  for (const event of events) await call("_pulse", JSON.stringify({ ack, ...event })).catch(() => {})
+  for (const event of events) await pulse(event).catch(() => {})
 } finally {
   closing = true
   wake?.()

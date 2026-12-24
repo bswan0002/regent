@@ -1,6 +1,6 @@
 """Drive the installed Claude Code through skills, dialogs, permissions and background work.
 
-    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background]
+    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background|queue]
 """
 import json
 from pathlib import Path
@@ -13,6 +13,7 @@ from mentions import select
 
 release = threading.Event()
 requests = []
+ran = []
 
 
 def last(messages):
@@ -35,6 +36,12 @@ def script(messages):
         return "tool said: " + now[-900:]
     if "SUBAGENT_RESULT" in now:
         return "review complete"
+    # An interrupted prompt has no answer, so it is still in view.
+    if words := re.findall(r"QUEUE_[A-Z]+", now.replace("Continue where you left off", "QUEUE_HOLD")):
+        ran.append(words[-1])
+        if words[-1] == "QUEUE_HOLD" and not release.is_set():
+            release.wait(40)
+        return "answer to " + words[-1]
     return "ack"
 
 
@@ -240,5 +247,28 @@ def background():
         print("a background shell kept the host warm and held no Reply", flush=True)
 
 
-for part in sys.argv[1:] or ["skills", "dialogs", "background"]:
-    {"skills": skills, "dialogs": dialogs, "background": background}[part]()
+def queue():
+    with live.scratch("claude") as (r, project, env):
+        show, ask, _ = pilot(r)
+        for urgent in [False, True]:
+            ran.clear()
+            release.clear()
+            held = r("send", "pilot", "QUEUE_HOLD", "--ask")
+            live.until(lambda: "QUEUE_HOLD" in ran)
+            r("send", "pilot", "QUEUE_STEER", "--mode", "steer")
+            live.until(lambda: not show()["pending"])
+            threading.Event().wait(.5)
+            mid = r("send", "pilot", "QUEUE_NEXT", "--ask", *(["--now"] if urgent else []))
+            if urgent:
+                live.until(lambda: "QUEUE_NEXT" in ran)
+            release.set()
+            assert r("wait", mid, "--timeout", "30") == "answer to QUEUE_NEXT"
+            got = r("wait", held, "--timeout", "30")
+            assert got == "answer to QUEUE_HOLD", (got, ran, requests[-3:])
+            live.until(lambda: not show()["turn"] and not show()["busy"])
+            assert ran.count("QUEUE_STEER") == 1, ran
+            print("interrupted" if urgent else "late steer", ran, flush=True)
+
+
+for part in sys.argv[1:] or ["skills", "dialogs", "background", "queue"]:
+    {"skills": skills, "dialogs": dialogs, "background": background, "queue": queue}[part]()

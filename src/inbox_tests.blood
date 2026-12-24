@@ -1121,3 +1121,29 @@ test "a host that dies before it takes its first prompt still fails the Request"
     f.settle("a", false, "could not start")?
     assert f.message(m)?.state is .Failed
 }
+
+test "only the turn that read a prompt answers it" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let review = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    f.pulse("a", Pulse { ack: 1, number: 1, op: "holds", data: "[{\"type\":\"local_agent\"}]" })?
+    f.pulse("a", Pulse { ack: 1, number: 2, op: "final", id: f.message(review)?.receipt, text: "started" })?
+    assert state_of(f, review)? is .Waiting
+    let next = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let receipt = f.message(next)?.receipt
+    // Claude had already begun to hand back the review.
+    f.pulse("a", Pulse { ack: 2, number: 3, op: "autonomous" })?
+    f.pulse("a", Pulse { ack: 2, number: 4, op: "holds", data: "[]" })?
+    f.pulse("a", Pulse { ack: 2, number: 5, op: "final", id: "own", text: "review complete" })?
+    assert f.message("$review.r")?.body == "review complete" && state_of(f, next)? is .Running
+    for op in ["failed", "limit"] {
+        f.pulse("a", Pulse { ack: 2, number: f.agent("a")?.received + 1, op: op.clone(), id: "own", text: "no" })?
+        assert state_of(f, next)? is .Running && f.agent("a")?.turn.len() == 1
+    }
+    f.pulse("a", Pulse { ack: 2, number: 8, op: "final", id: receipt, text: "answer" })?
+    assert f.message("$next.r")?.body == "answer"
+}
