@@ -55,7 +55,7 @@ Claude Code 2.1.357 asks in the TUI before it trusts an `--add-dir` directory, s
 | `peek`, `requests`, `requests <batch>`, `tui` | Each showed the open work |
 | Close the terminals | The child went on and finished |
 | `regent inbox` | The Reply, then `Your inbox is empty.` |
-| Two tasks | Nothing in the inbox until both ended, then both. This first failed: see [Fixed](#fixed) |
+| Two tasks | Nothing in the inbox until both ended, then one Message with both. This first failed: see [Fixed](#fixed) |
 | `--wake each`, `--targets` | One Reply at a time. Each target took its own settings |
 | A task that cannot be done | The child's reason came to the inbox |
 | `post-attention` hook | Ran for the approval, with the item on stdin |
@@ -72,19 +72,22 @@ Claude Code 2.1.357 asks in the TUI before it trusts an `--add-dir` directory, s
 | Chat from `regent tui` | Answered a question there. Esc went back, and `o` opened the TUI |
 | `approval-expired` | An approval survived `daemon restart`, and expired when its host was killed. `regent send` cleared it, and the cut turn went on and asked again |
 | `workspace`, `budget`, `turn-silent`, `request-stalled`, `attach`, `turn-failed`, `account-blocked`, `usage-limit` | Each was raised for real, then cleared by the guide's action. The stalled Request was waiting on a question, so its answer cleared that one |
-| `usage-limit-loop` | Not walked: it needs three resets that the account reports. `blood test -k limits` covers it |
+| `usage-limit-loop` | The model refused with a reset 4 seconds away, as a subscription does, and did so again after each reset. The Thread stopped after the third. `regent send` cleared it. Claude reads a reset only with a login, so this Thread had a made-up token and no way to reach Anthropic |
 
 ## Fixed
 
 - `init` and `doctor` called `claude`, `pi` and `codex` missing where the name on `PATH` is a link, as Claude Code's native install makes it. `init` then exited 1 without the plugin.
-- A default batch gave the human each Reply as it came. Main gives them together.
-- An empty inbox printed a blank line.
+- A default batch gave the human each Reply as it came. It is now one Message once every child has ended, with one inbox entry and one `post-attention` run. It says how each Request ended. `regent show m4.r` still shows a single Reply.
+- An empty inbox printed a blank line, and so did `requests` with nothing open.
+- `create` left out the model, effort, permission mode, workspace, branch and where the Reply goes.
+- `peek` printed times in milliseconds since 1970. Inbox entries had no time, and `requests` no age.
+- The inbox and `wait` printed a failed Request's reason as if it were an answer.
 
 ## Still different
 
 - **The Claude channel has no fallback.** With the plugin installed and allowed, `attach` picks the channel. Where Claude declines it ("channels aren't available right now", seen in a profile with no login), a Message sent to the open TUI is never picked up. Main has the same limit. Add `--idle-wake hook`, which the walk does for the attach in the middle of a turn. A real login was not tried.
-- A completed batch is one inbox entry for each child, not one Message, so a `post-attention` hook runs once for each.
-- `create` prints the name and Request only. The guide also shows the model, permission mode, workspace, branch and where the Reply goes.
-- `peek` and `history` print times in milliseconds since 1970, not `14:02:31`.
-- `regent wait` prints each answer without the child's name.
-- Inbox entries have no time.
+- The words differ. Each command says what main's does, with these exceptions:
+  - `send` prints only the Message's id when it starts a turn. When it has to wait, a line on stderr tells you why. An agent gets only the id.
+  - `wait` on one Request prints only the answer. It names the Thread and Request when it waits for several, or when the Request failed.
+  - `attach` prints the Thread, not the Rex session that its TUI opens in.
+  - `peek` starts with the Thread's recent history, so its lines have the date too. Senders other than you are shown by Thread id.

@@ -107,7 +107,7 @@ class Model(live.Model):
                 seen.append((key, request, "sdk" not in self.headers.get("User-Agent", "")))
         if "status" in step:
             self.send_response(step["status"])
-            for name, value in {"Content-Type": "application/json", "x-should-retry": "false"}.items():
+            for name, value in {"Content-Type": "application/json", "x-should-retry": "false", **step.get("headers", {})}.items():
                 self.send_header(name, value)
             self.end_headers()
             return self.wfile.write(json.dumps(dict(type="error", error=step["error"])).encode())
@@ -517,8 +517,15 @@ ANSWER = "No. Only rows that are live today."
 VALIDATOR = "Use the validator we already have in src/validate.ts"
 
 
-def fault(status, kind, message):
-    return dict(status=status, error=dict(type=kind, message=message))
+def fault(status, kind, message, **headers):
+    return dict(status=status, error=dict(type=kind, message=message), headers={k.replace("_", "-"): v for k, v in headers.items()})
+
+
+def spent(cwd):
+    """A subscription's own answer at its limit, which names the reset."""
+    claim = "anthropic_ratelimit_unified_"
+    return fault(429, "rate_limit_error", "This request would exceed your account's rate limit.", **{
+        claim + "status": "rejected", claim + "reset": str(int(time.time()) + 4), claim + "representative_claim": "five_hour"})
 
 
 def triage(s):
@@ -662,9 +669,21 @@ def triage(s):
     PLANS["Hit the limit"] = limited
     clear("usage-limit", 90)
     until(lambda: "Carried on after the limit." in s.run("regent inbox"), 40)
-    # usage-limit-loop needs three resets reported by the account, which this provider cannot send.
-    # `blood test -k limits` covers it.
     idle("general-1")
+    # Claude reads an account's reset only with a login, so this Thread has a made-up one. No proxy
+    # listens where it points, so the token can go nowhere but to the scripted model.
+    PLANS["Hit it after every reset"] = [spent]
+    roles = s.root / ".config/regent/roles"
+    roles.mkdir(exist_ok=True)
+    (roles / "member.toml").write_text('[launch.env]\nANTHROPIC_API_KEY = ""\nCLAUDE_CODE_OAUTH_TOKEN = "scratch-only"\n'
+                                       'HTTPS_PROXY = "http://127.0.0.1:9"\nHTTP_PROXY = "http://127.0.0.1:9"\nNO_PROXY = "127.0.0.1"\n')
+    s.run('regent create --role member "Hit it after every reset"')
+    item("usage-limit-loop", 90)
+    member = s.show("member-1")
+    assert member["stopped"] and sum(k == "Hit it after every reset" for k, *_ in seen) == 4, member["stop_reason"]
+    s.guide("regent send <thread> <text>", {"<thread>": "member-1", "<text>": '"Carry on"'})
+    clear("usage-limit-loop"), clear("usage-limit")
+    idle("member-1")
     cut = s.json(f'regent create --permission-mode manual "{ZOD}"')["name"]
     old = approval(cut)
     os.kill(s.show(cut)["host"], signal.SIGKILL)    # this run's own host, by the pid its daemon recorded
