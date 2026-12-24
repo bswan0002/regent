@@ -249,6 +249,7 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
     app.load_prefs()
     let jobs = Vec.new_linear<ScriptChild>()
     defer app.finish_visits(move jobs)
+    defer app.clear_status()
     let find = Finders.new()
     defer Finders.close(move find)
     defer app.clear_status()
