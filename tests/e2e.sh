@@ -256,6 +256,26 @@ test_delegation_advisor() { python3 "$here/delegation.py" advisor || fail "deleg
 test_delegation_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
+test_codex_driver() { python3 "$here/codex_driver.py" || fail "Codex driver"; }
+test_opencode_driver() { python3 "$here/opencode_driver.py" || fail "OpenCode driver"; }
+test_expiry_killed() { python3 "$here/expiry.py killed" || fail "approval lost with its host"; }
+test_expiry_stopped() { python3 "$here/expiry.py stopped" || fail "approval lost with the daemon"; }
+test_expiry_alone() { python3 "$here/expiry.py alone" || fail "approval without mail"; }
+test_limit_creator() { python3 "$here/limits.py limit_creator" || fail "limit_creator"; }
+test_limit_depth() { python3 "$here/limits.py limit_depth" || fail "limit_depth"; }
+test_limit_wakes() { python3 "$here/limits.py limit_wakes" || fail "limit_wakes"; }
+test_limit_idle() { python3 "$here/limits.py limit_idle" || fail "limit_idle"; }
+test_limit_hook() { python3 "$here/limits.py limit_hook" || fail "limit_hook"; }
+test_workspace_scripts() { python3 "$here/workspaces.py scripts" || fail "role and --workspace commands"; }
+test_project_cycle() { python3 "$here/workspaces.py cycle" || fail "repeated project add and rm"; }
+test_foreign_worktree() { python3 "$here/workspaces.py foreign" || fail "foreign worktrees and branch names"; }
+test_slash_names() { python3 "$here/workspaces.py slashes" || fail "names with a slash"; }
+test_chat_approval() { python3 "$here/chat_approval.py" || fail "Chat approval"; }
+test_login() { python3 "$here/login.py" || fail login; }
+test_launch_roles() { python3 "$here/launch_roles.py" || fail launch_roles; }
+test_inbox_approvals() { python3 "$here/inbox_guard.py" approvals || fail "approvals from the Inbox"; }
+test_inbox_seen() { python3 "$here/inbox_guard.py" seen || fail "items seen in the Inbox"; }
+test_docs() { python3 "$here/docs.py" "$R" || fail "command reference"; }
 test_wait_lifecycle() { python3 "$here/waits.py" || fail "wait lifecycle"; }
 
 test_daemon() {
