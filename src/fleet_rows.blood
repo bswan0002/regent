@@ -99,6 +99,8 @@ pub struct Scroll {
     pub key: str = ""
     pub top: u64 = 0
     pub stale: bool = false
+    // The selection came to an item that arrived. Nobody chose it.
+    pub arrived: bool = false
 }
 
 pub fn offset(at: u64, by: u64) -> u64 { if at > by { at - by } else { 0u64 } }
@@ -112,6 +114,7 @@ pub fn Scroll.select(mut s: Scroll, rows: [ViewRow], i: u64, height: u64) {
     if i >= rows.len() { return }
     s.key = rows[i].key.clone()
     s.stale = false
+    s.arrived = false
     if s.top > i { s.top = i }
     if i >= s.top + height { s.top = offset(i + 1, height) }
 }
@@ -128,6 +131,7 @@ pub fn Scroll.tick(mut s: Scroll, rows: [ViewRow], height: u64) {
     if s.key.is_empty() && !rows.is_empty() {
         let i = if rows[0].thread.is_empty() && rows.len() > 1 && !rows[1].thread.is_empty() { 1u64 } else { 0u64 }
         s.select(rows, i, height)
+        s.arrived = true
     } else if !s.key.is_empty() && s.index(rows) is .None {
         // A row that was removed or filtered out must not silently change
         // the target of the next keypress, even if its name is reused.

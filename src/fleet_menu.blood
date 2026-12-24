@@ -20,7 +20,7 @@ pub fn help_panel() -> Panel {
         "R   Refresh pull requests       c   Cancel oldest command wait",
         "Enter   Open    C   Chat    o   Attach or focus       m   Menu",
         "X   Archive with confirmation       i Tab   Inbox / tree",
-        "Inbox    y   Allow once       Y   Allow this session",
+        "Inbox    y   Allow once       Y   Allow this session, once the whole call is shown",
         "d   Deny       r   Reply / answer       x   Mark read       b   Reset budget",
         "a   Include read Messages       r   Retry when offline",
         "Right-click   Menu       ? Esc   Close help       q   Quit"
@@ -130,6 +130,12 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
     if app.inbox && app.frame.item(row.key) is .Some(a) {
         if code == 'r' || (code == 'd' && a.kind == "approval") { app.compose_inbox(a, code == 'd'); return }
         if a.kind == "approval" && (code == 'y' || code == 'Y') {
+            // Only the call that was whole on the screen when the key was typed.
+            if !app.view.whole || app.view.id != a.id || app.view.action != a.action {
+                app.notice = "The whole call is not shown here. Press C to review it in Chat."
+                return
+            }
+            app.view = Preview {}
             let words: Vec<str> = ["approve", a.action.clone()]
             if code == 'Y' { words.push("--session") }
             let _ = app.command(words)?

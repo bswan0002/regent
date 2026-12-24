@@ -71,7 +71,8 @@ export function query({ prompt, options }) {
       if (steering) { steering = false; finish("steered " + text); continue }
       if (text.includes("await steer")) { steering = true; emit({ type: "assistant", message: { content: [{ type: "text", text: "listening" }] } }); continue }
       if (text.includes("need approval")) {
-        const result = await options.canUseTool("Bash", { command: "pwd" }, { toolUseID: "tool-1" })
+        const call = text.match(/^call: (.*)$/m)
+        const result = await options.canUseTool("Bash", call ? JSON.parse(call[1]) : { command: "pwd" }, { toolUseID: "tool-1" })
         finish(result.behavior + " " + (result.message || ""))
         continue
       }

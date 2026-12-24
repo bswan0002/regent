@@ -73,8 +73,7 @@ priv fn App.details(app: App, mut u: terminal.Screen, r: ViewRow, y: u64) {
     if app.inbox {
         let .Some(a) = app.frame.item(r.key) else { return }
         paint(mut u, y, " ${r.label}   ${a.kind}   ${a.action}  ${a.how}", 6, false)
-        let lines = if app.detail_id == a.id { app.detail.split("\n") } else { a.summary.split("\n") }
-        for i in 0..std.num.min(2u64, lines.len()) { paint(mut u, y + i + 1, " ${lines[i]}", 255, false) }
+        for i in 0..app.view.lines.len() { paint(mut u, y + i + 1, " ${app.view.lines[i]}", 255, false) }
         return
     }
     let .Some(a) = app.frame.thread(r.thread) else { return }
@@ -88,8 +87,22 @@ priv fn App.details(app: App, mut u: terminal.Screen, r: ViewRow, y: u64) {
     paint(mut u, y+2, " ${a.budget} wakes left   ${a.held} held   ${a.open} queued   ${a.dir}", 8, false)
 }
 
+/// Offer only what the selected item takes, and an allow only for a whole call.
+priv fn App.item_hint(app: App) -> str {
+    let kind = if app.current() is .Some(r) && app.frame.item(r.key) is .Some(a) && a.resolved == 0 { a.kind.clone() } else { "" }
+    match kind {
+        "approval" => if app.view.whole { "y/Y allow  d deny  r reply" } else { "C review in Chat  d deny  r reply" }
+        "question" => "r answer  C Chat"
+        "message" => "r reply  x read  C Chat"
+        "budget" => "b reset  r message  C Chat"
+        "" => "Enter open"
+        _ => "r message  C Chat"
+    }
+}
+
 pub fn App.draw(mut app: App, mut u: terminal.Screen) {
     terminal.clear(mut u.grid)
+    app.view = Preview {}
     if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
     let h = u.rows.to_u64()
     if h < 3 { paint(mut u, 0, " Regent  q quit", 6, false); return }
@@ -114,8 +127,15 @@ pub fn App.draw(mut app: App, mut u: terminal.Screen) {
         let row = app.rows[i]
         app.row_line(mut u, row, i - app.scroll.top + 1, !app.scroll.stale && row.key == app.scroll.key)
     }
-    if h >= 8 && app.current() is .Some(r) { app.details(mut u, r, h-5) }
-    let hint = if app.inbox { " i tree  y/Y allow  d deny  r reply  x read  b reset  a history  ? help" }
+    let strip = strip_rows(h)
+    if strip > 0 && app.current() is .Some(r) {
+        // An overlay covers the item, so it offers no decision and is not seen.
+        if app.inbox && app.menu.kind.is_empty() && app.frame.item(r.key) is .Some(a) {
+            app.view = app.preview(a, offset(app.width, 2), strip - 1)
+        }
+        app.details(mut u, r, h - 2 - strip)
+    }
+    let hint = if app.inbox { " i tree  ${app.item_hint()}  a history  ? help" }
         else { " i inbox  n attention  p project  Enter chat  o attach  m menu  ? help  q quit" }
     if app.offline { paint(mut u, h-2, " Lost connection. Retrying. Press r to retry now.", 3, false) }
     else if !app.moving.mode.is_empty() && app.moving.mode != "press" {

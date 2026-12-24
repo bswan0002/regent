@@ -41,6 +41,8 @@ pub struct App {
     pub palette: Palette = Palette {}
     pub recent: Vec<str> = []
     pub menu: Panel = Panel {}
+    pub view: Preview = Preview {}
+    pub rest: Rest = Rest {}
 }
 
 pub fn App.scope(app: App) -> str {
@@ -129,15 +131,10 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
     }
 }
 
-// Seen is an observation about a presented frame. It is independent of the
-// read receipt that a deliberate Inbox action or visible Chat message issues.
-priv fn App.presented(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
-    if app.offline || !app.menu.kind.is_empty() || app.call.actor != HUMAN { return }
+priv fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline || !app.menu.kind.is_empty() || app.call.actor != HUMAN { app.rest = Rest {}; return }
     if !app.chat.id.is_empty() { app.present_chat()?; return }
-    if !app.inbox || app.lines < 8 { return }
-    let .Some(row) = app.current() else { return }
-    let .Some(a) = app.frame.item(row.key) else { return }
-    if a.seen == 0 && a.resolved == 0 { let _ = app.command(["seen", a.id.clone()])? }
+    app.rest_on(now)?
 }
 
 pub fn App.toggle_fold(mut app: App, row: ViewRow, collapse: bool) {
@@ -170,6 +167,7 @@ pub fn App.change_view(mut app: App) {
     app.scroll = saved
     app.inbox = !app.inbox
     app.rebuild()
+    app.scroll.arrived = false
 }
 
 pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
@@ -192,6 +190,7 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
         app.all = !app.all
         app.scroll = Scroll {}
         app.rebuild()
+        app.scroll.arrived = false
         return
     }
     if code == 'i' || code == terminal.KEY_TAB { app.change_view(); return }
@@ -277,7 +276,7 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             app.flush_visits(mut jobs,false)
             app.width = screen.cols.to_u64()
             app.lines = screen.rows.to_u64()
-            app.height = std.num.max(1u64, offset(app.lines, if app.lines >= 8 { 6 } else { 3 }))
+            app.height = std.num.max(1u64, offset(app.lines, 3 + strip_rows(app.lines)))
             if !app.clipboard.is_empty() {
                 let _ = h.write(terminal.clip_seq(app.clipboard))
                 app.clipboard = ""
@@ -293,11 +292,14 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             rev += 1
             let bytes = screen.present(rev)
             if !h.show(mut screen, bytes) { app.quit = true; break }
-            app.presented()?
+            app.presented(h.now())?
             let delay = if jobs.is_empty() && find.idle() { 250_000_000u64 } else { 30_000_000u64 }
             let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)
             if n < 0 { app.quit = true; break }
             screen.keys_from_host(h)
+            // Keys typed after a resize were not aimed at the frame above.
+            let sized = h.size()
+            if sized.ws_col != screen.cols || sized.ws_row != screen.rows { app.view = Preview {} }
             loop {
                 let event = screen.read_event(buf[0..n.to_u64()])
                 if event is .None { break }

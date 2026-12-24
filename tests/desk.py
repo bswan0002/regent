@@ -45,6 +45,7 @@ with Tui(cwd=home) as t:
             t.send("because test\r")
             assert "because test" in run("wait",msg,"--timeout","4s")
         else:
+            t.expect("y/Y allow")
             t.send(key)
             assert "allow" in run("wait",msg,"--timeout","4s")
         t.check(lambda s:"Approvals" not in s.text)

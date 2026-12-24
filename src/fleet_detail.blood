@@ -1,0 +1,134 @@
+namespace regent
+
+/// What the last frame showed of the selected Inbox item. A key that allows a
+/// call, and a seen receipt, must both refer to this and not to newer state.
+pub struct Preview {
+    pub id: str = ""
+    pub action: str = ""
+    pub lines: Vec<str> = []
+    pub whole: bool = false
+    pub legible: bool = false
+}
+
+/// How long the selection has rested on one legible item.
+pub struct Rest {
+    pub id: str = ""
+    pub since: u64 = 0
+    pub tries: u64 = 0
+}
+
+const REST_NS: u64 = 500_000_000
+
+/// The rows under the list. The size depends on the screen alone, so the list
+/// never moves under the selection when a longer item takes its place.
+pub fn strip_rows(lines: u64) -> u64 { if lines < 8 { 0 } else { std.num.max(3u64, lines / 4) } }
+
+/// Spell out what a terminal would hide, reorder or act on.
+pub fn literal(s: str) -> str {
+    let out = ""
+    let at = 0u64
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        let next = at + d.len
+        let c = d.c
+        if c < 32 || (c >= 0x7f && c < 0xa0) || c == 0x61c || c == 0x200e || c == 0x200f ||
+            (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) {
+            out.push("\\u")
+            for shift in [12u32, 8, 4, 0] { out.push("0123456789abcdef"[((c >> shift) & 15).to_u64()..((c >> shift) & 15).to_u64() + 1]) }
+        } else { out.push(s[at..next]) }
+        at = next
+    }
+    out
+}
+
+/// Codex can name a directory for one command. Otherwise a call runs in the Thread's.
+priv fn call_dir(p: Approval, dir: str) -> str {
+    let named = try { std.json.Cursor.new(std.bytes.of_str(p.detail)).str_or("cwd", "")? } catch { std.json.Bad { .. } => "" }
+    if named.is_empty() { dir.clone() } else { named }
+}
+
+/// The input stays JSON, which reads only one way. A shortened call keeps its
+/// directory in view and can only be decided in Chat.
+pub fn call_preview(p: Approval, dir: str, width: u64, room: u64) -> Preview {
+    let call = wrapped(literal("${p.tool}: ${p.detail}"), width)
+    let place = broken(literal("in ${call_dir(p, dir)}"), width)
+    if width >= 16 && call.len() + place.len() <= room {
+        for line in place { call.push(line.clone()) }
+        return Preview { lines: call, whole: true, legible: true }
+    }
+    let foot = std.num.min(place.len(), if room > 2 { 2u64 } else { offset(room, 1) })
+    let lines = shorten(call, room - foot, width)
+    for line in shorten(place, foot, width) { lines.push(line.clone()) }
+    Preview { lines, legible: width >= 16 && room > 0 }
+}
+
+/// A path or URL has no spaces to wrap at, so it fills each row.
+pub fn broken(s: str, width: u64) -> Vec<str> {
+    let (rows, _) = TextPoint { text: s.clone() }.rows(width)
+    [row.text.clone() for row in rows if !row.text.is_empty()]
+}
+
+pub fn shorten(lines: Vec<str>, room: u64, width: u64) -> Vec<str> {
+    if lines.len() <= room { return lines.clone() }
+    if room == 0 { return [] }
+    let out = lines.slice(0, room)
+    let last = out[room - 1].clone()
+    out[room - 1] = if text_cols(last) + 2 <= width { "$last …" } else { ui.tokens.fit(last, offset(width, 2), .Right) }
+    out
+}
+
+/// An item's own text. Its summary may stand in until the text is loaded, but
+/// reading that is not reading the item.
+pub fn App.preview(app: App, a: Alert, width: u64, room: u64) -> Preview {
+    let view = Preview {}
+    if a.kind == "approval" {
+        view.lines = ["Approval unavailable"]
+        if app.frame.thread(a.thread) is .Some(t) {
+            for p in t.approvals { if p.id == a.action { view = call_preview(p, t.dir, width, room); break } }
+        }
+    } else {
+        let loaded = app.detail_id == a.id
+        let text = if loaded { app.detail.clone() } else { a.summary.clone() }
+        view.lines = shorten(wrapped(text, width), room, width)
+        view.legible = room > 0 && width >= 4 && (loaded || (a.kind != "question" && a.kind != "message"))
+    }
+    view.id = a.id.clone()
+    view.action = a.action.clone()
+    view
+}
+
+/// Seen is an observation about a presented frame. It is independent of the
+/// read receipt that a deliberate Inbox action or visible Chat message issues.
+/// A Message has only that receipt, and stays new until it is read.
+pub fn App.rest_on(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    let id = app.view.id.clone()
+    let ready = app.view.legible && !app.scroll.arrived && app.frame.item(id) is .Some(a) &&
+        a.seen == 0 && a.resolved == 0 && a.kind != "message"
+    if !ready { app.rest = Rest {}; return }
+    if app.rest.id != id { app.rest = Rest { id, since: now }; return }
+    // Only an item whose report failed waits longer.
+    if now - app.rest.since < REST_NS << std.num.min(app.rest.tries, 6u64) { return }
+    app.rest.since = now
+    app.rest.tries += 1
+    let _ = app.command(["seen", id])?
+}
+
+test "a call can be allowed only while all of it is shown" {
+    let p = Approval { id: "a", key: "k", tool: "Bash", detail: "{\"command\":\"make test\",\"cwd\":\"/other\"}", at: 1 }
+    let full = call_preview(p, "/work", 60, 3)
+    assert full.whole && full.legible && full.lines.len() == 2 && full.lines[1] == "in /other"
+    assert !call_preview(p, "/work", 60, 1).whole
+    assert !call_preview(p, "/work", 15, 40).whole
+    assert !call_preview(p, "/work", 60, 0).legible
+    p.detail = "{\"command\":\"${"long words ".replace(" ", " and ")}rm -rf /tail\"}"
+    let cut = call_preview(p, "/work", 20, 3)
+    assert !cut.whole && cut.legible && cut.lines.len() == 3
+    assert cut.lines[1].ends_with("…") && cut.lines[2] == "in /work"
+    assert !(cut.lines.any { line => line.contains("tail") })
+}
+
+test "a call spells out what a terminal would hide" {
+    assert literal("a\u{202e}b\n\u{1b}[8m é界") == "a\\u202eb\\u000a\\u001b[8m é界"
+    let p = Approval { id: "a", key: "k", tool: "x\ny", detail: "\u{2066}", at: 1 }
+    assert call_preview(p, "/w", 40, 3).lines[0] == "x\\u000ay: \\u2066"
+}

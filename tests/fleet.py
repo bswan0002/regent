@@ -66,7 +66,6 @@ with Tui("--ascii", rows=15, cwd=root) as t:
     t.send("pG", "outside")
     t.send("p", "lead")
     t.send("i", "hello inbox")
-    until(lambda:any(a["action"]==mid and a["seen"] for a in read("_inbox")["items"]))
     assert read("show",mid)["state"] == "Queued"
     t.send("x")
     until(lambda:read("show",mid)["state"] != "Queued")
