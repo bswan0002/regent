@@ -23,8 +23,9 @@ function endpoint() {
 }
 
 // Only a store known to be missing is gone. One that cannot be reached for now can come back.
+// The lock is there from a store's first start, and a store half deleted, or made anew, lacks it.
 function storeGone() {
-  try { statSync(home) } catch (error) { return ["ENOENT", "ENOTDIR"].includes(error.code) }
+  try { statSync(join(home, "daemon.lock")) } catch (error) { return ["ENOENT", "ENOTDIR"].includes(error.code) }
   return false
 }
 

@@ -203,6 +203,21 @@ def removed():
     until(lambda: not alive(daemon), seconds=6)
     until(lambda: not alive(work), seconds=6)
     assert not root.exists()
+    # The hosts of a daemon that died do not wait for one in a store that was half deleted.
+    note.unlink()
+    run("new", "worker", "--", "/bin/sh", "-c", f"cat >/dev/null; echo $$ > '{note}'; exec sleep 40", env=env)
+    run("send", "worker", "hold", env=env)
+    run("new", "bot", env=env)
+    run("send", "bot", "warm", "--wait", env=env)
+    until(lambda: note.exists() and note.read_text().strip())
+    pids = [int(note.read_text())] + [until(lambda: read("show", who, env=env)["host"]) for who in ("worker", "bot")]
+    os.kill(read("daemon", "status", env=env)["pid"], signal.SIGKILL)
+    time.sleep(.5)
+    assert all(map(alive, pids)), pids
+    shutil.rmtree(root)
+    root.mkdir(mode=0o700)
+    until(lambda: not any(map(alive, pids)), seconds=8)
+    assert not list(root.iterdir())
 
 
 def replaced():
