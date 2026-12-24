@@ -9,7 +9,7 @@ priv fn tool_words(name: str, input: std.json.Cursor, mut call: Call) fails { st
         call.id = "tool/${call.actor}/$name/$request_id"
     }
     match name {
-        "threads" => call.words = ["list", "--json", "--all"]
+        "threads" => call.words = ["_threads"]
         "roles" => call.words = ["roles", "--json"]
         "create" => {
             call.words = ["tool-create"]
@@ -39,7 +39,9 @@ priv fn tool_words(name: str, input: std.json.Cursor, mut call: Call) fails { st
         }
         "stop" | "cancel" => {
             let key = if name == "stop" { "thread" } else { "request_id" }
-            call.words = [name.clone(), input.field(key)?.as_str()?, "--reason", input.str_or("reason", "")?]
+            call.words = [name.clone(), input.field(key)?.as_str()?]
+            let reason = input.str_or("reason", "")?
+            if !reason.trim().is_empty() { call.words.push("--reason=$reason") }
         }
         "fail" => {
             call.input = input.field("reason")?.as_str()?
@@ -53,6 +55,28 @@ priv fn tool_words(name: str, input: std.json.Cursor, mut call: Call) fails { st
         }
         _ => fail Fault { text: "unknown agent tool $name" }
     }
+}
+
+/// What regent_threads returns: whom the caller can address by a bare name, a line each.
+pub fn thread_lines(f: Fleet, project: str, actor: str) -> str fails { Fault } {
+    let scope = if project.is_empty() { "outside any project" } else { "in project $project" }
+    let lines: Vec<str> = [
+        "Threads $scope:"
+        "- human: the human. Always reachable: a Message to human goes to the human's inbox and notifies them."
+    ]
+    for t in survey(f, false)? {
+        if t.project != project { continue }
+        let you = if t.id == actor { " (you)" } else if t.parent == actor { " (your child)" } else { "" }
+        let state = if t.turn_state == "approval" { "blocked-on-approval (the human answers approvals; do not wait on it)" } else { t.turn_state.clone() }
+        let line = "- ${t.name}$you: ${t.harness}, ${t.mode}, $state, ${t.open} waiting in its inbox"
+        if !t.role.is_empty() { line.push("; role ${t.role}") }
+        if !t.parent.is_empty() { line.push("; parent ${f.sender(t.parent, project)}") }
+        if !t.serving.is_empty() {
+            line.push("; serving Request ${t.serving} from ${f.sender(f.message(t.serving)?.from, project)}, open ${ui_age(f.now, t.started)}: ${clip(t.first_line, 120)}")
+        }
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
 }
 
 pub fn invoke(home: str, tool: str, data: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
@@ -76,6 +100,40 @@ pub fn call_mcp(home: str, params: std.json.Cursor) -> str needs { std.sys.Host 
     }
     let text = if r.code == 0 { r.output.clone() } else { r.error.clone() }
     "{\"isError\":${r.code != 0},\"content\":[{\"type\":\"text\",\"text\":${j(text)}}]}"
+}
+
+test "a reason from a tool stays one value" {
+    for name in ["cancel", "stop"] {
+        let key = if name == "stop" { "thread" } else { "request_id" }
+        for reason in ["--json", "--", "--because = it \"broke\"\nagain", "-x", "plain"] {
+            let c = Call {}
+            tool_words(name, std.json.Cursor.new("{\"$key\":\"x\",\"reason\":${j(reason)}}"), mut c)?
+            let a = parse_args(c.words[1..], ["--json", "--reason="])?
+            assert a.rest == ["x"] && a.get("--reason") == .Some(reason.clone()) && !a.has("--json")
+        }
+        let c = Call {}
+        tool_words(name, std.json.Cursor.new("{\"$key\":\"x\"}"), mut c)?
+        assert c.words == [name.clone(), "x"]
+    }
+}
+
+test "regent_threads lists the caller's project and marks its own" {
+    let f = Fleet { now: 100_000 }
+    for (id, project, parent) in [("boss", "p", ""), ("me", "p", "boss"), ("kid", "p", "me"), ("far", "q", ""), ("loose", "", "")] {
+        f.put_agent(Agent { id: id.clone(), name: id.clone(), project: project.clone(), parent: parent.clone(), role: "worker", harness: "none", dir: "/" })
+    }
+    f.put_agent(Agent { id: "gone", name: "gone", project: "p", harness: "none", dir: "/", archived: true })
+    f.put_agent(Agent { id: "job", name: "job", project: "p", parent: "me", harness: "exec", dir: "/", once: true })
+    let id = f.post(Draft { from: "me", to: "kid", body: "first line\nsecond line" })?
+    f.claim("kid")?
+    f.now = 140_000
+    let lines = thread_lines(f, "p", "me")?.lines()
+    assert lines.len() == 5 && lines[0] == "Threads in project p:" && lines[1].starts_with("- human: ")
+    assert lines[2] == "- boss: none, headless, idle, 0 waiting in its inbox; role worker"
+    assert lines[3].starts_with("- me (you): none, ") && lines[3].ends_with("; role worker; parent boss")
+    assert lines[4] == "- kid (your child): none, headless, working, 0 waiting in its inbox; role worker; parent me; serving Request $id from me, open 40s: first line"
+    let outside = thread_lines(f, "", "loose")?.lines()
+    assert outside.len() == 3 && outside[0] == "Threads outside any project:" && outside[2].starts_with("- loose (you): ")
 }
 
 test "the two native tool catalogs have the same eleven schemas" {

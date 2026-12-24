@@ -35,7 +35,7 @@ def exercise(r, ask, show, until, harness):
         names.add(name)
         print(harness, "tool", name, flush=True)
 
-    invoke("threads", "pilot")
+    invoke("threads", "- pilot (you): ")
     invoke("roles", "general")
     invoke("send", "catalog note", to="human", body="catalog note")
     assert any(m["from"] == pilot and m["body"] == "catalog note" for m in read("_inbox")["messages"])

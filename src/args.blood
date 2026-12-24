@@ -28,7 +28,7 @@ pub fn parse_args(words: [str], spec: [str]) -> Args fails { Fault } {
         let value: Option<str> = if at < word.len() { .Some(word[at + 1..].clone()) } else { .None }
         let .Some((name, takes)) = lookup(word[0..at], spec) else { fail Fault { text: "unknown option $word" } }
         if takes && value is .None {
-            if i == words.len() || (name != "--arg" && words[i].starts_with("--")) { fail Fault { text: "$word needs a value" } }
+            if i == words.len() || is_option(name, words[i], spec) { fail Fault { text: "$word needs a value" } }
             value = .Some(words[i].clone())
             i += 1
         }
@@ -36,6 +36,17 @@ pub fn parse_args(words: [str], spec: [str]) -> Args fails { Fault } {
         out.flags.push((move name, value ?? ""))
     }
     out
+}
+
+priv const GLOBAL_FLAGS: [str; 5] = ["-h|--help", "-v|--version", "--wizard", "--completions=", "--log-level="]
+
+/// Whether the word after `name` is an option, so `name` was left without its value. A reason is
+/// prose and may start with dashes: only a real flag ends it. `--reason=TEXT` takes any text.
+priv fn is_option(name: str, word: str, spec: [str]) -> bool {
+    if name == "--arg" { return false }
+    if name != "--reason" { return word.starts_with("--") }
+    let key = word[0..word.find("=") ?? word.len()]
+    word == "--" || lookup(key, spec) is .Some(_) || lookup(key, GLOBAL_FLAGS) is .Some(_)
 }
 
 priv fn lookup(word: str, spec: [str]) -> Option<(str, bool)> {

@@ -162,6 +162,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "_seize" | "_hurry" | "_opening" | "_leave" | "_closed_block" | "_watch_tui" | "_waiter" | "_deliver" | "_noted" | "_hook" | "detach" => return attach_event(home, mut f, c, actor, project)?
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
         "list" | "ls" => return listing(f, project, w)?
+        "_threads" => return result(thread_lines(f, project, actor)?)
         "send" | "ask" => {
             if !c.mentions.is_empty() && (speaker != HUMAN || cmd != "send") { fail Fault { text: "only human Messages can carry selections" } }
             let args = parse_args(w, SEND_OPTIONS)?
@@ -238,7 +239,12 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             }
             if cmd == "_wait" { return result(std.json.encode(items)) }
             if args.has("--json") { return result("[${std.text.join([request_json(m) for m in items], ",")}]") }
-            return result(std.text.join(["${m.id} ${f.label(m.from)} → ${f.label(m.to)} ${m.state.label()} ${clip(m.body, 120)} ${m.batch}" for m in items], "\n"))
+            let lines = ["${m.id} ${f.label(m.from)} → ${f.label(m.to)} ${m.state.label()} ${clip(m.body, 120)} ${m.batch}" for m in items]
+            if ref.is_empty() || f.messages.contains(ref) { return result(std.text.join(lines, "\n")) }
+            let open = [m.id.clone() for m in items if m.state.is_open()].len()
+            let stands = if open == 0 { "complete." } else { "$open of ${items.len()} Requests open." }
+            let wake = if items[0].join { "all" } else { "each" }
+            return result("Batch $ref from ${f.label(items[0].from)}, wake $wake: $stands\n${std.text.join(lines, "\n")}")
         }
         "approve" | "deny" => {
             let args = parse_args(w, ["--json", "--session"])?

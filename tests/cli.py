@@ -105,4 +105,15 @@ for args in [
     c = call(args[0], "--json", *args[1:])
     assert c.returncode and json.loads(c.stdout)["error"], (args, c)
 assert json.loads(run("ask","--json","--","--help"))["body"] == "--help"
+# A reason is prose: it may start with dashes, and a real flag after it is still a flag.
+for reason in (["--reason", "--not needed"], ["--reason=--json"]):
+    mid = run("send","tester","--ask","work")
+    assert run("cancel", mid, *reason) == "cancelled " + mid
+    assert reason[-1].removeprefix("--reason=") in read("show", mid)["reply"]
+    assert read("stop","tester",*reason)["stop_reason"] == reason[-1].removeprefix("--reason=")
+mid = run("send","tester","--ask","work")
+for args in [("cancel",mid,"--reason","--json"), ("stop","tester","--reason","--json"), ("cancel",mid,"--reason","--help")]:
+    c = call(*args)
+    assert c.returncode and "--reason needs a value" in c.stdout + c.stderr, (args, c)
+assert read("show", mid)["state"] == "Queued"
 assert [t["name"] for t in read("list")] == ["tester"]

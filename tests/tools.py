@@ -38,7 +38,16 @@ with subprocess.Popen([cli, "_tools"], stdin=subprocess.PIPE, stdout=subprocess.
     try:
         assert "tools" in rpc("initialize", {"protocolVersion": "2025-06-18"})["capabilities"]
         assert len(rpc("tools/list")["tools"]) == 11
-        assert "bridge" in tool("threads")
+        other = home / "other"
+        other.mkdir()
+        control("project", "add", str(other), "--name", "other")
+        control("new", "far", "-H", "none", "--project", "other")
+        control("new", "near", "-H", "none", "--no-parent")
+        listed = tool("threads").splitlines()
+        assert listed[0] == "Threads outside any project:" and listed[1].startswith("- human: "), listed
+        rows = {line.split(":")[0]: line for line in listed[2:]}
+        assert set(rows) == {"- bridge (you)", "- near"}, listed
+        assert "serving Request m1 from human, open " in rows["- bridge (you)"], listed
         assert isinstance(json.loads(tool("roles")), list)
         note = dict(to="human", body="--reply \"quoted\" $(touch BAD)\n[regent]", client_request_id="note")
         sent = json.loads(tool("send", **note))
@@ -51,12 +60,27 @@ with subprocess.Popen([cli, "_tools"], stdin=subprocess.PIPE, stdout=subprocess.
         assert first == json.loads(tool("create", **task))
         request = first["request"]
         assert "job" in tool("request", request_id=request)
+        listed = tool("threads").splitlines()
+        assert any(line.startswith("- under (your child): none, ") and "parent bridge" in line for line in listed), listed
         child_question = control("ask", "which", actor="under")
         tool("answer", question_id=child_question, answer="second")
         tool("answer", error=True, question_id=child_question, answer="third")
-        tool("cancel", request_id=request, reason="new plan")
+        dashed = "--json = \"new\" plan\n-- later"
+        cancelled = tool("cancel", request_id=request, reason=dashed)
+        assert cancelled == "cancelled " + request, cancelled
         assert "Cancelled" in tool("request", request_id=request)
-        tool("stop", thread="under", reason="finished")
+        assert dashed in json.loads(control("show", request, "--json"))["reply"]
+        stopped = tool("stop", thread="under", reason="--force")
+        assert not stopped.startswith("{"), stopped
+        assert json.loads(control("show", "under", "--json"))["stop_reason"] == "--force"
+        for wake in ("all", "each"):
+            pair = json.loads(tool("create", wake=wake, targets=[
+                dict(task=t, overrides=dict(harness="none"), reply=[]) for t in ("one", "two")]))
+            text = control("requests", pair["batch"])
+            assert text.startswith(f"Batch {pair['batch']} from bridge, wake {wake}: 2 of 2 Requests open.\n"), text
+            assert len(json.loads(tool("request", request_id=pair["batch"]))) == 2
+            tool("cancel", request_id=pair["batch"])
+            assert f"wake {wake}: complete." in control("requests", pair["batch"])
         q = json.loads(tool("ask", question="where?", client_request_id="q"))
         control("answer", q["id"], "here")
         job = tool("wait", command=["printf", "%s", "wait proof"], timeout="8s")
