@@ -84,6 +84,7 @@ pub fn App.leave_chat(mut app: App) {
         if app.shelf.len() >= 24 { app.shelf = app.shelf.slice(1,24) }
         app.shelf.push(d.clone())
     }
+    app.visits.finish()
     app.chat = Chat {}
     app.notice = ""
 }
@@ -105,6 +106,7 @@ pub fn App.open_thread(mut app: App, id: str, item: str, how: str) needs { std.s
     let warning = app.notice.clone()
     app.leave_chat()
     app.notice = warning
+    app.begin_visit(t)
     app.chat = Chat { id: id.clone(), drafts: Drafts { id: id.clone() } }
     for d in app.shelf { if d.id == id { app.chat.drafts = d.clone(); break } }
     app.shelf = [d.clone() for d in app.shelf if d.id != id]

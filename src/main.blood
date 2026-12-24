@@ -82,7 +82,7 @@ priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termina
         }
         "upgrade" | "uninstall" => return upgrade(home, words)?
         "init" => return initialize(home, words)?
-        "tui" => return fleet_tui(home, words)?
+        "tui" => return provide { std.sys.Signals.Live } { fleet_tui(home, words)? }
         "daemon" => return daemon_command(home, words)?
         _ => return client(home, words)?
     }

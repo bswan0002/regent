@@ -199,6 +199,7 @@ test_desk() { python3 "$here/desk.py" || fail "Inbox actions"; }
 test_preferences() { python3 "$here/preferences.py" || fail "Settings and editor"; }
 test_palette() { python3 "$here/palette.py" || fail "stable command palette"; }
 test_chat_log() { python3 "$here/chat_log.py" || fail "Chat history and retries"; }
+test_visits() { python3 "$here/visits.py" || fail "Chat visit lifecycle"; }
 test_chat() { python3 "$here/chat.py" || fail "Chat and replies"; }
 test_native() { python3 "$here/native.py" || fail "native history"; }
 test_fleet() { python3 "$here/fleet.py" || fail "interactive fleet"; }

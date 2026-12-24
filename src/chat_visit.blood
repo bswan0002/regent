@@ -1,0 +1,81 @@
+namespace regent
+
+/// An ordered pair for one human visit. The client holds the matching state
+/// in memory. The daemon, history, and terminal never see command output.
+pub struct Visit {
+    pub event: str = ""
+    pub enter: Vec<str> = []
+    pub leave: Vec<str> = []
+    pub cwd: str = ""
+    pub env: Vec<str> = []
+    pub identity: str = ""
+}
+
+pub struct Visits {
+    pub state: str = ""
+    pub queued: u64 = 0
+    pub active: Visit = Visit {}
+    pub pending: Vec<Visit> = []
+}
+
+priv fn visit_env(origin: str) -> Vec<str> needs { std.sys.Env } {
+    let allow: Vec<str> = ["HOME","PATH","LANG","TMPDIR","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_DATA_HOME","REGENT_CONFIG_DIR","REGENT_HOME"]
+    let env: Vec<str> = []
+    for v in std.sys.Env.vars() {
+        if v.0 != "REX_BLOCK" && (pane_key(v.0) || allow.contains(v.0)) { env.push("${v.0}=${v.1}") }
+    }
+    if !origin.is_empty() { env.push("REX_BLOCK=$origin") }
+    env
+}
+
+pub fn App.begin_visit(mut app: App, t: Status) needs { std.sys.Host } {
+    if app.call.actor != HUMAN || (app.prefs.enter.is_empty() && app.prefs.leave.is_empty()) { return }
+    if app.visits.queued >= 4 { app.notice = "Chat commands are still busy. Skipped this pair."; return }
+    let place = if app.call.origin.is_empty() { "null" } else { "{\"block\":${j(app.call.origin)}}" }
+    let group = if t.project.is_empty() { "null" } else { "{\"name\":${j(t.project)}}" }
+    let who = "{\"id\":${j(t.id)},\"name\":${j(t.name)}}"
+    let visit = Visit {
+        event: "enter", enter: app.prefs.enter.clone(), leave: app.prefs.leave.clone(),
+        cwd: app.call.cwd.clone(), env: visit_env(app.call.origin),
+        identity: "\"version\":1,\"origin\":$place,\"project\":$group,\"thread\":$who"
+    }
+    app.visits.queued += 1
+    app.visits.pending.push(visit.clone())
+    visit.event = "leave"
+    app.visits.active = visit
+}
+
+pub fn Visits.finish(mut v: Visits) {
+    if v.active.event.is_empty() { return }
+    v.pending.push(v.active.clone())
+    v.active = Visit {}
+}
+
+pub fn App.flush_visits(mut app: App, mut jobs: Vec<ScriptChild>, drain: bool) needs { std.sys.Host } {
+    while !app.visits.pending.is_empty() {
+        let v = app.visits.pending[0].clone()
+        let enter = v.event == "enter"
+        if enter { app.visits.state = "" }
+        let args = if enter { v.enter.clone() } else { v.leave.clone() }
+        if !args.is_empty() {
+            let input = "{${v.identity},\"event\":${j(v.event)},\"state\":${or_null(app.visits.state)}}\n"
+            let result = poll_script(mut jobs,Script { args, cwd: v.cwd, env: v.env, input, limit: 4096, timeout_ms: 2000 }) catch {
+                Fault { .. } | std.sys.IoError { .. } => {
+                    app.notice = "Chat command tui.chat_${v.event} failed."
+                    .Some("")
+                }
+            }
+            if result is .Some(output) {
+                if enter { app.visits.state = output.trim() }
+            } else if drain { continue } else { return }
+        }
+        if !enter { app.visits.state = ""; app.visits.queued = offset(app.visits.queued,1) }
+        app.visits.pending = app.visits.pending.slice(1,app.visits.pending.len())
+    }
+}
+
+pub fn App.finish_visits(mut app: App, move jobs: Vec<ScriptChild>) needs { std.sys.Host } {
+    app.visits.finish()
+    app.flush_visits(mut jobs,true)
+    abort_scripts(move jobs)
+}

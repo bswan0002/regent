@@ -34,6 +34,7 @@ pub struct App {
     pub editors: Vec<i32> = []
     pub files: Vec<(i32, EditFile)> = []
     pub prefs: Preferences = Preferences {}
+    pub visits: Visits = Visits {}
     pub chat: Chat = Chat {}
     pub shelf: Vec<Drafts> = []
     pub palette: Palette = Palette {}
@@ -230,7 +231,7 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
     app.row_key(row, code)?
 }
 
-pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys } fails { std.sys.IoError, std.os.Errno, Fault } {
+pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys, std.sys.Signals } fails { std.sys.IoError, std.os.Errno, Fault } {
     let opts = parse_args(words[1..], ["--json", "--ascii", "--project=", "--all", "--archived"])?
     if !opts.rest.is_empty() || !opts.after.is_empty() || (opts.has("--all") && opts.has("--project")) { fail Fault { text: "use tui [--project NAME | --all] [--ascii] [--archived]" } }
     let call = request(words)?
@@ -243,23 +244,34 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
     if first.code != 0 { return report(first, false)? }
     let app = App { home: home.clone(), call, explicit: opts.get("--project") ?? "", all: opts.has("--all"), archived: opts.has("--archived"), ascii: opts.has("--ascii") }
     app.load_prefs()
+    let jobs = Vec.new_linear<ScriptChild>()
+    defer app.finish_visits(move jobs)
+    app.drive(mut jobs)?
+    0
+}
+
+priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>) needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys, std.sys.Signals } fails { std.sys.IoError, std.os.Errno, Fault } {
     while !app.quit {
-        if !app.edit.path.is_empty() { app.edit_now() }
+        if !app.edit.path.is_empty() { app.flush_visits(mut jobs,true); app.edit_now() }
         let h = terminal.Host.open_options(terminal.HostOptions { probes: false })
         defer terminal.Host.close(move h)
         if !h.is_tty() { fail Fault { text: "tui needs a terminal" } }
+        let exits = std.sys.Signals.open([.Term,.Hup,.Int,.Quit])?
+        defer std.sys.SignalWatcher.close(move exits) catch { std.sys.IoError { .. } => () }
         let size = h.size()
         let screen = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, size.ws_col, size.ws_row)
         let mouse = true
         let rev: u64 = 0
         let buf: [u8; 4096] = [0; 4096]
         while !app.quit && app.edit.path.is_empty() {
+            if std.sys.Signals.try_recv(exits)? is .Some(_) { app.quit = true; break }
             if !app.editors.is_empty() {
                 reap(mut app.editors)?
                 let done = [item.1.clone() for item in app.files if !app.editors.contains(item.0)]
                 app.files = [item.clone() for item in app.files if app.editors.contains(item.0)]
                 for item in done { app.validate_edit(item) }
             }
+            app.flush_visits(mut jobs,false)
             app.width = screen.cols.to_u64()
             app.lines = screen.rows.to_u64()
             app.height = std.num.max(1u64, offset(app.lines, if app.lines >= 8 { 6 } else { 3 }))
@@ -278,7 +290,8 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
             let bytes = screen.present(rev)
             if !h.show(mut screen, bytes) { app.quit = true; break }
             app.presented()?
-            let n = h.read(screen.wait_deadline(h.now() + 250_000_000), mut buf)
+            let delay = if jobs.is_empty() { 250_000_000u64 } else { 30_000_000u64 }
+            let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)
             if n < 0 { app.quit = true; break }
             screen.keys_from_host(h)
             loop {
@@ -300,5 +313,4 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
             }
         }
     }
-    0
 }
