@@ -78,6 +78,15 @@ def sent(method, count=1):
     return until(lambda: (heard(method)[count - 1:] or [None])[0])["params"]
 
 
+def child(name, *args):
+    """What the pilot's own agent creates."""
+    launch = [m for m in heard() if m.get("method") in ("thread/start", "thread/resume")][-1]["params"]["config"]
+    env = {key: launch["shell_environment_policy.set." + key] for key in ("REGENT_THREAD_ID", "REGENT_RUN")}
+    made = read("create", "--name", name, *args, env=dict(env, CODEX_THREAD_ID="t1", CLAUDE_CODE_SESSION_ID=""))
+    assert read("show", made["id"])["parent"] == pilot()["id"]
+    return made["id"]
+
+
 def ask(text, *args):
     return run("send", "pilot", "--ask", *args, text)
 
@@ -325,7 +334,7 @@ assert all("model" not in m["params"] for m in heard("thread/start") + heard("tu
 assert pilot()["model"] == "codex-default"
 # The user's default changes later. A resumed session still gets the Thread's model.
 run("set", "pilot", "--instructions", "Be brief.")
-until(lambda: not pilot()["run"])
+until(lambda: not pilot()["host"])
 resumed = len(heard("thread/resume"))
 ninth = ask("nine")
 assert sent("thread/resume", resumed + 1)["model"] == "codex-default"
@@ -333,6 +342,13 @@ until(lambda: any("nine" in json.dumps(m) for m in heard("turn/start")))
 assert pilot()["model"] == "codex-default"
 end(begin(heard("turn/start")[-1]["params"]["clientUserMessageId"]), "nine is done")
 assert run("wait", ninth, "--timeout", "9") == "nine is done"
+# A child on Codex starts with that model. One on another harness has none.
+later, other = child("later"), child("other", "-H", "claude")
+assert [read("show", c)["harness"] for c in (later, other)] == ["codex", "claude"]
+assert [read("show", c)["model"] for c in (later, other)] == ["codex-default", ""]
+starts = len(heard("thread/start"))
+run("send", later, "hello")
+assert sent("thread/start", starts + 1)["model"] == "codex-default"
 # A model that somebody named stays, whatever Codex says it runs.
 run("new", "named", "-H", "codex", "--model", "named-model")
 run("send", "named", "hello")

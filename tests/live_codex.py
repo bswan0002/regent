@@ -206,7 +206,7 @@ def compact(r, project, env):
 
 
 def model(r, project, env):
-    r("new", "pilot", "-H", "codex")
+    r("new", "pilot", "-H", "codex", "--permission-mode", "bypassPermissions")
     assert not show(r)["model"]
     expect(r, r("send", "pilot", "DO_ALPHA", "--ask"), "ALPHA")
     assert show(r)["model"] == "gpt-5.4"
@@ -215,13 +215,17 @@ def model(r, project, env):
     assert 'model = "gpt-5.4"' in text
     file.write_text(text.replace('model = "gpt-5.4"', 'model = "gpt-5.3-codex"'))
     r("set", "pilot", "--instructions", "Be brief.")
-    until(lambda: not show(r)["run"], seconds=10)
+    until(lambda: not show(r)["host"], seconds=10)
     expect(r, r("send", "pilot", "DO_BETA", "--ask"), "BETA")
     assert show(r)["model"] == "gpt-5.4" and ("BETA", "gpt-5.4") in ran, ran
+    commands["CHILD"] = dict(cmd='"$REGENT_CLI" create --name child')
+    expect(r, r("send", "pilot", "DO_CHILD", "--ask"), "CHILD")
+    child = json.loads(r("show", "child", "--json"))
+    assert (child["parent"], child["harness"], child["model"]) == (show(r)["id"], "codex", "gpt-5.4"), child
     r("new", "later", "-H", "codex")
     r("wait", r("send", "later", "DO_GAMMA", "--ask"), "--timeout", "20")
     assert json.loads(r("show", "later", "--json"))["model"] == "gpt-5.3-codex" and ("GAMMA", "gpt-5.3-codex") in ran, ran
-    print("codex named its own model, and the Thread kept it when the user's default changed", flush=True)
+    print("codex named its own model, and the Thread and its child kept it when the user's default changed", flush=True)
 
 
 if __name__ == "__main__":
