@@ -43,7 +43,7 @@ priv struct Codex {
     fatal: str = ""
     /// Skills listed again for the action with this number.
     listed_for: u64 = 0
-    listed: Option<Vec<(str, str)>> = .None
+    listed: Option<Vec<CodexSkill>> = .None
     list_until: u64 = 0
     background: bool = false
     watch_at: u64 = 0
@@ -197,10 +197,11 @@ priv fn Codex.reply(mut x: Codex, fd: std.os.Fd, id: str, result: str) needs { s
     x.web.write(fd, "{\"id\":$id,\"result\":$result}")?
 }
 
-/// Nobody is at the TUI, so an approval goes to the inbox and a dialog ends.
+/// Nobody is at the TUI, so an approval goes to the inbox and a dialog ends. An
+/// approval from before the TUI goes again: attaching may have cleared it there,
+/// and the inbox keeps one for each request.
 priv fn Codex.headless(mut x: Codex, fd: std.os.Fd, mut link: Link, id: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let .Some(ask) = x.asks.lookup(id) else { return }
-    if ask.shown { return }
     if ask.tool.is_empty() {
         x.reply(fd, id, ask.deny)?
         let _ = link.send("dialog", "", ask.dialog, clip(ask.detail, 2048))?
@@ -211,30 +212,20 @@ priv fn Codex.headless(mut x: Codex, fd: std.os.Fd, mut link: Link, id: str) nee
     x.asks.insert(id.clone(), ask)
 }
 
-/// Codex keeps every skill of one name, and only the path tells them apart.
-priv fn codex_files(result: std.json.Cursor) -> Vec<(str, str)> fails { Fault, std.json.Bad } {
-    let out: Vec<(str, str)> = []
-    for s in codex_skills(result)? {
-        let item = (s.name.clone(), s.path.clone())
-        if !item.1.is_empty() && !out.contains(item) { out.push(item) }
-    }
-    out
-}
-
 /// The one file that each selected skill can be. A shorter result than the
 /// selection means that Codex lacks one, or cannot say which was meant.
-priv fn chosen_skills(listed: [(str, str)], selected: [Mention]) -> Vec<(str, str)> {
+priv fn chosen_skills(listed: [CodexSkill], selected: [Mention]) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for pick in selected {
-        let found = [s.clone() for s in listed if s.0 == pick.target && (pick.path.is_empty() || s.1 == pick.path)]
-        if found.len() == 1 { out.push(found[0].clone()) }
+        let found = [s.path.clone() for s in listed if s.name == pick.target && (pick.path.is_empty() || s.path == pick.path)]
+        if found.len() == 1 && !found[0].is_empty() { out.push((pick.target.clone(), found[0].clone())) }
     }
     out
 }
 
 /// Codex loads each `skill` item of a prompt, by its path. It accepts one in
 /// `turn/steer` too and never loads it, so a steer names the files instead.
-priv fn codex_input(a: Action, listed: [(str, str)], steer: bool) -> str {
+priv fn codex_input(a: Action, listed: [CodexSkill], steer: bool) -> str {
     let found = chosen_skills(listed, a.skills.selected)
     let native = !a.skills.native.is_empty() && !steer && found.len() == a.skills.selected.len()
     let text = if native { a.skills.native.clone() } else { "${a.text}${skill_files(found)}" }
@@ -390,7 +381,7 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             if c.field("result")?.opt_field("rateLimits")? is .Some(limits) { x.limits.update(limits)? }
             if x.refresh_until > 0 { x.refresh_until = 1 }
         } else if op == "skills/list" {
-            if sent.key == "${x.listed_for}" { x.listed = .Some(codex_files(c.field("result")?) catch { Fault { .. } | std.json.Bad { .. } => [] }) }
+            if sent.key == "${x.listed_for}" { x.listed = .Some(codex_skills(c.field("result")?) catch { std.json.Bad { .. } | Fault { .. } => [] }) }
         } else if op == "thread/queue/add" {
             // Its turn may have started before this answer.
             if x.starting && c.field("result")?.opt_field("queuedSubmission")? is .Some(row) { x.queue_id = row.str_or("id", "")? }
