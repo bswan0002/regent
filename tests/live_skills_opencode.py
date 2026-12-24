@@ -41,7 +41,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.headers["Authorization"] != want: code, body = 401, {}
         elif mode == "refuse": code, body = 500, {"message": "PRIVATE_OUTPUT"}
         elif mode == "crash": os._exit(4)
-        elif url.path == "/api/plugin": body = {"data": [{"id": "config.skill"}] if ready else []}
+        elif url.path == "/api/plugin": body = {"data": [{"id": "config.skill"}] if ready and mode != "never" else []}
         elif mode == "missing": body = {}
         elif mode == "empty": body = {"data": []}
         else: body = {"data": [{"id": "own", "description": "Built in"}] + ([{"id": "team", "name": "Team"}] if ready else [])}
@@ -144,6 +144,20 @@ def real(root):
     assert "report" in skills
 
 
+def bare(root):
+    """No setting empties the plugin list: OpenCode 2.5.1 keeps two, so this is a valid empty answer."""
+    skill(root / ".opencode/skills", "regent-probe")
+    assert find(root, root, os.environ["PATH"], OPENCODE_CONFIG_CONTENT=json.dumps({"plugins": ["-*"]})) == ({}, "")
+
+
+def never(root):
+    path, extra, _ = fake(root, "never")
+    begun = time.monotonic()
+    assert find(root, root, path, **extra) == ({}, "OpenCode's skills did not settle in 30 seconds")
+    # `find` starts a daemon first, and checks that no process is left.
+    assert 30 <= time.monotonic() - begun < 35
+
+
 def late(root):
     cwd = root / "a&b c"
     cwd.mkdir()
@@ -199,7 +213,7 @@ def run(check):
         return f"{check.__name__} ok {time.monotonic() - begun:.1f}s"
 
 
-CHECKS = [real, late, empty, absent, cancelled, refused("exit", "OpenCode did not start"),
+CHECKS = [never, real, bare, late, empty, absent, cancelled, refused("exit", "OpenCode did not start"),
           refused("refuse", "OpenCode did not list its skills"), refused("missing", "OpenCode sent no skill list"),
           refused("crash", "OpenCode")]
 if __name__ == "__main__":

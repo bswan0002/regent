@@ -1,7 +1,8 @@
 namespace regent
 
 priv const READ_MS: u64 = 30_000
-priv const SAME_READS: u64 = 10
+/// Reads equal to the one before, for external plugins that come later.
+priv const SAME_READS: u64 = 9
 
 /// The skills OpenCode has in `dir`, from a server of its own without a session.
 /// `env` is the whole environment and `args` are the role's. The server stays in
@@ -31,11 +32,10 @@ pub fn discover_opencode(dir: str, args: [str], env: [str]) -> Vec<(Mention, str
         let plugins = local.listed("/api/plugin?$place")?
         quiet_wait(mut child, 50)?
         let skills = local.listed("/api/skill?$place")?
-        let state = open_state(plugins, skills) catch { std.json.Bad { .. } => fail Fault { text: "OpenCode sent no skill list" } }
-        same = if state.is_empty() { 0 } else if state == last { same + 1 } else { 1 }
-        if same == SAME_READS {
-            return opencode_skills(skills) catch { std.json.Bad { .. } => fail Fault { text: "OpenCode sent no skill list" } }
-        }
+        let found = open_catalog(plugins, skills) catch { std.json.Bad { .. } => fail Fault { text: "OpenCode sent no skill list" } }
+        let state = "$plugins$skills"
+        same = if found is .Some(_) && state == last { same + 1 } else { 0 }
+        if same == SAME_READS { return found ?? [] }
         last = state
         quiet_wait(mut child, 50)?
     }
@@ -46,21 +46,19 @@ priv fn Local.listed(l: Local, path: str) -> str needs { std.sys.Host } fails { 
     l.call("GET", path, "") catch { Fault { .. } => fail Fault { text: "OpenCode did not list its skills" }, _ => ? }
 }
 
-/// A new server lists its first skills seconds before the workspace's when the
-/// machine is busy, so equal reads alone prove nothing. Its plugins add them,
-/// and it lists no plugin until the first set is active. "" until then.
-priv fn open_state(plugins: str, skills: str) -> str fails { std.json.Bad } {
-    let seen: Vec<str> = []
-    let rows = std.json.Cursor.new(plugins).field("data")?
-    while rows.next_elem()? is .Some(row) { seen.push(raw_json(row)?) }
+/// The skills in the answers of /api/plugin and then /api/skill, or `.None` while
+/// an absent skill proves nothing. A new server lists its own skills seconds
+/// before the workspace's when the machine is busy. Plugins add them, all in one
+/// step, and it lists no plugin until then. Config cannot remove every plugin:
+/// 2.5.1 keeps two, so the list stays empty only when their start failed.
+pub fn open_catalog(plugins: str, skills: str) -> Option<Vec<(Mention, str)>> fails { std.json.Bad } {
     let found = opencode_skills(skills)?
-    if seen.is_empty() { return "" }
-    for item in found { seen.push(item.0.target.clone()) }
-    std.json.encode(seen)
+    let active = std.json.Cursor.new(plugins).field("data")?
+    if active.next_elem()? is .Some(_) { .Some(found) } else { .None }
 }
 
 /// The id is what a prompt names. `name` is only how OpenCode shows it.
-pub fn opencode_skills(raw: str) -> Vec<(Mention, str)> fails { std.json.Bad } {
+priv fn opencode_skills(raw: str) -> Vec<(Mention, str)> fails { std.json.Bad } {
     let out: Vec<(Mention, str)> = []
     let rows = std.json.Cursor.new(raw).field("data")?
     while rows.next_elem()? is .Some(row) {
@@ -99,11 +97,12 @@ test "OpenCode's skills are named by id, and a missing list is not an empty one"
 
 test "OpenCode's skills count only once its plugins are listed" {
     let own = "{\"data\":[{\"id\":\"report\"}]}"
-    let all = "{\"data\":[{\"id\":\"report\"},{\"id\":\"tdd\"}]}"
     let ready = "{\"data\":[{\"id\":\"config.skill\",\"state\":{\"status\":\"active\"}}]}"
-    assert open_state("{\"data\":[]}", own)?.is_empty()
-    assert !open_state(ready, own)?.is_empty()
-    assert open_state(ready, own)? != open_state(ready, all)?
-    assert open_state(ready, all)? != open_state(ready.replace("active", "failed"), all)?
-    assert (try open_state("{}", all)).is_err()
+    assert open_catalog("{\"data\":[]}", own)? is .None
+    let .Some(found) = open_catalog(ready, own)? else { assert false; return }
+    assert found.len() == 1 && found[0].0.target == "report"
+    let .Some(none) = open_catalog(ready, "{\"data\":[]}")? else { assert false; return }
+    assert none.is_empty()
+    assert (try open_catalog("{}", own)).is_err()
+    assert (try open_catalog("{\"data\":[]}", "{}")).is_err()
 }
