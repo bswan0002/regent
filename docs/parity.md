@@ -117,6 +117,25 @@ On 2026-12-24 an independent audit ([docs/parity-audit.md](parity-audit.md), gap
 | H11 | Correctness review 11: a lost response strands an attached delivery until recovery |
 | H6 | Fit review: `regent_threads` lists every project as JSON, and a reason that starts with `--` is refused. **Fixed** in a855dd25 and 5d1267b4. Open until the live catalog runs again |
 
+## Deliberate differences
+
+Each was decided for this version. None is a gap.
+
+| Where | pinned main | This version |
+| --- | --- | --- |
+| M4, pi | Text that pi wrote before it took a prompt can answer that Request | It never does. The Request keeps waiting until text that comes after the prompt, or a cancel |
+| P2, TOML roles | `harness` names one of the four harnesses | It can also be `exec` or `none`, as in a Markdown role. A project's `[defaults]` still takes only the four |
+| P2, Markdown roles | Roles are TOML | A Markdown role works too. It is refused when it sets a key twice, where #964 used the last value. `env:` may repeat, one line for each variable |
+| M8 | `wake_budget` must be positive | The setting must be too. The flag `--wake-budget 0` makes a Thread that other agents cannot wake |
+| P1, `--workspace` | Agents choose how a workspace is made with `--isolation` | The same, and an agent may use a role that has a `workspace` command. Only the human can pass a raw command |
+
+Limits of the harnesses, which both versions have:
+
+- pi 1.11.0 reads no input until its startup handlers return. An extension that waits for a dialog there gives no skill list, and a Request to it fails after three tries.
+- Real Codex offers no question tool in manual mode, so a question left open when a TUI closes was tested only against a scripted server.
+- Claude's managed-settings hooks still run while its skills are listed.
+- An OpenCode plugin that is still being installed can add its skills after the first list.
+
 ## Verification record
 
 The test references below are relative to the Blood checkout. Each real-harness run uses a disposable home, project, settings, daemon, and model endpoint. `tests/live.py` runs the vendor programs against a scripted loopback provider. That exercises their session files, RPC, approval UI, streaming and process lifecycle. It cannot verify a remote model's judgment, authentication, billing or availability.
