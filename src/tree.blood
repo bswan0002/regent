@@ -143,18 +143,19 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
             let t = f.agent(key)?
             if !t.barrier.is_empty() && archiving { fail Fault { text: "waiting for ${t.barrier}" } }
             if idle {
-                if t.busy || !t.turn.is_empty() || !t.approvals.is_empty() { fail Fault { text: "${t.name} is busy" } }
+                if t.busy || !t.turn.is_empty() || !t.approvals.is_empty() { return declined("${t.name} is busy") }
                 for m in f.open_messages() {
-                    if m.to == key || (m.kind is .Request && m.from == key) { fail Fault { text: "${t.name} has outstanding ${m.id}" } }
+                    if m.to == key || (m.kind is .Request && m.from == key) { return declined("${t.name} has outstanding ${m.id}") }
                 }
             }
             if archiving && t.attached {
                 if !force && (actor != HUMAN || (idle && t.user_at != 0 && f.now < t.user_at + 1_800_000)) {
-                    fail Fault { text: "${t.name} is attached, use --force to close its TUI" }
+                    let why = "${t.name} is attached, use --force to close its TUI"
+                    return if idle { declined(why) } else { problem(why) }
                 }
                 close.push(key.clone())
             }
-            if archiving && (t.yield_until > f.now || !t.layout_job.is_empty()) && !force { fail Fault { text: "${t.name} is attaching" } }
+            if archiving && (t.yield_until > f.now || !t.layout_job.is_empty()) && !force { return if idle { declined("${t.name} is attaching") } else { problem("${t.name} is attaching") } }
         }
         if !close.is_empty() {
             for key in close {

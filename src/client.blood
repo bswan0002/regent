@@ -123,7 +123,7 @@ priv fn wait_for(home: str, c: Call, implicit: bool) -> u8 needs { std.sys.Host 
         }
         if remaining.is_empty() { return 0 }
         if deadline != 0 && now_ms() >= deadline {
-            return report(problem("still open: ${std.text.join(remaining, ", ")}"), args.has("--json"))?
+            return report(declined("still open: ${std.text.join(remaining, ", ")}"), args.has("--json"))?
         }
         std.sys.Clock.sleep(std.time.millis(50))
     }
