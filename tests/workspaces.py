@@ -241,6 +241,11 @@ def wt():
     assert not path.exists()
     run("unarchive", a["id"])
     assert branch(path) == "wt-test"
+    b = make("feat/topic")
+    path = inside(b, home)
+    assert branch(path) == "feat/topic" and read("show", f"{name}:feat/topic")["id"] == b["id"]
+    run("archive", b["id"])
+    assert not path.exists()
 
 
 def scripts():
@@ -416,6 +421,95 @@ def foreign():
         make(bad, fail=True)
 
 
+def inside(thread, base):
+    """The checkout is a directory of its own below `base`, wherever its name points."""
+    path = Path(thread["dir"])
+    assert path == path.resolve() and base in path.parents and path != root and root not in path.parents, thread
+    for repo in thread["checkout"]["repos"]:
+        assert Path(repo["path"]) == path or path in Path(repo["path"]).parents, repo
+    return path
+
+
+def slashes():
+    """Names with a slash, through create, lookup, rename and cleanup by each provider."""
+    base = home / "trees"
+    base.mkdir()
+    global root
+    root = repo(base / "app")
+    declare()
+
+    def found(thread, ref):
+        for args in ((ref,), (f"{name}:{ref}",), (thread["id"],)):
+            assert read("show", *args, cwd=root)["id"] == thread["id"]
+        mid = run("send", ref, "hello", cwd=root)
+        assert mid and "hello" in run("next", ref, cwd=root)
+        run("settle", ref, cwd=root, data="done")
+
+    def gone(thread, before):
+        run("archive", thread["id"])
+        t = read("show", thread["id"])
+        assert t["checkout"]["state"] == "removed", t
+        assert sorted(p.name for p in base.iterdir()) == before
+        git(root, "rev-parse", "--verify", f"refs/heads/{thread['branch']}", fail=True)
+
+    before = sorted(p.name for p in base.iterdir())
+    a = make("feat/deep/one")
+    assert inside(a, base) == base / "app.feat-deep-one" and branch(Path(a["dir"])) == "feat/deep/one"
+    found(a, "feat/deep/one")
+    run("rename", a["id"], "fix/one")
+    a = read("show", a["id"])
+    found(a, "fix/one")
+    gone(a, before)
+    run("unarchive", a["id"])
+    assert branch(inside(a, base)) == "fix/one"
+    gone(a, before)
+
+    # A role's command puts the name in a path, and git makes a directory for each part.
+    (home / "roles").mkdir(exist_ok=True)
+    (home / "roles/tree.md").write_text("""---
+workspace: git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME" && echo "../tree.$REGENT_NAME"
+---
+""")
+    run("new", "lead", "-H", "none", cwd=root)
+    def role(thread, **opts):
+        t = run("create", "-r", "tree", "-H", "none", "--name", thread, "--json", actor=lead, cwd=root, **opts)
+        return t if opts.get("fail") else read("show", json.loads(t)["id"])
+    lead = read("show", "lead", cwd=root)["id"]
+    b, c = role("feat/deep/two"), role("feat/deep/three")
+    assert inside(b, base) == base / "tree.feat/deep/two" and b["parent"] == lead
+    found(b, "feat/deep/two")
+    run("archive", b["id"])
+    assert not Path(b["dir"]).exists() and Path(c["dir"]).is_dir()
+    gone(c, before)
+    run("unarchive", b["id"])
+    assert branch(inside(b, base)) == "feat/deep/two"
+    (base / "tree.feat/mine").write_text("keep")
+    run("archive", b["id"])
+    assert (base / "tree.feat/mine").read_text() == "keep" and not (base / "tree.feat/deep").exists()
+    (base / "tree.feat/mine").unlink()
+    (base / "tree.feat").rmdir()
+
+    # No name leads out of the directory, however it is made.
+    listing = sorted(str(p) for p in home.glob("*"))
+    for bad in ("../out", "feat/../../out", "/out", "feat//out", "feat/./out", "feat/.git", "~/out", "feat\\out"):
+        assert "invalid thread name" in make(bad, fail=True), bad
+        assert "invalid thread name" in role(bad, fail=True), bad
+        assert "invalid" in make("safe", "--branch", bad, fail=True), bad
+    assert sorted(str(p) for p in home.glob("*")) == listing
+    assert sorted(p.name for p in base.iterdir()) == before
+
+    # Several repositories in one workspace.
+    parts = [repo(base / "many/api"), repo(base / "many/ui")]
+    root = base / "many"
+    (config / "projects/many.toml").write_text(f'root="{root}"\nrepos=["api", "ui"]\n')
+    m = read("create", "-H", "none", "--project", "many", "--isolation", "isolated", "--name", "feat/multi")
+    m = read("show", m["id"])
+    path = inside(m, base)
+    assert path == base / "many.feat-multi" and [branch(path / r.name) for r in parts] == ["feat/multi"] * 2
+    run("archive", m["id"])
+    assert not path.exists()
+
+
 def cycle():
     """Adding and removing a project again and again keeps every file and Thread."""
     repo(root)
@@ -457,4 +551,4 @@ remove='git worktree remove --force "$REGENT_WORKSPACE_PATH"'
 
 
 {"simple": simple, "branches": branches, "multi": multi, "commands": commands, "wt": wt,
- "scripts": scripts, "cycle": cycle, "foreign": foreign}[sys.argv[1]]()
+ "scripts": scripts, "cycle": cycle, "foreign": foreign, "slashes": slashes}[sys.argv[1]]()

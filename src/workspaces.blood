@@ -444,6 +444,14 @@ priv fn remove_workspace(mut plan: WorkPlan, provider: Provider, automatic: bool
             }
         }
     }
+    // A command that puts `feat/x` in its path makes a directory for `feat`. Take it when empty.
+    if ws.provider == SCRIPT && ws.path.ends_with(branch) {
+        let dir = ws.path.clone()
+        for _ in 1..branch.split("/").len() {
+            dir = std.path.parent(dir) ?? ""
+            if (try std.sys.Fs.remove(dir)).is_err() { break }
+        }
+    }
     ws.state = "removed"
     ws.reason = ""
     plan.workspace = ws
