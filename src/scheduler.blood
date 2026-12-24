@@ -39,7 +39,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
                 }
             }
             if lost {
-                if end_orphan(mut f, f.agent(id)?)? { continue }
+                if end_orphan(home, mut f, f.agent(id)?)? { continue }
                 f.recover_file(id)?
                 f.requeue(id, true)?
                 f.retire(id)?
@@ -154,33 +154,23 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
     }
 }
 
-/// A dead host cannot end its harness, so `stop` would not work and the next turn would run beside
-/// this one. Asks the harness's whole group to stop, then kills it. True while the harness runs.
-priv fn end_orphan(mut f: Fleet, a: Agent) -> bool needs { std.sys.Process, std.sys.ProcSys, std.sys.Clock } fails { std.sys.IoError, Fault } {
-    let (group, asked, seen) = ("orphan/${a.id}", "orphan-asked/${a.id}", "orphan-seen/${a.id}")
-    if harness_runs(a)? {
-        // Claude runs in its host's group, and every other harness leads its own. The harness that
-        // was just checked is a member, so the id cannot be another group's.
-        let id = group_of(a.pid)?
-        if id != a.pid && id != a.host { return true }
-        f.heartbeat.insert(group, id)
-        f.heartbeat.insert(seen, f.now)
-        if f.heartbeat.lookup(asked) is .Some(at) {
-            if f.now > at + 5000 { signal_group(id, 9) }
-        } else {
-            f.heartbeat.insert(asked, f.now)
-            signal_group(id, 15)
-        }
-        return true
+/// A dead host cannot end its harness, and the next turn must not run beside this one. Its guard does
+/// that. A harness without one is asked to stop, then killed. True while either is there.
+priv fn end_orphan(home: str, mut f: Fleet, a: Agent) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } fails { std.sys.IoError, Fault } {
+    let asked = "orphan-asked/${a.id}"
+    if guarded(home, a.run)? { return true }
+    if !harness_runs(a)? { let _ = f.heartbeat.remove(asked); return false }
+    // Claude runs in its host's group, and every other harness leads its own. The harness that
+    // was just checked is a member, so the id cannot be another group's.
+    let id = group_of(a.pid)?
+    if id != a.pid && id != a.host { return true }
+    if f.heartbeat.lookup(asked) is .Some(at) {
+        if f.now > at + 5000 { signal_group(id, 9) }
+    } else {
+        f.heartbeat.insert(asked, f.now)
+        signal_group(id, 15)
     }
-    let last = f.heartbeat.remove(seen) ?? 0
-    let _ = f.heartbeat.remove(asked)
-    if f.heartbeat.remove(group) is .Some(id) {
-        // What the harness left behind. No new process gets the id of a group that still has members,
-        // so with no such process the group is still ours, unless a long time has passed.
-        if f.now <= last + 2000 && started_at(id)? is .None { signal_group(id, 9) }
-    }
-    false
+    true
 }
 
 pub fn assets() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {

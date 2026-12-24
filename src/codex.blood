@@ -572,7 +572,7 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
     let endpoint = "unix://$path"
     let args: Vec<str> = ["app-server", "--listen", endpoint.clone()]
     for arg in a.args { args.push(arg.clone()) }
-    let cmd = recorded(cli, Launch { program: "codex", args })
+    let cmd = watched(cli, guard_path(link.home, a.run), Launch { program: "codex", args })
     std.sys.in_dir(mut cmd, a.dir)
     let env = child_env(link.home, a)
     env.push("REGENT_CLI=$cli")

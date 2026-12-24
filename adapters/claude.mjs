@@ -286,6 +286,9 @@ async function start({ agent: a, instructions }) {
 }
 
 const config = await call("_hello")
+// It shares this group, sees the pipe close when this host is gone, and then ends what is left of the group.
+spawn("/bin/sh", ["-c", `trap '' TERM; exec "$0" _guard "$1" --pipe`, cli, `${home}/hosts/${run}.lock`],
+  { stdio: ["pipe", "ignore", "ignore"] }).on("error", () => {}).unref()
 let q, session = config.agent.session
 try {
   q = await start(config)

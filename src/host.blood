@@ -10,6 +10,8 @@ pub struct Link {
     pub part: str = ""
     pub preview: str = ""
     pub previewed: u64 = 0
+    /// A command ended by itself, so what it left running stays.
+    pub finished: bool = false
 }
 
 pub fn Link.call_daemon(link: Link, name: str, input: str) -> str needs { std.sys.Host } fails { Fault } {
@@ -40,6 +42,11 @@ pub fn Link.send(mut link: Link, op: str, id: str, text: str, data: str) -> Acti
     std.json.decode<Action>(raw) catch { std.json.Bad { .. } => fail Fault { text: "invalid daemon action" } }
 }
 
+priv fn Link.finish(mut link: Link, run: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(guard_path(link.home, run), FINISHED)?
+    link.finished = true
+}
+
 pub fn Link.poll(mut link: Link) -> Action needs { std.sys.Host } fails { Fault } {
     link.send("", "", "", "")?
 }
@@ -50,8 +57,14 @@ pub fn host(home: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Er
     let link = Link { home: home.clone(), call }
     let hello = link.call_daemon("_hello", "")?
     let info = std.json.decode<HostConfig>(hello) catch { std.json.Bad { .. } => fail Fault { text: "invalid host configuration" } }
+    let path = guard_path(home, info.agent.run)
+    let lock = std.sys.Fs.open(path, .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .Exclusive)?
     let why = try {
         drive(mut link, info)?
+        // The guard went with its group, or removes this itself.
+        if !link.finished { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () } }
         ""
     } catch {
         std.sys.IoError { kind, path } => "$kind: $path"
@@ -71,7 +84,7 @@ priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { s
     if a.once { return run_wait(mut link, a, action, cli)? }
     let args = a.command.slice(1, a.command.len())
     for extra in a.args { args.push(extra.clone()) }
-    let cmd = recorded(cli, Launch { program: a.command[0].clone(), args })
+    let cmd = watched(cli, guard_path(link.home, a.run), Launch { program: a.command[0].clone(), args })
     std.sys.in_dir(mut cmd, a.dir)
     let env = child_env(link.home, a)
     env.push("REGENT_MESSAGE=${action.id}")
@@ -98,6 +111,7 @@ priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { s
         return
     }
     let status = std.sys.IoChild.wait(move child)?
+    link.finish(a.run)?
     let ok = status is .Code(0)
     let answer = if ok { t.text.trim() } else { "exec ended [$status]\n${t.text.trim()}\n${tail(errors)?}".trim() }
     let _ = link.send(if ok { "final" } else { "failed" }, action.id, answer, "")?
@@ -167,7 +181,7 @@ priv fn run_wait(mut link: Link, a: Agent, action: Action, cli: str) needs { std
     let path = "${link.home}/logs/${a.id}.log"
     let args: Vec<str> = ["--"]
     for arg in a.command { args.push(arg.clone()) }
-    let cmd = recorded(cli, Launch { program: "/usr/bin/env", args })
+    let cmd = watched(cli, guard_path(link.home, a.run), Launch { program: "/usr/bin/env", args })
     std.sys.in_dir(mut cmd, a.dir)
     let env = child_env(link.home, a)
     env.push("REGENT_CLI=$cli")
@@ -190,6 +204,7 @@ priv fn run_wait(mut link: Link, a: Agent, action: Action, cli: str) needs { std
     }
     if !outcome { std.sys.IoChild.abort(move child); return }
     let status = std.sys.IoChild.wait(move child)?
+    link.finish(a.run)?
     let text = tail(path)?
     let ok = status is .Code(0)
     let answer = if ok { text.clone() } else { "exec ended [$status]\n$text".trim() }

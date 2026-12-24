@@ -54,6 +54,7 @@ priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termina
         std.sys.Stdio.eprintln("regent ${current_build()}  ${words[0]}")
     }
     let store = if words[0] == "attach" { parse_args(words[1..], ATTACH_OPTIONS)?.get("--store") ?? "" } else { "" }
+    if words[0] == "_guard" { guard(words.get_cloned(1) ?? "", words.contains("--pipe"))?; return 0 }
     if words[0] == "doctor" { return doctor(home_path()?, words)? }
     let home = open_home(store)?
     if store.is_empty() && !words[0].starts_with("_") && words[0] != "daemon" && words[0] != "upgrade" && words[0] != "uninstall" {
