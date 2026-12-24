@@ -102,20 +102,20 @@ On 2026-12-24 an independent audit ([docs/parity-audit.md](parity-audit.md), gap
 | P8 | 3, 19. Project layout paths, and the Rex version check at attach |
 | P2 | 4, 5, 11, 12. Role env and args after a change, conflicting effort, values in `roles`. Also TOML layers replacing a Markdown role |
 | P13, M5, M14 | 6. Errors exit 2 where main exits 1. Also the wake policy missing from `requests BATCH` |
-| P1, P5, P11, D6 | 7. Commands refused to agents |
+| P1, P5, P11, D6 | 7. Commands refused to agents **Fixed** in d122ed03, tests `identity`, `service`, `native` and `wait_lifecycle` |
 | P1, P5 | 8, 9. Project scope in a foreign worktree, and removing a project whose workspace is kept. Also removing a project twice |
 | P1, M1 | 10. Names with `/` |
 | M10, M11 | 13. Approvals that expire with their harness, and dialogs that a headless harness raises |
 | T4 | 14, 15. Allowing a call that is not fully shown, and items seen in passing |
 | T1 | 16, 17. Rex Program Status, side pane and details |
-| P7 | 18. What hooks may do |
+| P7 | 18. What hooks may do **Fixed** in d122ed03, test "a hook keeps main's limits" |
 | M1, P2 | Fit review: an agent cannot create from a Markdown role with `workspace:`, and that workspace is not recorded |
-| M3, M4 | Correctness review 1–4: a Codex, Claude or OpenCode answer can go to the wrong Request, and an unread Codex steer is lost |
-| D3 | Correctness review 5, 10: a command outlives its killed host, and hosts retry forever once their store is gone |
-| M3 | Correctness review 6: a Request fails when an idle harness dies before the prompt reaches it |
+| M3, M4 | Correctness review 1–4: a Codex, Claude or OpenCode answer can go to the wrong Request, and an unread Codex steer is lost Claude (2) is **fixed** in 04738dd, test `claude_queue`. A prompt still in the outbox is safe for every harness since 7763566d. A pi prompt that is acknowledged but unread, Codex and OpenCode stay open |
+| D3 | Correctness review 5, 10: a command outlives its killed host, and hosts retry forever once their store is gone **Fixed** in fd3c1871, test `lost_host`. Open until the reviewer runs the repros again |
+| M3 | Correctness review 6: a Request fails when an idle harness dies before the prompt reaches it **Fixed** in fd3c1871, tests `lost_host` and "an idle harness that dies gives back mail it was not handed". Open until the reviewer runs the repro again |
 | M10 | Correctness review 7: an approval raised in a turn without mail is denied |
 | H11 | Correctness review 11: a lost response strands an attached delivery until recovery |
-| H6 | Fit review: `regent_threads` lists every project as JSON, and a reason that starts with `--` is refused |
+| H6 | Fit review: `regent_threads` lists every project as JSON, and a reason that starts with `--` is refused **Fixed** in a855dd25 and 5d1267b4. Open until the live catalog runs again |
 
 ## Verification record
 
