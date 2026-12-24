@@ -256,6 +256,8 @@ pub struct Message {
     pub reply: str = ""
     /// Its turn was cut off, so the next one continues it.
     pub resumed: bool = false
+    /// A person spoke after its turn lost an approval. Whatever else waits goes first.
+    pub yields: bool = false
     pub attempts: u64 = 0
     pub created: u64 = 0
     pub ended: u64 = 0

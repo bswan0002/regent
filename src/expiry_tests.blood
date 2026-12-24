@@ -167,3 +167,75 @@ test "a turn without mail that loses its host leaves its approval expired" {
     f.advance("a")?
     assert prompts(f)? == 0 && f.message(id)?.state is .Waiting
 }
+
+test "what a person says during another turn still goes before the turn that was cut" {
+    for restarted in [false, true] {
+        let (f, id) = asked()?
+        f.pulse("a", Pulse { ack: 1, number: 4, op: "gone" })?
+        let other = f.post(Draft { from: "b", to: "a", kind: .Note, body: "fyi" })?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [other.clone()]
+        let said: Vec<str> = []
+        for part in 0..2 {
+            if restarted && part == 1 { f.requeue("a", true)?; f.advance("a")? }
+            said.push(f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "use another path" })?)
+        }
+        // It waits for the running turn, and does not cut that one off too.
+        f.advance("a")?
+        assert !f.agent("a")?.interrupt
+        while f.agent("a")?.turn.contains(other) { f.settle("a", true, "noted")?; f.advance("a")? }
+        assert f.agent("a")?.turn == said
+        f.settle("a", true, "ok")?
+        f.advance("a")?
+        assert f.message(id)?.resumed && f.agent("a")?.turn == [id.clone()]
+    }
+}
+
+test "an answer to an earlier call never approves a later one" {
+    for lost in ["host", "withdraw", "final"] {
+        for op in ["allow", "session"] {
+            let (f, _) = asked()?
+            let old = f.agent("a")?.approvals[0].id.clone()
+            f.decide(old, op, "", HUMAN)?
+            // The host never took the answer, so nothing was allowed, for this call or the session.
+            f.pulse("a", Pulse { ack: 1, number: 4, op: if lost == "host" { "gone" } else { lost.clone() }, id: if lost == "withdraw" { "tool" } else { "" } })?
+            let fresh = lost == "host"
+            f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "go on" })?
+            f.advance("a")?
+            // The same call again, even with the id that the harness used before.
+            f.pulse("a", Pulse { ack: if fresh { 0 } else { 1 }, number: if fresh { 1 } else { 5 }, op: "approval", id: "tool", text: "Bash", data: "pwd" })?
+            assert f.agent("a")?.approvals.len() == 1 && f.agent("a")?.approvals[0].id != old
+            assert !(f.agent("a")?.pending.any { p => p.op == "allow" || p.op == "session" })
+            assert (try f.decide(old, "allow", "", HUMAN)).is_err()
+            assert f.agent("a")?.approvals.len() == 1
+        }
+    }
+}
+
+test "a session answer that its host took allows the same call again" {
+    let (f, _) = asked()?
+    f.decide(f.agent("a")?.approvals[0].id, "session", "", HUMAN)?
+    f.pulse("a", Pulse { ack: 2, number: 4, op: "approval", id: "again", text: "Bash", data: "pwd" })?
+    assert f.agent("a")?.approvals.is_empty() && f.agent("a")?.pending[0].op == "allow"
+    f.pulse("a", Pulse { ack: 3, number: 5, op: "approval", id: "third", text: "Bash", data: "ls" })?
+    assert f.agent("a")?.approvals.len() == 1
+}
+
+test "an approval stays open while a TUI joins its shared server" {
+    for how in ["withdraw", "final", "gone"] {
+        let (f, id) = asked("codex")?
+        let a = f.agent("a")?
+        a.attached = true
+        f.put_agent(a)
+        let key = a.approvals[0].id.clone()
+        // The server's host tells Regent again after a detach, which is still the one call.
+        f.pulse("a", Pulse { ack: 1, number: 4, op: "approval", id: "tool", text: "Bash", data: "pwd" })?
+        assert f.agent("a")?.approvals.len() == 1 && f.agent("a")?.approvals[0].id == key
+        f.pulse("a", Pulse { ack: 1, number: 5, op: how.clone(), id: if how == "withdraw" { "tool" } else { "" } })?
+        // The TUI answers a call that is withdrawn. Nobody answered one whose turn or host ended.
+        assert look(mut f).contains("approval-expired") == (how != "withdraw")
+        assert f.agent("a")?.approvals.is_empty()
+        f.advance("a")?
+        assert how != "gone" || f.message(id)?.state is .Queued
+    }
+}

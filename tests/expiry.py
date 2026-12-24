@@ -84,5 +84,35 @@ def alone():
     assert len(prompts()) == 2 and read("show", mid)["state"] == "Waiting"
 
 
+def busy():
+    mid, old = blocked()
+    host = read("show", "bot")["host"]
+    # A paused host cannot take the answer, so nothing was allowed, not even for the session.
+    os.kill(host, signal.SIGSTOP)
+    run("approve", old, "--session")
+    os.kill(host, signal.SIGKILL)
+    until(lambda: items("approval-expired"), 15)
+    run("new", "other", "-H", "none")
+    run("send", "bot", "slow", actor="other")
+    until(lambda: len(prompts()) == 2)
+    run("send", "bot", "use another path")
+    run("send", "bot", "and tell me why")
+    assert not items("approval-expired")
+    time.sleep(.5)
+    assert len(prompts()) == 2 and read("show", "bot")["turn"]
+    (home / "release").touch()
+    call, = until(lambda: read("_inbox")["approvals"])
+    assert len(prompts()) == 4, prompts()
+    assert "use another path" in prompts()[2] and "and tell me why" in prompts()[2]
+    assert "Continue where you left off" in prompts()[3]
+    # The same call with the same harness id asks again, and the earlier answer cannot reach it.
+    assert call["id"] != old and call["key"] == "tool"
+    assert "not pending" in run("approve", old, fail=True)
+    time.sleep(.5)
+    assert read("_inbox")["approvals"][0]["id"] == call["id"] and read("show", mid)["state"] == "Running"
+    run("deny", call["id"])
+    assert run("wait", mid, "--timeout", "5") == "deny"
+
+
 run("new", "bot")
-{"killed": killed, "stopped": stopped, "alone": alone}[sys.argv[1]]()
+{"killed": killed, "stopped": stopped, "alone": alone, "busy": busy}[sys.argv[1]]()

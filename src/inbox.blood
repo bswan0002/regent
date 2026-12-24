@@ -84,14 +84,11 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     }
     m.delivery = if d.due > f.now { "delayed" } else if d.category == "notice" { "quiet" } else { "queued" }
     if d.to != HUMAN && d.due <= f.now {
-        let waited = f.expired(d.to)
         if d.from == HUMAN {
             f.spoken_to(d.to)?
             f.resolve_notice("dialog/${d.to}")
         }
         let a = f.agent(d.to)?
-        // What the person says to do instead comes before the turn that was cut.
-        if waited && d.from == HUMAN && a.turn.is_empty() { m.now = true }
         if a.stopped || a.conflict || (costly(m) && f.wakes_free(a) == 0) {
             m.held = true
             m.delivery = "held"
@@ -130,7 +127,8 @@ pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
     for i in 0..open.len() {
         let m = open[i]
         if m.to == id && m.category != "notice" && m.state is .Queued && m.due <= now && !is_held(m, open) {
-            if first is .None || (m.now && !(open[first ?? 0].now)) { first = .Some(i) }
+            let best = open[first ?? i]
+            if first is .None || (m.now && !best.now) || (best.yields && !m.yields && !best.now) { first = .Some(i) }
         }
     }
     let .Some(at) = first else { return [] }
@@ -568,6 +566,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
     let a = f.agent(id)?
     if p.ack > a.issued || p.number > a.received + 1 { fail Fault { text: "host stream out of sync" } }
     if !a.pending.is_empty() && a.pending[0].seq <= p.ack {
+        // Allowed for the session once the host took that answer, and not before.
+        for x in a.pending { if x.seq <= p.ack && x.op == "session" { a.grants.push(x.data.clone()) } }
         a.pending = [x.clone() for x in a.pending if x.seq > p.ack]
         f.put_agent(a)
     }
@@ -667,7 +667,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                     f.issue(id, "deny", p.id, "turn ended", "")?
                 } else if a.grants.contains("${p.text}\n${p.data}") {
                     f.issue(id, "allow", p.id, "", "")?
-                } else {
+                } else if !(a.approvals.any { v => v.key == p.id }) {
                     let key = "approval-${f.sequence()}"
                     a.approvals.push(Approval { id: key, key: p.id.clone(), tool: p.text.clone(), detail: p.data.clone(), at: f.now })
                     f.put_agent(a)
@@ -741,10 +741,9 @@ pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails
             a.last = f.now
             f.record(Entry { thread: id.clone(), event: "approval", source: by.clone(), message: key.clone(), status: op.clone(), text: reason.clone(), detail: p.tool.clone() })
             a.approvals = [v.clone() for v in a.approvals if v.id != key]
-            if op == "session" { a.grants.push("${p.tool}\n${p.detail}") }
             f.put_agent(a)
             // The answer names its call: if the host never takes it, that call did not run.
-            return f.issue(id, op, p.key, reason, "${p.tool}: ${clip(p.detail, 200)}")?
+            return f.issue(id, op, p.key, reason, "${p.tool}\n${p.detail}")?
         }
     }
     fail Fault { text: "$key is not pending" }
@@ -759,22 +758,24 @@ pub fn Fleet.expired(f: Fleet, id: str) -> bool { f.opened.contains("expired/$id
 pub fn Fleet.cut_off(f: Fleet, m: Message) -> bool { m.deliveries > 0 && f.expired(m.to) }
 
 /// The calls that waited for an answer, or whose answer the host never took, did not run.
-/// With `key`, only that call. Silent when someone stopped, interrupted or attached to the
-/// Thread, as they know, and a TUI asks again itself.
+/// With `key`, only that call. Silent when someone stopped or interrupted the Thread, or takes
+/// its session into a TUI, which asks again itself. A shared server withdraws what its own TUI
+/// answered, so that is silent too.
 priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "") {
     let calls: Vec<str> = []
     let waiting: Vec<Approval> = []
     for p in a.approvals {
-        if key.is_empty() || p.key == key { calls.push("${p.tool}: ${clip(p.detail, 200)}") } else { waiting.push(p.clone()) }
+        if key.is_empty() || p.key == key { calls.push(clip("${p.tool} ${p.detail}".replace("\n", " "), 240)) } else { waiting.push(p.clone()) }
     }
     let pending: Vec<Action> = []
     for p in a.pending {
         let answer = (p.op == "allow" || p.op == "session" || p.op == "deny") && !p.data.is_empty()
-        if answer && (key.is_empty() || p.id == key) { calls.push(p.data.clone()) } else { pending.push(p.clone()) }
+        if answer && (key.is_empty() || p.id == key) { calls.push(clip(p.data.replace("\n", " "), 240)) } else { pending.push(p.clone()) }
     }
     a.approvals = move waiting
     a.pending = move pending
-    if calls.is_empty() || a.interrupt || a.stopped || a.archived || a.attached || a.yield_until > f.now { return }
+    let tui = if a.shared() { a.attached && !key.is_empty() } else { a.attached || a.yield_until > f.now }
+    if calls.is_empty() || a.interrupt || a.stopped || a.archived || tui { return }
     let text = std.text.join(calls, "; ")
     f.record(Entry { thread: a.id.clone(), event: "approval", status: "expired", text: reason.clone(), detail: text.clone() })
     f.notice(Alert { key: "expired/${a.id}", kind: "approval-expired", thread: a.id.clone(), sticky: true,
@@ -985,6 +986,13 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
 }
 
 pub fn Fleet.spoken_to(mut f: Fleet, id: str) fails { Fault } {
+    for m in f.open_messages() {
+        if m.to != id || !(m.state is .Queued) || !f.cut_off(m) { continue }
+        // What the person says to do instead comes before the turn that was cut.
+        let after = m.clone()
+        after.yields = true
+        f.put_message(after)
+    }
     f.resolve_notice("expired/$id")
     f.release(id)?
 }
@@ -1035,6 +1043,7 @@ priv fn Message.next_receipt(m: Message, a: Agent) -> str {
 
 priv fn Message.dispatched(mut m: Message, receipt: str) {
     m.deliveries += 1
+    m.yields = false
     m.prompt_hash = ""
     m.skill_hash = ""
     m.checkpoint = FileTip {}

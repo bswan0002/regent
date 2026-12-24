@@ -519,8 +519,6 @@ pub fn begin_tui(mut f: Fleet, c: Call) -> Response fails { Fault } {
         a.started = f.now
     }
     a.attached = true
-    // A shared server asks in the TUI now, and again in the Inbox after a detach.
-    a.approvals = []
     a.yield_until = 0
     a.block = c.origin.clone()
     f.put_agent(a)

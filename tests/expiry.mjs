@@ -1,6 +1,6 @@
 // An SDK test double whose tool calls wait for approval. "alone" ends its mail's turn first,
 // and asks from a turn that it starts itself, as Claude does when a subagent hands back.
-import { appendFileSync } from "node:fs"
+import { appendFileSync, existsSync } from "node:fs"
 
 export function query({ prompt, options }) {
   const session = options.resume || options.sessionId
@@ -26,7 +26,12 @@ export function query({ prompt, options }) {
         await options.hooks.Stop[0].hooks[0]({ background_tasks: [] })
         finish("alone " + answer.behavior)
       } else if (/need approval|turn was cut off/.test(text)) finish((await ask()).behavior)
-      else finish("heard")
+      else {
+        while (text.includes("slow") && !closed && !existsSync(process.env.REGENT_HOME + "/release")) {
+          await new Promise(resolve => setTimeout(resolve, 30))
+        }
+        finish("heard")
+      }
     }
   })()
   return {
