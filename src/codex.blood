@@ -703,7 +703,7 @@ test "Codex history excludes the user's queue and missing client ids prevent a d
 
 test "Codex loads the skills that it still has, each from one file" {
     let raw = "{\"data\":[{\"skills\":[{\"name\":\"review\",\"path\":\"/r\",\"enabled\":true},{\"name\":\"tdd\",\"path\":\"/t\"},{\"name\":\"tdd\",\"path\":\"/old\",\"enabled\":false}]},{\"skills\":[{\"name\":\"lint\",\"path\":\"/a\"},{\"name\":\"lint\",\"path\":\"/b\"}]}]}"
-    let listed = codex_files(std.json.Cursor.new(raw))?
+    let listed = codex_skills(std.json.Cursor.new(raw))?
     assert listed.len() == 4
     let review = Mention { kind: "skill", target: "review" }
     let tdd = Mention { kind: "skill", target: "tdd" }
