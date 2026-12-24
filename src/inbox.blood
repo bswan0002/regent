@@ -67,6 +67,15 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     }
     let n = f.sequence()
     let recipients = if d.kind is .Request { d.recipients.clone() ?? [d.from.clone()] } else { [] }
+    if !recipients.contains(d.from) {
+        // A hook, or a Thread that creates under another, owes its Reply elsewhere.
+        // The Request that recipient is on waits for it, not the sender's.
+        for to in recipients {
+            let served = f.serving(to)?
+            if served.is_empty() { served = f.waiting_for(to) }
+            if !served.is_empty() { parent = served; break }
+        }
+    }
     let m = Message {
         id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(), mentions: d.mentions.clone(),
         parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
@@ -204,16 +213,22 @@ pub fn Fleet.finish(mut f: Fleet, m: Message, state: State, text: str, notify: b
         let n = f.sequence()
         f.put_message(Message {
             id, n, kind: .Reply, to: to.clone(), from: if m.answered_by.is_empty() { m.to.clone() } else { m.answered_by.clone() }, body: text.clone(),
-            parent: if to == m.from { m.parent.clone() } else { "" },
+            parent: if f.holder(m) == to { m.parent.clone() } else { "" },
             re: m.id.clone(), outcome: state, join: m.join, batch: m.batch.clone(), created: f.now
         })
     }
 }
 
-pub fn has_open_children(id: str, open: [Message]) -> bool {
+/// The Thread whose own Request `m` was sent for. It is not always the sender.
+priv fn Fleet.holder(f: Fleet, m: Message) -> str {
+    if f.messages.get_view(m.parent) is .Some(served) { served.to.clone() } else { m.from.clone() }
+}
+
+/// Whether `who`, serving `id`, is still promised a Reply for it.
+pub fn has_open_children(id: str, who: str, open: [Message]) -> bool {
     for m in open {
         if m.parent != id { continue }
-        if m.kind is .Reply || (m.kind is .Request && m.recipients.contains(m.from)) { return true }
+        if m.kind is .Reply || (m.kind is .Request && m.recipients.contains(who)) { return true }
     }
     false
 }
@@ -283,7 +298,7 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
                 if r.question {
                     r.state = .Waiting
                     f.put_message(r)
-                } else if ok && (has_open_children(r.id, rest) || !a.holding.is_empty() || (a.native() && text.trim().is_empty())) {
+                } else if ok && (has_open_children(r.id, r.to, rest) || !a.holding.is_empty() || (a.native() && text.trim().is_empty())) {
                     r.state = .Waiting
                     r.reply = text.clone()
                     f.put_message(r)
@@ -354,7 +369,7 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
             if m.kind is .Reply && !m.parent.is_empty() {
                 let r = f.message(m.parent)?
                 let rest = [o.clone() for o in f.open_messages() if o.id != m.id]
-                if r.state is .Waiting && !has_open_children(r.id, rest) { f.finish(r, .Failed, why, true) }
+                if r.state is .Waiting && !has_open_children(r.id, r.to, rest) { f.finish(r, .Failed, why, true) }
             }
             f.finish(again, .Failed, why, true)
         } else {
@@ -936,7 +951,7 @@ pub fn Fleet.hand_back(mut f: Fleet, a: Agent, text: str) fails { Fault } {
     let mid = f.waiting_for(a.id)
     if mid.is_empty() { return }
     let open = f.open_messages()
-    if has_open_children(mid, open) || (open.any { m => m.from == a.id && m.kind is .Request && m.recipients.contains(a.id) }) { return }
+    if has_open_children(mid, a.id, open) || (open.any { m => m.from == a.id && m.kind is .Request && m.recipients.contains(a.id) }) { return }
     f.finish(f.message(mid)?, .Done, text, true)
 }
 

@@ -292,6 +292,44 @@ test "stop cancels work child first and holds due mail through a budget reset" {
     assert ids(f.claim("a")?) == later
 }
 
+test "a Request that a hook creates for a Thread holds the Request it serves" {
+    let f = world(["worker", "reviewer"])
+    let top = ask(mut f, HUMAN, "worker", false)?
+    f.claim("worker")?
+    let ci = ask(mut f, "worker", "reviewer", false)?
+    f.settle("worker", true, "watching checks")?
+    let review = f.post(Draft { from: "hook:review", to: "reviewer", body: "review it", recipients: .Some(["worker"]) })?
+    f.claim("reviewer")?
+    f.settle("reviewer", true, "checks pass")?
+    assert ids(f.claim("worker")?) == "$ci.r"
+    f.settle("worker", true, "waiting for the review")?
+    assert state_of(f, top)? is .Waiting
+    f.claim("reviewer")?
+    f.settle("reviewer", true, "one problem")?
+    assert ids(f.claim("worker")?) == "$review.r" && f.serving("worker")? == top
+    f.settle("worker", true, "fixed")?
+    assert f.message(top)?.reply == "fixed"
+    // With nothing open, the Reply is a turn of its own.
+    let late = f.post(Draft { from: "hook:review", to: "reviewer", body: "again", recipients: .Some(["worker"]) })?
+    f.claim("reviewer")?
+    f.settle("reviewer", true, "fine")?
+    assert ids(f.claim("worker")?) == "$late.r" && f.serving("worker")?.is_empty()
+}
+
+test "a Request promised to another Thread holds that Thread and not its sender" {
+    let f = world(["maker", "main", "child"])
+    let made = ask(mut f, HUMAN, "maker", false)?
+    let owed = ask(mut f, HUMAN, "main", false)?
+    f.claim("maker")?
+    f.claim("main")?
+    let work = f.post(Draft { from: "maker", to: "child", body: "do it", recipients: .Some(["main"]) })?
+    f.settle("maker", true, "handed over")?
+    f.settle("main", true, "waiting")?
+    assert state_of(f, made)? is .Done && state_of(f, owed)? is .Waiting
+    f.cancel_for(owed, HUMAN, "stop")?
+    assert state_of(f, work)? is .Cancelled
+}
+
 test "moving a subtree preserves the Reply destination and cannot form a cycle" {
     let f = world(["a", "b", "c", "d"])
     let b = f.agent("b")?
