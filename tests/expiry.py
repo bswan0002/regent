@@ -59,7 +59,7 @@ def killed():
     stays_put(mid, 2)
     run("send", "bot", "use another path")
     until(lambda: len(prompts()) == 4)
-    assert "use another path" in prompts()[2] and "Continue where you left off" in prompts()[3]
+    assert "use another path" in prompts()[2] and f"[regent {mid} from human]" in prompts()[3]
     assert not items("approval-expired")
     call, = until(lambda: read("_inbox")["approvals"])
     run("approve", call["id"])
@@ -104,7 +104,8 @@ def busy():
     call, = until(lambda: read("_inbox")["approvals"])
     assert len(prompts()) == 4, prompts()
     assert "use another path" in prompts()[2] and "and tell me why" in prompts()[2]
-    assert "Continue where you left off" in prompts()[3]
+    # The double asks before its host reports the prompt as read, so a pause in between leaves that unknown.
+    assert f"[regent {mid} from human]" in prompts()[3]
     # The same call with the same harness id asks again, and the earlier answer cannot reach it.
     assert call["id"] != old and call["key"] == "tool"
     assert "not pending" in run("approve", old, fail=True)
