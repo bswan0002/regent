@@ -12,13 +12,14 @@ priv fn fake_pi(body: str, args: [str], timeout: u64) -> Vec<(Mention, str)> nee
     pi_skills_within(dir, args, ["PATH=$bin:/usr/bin:/bin", "ONLY=this"], timeout)?
 }
 
-const LISTING: str = "{\"id\":\"skills\",\"type\":\"response\",\"command\":\"get_commands\",\"success\":true,\"data\":{\"commands\":[{\"name\":\"browser\",\"source\":\"extension\",\"description\":\"Not a skill\"},{\"name\":\"fix\",\"source\":\"prompt\"},{\"name\":\"skill:fake\",\"source\":\"prompt\"},{\"name\":\"plain\",\"source\":\"skill\"},{\"name\":\"skill:\",\"source\":\"skill\"},7,{\"name\":\"skill:tdd\",\"source\":\"skill\",\"description\":\"Test first\"},{\"name\":\"skill:bare\",\"source\":\"skill\"}]}}"
+const LISTING: str = "{\"id\":\"skills\",\"type\":\"response\",\"command\":\"get_commands\",\"success\":true,\"data\":{\"commands\":[{\"name\":\"browser\",\"source\":\"extension\",\"description\":\"Not a skill\"},{\"name\":\"fix\",\"source\":\"prompt\"},{\"name\":\"skill:fake\",\"source\":\"prompt\"},{\"name\":\"plain\",\"source\":\"skill\"},{\"name\":\"skill:\",\"source\":\"skill\"},7,{\"name\":\"skill:tdd\",\"source\":\"skill\",\"description\":\"Test first\",\"sourceInfo\":{\"path\":\"/a b/tdd/SKILL.md\",\"source\":\"local\"}},{\"name\":\"skill:bare\",\"source\":\"skill\"},{\"name\":\"skill:odd\",\"source\":\"skill\",\"sourceInfo\":{\"path\":\"/a\\nb\"}}]}}"
 
 test "pi skills: only skill commands, by the name after the prefix" {
     let .Some(found) = pi_skill_step(LISTING)?.found else { assert false; return }
-    assert found.len() == 2
-    assert found[0].0.kind == "skill" && found[0].0.target == "tdd" && found[0].0.harness == "pi" && found[0].0.path.is_empty()
-    assert found[0].1 == "Test first" && found[1].0.target == "bare" && found[1].1.is_empty()
+    assert found.len() == 3
+    assert found[0].0.kind == "skill" && found[0].0.target == "tdd" && found[0].0.harness == "pi" && found[0].0.path == "/a b/tdd/SKILL.md"
+    assert found[0].1 == "Test first" && found[1].0.target == "bare" && found[1].1.is_empty() && found[1].0.path.is_empty()
+    assert found[2].0.target == "odd" && found[2].0.path.is_empty()
 }
 
 test "pi skills: no list is an error and an empty list is not" {
@@ -47,10 +48,10 @@ echo 'starting up'
 echo '{"type":"extension_ui_request","id":"ask-1","method":"confirm"}'
 read -r one; read -r two
 case "$$one$$two" in *get_commands*'"id":"ask-1","cancelled":true'*) ;; *) exit 4 ;; esac
-echo '$LISTING'
+printf '%s\\n' '$LISTING'
 cat > /dev/null
 """, ["--skill", "/extra dir"], 20_000)? }
-    assert found.len() == 2 && found[0].0.target == "tdd"
+    assert found.len() == 3 && found[0].0.target == "tdd"
 }
 
 test "pi skills: an exit, a missing pi and silence are errors" {

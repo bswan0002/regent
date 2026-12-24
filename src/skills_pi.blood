@@ -99,10 +99,14 @@ priv fn pi_command_list(c: std.json.Cursor) -> Option<std.json.Cursor> fails { s
     if list.kind()? is .Array { .Some(list) } else { .None }
 }
 
-/// pi keeps one skill of each name, so there is no path to tell two apart.
+/// The path is pi's own word for the skill's file, unchanged. pi does not tell its model of a skill
+/// that only a person may start, so a prompt that names one as text has to say where it is.
 priv fn pi_skill(command: std.json.Cursor) -> Option<(Mention, str)> fails { std.json.Bad } {
     let name = command.str_or("name", "")?
     if command.str_or("source", "")? != "skill" || !name.starts_with("skill:") || name.len() == 6 { return .None }
     let about = command.str_or("description", "") catch { std.json.Bad { .. } => "" }
-    .Some((Mention { kind: "skill", target: name[6..].clone(), harness: "pi" }, about))
+    let path = try { command.field("sourceInfo")?.str_or("path", "")? } catch { std.json.Bad { .. } => "" }
+    // A Message cannot hold such a path. The name alone still works as pi's command.
+    if !writable_name(path) { path = "" }
+    .Some((Mention { kind: "skill", target: name[6..].clone(), path, harness: "pi" }, about))
 }
