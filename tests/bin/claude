@@ -60,7 +60,7 @@ fi
 # The TUI: load the channel, answer one message, and exit.
 : > "$seen"
 if [ "$REGENT_CLAUDE_WAKE" = hook ]; then
-  printf '{"session_id":"%s"}' "$session" | "$REGENT_CLI" _rewake 2> "$REGENT_HOME/tui-push"
+  printf '{"session_id":"%s"}' "$session" | "$REGENT_CLI" _rewake "$$" 2> "$REGENT_HOME/tui-push"
   [ "$?" = 2 ] || exit 1
   content=$(json "$(cat "$REGENT_HOME/tui-push")")
 else

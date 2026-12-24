@@ -76,7 +76,7 @@ priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termina
             if words.len() != 2 { fail Fault { text: "expected a tool name" } }
             return report(invoke(home, words[1], read_stdin()?)?, false)?
         }
-        "_rewake" => return rewake(home)?
+        "_rewake" => return rewake(home, words.get_cloned(1) ?? "")?
         "attach" => {
             if option_given(words, "--here") && !option_given(words, "--dry-run") {
                 check_here(words)?

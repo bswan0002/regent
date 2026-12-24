@@ -495,7 +495,7 @@ priv fn claude_adapter(wake: bool, mut args: Vec<str>) needs { std.sys.Fs, std.s
     }
     args.push("--plugin-dir")
     args.push("${assets()?}/plugins/regent")
-    let run = j("\"$$REGENT_CLI\" _rewake")
+    let run = j("\"$$REGENT_CLI\" _rewake \"$$PPID\"")
     let waiter = "{\"type\":\"command\",\"command\":$run,\"asyncRewake\":true,\"timeout\":86400,\"rewakeMessage\":\"Messages from Regent\",\"rewakeSummary\":\"Regent\"}"
     args.push("--settings")
     args.push("{\"hooks\":{\"SessionStart\":[{\"hooks\":[$waiter]}],\"Stop\":[{\"hooks\":[$waiter]}],\"UserPromptSubmit\":[{\"hooks\":[$waiter]}],\"StopFailure\":[{\"hooks\":[$waiter]}]}}")
@@ -503,8 +503,19 @@ priv fn claude_adapter(wake: bool, mut args: Vec<str>) needs { std.sys.Fs, std.s
 
 /// A stdio MCP server. Only an attached Claude channel also takes deliveries.
 /// The plugin names Claude's pid, as a pipe held elsewhere can outlive Claude.
+priv fn pid_of(text: str) -> u64 {
+    std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+}
+
+/// Whether the process that started this one is gone; 0 is an unknown one, and never is.
+priv fn orphaned(owner: u64) -> bool needs { std.sys.Host } {
+    if owner <= 1 { return false }
+    std.sys.Process.kill(owner, 0) catch { std.os.Errno { .. } => return true }
+    false
+}
+
 pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
-    let owner = std.num.parse_u64(parent) catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
+    let owner = pid_of(parent)
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) catch { std.sys.IoError { .. } => () }
     std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
@@ -513,9 +524,7 @@ pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { s
     let ready = false
     loop {
         events.clear()
-        if owner > 1 {
-            std.sys.Process.kill(owner, 0) catch { std.os.Errno { .. } => return }
-        }
+        if orphaned(owner) { return }
         if std.sys.Poll.wait(mut poller, mut events, .Some(300_000_000))? > 0 {
             if std.sys.Stdio.read_in(mut input)? == 0 { return }
             let text = input.to_str() catch { std.Malformed { .. } => continue }
@@ -561,8 +570,10 @@ priv fn answer_mcp(home: str, line: str, channel: bool, short: bool) -> str need
 }
 
 /// An asynchronous Claude hook can wake a TUI whose account has no channels. Only the
-/// newest hook may take a delivery. It exits quietly if detached or a user starts typing.
-pub fn rewake(home: str) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+/// newest hook may take a delivery. It exits quietly if detached, if a user starts typing,
+/// or if `parent`, its Claude, is gone.
+pub fn rewake(home: str, parent: str) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let owner = pid_of(parent)
     let hook = read_stdin()?
     let call = request(["_waiter"])?
     call.input = std.json.Cursor.new(hook).str_or("session_id", "") ?? ""
@@ -571,6 +582,7 @@ pub fn rewake(home: str) -> u8 needs { std.sys.Host } fails { std.sys.IoError, s
     call.id = new_session("claude")?
     call.words = ["_deliver"]
     loop {
+        if orphaned(owner) { return 0 }
         let r = exchange(home, call) catch {
             std.sys.IoError { .. } => {
                 std.sys.Clock.sleep(std.time.millis(500))

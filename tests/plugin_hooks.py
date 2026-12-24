@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 
 root = Path(os.environ["REGENT_HOME"])
@@ -45,4 +46,16 @@ hook("SessionStart", cleared, source="clear")
 assert show()["session"] == cleared
 hook("SessionStart", nested, source="clear")
 assert show()["session"] == cleared
+# A waiter ends with the Claude that started it, not before.
+sys.path.insert(0, str(Path(__file__).parent))
+from scratch import gone, until  # noqa: E402
+ask = f"printf '{{\"session_id\":\"{cleared}\"}}' > \"$0\"; "
+claude = subprocess.Popen(["sh", "-c", ask + '"$REGENT_CLI" _rewake $$ < "$0" >/dev/null 2>&1 & echo $!; exec sleep 60',
+                           str(root / "waiter")], stdout=subprocess.PIPE, text=True)
+waiter = int(claude.stdout.readline())
+time.sleep(3)
+assert not gone(waiter)
+claude.kill()
+claude.wait()
+until(lambda: gone(waiter))
 (root / "plugin_hooks-passed").touch()
