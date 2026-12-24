@@ -293,12 +293,12 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             }
             a.runtime.hook_prompt = prompt_id.clone()
         }
+        if event == "SessionEnd" { f.confirm_typed(actor)?; a = f.agent(actor)? }
         if event == "Stop" || event == "StopFailure" || event == "Interrupt" {
             if !prompt_id.is_empty() && !a.runtime.hook_prompt.is_empty() && prompt_id != a.runtime.hook_prompt { return result("") }
-        }
-        if event == "Stop" || event == "StopFailure" || event == "Interrupt" || event == "SessionEnd" {
-            f.confirm_typed(a.id)?
-            if event != "SessionEnd" { f.recover_file(a.id)?; f.absorb(a.id)? }
+            f.confirm_typed(actor)?
+            f.recover_file(actor)?
+            f.absorb(actor)?
             a = f.agent(actor)?
         }
         if event == "SessionEnd" || event == "Interrupt" {
@@ -409,13 +409,14 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
 /// The transcript says who started a Claude turn that read as a person's.
 priv fn Fleet.confirm_typed(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } {
     let a = f.agent(id)?
-    if a.harness != "claude" || !a.busy || a.turn_origin != "human" { return }
+    if a.harness != "claude" || !a.attached || !a.busy || a.turn_origin != "human" { return }
     let origin = prompt_origin(a.transcript, a.runtime.hook_prompt)
     if origin.is_empty() || origin == "human" { f.typed(mut a)? } else { a.turn_origin = "harness" }
     f.put_agent(a)
 }
 
 pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } {
+    f.confirm_typed(id)?
     let old = f.agent(id)?
     if !old.attached {
         old.yield_until = 0
@@ -427,7 +428,6 @@ pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } 
         return
     }
     let shared = old.shared()
-    f.confirm_typed(id)?
     if !shared { f.recover_file(id)?; f.requeue(id, false)? }
     let a = f.agent(id)?
     if !shared {
