@@ -289,7 +289,7 @@ def environment():
     # What e2e.sh lets in, sets or the shell adds. A new name here needs a reason.
     known = {"PATH", "HOME", "TMPDIR", "LANG", "TERM", "SHELL", "R", "PWD", "OLDPWD", "SHLVL", "_", "CODEX_HOME",
              "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "__CF_USER_TEXT_ENCODING"}
-    extra = {k for k in os.environ if k not in known and not k.startswith(("REGENT_", "XDG_", "GIT_", "LC_"))}
+    extra = {k for k in os.environ if k not in known and not k.startswith(("REGENT_", "TEST_", "XDG_", "GIT_", "LC_"))}
     assert not extra, sorted(extra)
     canary = "canary-" + uuid.uuid4().hex
     os.environ["HANDOFF_CANARY"] = canary

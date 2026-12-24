@@ -2,6 +2,13 @@
 # Drives a built regent through whole workflows, in a store of its own.
 #   tests/e2e.sh [PATH_TO_REGENT [TEST...]]
 set -u
+# Regent gives its environment to every harness, and a failed test leaves its store behind.
+# So a test sees nothing of the caller's but this.
+if [ -z "${REGENT_E2E:-}" ]; then
+  exec env -i REGENT_E2E=1 PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
+    TERM="${TERM:-dumb}" TEST_SLOW="${TEST_SLOW:-}" TEST_REX="${TEST_REX:-}" TEST_WT="${TEST_WT:-}" \
+    ${REGENT_ASSETS:+"REGENT_ASSETS=$REGENT_ASSETS"} /bin/sh "$0" "$@"
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
@@ -568,6 +575,7 @@ test_urgent_messages_do_not_swap_back() {
 
 state_host_gone() { [ "$(field "$1" host)" = 0 ]; }
 
+test_handoff_environment() { python3 "$here/handoff.py" environment || fail "environment in the store"; }
 test_handoff_approval() { python3 "$here/handoff.py" approval || fail "attach during an approval"; }
 test_attach_that_never_comes() {
   $R new bot > /dev/null
