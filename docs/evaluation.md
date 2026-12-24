@@ -1,12 +1,15 @@
-# Evaluation
+# Evaluation of the version without a daemon
 
-Written 2026-12-22 for the question: should Regent move to this? It compares this branch with `main` at 83eeed60, the Node Regent.
+> [!IMPORTANT]
+> This is a historical record from 2026-12-22. It describes an earlier version of the rewrite that had no daemon, kept JSON files, and started the harness again on every turn. That version no longer exists on this branch. No number, gap, or judgment below describes the current build. For the current architecture, read [design.md](design.md). For what has been verified, read [parity.md](parity.md).
+
+It was written for the question: should Regent move to Blood? It compares that version with the Node Regent, `main` at 83eeed60. "Now" and "this branch" in the text mean 2026-12-22.
 
 ## Decision
 
-Ben decided on 2026-12-22 to go on in Blood, to every feature that `main` has, with a daemon. The numbers below are for the version without a daemon on this branch. [Pull request 964](https://github.com/bswan0002/regent/pull/964) has the architecture to build and what is known about it.
+Ben decided on 2026-12-22 to go on in Blood, to every feature that `main` has, with a daemon. The numbers below are for the version without a daemon. [Pull request 964](https://github.com/bswan0002/regent/pull/964) has the architecture that was chosen next.
 
-## What works
+## What worked on 2026-12-22
 
 Each was run on real Claude Code, pi, Codex and OpenCode unless it says otherwise.
 
@@ -16,9 +19,9 @@ Each was run on real Claude Code, pi, Codex and OpenCode unless it says otherwis
 - A Codex agent in its sandbox asking a pi agent outside it.
 - With a stand-in for the harness, in CI: interrupting, cancelling a tree of work, questions to the human, roles, workspace commands, 25 senders at once, and killing the runner at a bad moment.
 
-## What is missing
+## What was missing on 2026-12-22
 
-What someone who uses the Node Regent all day would notice, worst first:
+The current build has since added most of this list. These were the gaps that someone who uses the Node Regent all day would have noticed, worst first:
 
 1. No Fleet TUI. `regent ls` in a loop shows state, and nothing can be clicked.
 2. Codex and OpenCode take no messages while attached.
@@ -28,11 +31,11 @@ What someone who uses the Node Regent all day would notice, worst first:
 6. A running turn cannot be steered, only interrupted.
 7. Nothing starts again after a reboot until `regent up`.
 
-## Measurements
+## Historical measurements
 
-`bench/run.py`, 10 rounds, taking turns, medians with the range. MacBook with M1 Pro, macOS 15.7. The Mac was busy with other work (load about 10), so compare the columns and not the absolute numbers. Raw samples are in `bench/results/`.
+Measured on 2026-12-22 with the version without a daemon. `bench/run.py`, 10 rounds, taking turns, medians with the range. MacBook with M1 Pro, macOS 15.7. The Mac was busy with other work (load about 10), so compare the columns and not the absolute numbers. Raw samples are in [`bench/results/2026-12-22.json`](../bench/results/2026-12-22.json).
 
-| | Blood | Node |
+| | Blood, no daemon | Node |
 | --- | ---: | ---: |
 | List 40 agents, ms | 8.8 [6.6–24] | 82 [80–110] |
 | Show one, ms | 4.4 [3.8–9.5] | 82 [77–96] |
@@ -49,7 +52,7 @@ Both ran a stand-in for pi with the same runtime and the same 5 ms of work. What
 - A runner that waits for its harness looks at its files 10 times a second, which took 0.2% of one core.
 - With 5,000 finished messages, `ls` was as fast as with none.
 
-| | Blood | Node |
+| | Blood, no daemon | Node |
 | --- | ---: | ---: |
 | Source, lines | 2,344 | 85,188 |
 | Tests, lines | 778 | about 95,700 |
@@ -62,7 +65,7 @@ The lines are not a fair race: most of the difference is features left out.
 
 The Bun experiment (#962) measured `list --json` at 78.5 ms on Node, 34.3 on Bun with bytecode and 23.5 compiled ahead of time, on the same model of Mac when it was quieter. It kept the whole product, with a daemon of 39 to 57 MB. It is the way to a faster Regent as it is. This is the way to a smaller one.
 
-## Blood
+## Working in Blood, as of 2026-12-22
 
 What helped:
 
@@ -80,6 +83,8 @@ What hurt:
 - Its skill, pinned to the same version, still tells you in one place to install 0.0.18.
 - Few people and no model know it well yet. This was written with its skill and its source open.
 
-## Is it ready for production
+## Was it ready for production
+
+This was the answer for the version without a daemon:
 
 No. It has run for hours, not weeks. Review found 21 correctness problems in the first version, among them two harnesses in one session and lost wake-ups, after its own tests had passed. Those are fixed or documented. Most have a test; the installer was only tried by hand. Nobody has reviewed the fixes. Expect more of that kind. What limits the harm: the store is plain files, nothing is deleted from it, and it shares nothing with the Node Regent.

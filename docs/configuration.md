@@ -1,0 +1,273 @@
+# Configuration
+
+This page lists the settings that Regent reads. `regent init` and `regent project` write the project files, and Settings in the Fleet changes `config.toml`. You write the rest by hand.
+
+| File in the configuration directory | Holds |
+| --- | --- |
+| `config.toml` | settings for the whole home |
+| `projects/NAME.toml` | one project |
+| `roles/NAME.toml` | one role |
+
+The configuration directory is the first of these that applies:
+
+1. `$REGENT_CONFIG_DIR`
+2. `$REGENT_HOME/config`, if `REGENT_HOME` is set
+3. `$XDG_CONFIG_HOME/regent-blood`
+4. `~/.config/regent-blood`
+
+Regent reads a file each time it needs it, so a change needs no restart. An unknown key is an error that names the file. A mistake in one project or role does not disable the others.
+
+## config.toml
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `wake_budget` | `20` | messages from agents and hooks that a new Thread accepts before it holds its mail |
+| `headless_idle_timeout_seconds` | `120` | how long a new Thread's harness stays warm after a turn |
+| `max_child_depth` | `4` | levels of Threads that agents may create below a Thread |
+| `max_live_children` | `8` | children that agents may create under one Thread |
+| `question_attention_after_seconds` | `600` | age at which an unanswered question between agents needs you |
+| `request_attention_after_seconds` | `1800` | age at which a Request that nobody has started needs you |
+| `turn_silent_after_seconds` | `300` | silence in a turn before it needs you |
+| `turn_silent_tool_after_seconds` | `1800` | the same while a tool runs |
+| `resume_after_usage_limit` | `true` | continue paused Threads after an account's limit resets |
+| `usage_limit_fallback_seconds` | `1800` | first pause when the harness reports no reset time. It doubles up to five hours. |
+
+### The Fleet
+
+```toml
+[tui]
+open = "chat"                # Enter opens "chat" or "attach"
+click = "select"             # a click does "chat", "attach" or "select". Default: the same as open
+hints = true                 # the key hints at the bottom
+editor = "code --wait"       # default: $VISUAL, then $EDITOR, then vi
+chat_enter = "chat/enter.sh"
+chat_leave = "chat/leave.sh"
+
+[tui.colors]
+accent = "#5fafff"
+```
+
+`[tui.colors]` accepts `accent`, `human`, `agent`, `speaker`, `heading`, `code`, `link`, `info`, `muted`, and `selection`, as `#RRGGBB`. `speaker` also sets `human` and `agent` when they are missing. The names `list` and `hover` are accepted and have no effect yet.
+
+`chat_enter` and `chat_leave` run when you open and close a Chat, for example to change a pane's title. Each has two seconds. They receive JSON on stdin with `event`, `thread`, `project`, `origin`, and `state`. What `chat_enter` prints becomes the `state` of the matching `chat_leave`.
+
+## Projects
+
+`regent init` or `regent project add` writes `projects/NAME.toml`. The deepest `root` that contains the current directory decides the project.
+
+```toml
+root = "~/code/site"
+default_role = "general"
+
+[defaults]
+harness = "claude"
+model = "opus"
+permission_mode = "auto"
+
+[roles.reviewer]
+harness = "codex"
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `root` | required | the project's directory |
+| `repos` | `["."]` | its Git repositories, relative to `root` |
+| `default_role` | `"general"` | the role of a Thread that names none |
+| `layout` | `"tab"` | where TUIs open |
+| `rex_session` | the project's name | the Rex session for them |
+| `max_child_depth`, `max_live_children` | from `config.toml` | limits for this project |
+| `workspace_provider` | `"git-worktree"` | how isolated Threads get a directory |
+| `[defaults]` | | `harness`, `model`, `effort`, and `permission_mode` for roles that do not set them |
+| `[workspace]` | | see [Workspaces](#workspaces) |
+| `[roles.NAME]` | | a role for this project, or changes to a role of that name |
+| `[hooks]` | | see [Hooks](#hooks) |
+
+### Permission modes
+
+`permission_mode` takes Claude Code's names. The default is `auto`.
+
+| Mode | Codex | OpenCode |
+| --- | --- | --- |
+| `auto` | workspace-write sandbox, with Codex's own reviewer for approvals | allows shell commands and edits |
+| `manual` | workspace-write sandbox, asks before an untrusted command | asks for shell commands and edits |
+| `acceptEdits` | workspace-write sandbox, asks when Codex requests it | allows edits, asks for shell commands |
+| `plan` | read-only sandbox, asks when Codex requests it | denies edits, asks for shell commands |
+| `dontAsk` | workspace-write sandbox, never asks | allows shell commands and edits |
+| `bypassPermissions` | no sandbox | allows everything |
+
+OpenCode also asks before it uses a directory outside the Thread's own. With `dontAsk` it refuses, and with `bypassPermissions` it does not ask.
+
+pi has no permission modes. Regent shows the mode of a pi Thread and does not enforce it.
+
+## Roles
+
+A role is a reusable starting point for a Thread. `general` is built in. Pass another with `-r NAME`. `regent roles` lists each role, its settings, and the file that each setting comes from.
+
+```toml
+# roles/reviewer.toml
+description = "Reviews a change and reports findings."
+harness = "codex"
+effort = "medium"
+isolation = "shared"
+instructions = "Review the change you are given. Report only what you verified."
+
+[launch]
+args = ["--search"]
+
+[launch.env]
+EXAMPLE = "1"
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `description` | | shown to agents that choose a role |
+| `harness`, `model`, `effort`, `permission_mode` | the project's defaults | the driver and its settings |
+| `isolation` | `"shared"` | `"isolated"` gives each Thread its own worktree |
+| `attach` | `false` | open the TUI when the Thread is created |
+| `layout` | the project's | where the TUI opens |
+| `instructions` | | text that the agent receives |
+| `parent` | `"creator"` | `"none"` puts the Thread at the root of the tree |
+| `reply` | `["parent"]` | who receives Replies: `"parent"`, `"creator"`, or `"human"`. `[]` is nobody. |
+| `[launch]` | | `args` and `env` for the harness. Regent refuses the options that it sets itself. |
+| `[hooks]` | | see [Hooks](#hooks) |
+
+Later layers win: the project's `[defaults]`, `roles/NAME.toml`, the project's `[roles.NAME]`, and then the options of the command. A layer replaces `[launch]` as a whole.
+
+A Thread reads its role again when its harness starts, so new instructions, `args`, and `env` reach existing Threads.
+
+### Markdown roles
+
+A role can also be one Markdown file, in `$REGENT_HOME/roles` or in the nearest `.regent/roles` of the project. Its text is the instructions:
+
+```markdown
+---
+description: Implements one ticket in its own worktree.
+harness: claude
+model: opus
+workspace: git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"
+---
+Open a pull request and answer with its URL.
+```
+
+The settings are `description`, `harness`, `model`, `effort`, `args`, and `workspace`, and all are optional. `args` is split at spaces. Your file wins over the project's, and a TOML role wins over both.
+
+`workspace` is a shell command. The last line that it prints is the Thread's directory. Regent does not remove that directory. Only you can create a Thread from a role that has a `workspace` command. For Threads that agents create, use a TOML role with `isolation = "isolated"`.
+
+## Workspaces
+
+With `--isolation isolated`, or a role that sets it, a Thread gets its own directory and branch. The provider makes it:
+
+| `workspace_provider` | Result |
+| --- | --- |
+| `git-worktree` | a Git worktree beside the repository, such as `site.fix-12` for the branch `fix-12` |
+| `command` | your own commands, or the preset for [Worktrunk](https://github.com/max-sixty/worktrunk) |
+| `shared` | the project's directory, with no isolation |
+
+```toml
+workspace_provider = "command"
+
+[workspace]
+base = "origin/main"         # default: the commit that the parent or the project is on
+create = "scripts/workspace-create.sh"
+remove = "scripts/workspace-remove.sh"
+restore = "scripts/workspace-restore.sh"
+```
+
+Use `preset = "wt"` instead of the commands to run Worktrunk. It needs a project with one repository. `create` and `remove` are both required without a preset. `restore` is optional and prepares a worktree that comes back with `regent unarchive`.
+
+A command runs in a shell with a limit of ten minutes. The last line that `create` prints is the directory. These variables describe the work:
+
+| Variable | Value |
+| --- | --- |
+| `REGENT_PROJECT_ROOT` | the project's root |
+| `REGENT_WORKSPACE_REPOS` | the repositories, one on each line |
+| `REGENT_WORKSPACE_BRANCH` | the branch |
+| `REGENT_WORKSPACE_BRANCH_EXISTS` | `1` if the branch already exists |
+| `REGENT_WORKSPACE_BASE` | the starting point |
+| `REGENT_WORKSPACE_THREAD` | the Thread's name |
+| `REGENT_WORKSPACE_SUGGESTED_PATH` | where the built-in provider would put it |
+| `REGENT_WORKSPACE_PATH` | the directory, for `remove` and `restore` |
+| `REGENT_WORKSPACE_FORCE` | `1` if you forced the removal |
+
+A repository can carry a `.regent.toml` with `workspace_provider`, and with `preset` and `base` under `[workspace]`. Your project file wins. Regent refuses commands there, because a checkout must not choose what runs on your machine.
+
+`regent archive` removes the directory if nothing would be lost. Otherwise it keeps the directory and tells you why. Remove a kept one with `regent workspace rm THREAD`, and add `--force` to discard its changes.
+
+## Hooks
+
+A hook runs a program when something happens to a Thread. Set hooks in `config.toml`, a project, or a role:
+
+```toml
+[hooks]
+post-attention = "hooks/notify.sh"
+
+[hooks.post-request-end]
+label = ["hooks/label.sh", "--quiet"]
+```
+
+| Event | When |
+| --- | --- |
+| `pre-start` | before a Thread first starts, which waits for the hook |
+| `post-create`, `post-archive` | a Thread is created or archived |
+| `post-request-start`, `post-request-end` | a Request starts or ends |
+| `post-pr-change` | the state of a Thread's pull request changes |
+| `post-attention` | something needs you |
+| `post-attach`, `post-detach` | a TUI opens or closes |
+| `post-parent-attach`, `post-parent-detach` | the same for the Thread's parent |
+
+A string is one program and an array is a program with arguments. Neither is a shell command. A relative path starts at the configuration directory.
+
+Hooks run in the order global, project, role. All that match run, with one exception: a project's `[roles.NAME.hooks]` replaces the hooks of that role's own file for the same event.
+
+The program runs in the Thread's directory and receives one line of JSON on stdin, with `event`, `thread`, `parent`, `depth`, and the subject of the event. It has 60 seconds, or 30 for `pre-start`. It can run `regent`, and its messages spend the wake budget. Regent stops a chain of hooks that set each other off.
+
+`regent hooks` lists what applies, and `regent hooks test EVENT THREAD` prints the input without running anything.
+
+## Layouts
+
+A layout decides where `regent attach` opens a TUI. `tab` and `float` are built in and use Rex. `float` needs a Rex pane to open over. Name your own in `config.toml`:
+
+```toml
+[layouts]
+split = "layouts/split.sh"
+```
+
+A role's or project's `layout` takes one of these names, a path, or an array with a program and its arguments. `--layout NAME` overrides both.
+
+The program receives one line of JSON on stdin with `thread`, `project`, `harness`, `cwd`, `origin`, `parent`, `requestedBy`, `focus`, and `command`. It must start `command`, an array, in a new terminal pane within 30 seconds. `regent attach NAME --dry-run` prints the layout and its input.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `REGENT_HOME` | `~/.regent-blood` | where state lives |
+| `REGENT_CONFIG_DIR` | see above | where configuration lives |
+| `REGENT_DAEMON_IDLE_SECONDS` | `600` | how long an idle daemon stays. `0` is forever. |
+| `REGENT_REX` | `rex` on `PATH` | the Rex program |
+| `REGENT_INSTALL_DIR` | the directory of the running build | where `regent upgrade` keeps builds |
+
+The daemon keeps the environment of the command that started it. After you change one of these, run `regent daemon restart`.
+
+Regent sets these for a command that runs as an agent:
+
+| Variable | Value |
+| --- | --- |
+| `REGENT_AGENT` | the Thread's name |
+| `REGENT_THREAD_ID` | its permanent id |
+| `REGENT_MESSAGE` | the id of the message on stdin |
+| `REGENT_CLI` | the path of `regent` |
+| `REGENT_HOME`, `REGENT_RUN` | what `regent` needs to know who calls |
+
+## Files in the home
+
+| Path | Holds |
+| --- | --- |
+| `regent.db`, `regent.db-wal`, `regent.db-shm` | the state |
+| `logs/regent.log` | the daemon |
+| `logs/THREAD-ID.log`, `logs/THREAD-ID.err` | a Thread's processes |
+| `logs/work.log` | worktrees, hooks, and layouts |
+| `hosts/` | pi's sessions |
+| `roles/` | your Markdown roles |
+| `api.sock` | the daemon's socket. A home with a long path has `endpoint` instead, which names one in `/tmp`. |
+
+Do not open the database for writing while the daemon runs.

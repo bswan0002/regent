@@ -1,124 +1,229 @@
 # Regent
 
-Named coding agents that send each other messages. An agent is an inbox and a harness: Claude Code, pi, Codex, OpenCode, or any command. It runs when something is in its inbox, and nothing runs in between.
+Regent runs coding agents as named Threads that send each other messages. A Thread is an inbox, a session, and a harness: Claude Code, pi, Codex, OpenCode, or any command. A local daemon starts a Thread when a message arrives and keeps the state while nobody is watching.
 
 ```console
 $ regent new fixer -H claude -m haiku
+fixer
 $ regent send fixer "Why does test/login fail?" --wait
 The clock is mocked in setup but not in the retry path...
-$ regent attach fixer        # the same session, in Claude Code's own TUI
+$ regent attach fixer --here       # the same session, in Claude Code's own TUI
 ```
 
 Regent has two ideas:
 
-- A **message** is a request, a note, or the reply to a request. A turn's final text is the reply.
-- An agent's own answer waits until the requests it sent have been answered. So an agent can hand work to others and end its turn, and each reply wakes it again.
+- A **Message** is a Request, a note, or the Reply to a Request. The final text of a turn is the Reply.
+- A Request stays open until every Request sent for it has ended. An agent can hand work to others and end its turn. Each Reply wakes it again.
 
-Workflows are yours to build from shell commands, role files and Markdown skills. Regent ships none.
+Workflows are yours to build from shell commands, roles, hooks, and Markdown skills. Regent ships none.
 
-This is an experiment written in [Blood](https://blood-lang.org). It shares no code, data or commands with the Regent on `main`, and keeps its state in a different place. [docs/evaluation.md](docs/evaluation.md) says how it measures up.
+> [!WARNING]
+> This is a draft rewrite in [Blood](https://blood-lang.org), and it does not yet do everything that the Node Regent on `main` does. [docs/parity.md](docs/parity.md) lists what has been verified and what is open. The rewrite keeps its state and configuration apart from the Node Regent and does not import either.
 
 ## Install
 
-You need macOS 15 on Apple silicon, or Linux, and Clang 16 or later.
+You need:
+
+- macOS 15 or later on Apple silicon, or Linux on x86-64-v3 or arm64.
+- Clang 16 or later, Git, curl, npm, and Node 20 or later. The build uses npm to fetch the Claude Agent SDK, and Claude Threads run on Node.
+- The harnesses that you want to use, on your `PATH` and signed in.
+
+From a clone of this branch, choose a directory for the command:
 
 ```sh
-scripts/install.sh ~/regent-blood    # fetches the pinned Blood compiler if you do not have it
+scripts/install.sh ~/regent-blood
 export PATH="$HOME/regent-blood:$PATH"
-regent --version                     # regent 0.1.0
+regent --version
 ```
 
-The result is one program of about 1 MB with no runtime to install. The script never replaces a different program called `regent`, such as the Node one. To remove this one, delete that directory and `~/.regent`.
+The script fetches the pinned Blood compiler if you do not have it, builds the commit that is checked out, and links `regent` in the directory. It refuses to replace a different program called `regent`, such as the Node one.
 
 ## Try it without a model
 
+A Thread can run any command, so you can see how messages work before you spend a token. A scratch `REGENT_HOME` keeps the trial away from your own state:
+
 ```sh
 export REGENT_HOME=$(mktemp -d)/store
-regent new shout -- tr a-z A-Z            # an agent can be any command
-regent send shout "hello" --wait          # HELLO
-regent run -- sh -c 'sleep 2; echo built' # runs in the background; the reply goes to your inbox
-regent ls; sleep 3; regent inbox
+regent new shout -- tr a-z A-Z             # the message is the command's stdin
+regent send shout "hello" --wait           # HELLO
+regent run -- sh -c 'sleep 2; echo built'  # returns an id at once
+sleep 3; regent inbox                      # the output arrives as a Reply
+regent ls
+regent daemon stop
+unset REGENT_HOME
 ```
 
-## Let agents hand out work
+The first command starts the daemon. You do not start it yourself.
+
+## Set up a project
+
+Run `regent init` in a repository. It declares the project, offers to install the Claude Code plugin, and checks your tools:
 
 ```sh
-regent new boss -H claude -a --allowedTools=Bash
-regent send boss "Ask a pi agent and a codex agent to each review the last commit. Tell me what they agree on."
+cd ~/code/site
+regent init
+regent doctor       # run the checks again at any time
+```
+
+Doctor prints a fix beside each problem. The project is one file, `~/.config/regent-blood/projects/site.toml`. [docs/configuration.md](docs/configuration.md) describes every key.
+
+A project is optional. Without one, a Thread runs in the current directory. Isolated worktrees and project roles need a project.
+
+Names belong to a project. Inside `site`, `fixer` means that project's Thread. From elsewhere, write `site:fixer`. Write `:fixer` for a Thread that has no project.
+
+## Hand out work
+
+Start a Thread with a task, and let it hand out more:
+
+```sh
+regent create "Ask a pi agent and a Codex agent to each review the last commit. Tell me what they agree on." --name boss
 regent ls          # boss waits while its two agents run
 regent inbox       # the answer, when it is ready
 ```
 
-Every agent is told its name and the commands it needs. It calls the same `regent` program from its shell tool that you do. There is no plugin or MCP server to install.
+`create` prints the names of the Thread and the Request, and returns. The Reply goes to your inbox. `regent wait ID` waits for it instead, and `regent peek boss` follows the work.
 
-An agent acts with the permissions its harness gives it. Regent adds none and asks for none, so a headless agent needs its harness set up to allow the commands it runs, for example with `-a`.
+Each agent learns its name and how to reach the others when its session starts. It can use Regent's tools or run `regent` in its shell. Both do the same things.
+
+`regent send NAME "..."` sends a note, which wakes the Thread and expects no answer. Add `--ask` for a Request, or `--wait` to send a Request and wait for its Reply. If the Thread is in a turn, `--mode` decides what happens:
+
+| Mode | Delivery |
+| --- | --- |
+| `queue` (default) | after the current turn |
+| `steer` | into the current turn, at the next point where the harness reads input |
+| `interrupt` | stops the current turn and goes first |
+
+## Answer what needs you
+
+`regent inbox` shows your mail and what is blocked on you:
+
+```sh
+regent inbox
+regent answer m17 "Use the staging key"
+regent approve approval-3        # add --session to allow that call for the session
+regent deny approval-3 "Not on main"
+```
+
+An approval appears when a harness wants to run a tool that its permission mode does not allow by itself. A question appears when an agent runs `regent ask`. The Request that it is working on waits for your answer.
+
+Some limits stop runaway work:
+
+- Messages from agents spend a Thread's wake budget, 20 by default. When it runs out, the Thread holds its mail. Write to the Thread, or run `regent budget NAME --reset`.
+- An agent can nest Threads four deep and keep eight children alive. The limits do not apply to you.
+- When an account hits a usage limit, its Threads pause and continue after the reset. Set `resume_after_usage_limit = false` to stop that.
+
+## Watch the fleet
+
+`regent tui` opens the Fleet, a live tree of Threads. Press `?` for its keys. These are the ones to start with:
+
+| Key | Action |
+| --- | --- |
+| `Enter` | read and write in the Thread's Chat |
+| `o` | attach to its native TUI |
+| `i` | open the Inbox |
+| `n` | jump to the next Thread that needs you |
+| `m` | open the menu for a Thread |
+| `Ctrl+P` | search Threads and commands |
+
+The `@` file picker and the `/` skill picker in Chat are not finished. Row T10 in [docs/parity.md](docs/parity.md) tracks them.
+
+## Attach to a session
+
+`regent attach NAME` opens the Thread's session in its harness's own TUI. By default it opens a [Rex](https://superlogical.com/rex) tab. `--here` uses this terminal, and [a layout](docs/configuration.md#layouts) can use any other terminal. `--dry-run` shows which layout applies.
+
+Messages keep arriving while you use the TUI, and a turn that you type is not taken for the Reply to a Request. The harnesses differ in who owns the session:
+
+- **Claude Code and pi:** the TUI takes over from the headless process at the next tool boundary. When you close the TUI, unfinished Requests continue without a terminal.
+- **Codex and OpenCode:** the TUI joins the server that Regent already runs. When you close the TUI, the server keeps going.
+
+Pressing `Esc` in the TUI stops the turn but leaves its Request open. `regent detach NAME` closes the TUI from elsewhere. An agent or a hook that runs it cannot close a TUI that you opened or typed in, unless it adds `--force`.
+
+A Claude Code TUI receives messages through a hook that Regent loads for that session. If your organization's managed settings allow the `regent@regent` plugin as a channel, Regent uses the channel instead.
+
+## Harnesses
+
+| Harness | What Regent runs | Permission mode |
+| --- | --- | --- |
+| `claude` | the Claude Agent SDK, with the `claude` on your `PATH` | Claude Code's own, with approvals in your Inbox |
+| `pi` | `pi --mode rpc` with a Regent extension | advisory only, because pi has no permission modes |
+| `codex` | a private `codex app-server` for each Thread | mapped to Codex's sandbox and approval policy |
+| `opencode` | a private `opencode serve` for each Thread | mapped to OpenCode's permission rules |
+| a command | the command after `--`, once for each turn | none |
+| `none` | nothing | none |
+
+A harness stays warm for two minutes after its last turn, so that a quick exchange does not pay for a start each time. It uses your existing sign-in and settings. `regent set NAME` changes the model, effort, permission mode, or harness of an idle Thread. With `--harness`, add `--brief` to have the old harness write a summary for the new one.
+
+For `none`, your own program takes the turn: `regent next NAME` claims it, and `regent settle NAME` reads the answer from stdin.
 
 ### Sandboxes
 
-An agent in a sandbox can call `regent` only if the sandbox lets it write to `~/.regent`. For Codex:
+A command in a sandbox can reach Regent only if the sandbox lets it connect to the daemon's Unix socket. Codex's `workspace-write` sandbox does not, so `regent` fails in a Codex shell. Codex agents should use the `regent_` tools instead, which run outside that sandbox.
 
-```sh
-regent new boss -H codex -a -c -a 'sandbox_mode="workspace-write"' \
-  -a -c -a 'sandbox_workspace_write.writable_roots=["/Users/you/.regent"]'
-```
+A Thread that a sandboxed agent creates does not inherit the sandbox. The daemon starts it with the permission mode of its own role or project. Give Regent's tools only to an agent that you trust to start such work.
 
-This opens the sandbox. The agents and commands that it starts through Regent run outside it, with the permissions of whoever first woke it. Do it only for an agent that you would trust without a sandbox.
-
-## Build a workflow
+## Compose a workflow
 
 | You want | Compose |
 | --- | --- |
-| Two reviewers, one wake-up | `regent send r1 "..." --join; regent send r2 "..." --join`, then end the turn |
+| Two reviewers, one wake-up | `regent create "Review the API" "Review the tests"` |
+| One wake-up from Threads that exist | `regent send r1 "..." --join; regent send r2 "..." --join`, then end the turn |
 | A wake-up when CI ends | `regent run -- gh pr checks 12 --watch` |
-| A worktree for each agent | `regent new fix-12 -w 'git worktree add -q ../fix-12 -b fix-12 && echo ../fix-12'` |
-| A reusable kind of agent | a role file, below |
-| An agent in a new terminal pane | `rex split --env PATH --env REGENT_HOME -- regent attach fix-12` |
-| A view of the fleet | `while :; do clear; regent ls; sleep 1; done` in a pane |
-| Something done on every event | `tail -n 0 -f "${REGENT_HOME:-$HOME/.regent}/events.jsonl" \| while read -r e; do ...; done` |
-| A question for you | the agent runs `regent send human "..."`, and you run `regent reply ID "..."` |
-| A script as an agent | `regent new triage -- ./triage.sh`; its stdin is the message, and `REGENT_AGENT` and `REGENT_MESSAGE` say which |
+| A worktree for a Thread | `regent create "Fix #12" --name fix-12 --isolation isolated` |
+| A reusable kind of agent | [a role](docs/configuration.md#roles), then `regent create "Ticket 12" -r worker` |
+| Something done on an event | [a hook](docs/configuration.md#hooks) |
+| A reminder | `regent send NAME "Check the deploy" --after 2h` |
+| A script as an agent | `regent new triage -- ./triage.sh` |
+| Your own subcommand | a program called `regent-NAME` on your `PATH` |
 
-A role is a Markdown file in `~/.regent/roles` or a project's `.regent/roles`. Its settings are optional, and its text is the agent's instructions:
+Commands take `--json` for scripts. `regent --help` lists the commands, and `regent COMMAND --help` lists the options of one.
 
-```markdown
----
-description: Implements one ticket in its own worktree.
-harness: claude
-model: opus
-workspace: git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"
----
-Open a pull request and answer with its URL.
-```
-
-```sh
-regent new fix-12 -r worker && regent send fix-12 "Ticket 12"
-```
-
-`regent help` lists every command.
-
-## Attach
-
-`regent attach NAME` opens the agent's session in its harness's own TUI, in this terminal. Messages keep arriving in the TUI while you use it, and a turn that you start is not taken for the answer to one. When you close the TUI:
-
-- A message that the agent was working on goes on without a terminal.
-- Work that you typed into the TUI stops, as it would without Regent. To give work and leave, use `regent send`.
-
-If you interrupt the agent while it works on a message, what you type next counts as part of that work.
-
-- **Claude Code** shows a warning about development channels each time, because the adapter is not on Anthropic's list. Press Enter.
-- **Codex and OpenCode** have no adapter yet. Messages wait until you close the TUI.
-- `--now` interrupts a running turn, and the TUI takes it over.
+A script receives the message on stdin. `REGENT_AGENT` holds its Thread's name, and `REGENT_MESSAGE` holds the message's id.
 
 ## When something goes wrong
 
-- `regent log NAME` shows what an agent's turns did, and `regent show ID` everything about a message.
-- An agent whose runner died is `stalled`. Its message starts again with the next `send` to it, or with `regent up`, after what is left of the old turn is stopped. A message that kills its runner three times fails.
-- After a reboot nothing starts by itself. Run `regent up` when you log in.
-- An agent runs with the environment of the shell that started the work, such as yours when you ran `send`.
+| Look at | Command |
+| --- | --- |
+| Tools, sign-in, and stuck deliveries | `regent doctor`, then `regent doctor --fix` |
+| What a Thread is doing | `regent peek NAME` |
+| What its process printed | `regent log NAME` |
+| Its turns, messages, and waits | `regent show NAME` and `regent history NAME` |
+| The daemon | `regent daemon status`, and `logs/regent.log` in the home |
 
-Everything is a JSON file under `~/.regent`, in a directory that only you can open. It includes the commands that agents ran, and instructions appear in the harness's command line, so keep secrets out of both. Regent deletes nothing. Clear out `done/` and `logs/` yourself when they grow, while `regent ls` shows every agent idle.
+- **A harness or its host dies.** The daemon starts the turn again, up to three attempts, and then fails the Request. If Regent cannot tell whether the harness read a message, it sends the message again with a warning that it may be a repeat.
+- **The daemon dies or restarts.** Turns keep running in their own processes. The next command starts a daemon, which reconnects to them. `regent daemon restart` does the same on purpose.
+- **You want everything to stop.** `regent daemon stop` closes the running harnesses and TUIs. Their Requests stay open and continue when the daemon next starts.
+- **The Mac or server reboots.** Nothing starts at login. Run `regent up` or any other command that needs the daemon.
 
-Agents are not protected from each other. Any of them can send as another by setting `REGENT_AGENT`, or edit the files.
+## State and safety
+
+State lives in `~/.regent-blood`, in a directory that only you can open. `REGENT_HOME` moves it. It holds a SQLite database, the logs, and pi's sessions. The other harnesses keep their sessions where they always do.
+
+- Regent never prunes messages, history, or logs. They contain prompts and tool output, so keep secrets out of both.
+- Regent is not a security boundary between agents. Every agent runs as your user. The daemon checks which Thread a call comes from to keep the record honest, but a process with your permissions can read the database.
+- Archiving a Thread removes its worktree only if it is clean and unused and its commits are pushed or merged. Otherwise Regent keeps it and tells you.
+
+## Upgrade or remove
+
+`regent upgrade` builds a branch, tag, or commit, switches to it, and restarts the daemon:
+
+```sh
+regent upgrade REF
+regent upgrade COMMIT      # an installed commit switches back without a build
+regent uninstall --yes     # remove the builds
+```
+
+Until the rewrite lands, always name a branch or commit of this version. Without a name, `regent upgrade` tries `main`, which is still the Node Regent, and fails without changing anything.
+
+`uninstall` keeps your state and configuration. Delete `~/.regent-blood` and `~/.config/regent-blood` yourself if you do not want them.
+
+## Develop
+
+```sh
+scripts/build.sh                 # build/regent
+scripts/check.sh                 # everything that CI runs
+```
+
+Set `REGENT_HOME` to a scratch directory before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
 
 ## License
 
