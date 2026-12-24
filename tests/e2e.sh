@@ -138,7 +138,7 @@ test_question() {
   REGENT_AGENT=child $R fail "cannot proceed" || fail failure
   echo "wrong" | $R settle child
   is terminal "$(field "$main" state)" Failed
-  is why "$($R wait "$main" --timeout 2)" "cannot proceed"
+  has why "$($R wait "$main" --timeout 2)" "cannot proceed"
 }
 
 test_wait_command() {
@@ -162,12 +162,13 @@ test_agent_tools() {
   $R new bridge -- python3 "$here/tools.py" || { fail new; return; }
   mid=$($R send bridge --ask begin)
   reply=$($R wait "$mid" --timeout 20)
-  is failed "$reply" "intentional end"
+  has failed "$reply" "intentional end"
   until_ok 5 test -f "$REGENT_HOME/tools-passed"
   is once "$($R inbox | grep -c 'quoted')" 1
   echo '{}' | "$R" _tool threads 2>/dev/null && fail "unidentified client used agent tools"
 }
 
+test_command_text() { python3 "$here/command_text.py" || fail "command text"; }
 test_config() {
   python3 "$here/config.py" || fail "configuration"
 }
@@ -374,7 +375,7 @@ test_nested_delegation() {
   $R new top > /dev/null; $R new mid > /dev/null; $R new leaf -- cat > /dev/null
   id=$($R send top --ask "sh: $R send mid --ask 'sh: $R send leaf --ask deep'")
   has "it comes all the way up" "$($R wait "$id" --timeout 20)" "deep"
-  is "nothing left" "$("$R" requests)" ""
+  is "nothing left" "$("$R" requests)" "No open Requests."
 }
 
 test_failure_reaches_the_sender() {
@@ -403,7 +404,7 @@ test_cancel_takes_the_tree() {
   until_ok 10 agent_is slow idle
   kill -0 "$pid" 2> /dev/null && fail "the command still runs"
   is "request" "$(field "$id" state)" Cancelled
-  is "nothing left" "$("$R" requests)" ""
+  is "nothing left" "$("$R" requests)" "No open Requests."
   is "boss was not woken" "$(turns boss)" 1
 }
 
@@ -451,7 +452,7 @@ test_many_senders() {
   for p in $pids; do wait "$p"; done
   for i in 1 13 25; do is "sender $i" "$(cat "$REGENT_HOME/out-$i")" "n$i"; done
   is "every answer, none twice" "$(cat "$REGENT_HOME"/out-* | sort -u | wc -l | tr -d ' ')" 25
-  is "nothing left" "$("$R" requests)" ""
+  is "nothing left" "$("$R" requests)" "No open Requests."
 }
 
 test_human_answers() {
