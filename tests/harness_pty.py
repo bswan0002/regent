@@ -202,9 +202,21 @@ def band(project, env, r):
         rex("send-key", "enter")
         wait(lambda: show("scout")["attached"] and "● scout" in screen and "attached" in screen)
         assert show("scout")["block"] != block
+        # Claude asked for the mouse, so this is what a terminal sends for a click. While a
+        # row holds the keyboard, Claude 2.1.357 spends the first click elsewhere on the focus.
+        rex("send-key", "escape")
+        time.sleep(.25)
+        rows = rex("capture").splitlines()
+        y = next(i for i, line in enumerate(rows) if "second claude" in line)
+        for action in "Mm":
+            rex("send", f"\x1b[<0;{rows[y].index('second') + 2};{y + 1}{action}")
+        wait(lambda: show("second")["attached"] and "● second" in screen)
+        assert show("second")["block"] not in (block, show("scout")["block"])
+        r("detach", "second", "--force")
+        wait(lambda: not show("second")["attached"])
         r("archive", "second")
         wait(lambda: "second claude" not in screen)
-        print("claude child band, live update, restart, row press, attached marker and archive", flush=True)
+        print("claude child band, live update, restart, row press, click, attached markers and archive", flush=True)
     finally:
-        for name in ["scout", "pilot"]:
+        for name in ["scout", "second", "pilot"]:
             r("detach", name, "--force", check=False)
