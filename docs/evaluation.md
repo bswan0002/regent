@@ -33,7 +33,7 @@ The current build has since added most of this list. These were the gaps that so
 
 ## Historical measurements
 
-Measured on 2026-12-22 with the version without a daemon. `bench/run.py`, 10 rounds, taking turns, medians with the range. MacBook with M1 Pro, macOS 15.7. The Mac was busy with other work (load about 10), so compare the columns and not the absolute numbers. Raw samples are in [`bench/results/2026-12-22.json`](../bench/results/2026-12-22.json).
+Measured on 2026-12-22 with the version without a daemon. `bench/run.py`, 10 rounds, taking turns, medians with the range. MacBook with M1 Pro, macOS 15.7. The Mac was busy with other work (load about 10), so compare the columns and not the absolute numbers. Raw samples are in [`bench/results/2026-12-22.json`](../bench/results/2026-12-22.json). The script that made them is `git show 3788a383:bench/run.py`. Later versions of the script measure the daemon build and cannot reproduce this table. The idle memory of 0 holds only without a daemon.
 
 | | Blood, no daemon | Node |
 | --- | ---: | ---: |

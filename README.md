@@ -177,7 +177,17 @@ A Thread that a sandboxed agent creates does not inherit the sandbox. The daemon
 
 Commands take `--json` for scripts. `regent --help` lists the commands, and `regent COMMAND --help` lists the options of one.
 
-A script receives the message on stdin. `REGENT_AGENT` holds its Thread's name, and `REGENT_MESSAGE` holds the message's id.
+These exit codes matter to a script:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | the command worked. `regent wait` also returns `0` for a Request that failed, so read its output. |
+| `1` | `regent send --wait` got its answer, and the Request failed or was cancelled |
+| `2` | any error, and a `regent wait` that timed out |
+
+With `--json`, an error is an object with an `error` field, and `regent list` prints an array.
+
+A script that is an agent receives the message on stdin. `REGENT_AGENT` holds its Thread's name, and `REGENT_MESSAGE` holds the message's id.
 
 ## When something goes wrong
 
