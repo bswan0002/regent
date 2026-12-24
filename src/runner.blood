@@ -96,15 +96,31 @@ pub fn guard(path: str, piped: bool) needs { std.sys.Host, std.sys.ProcSys } fai
         let rest = std.bytes.Bytes.new()
         while std.sys.Stdio.read_in(mut rest)? > 0 { rest.clear() }
     }
-    let said = std.bytes.Bytes.new()
-    let _ = std.sys.Fs.read_at(lock, 0, 16, mut said)?
-    if said.view_of() != std.bytes.of_str(FINISHED).view_of() {
+    if (std.sys.Fs.read_text(path) ?? "") != FINISHED {
         let _ = std.sys.ProcSys.kill(0, 15)
-        std.sys.Clock.sleep(std.time.millis(5000))
-        std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
-        let _ = std.sys.ProcSys.kill(0, 9)
+        let end = std.sys.Clock.now() + 5_000_000_000
+        while std.sys.Clock.now() < end && !group_is_mine()? {
+            std.sys.Clock.sleep(std.time.millis(250))
+        }
+        if !group_is_mine()? {
+            std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+            let _ = std.sys.ProcSys.kill(0, 9)
+        }
     }
     std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+}
+
+/// Whether this process has its group to itself, not counting the `ps` it asks.
+priv fn group_is_mine() -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let me = std.sys.Process.pid().to_u64()
+    let group = group_of(me)?
+    let out = std.sys.Process.run_status(captured(["/bin/ps", "-axo", "pid=,ppid=,pgid=,stat="]))?
+    for line in out.stdout.lines() {
+        let row = [w.clone() for w in line.split(" ") if !w.is_empty()]
+        if row.len() < 4 || row[2] != "$group" || row[0] == "$me" || row[1] == "$me" || row[3].starts_with("Z") { continue }
+        return false
+    }
+    true
 }
 
 /// Signals every process in a group. One that is already gone is no error.

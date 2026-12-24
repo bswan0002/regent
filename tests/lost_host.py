@@ -33,6 +33,26 @@ until(lambda: not alive(leader) and not alive(child), 25)
 until(lambda: not read("show", "stuck")["host"])
 assert read("show", "stuck")["pid"] == 0
 
+# This one goes with its host, at once, and leaves a child that ignores TERM. The Request
+# starts again only when that child is gone, also when the daemon restarts meanwhile.
+script = """[ ! -e "$REGENT_HOME/second" ] || { kill -0 "$(cat "$REGENT_HOME/second")" 2>/dev/null && echo beside || echo alone; exit; }
+sh -c 'trap "" TERM; echo $$ > "$REGENT_HOME/second"; while :; do sleep 1; done' &
+while kill -0 $PPID 2>/dev/null; do sleep .1; done"""
+run("new", "leaves", "--", "sh", "-c", script)
+work = run("send", "leaves", "--ask", "go")
+child, harness = written(home / "second"), until(lambda: read("show", "leaves")["pid"])
+os.kill(read("show", "leaves")["host"], signal.SIGKILL)
+until(lambda: not alive(harness))
+os.kill(read("daemon", "status")["pid"], signal.SIGKILL)
+assert run("wait", work, "--timeout", "25s", timeout=30) == "alone"
+assert not alive(child)
+
+# What a command leaves running when it ends by itself is its own business.
+run("new", "ends", "--", "sh", "-c", '(sleep 1; touch "$REGENT_HOME/kept") > /dev/null 2>&1 & echo ok')
+assert run("send", "ends", "--wait", "go") == "ok"
+until(lambda: (home / "kept").exists())
+until(lambda: not list((home / "hosts").glob("*.lock")))
+
 # The harness dies between turns. Its host is paused only to hold open the moment
 # between the daemon giving it mail and the host asking for it.
 run("new", "idle", "-H", "pi")
