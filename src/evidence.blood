@@ -516,3 +516,29 @@ pub fn Fleet.native_ready(mut f: Fleet, home: str, id: str) -> bool needs { std.
     f.put_agent(a)
     true
 }
+
+/// Claude writes who started a prompt beside it in the transcript, after its
+/// UserPromptSubmit hook. Empty when the row is missing or beyond the tail.
+pub fn prompt_origin(path: str, prompt: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() || prompt.is_empty() { return "" }
+    let rows = try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = tip(std.sys.Fs.stat_fd(fd)?).size
+        let n = std.num.min(size, 2_097_152)
+        std.sys.decode_utf8_lossy(std.sys.Fs.read_exact_at(fd, size - n, n)?)
+    } catch { std.sys.IoError { .. } => "" }
+    origin_in(rows, prompt)
+}
+
+pub fn origin_in(rows: str, prompt: str) -> str {
+    for line in rows.lines() {
+        if !line.contains(prompt) { continue }
+        let origin = try {
+            let row = std.json.Cursor.new(line)
+            if row.str_or("type", "")? == "user" && row.str_or("promptId", "")? == prompt { row.str_or("turnOrigin", "")? } else { "" }
+        } catch { std.json.Bad { .. } => "" }
+        if !origin.is_empty() { return origin }
+    }
+    ""
+}

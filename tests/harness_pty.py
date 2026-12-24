@@ -14,12 +14,12 @@ import time
 
 
 class NativeUI:
-    def __init__(self, regent, project, env, r, harness):
+    def __init__(self, regent, project, env, r, harness, *flags):
         self.r = r
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 130, 0, 0))
         controller = "import fcntl,os,sys,termios;fcntl.ioctl(0,termios.TIOCSCTTY,0);os.execv(sys.argv[1],sys.argv[1:])"
-        self.child = subprocess.Popen([sys.executable, "-c", controller, str(regent), "attach", "pilot", "--here"],
+        self.child = subprocess.Popen([sys.executable, "-c", controller, str(regent), "attach", "pilot", "--here", *flags],
                                       stdin=slave, stdout=slave, stderr=slave, env=env, cwd=project,
                                       start_new_session=True)
         os.close(slave)

@@ -127,7 +127,9 @@ pub fn tool_catalog(short: bool) -> str {
 }
 
 priv fn schema(name: str, description: str, properties: str, required: [str]) -> str {
-    "{\"name\":${j(name)},\"description\":${j(description)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$properties},\"required\":${std.json.encode(required.to_vec())}}}"
+    // Claude otherwise hides MCP tools until the model searches for them.
+    let meta = if name.starts_with("regent_") { "\"_meta\":{\"anthropic/alwaysLoad\":true}," } else { "" }
+    "{\"name\":${j(name)},$meta\"description\":${j(description)},\"inputSchema\":{\"type\":\"object\",\"properties\":{$properties},\"required\":${std.json.encode(required.to_vec())}}}"
 }
 
 

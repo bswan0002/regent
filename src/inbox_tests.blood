@@ -709,6 +709,12 @@ test "a native shell must show its session and launch together" {
         assert f.actor(call)? == "a"
         call.proof = "other"
         assert (try f.actor(call)).is_err()
+        // An MCP server started before /clear still names the old session.
+        a.superseded = ["other"]
+        f.put_agent(a)
+        assert f.actor(call)? == "a"
+        a.superseded = []
+        f.put_agent(a)
         call.proof = ""
         assert f.actor(call)? == UNKNOWN
         call.run = "expired"
@@ -1183,4 +1189,82 @@ test "only the turn that read a prompt answers it" {
     }
     f.pulse("a", Pulse { ack: 2, number: 8, op: "final", id: receipt, text: "answer" })?
     assert f.message("$next.r")?.body == "answer"
+}
+
+test "a turn that took in a channel push read it but never answers for a person" {
+    for typed in [true, false] {
+        let f = world(["a"])
+        let a = f.agent("a")?
+        a.harness = "claude"
+        a.attached = true
+        f.put_agent(a)
+        let request = ask(mut f, HUMAN, "a", false)?
+        let receipt = f.claim("a")?[0].receipt.clone()
+        let b = f.agent("a")?
+        b.busy = true
+        b.turn_origin = if typed { "human" } else { "harness" }
+        f.put_agent(b)
+        // Still on its way: the end of another turn says nothing about it.
+        f.absorb("a")?
+        assert f.agent("a")?.turn.len() == 1
+        f.evidence(f.agent("a")?, receipt, "read", "")?
+        f.absorb("a")?
+        let c = f.agent("a")?
+        assert c.turn.is_empty() && c.busy && state_of(f, request)? is .Waiting
+        f.hand_back(c, "said")?
+        assert (state_of(f, request)? is .Done) != typed
+    }
+}
+
+test "a delivery read without its starting hook still ends with its own turn" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let request = ask(mut f, HUMAN, "a", false)?
+    let receipt = f.claim("a")?[0].receipt.clone()
+    f.evidence(f.agent("a")?, receipt, "read", "")?
+    f.absorb("a")?
+    assert f.agent("a")?.begun
+    f.settle("a", true, "answer")?
+    assert state_of(f, request)? is .Done
+}
+
+test "a new channel server gets back only what was never read" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let request = ask(mut f, HUMAN, "a", false)?
+    let receipt = f.claim("a")?[0].receipt.clone()
+    let b = f.agent("a")?
+    b.busy = true
+    b.turn_origin = "human"
+    f.put_agent(b)
+    f.redeliver("a")?
+    let c = f.agent("a")?
+    assert c.busy && c.turn_origin == "human" && c.turn.is_empty()
+    assert state_of(f, request)? is .Queued
+    c.busy = false
+    f.put_agent(c)
+    let again = f.claim("a")?
+    assert ids(again) == request && again[0].receipt != receipt
+    f.evidence(f.agent("a")?, again[0].receipt, "read", "")?
+    f.redeliver("a")?
+    assert state_of(f, request)? is .Running
+}
+
+test "the transcript tells a scheduled prompt from a typed one" {
+    let rows = """
+{"type":"user","promptId":"p1","turnOrigin":"human","message":{"content":"p2"}}
+{"type":"assistant","promptId":"p2","turnOrigin":"human"}
+{"type":"user","promptId":"p2","turnOrigin":"scheduled"}
+{"type":"user","promptId":"p3"}
+{"type":"user","promptId":"p4","turnOri
+"""
+    assert origin_in(rows, "p1") == "human"
+    assert origin_in(rows, "p2") == "scheduled"
+    assert origin_in(rows, "p3").is_empty() && origin_in(rows, "p4").is_empty()
 }

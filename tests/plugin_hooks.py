@@ -13,13 +13,13 @@ nested, cleared = str(uuid.uuid4()), str(uuid.uuid4())
 launch = Path(os.environ["CLAUDE_PLUGIN_ROOT"]) / "hooks/launch.sh"
 
 
-def hook(event, sid=session, **fields):
-    return subprocess.check_output(["sh", launch, event], text=True, timeout=3,
+def hook(event, sid=session, env=None, **fields):
+    return subprocess.check_output(["sh", launch, event], text=True, timeout=8, env=env,
                                    input=json.dumps(dict(session_id=sid, **fields)))
 
 
 def show():
-    return json.loads(subprocess.check_output([os.environ["REGENT_CLI"], "show", "pilot"]))
+    return json.loads(subprocess.check_output([os.environ["REGENT_CLI"], "show", "plugin-hooks"]))
 
 
 hook("SessionStart", source="startup")
@@ -32,6 +32,10 @@ assert "Write" in show()["activity"]
 hook("Stop", nested, last_assistant_message="nested")
 hook("Stop", prompt_id="another", last_assistant_message="wrong turn")
 assert show()["busy"]
+# A claude that an attached pi's shell started inherits all but the Claude mark.
+other = {k: v for k, v in os.environ.items() if k != "REGENT_CLAUDE_WAKE"}
+hook("Stop", env=other, prompt_id="first", last_assistant_message="another harness")
+assert show()["busy"]
 hook("Interrupt", prompt_id="first")
 assert not show()["busy"]
 hook("SessionEnd", reason="clear")
@@ -41,4 +45,4 @@ hook("SessionStart", cleared, source="clear")
 assert show()["session"] == cleared
 hook("SessionStart", nested, source="clear")
 assert show()["session"] == cleared
-(root / "scope-passed").touch()
+(root / "plugin_hooks-passed").touch()

@@ -247,6 +247,14 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         if a.idle_wake == "hook" && a.harness == "claude" && c.pid != a.waiter {
             fail Fault { text: "a newer waiter took over" }
         }
+        if a.idle_wake != "hook" && a.harness == "claude" && c.pid != a.waiter {
+            // Claude started its channel server again. What the last one held
+            // without a trace in the transcript never reached the model.
+            let again = a.waiter != 0 && !a.turn.is_empty() && !a.begun
+            a.waiter = c.pid
+            f.put_agent(a)
+            if again { f.recover_file(a.id)?; f.redeliver(a.id)? }
+        }
         let turn = f.claim(a.id)?
         if turn.is_empty() { return result("") }
         let d = Delivery { id: turn[0].receipt.clone(), prompt: f.prompt(a, turn)? }
@@ -268,6 +276,8 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         // the lease to another session, after the old session ends for it.
         if session != a.session {
             if !a.runtime.clearing || event != "SessionStart" || source != "clear" || !claude_id(session) { return result("") }
+            // The MCP server outlives /clear and still names the old session.
+            a.superseded.push(a.session.clone())
             a.session = session.clone()
             a.tip = FileTip {}
         }
@@ -275,6 +285,9 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         if event == "UserPromptSubmit" {
             if !prompt_id.is_empty() && prompt_id == a.runtime.hook_prompt { return result("") }
             if a.busy {
+                f.confirm_typed(a.id)?
+                f.recover_file(a.id)?
+                f.absorb(a.id)?
                 f.end_attached_turn(a.id)?
                 a = f.agent(actor)?
             }
@@ -282,6 +295,11 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         }
         if event == "Stop" || event == "StopFailure" || event == "Interrupt" {
             if !prompt_id.is_empty() && !a.runtime.hook_prompt.is_empty() && prompt_id != a.runtime.hook_prompt { return result("") }
+        }
+        if event == "Stop" || event == "StopFailure" || event == "Interrupt" || event == "SessionEnd" {
+            f.confirm_typed(a.id)?
+            if event != "SessionEnd" { f.recover_file(a.id)?; f.absorb(a.id)? }
+            a = f.agent(actor)?
         }
         if event == "SessionEnd" || event == "Interrupt" {
             a.runtime.clearing = event == "SessionEnd" && reason == "clear"
@@ -333,12 +351,9 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 f.record_turn(a, "started", "")
             } else {
                 a.turn_origin = "human"
-                f.spoken_to(a.id)?
-                let fresh = f.agent(a.id)?
-                a.spent = fresh.spent
-                a.stopped = false
-                a.stop_reason = ""
-                a.failed_resumes = 0
+                // A Claude wakeup fires this hook with a typed prompt's fields.
+                // Only the transcript tells them apart, once the turn has ended.
+                if a.harness != "claude" { f.typed(mut a)? }
                 a.user_at = f.now
                 f.record(Entry { event: "user", thread: a.id.clone(), text: prompt.clone(), source: HUMAN.clone() })
                 f.put_agent(a)
@@ -391,6 +406,15 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
     result("")
 }
 
+/// The transcript says who started a Claude turn that read as a person's.
+priv fn Fleet.confirm_typed(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } {
+    let a = f.agent(id)?
+    if a.harness != "claude" || !a.busy || a.turn_origin != "human" { return }
+    let origin = prompt_origin(a.transcript, a.runtime.hook_prompt)
+    if origin.is_empty() || origin == "human" { f.typed(mut a)? } else { a.turn_origin = "harness" }
+    f.put_agent(a)
+}
+
 pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } {
     let old = f.agent(id)?
     if !old.attached {
@@ -403,6 +427,7 @@ pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } 
         return
     }
     let shared = old.shared()
+    f.confirm_typed(id)?
     if !shared { f.recover_file(id)?; f.requeue(id, false)? }
     let a = f.agent(id)?
     if !shared {
@@ -477,7 +502,9 @@ priv fn claude_adapter(wake: bool, mut args: Vec<str>) needs { std.sys.Fs, std.s
 }
 
 /// A stdio MCP server. Only an attached Claude channel also takes deliveries.
-pub fn cmd_channel(home: str, channel: bool, short: bool) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+/// The plugin names Claude's pid, as a pipe held elsewhere can outlive Claude.
+pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    let owner = std.num.parse_u64(parent) catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
     let poller = std.sys.Poll.open()?
     defer std.sys.Poll.close(mut poller) catch { std.sys.IoError { .. } => () }
     std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
@@ -486,6 +513,9 @@ pub fn cmd_channel(home: str, channel: bool, short: bool) needs { std.sys.Host }
     let ready = false
     loop {
         events.clear()
+        if owner > 1 {
+            std.sys.Process.kill(owner, 0) catch { std.os.Errno { .. } => return }
+        }
         if std.sys.Poll.wait(mut poller, mut events, .Some(300_000_000))? > 0 {
             if std.sys.Stdio.read_in(mut input)? == 0 { return }
             let text = input.to_str() catch { std.Malformed { .. } => continue }

@@ -37,6 +37,13 @@ def until(fn, seconds=8):
     raise AssertionError(f"condition did not hold within {seconds}s")
 
 
+def gone(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+
+
 def git(cwd, *args, fail=False):
     assert home in cwd.resolve().parents or cwd.resolve() == home
     result = subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@invalid",

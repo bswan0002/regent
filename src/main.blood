@@ -68,9 +68,9 @@ priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termina
         "_host" => host(home)?
         "_worker" => worker(home)?
         "_find" => find(home)?
-        "_channel" => cmd_channel(home, true, false)?
-        "_tools" => cmd_channel(home, false, false)?
-        "_opencode" => cmd_channel(home, false, true)?
+        "_channel" => cmd_channel(home, true, false, words.get_cloned(1) ?? "")?
+        "_tools" => cmd_channel(home, false, false, words.get_cloned(1) ?? "")?
+        "_opencode" => cmd_channel(home, false, true, "")?
         "_catalog" => say(tool_catalog(false))?
         "_tool" => {
             if words.len() != 2 { fail Fault { text: "expected a tool name" } }

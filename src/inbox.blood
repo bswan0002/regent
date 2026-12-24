@@ -250,6 +250,52 @@ pub fn Fleet.end_attached_turn(mut f: Fleet, id: str) fails { Fault } {
     f.put_agent(a)
 }
 
+/// Claude can take a channel push into a turn already running, and fires no hook
+/// for it. The push was read there, so it must not start a turn of its own. A
+/// Request stays open, as a turn that a person started never answers one.
+pub fn Fleet.absorb(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if a.begun || a.turn.is_empty() || f.message(a.turn[0])?.read_at == 0 { return }
+    if !a.busy {
+        // Its own turn ran, but the hook that starts one never arrived.
+        a.begun = true
+        a.turn_origin = "regent"
+        return f.put_agent(a)
+    }
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if !m.state.is_open() { continue }
+        if m.kind is .Request {
+            m.state = .Waiting
+            f.put_message(m)
+        } else { f.finish(m, .Done, "", false) }
+    }
+    a.turn = []
+    a.consumed = true
+    f.put_agent(a)
+}
+
+/// A new channel server delivers what the last one lost, without ending a turn
+/// that a person is running meanwhile.
+pub fn Fleet.redeliver(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if a.begun || a.turn.is_empty() || f.message(a.turn[0])?.read_at > 0 { return }
+    f.requeue(id, false)?
+    let b = f.agent(id)?
+    b.busy = a.busy
+    b.turn_origin = if a.busy { a.turn_origin.clone() } else { "" }
+    f.put_agent(b)
+}
+
+/// The person spoke in a TUI: release what waited for them.
+pub fn Fleet.typed(mut f: Fleet, mut a: Agent) fails { Fault } {
+    f.spoken_to(a.id)?
+    a.spent = f.agent(a.id)?.spent
+    a.stopped = false
+    a.stop_reason = ""
+    a.failed_resumes = 0
+}
+
 pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
     f.end_turn(id, ok, text, false)?
 }

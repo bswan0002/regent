@@ -41,7 +41,7 @@ if [ -n "$headless" ]; then
 fi
 
 if [ -e "$REGENT_HOME/plugin-probe" ]; then
-  exec python3 "$(dirname "$0")/../plugin_hooks.py" "$session"
+  exec python3 "$(dirname "$0")/../$(cat "$REGENT_HOME/plugin-probe")" "$session"
 fi
 if [ -e "$REGENT_HOME/test-archive" ]; then
   : > "$seen"

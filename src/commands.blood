@@ -109,7 +109,7 @@ pub fn Fleet.actor(f: Fleet, c: Call) -> str fails { Fault } {
     if !c.message.is_empty() && f.message(c.message)?.to != a.id { fail Fault { text: "wrong delivery for ${a.name}" } }
     if !c.shell.is_empty() && a.harness != "exec" {
         if c.proof.is_empty() || c.shell == UNKNOWN { return UNKNOWN }
-        if c.shell != a.harness || c.proof != a.session { fail Fault { text: "wrong harness session for ${a.name}" } }
+        if c.shell != a.harness || (c.proof != a.session && !a.superseded.contains(c.proof)) { fail Fault { text: "wrong harness session for ${a.name}" } }
     }
     a.id.clone()
 }

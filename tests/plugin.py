@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from scratch import home, run
+from scratch import gone, home, run, until
 
 root = Path(__file__).resolve().parents[1]
 plugin = root / "plugins/regent"
@@ -33,7 +33,18 @@ assert init["result"]["capabilities"] == {"tools": {}}
 assert tools["result"]["tools"] == [] and ping["result"] == {} and off["error"]["code"] == -32601
 assert not (home / "unused").exists()
 
-(home / "plugin-probe").touch()
-run("new", "pilot")
-run("attach", "pilot", "--here")
-assert (home / "scope-passed").exists()
+
+# A pipe that something else holds open must not keep it alive without Claude.
+script = 'sh "$0" channel <&3 >/dev/null & echo $!; sleep .3'
+hold, keep = os.pipe()
+pid = int(subprocess.check_output(["sh", "-c", f"exec 3<&{hold}; {script}", plugin / "hooks/launch.sh"],
+                                  env=env, pass_fds=[hold], timeout=5))
+until(lambda: gone(pid))
+os.close(hold)
+os.close(keep)
+
+for probe, wake in ("plugin_hooks", "hook"), ("plugin_channel", "channel"):
+    (home / "plugin-probe").write_text(probe + ".py")
+    run("new", probe.replace("_", "-"))
+    run("attach", probe.replace("_", "-"), "--here", "--idle-wake", wake, timeout=60)
+    assert (home / (probe + "-passed")).exists()
