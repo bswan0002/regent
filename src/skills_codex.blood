@@ -1,0 +1,105 @@
+namespace regent
+
+/// An enabled skill as Codex lists it. Only the path tells two of one name apart.
+pub struct CodexSkill {
+    pub name: str
+    pub path: str
+    pub description: str
+}
+
+/// The enabled skills in a `skills/list` result. A result with no list is a failure, not an
+/// empty one.
+pub fn codex_skills(result: std.json.Cursor) -> Vec<CodexSkill> fails { Fault, std.json.Bad } {
+    let .Some(folders) = result.opt_field("data")? else { fail Fault { text: "Codex sent no skill list" } }
+    if !(folders.kind()? is .Array) { fail Fault { text: "Codex sent no skill list" } }
+    let found: Vec<CodexSkill> = []
+    while folders.next_elem()? is .Some(folder) {
+        let .Some(skills) = folder.opt_field("skills")? else { continue }
+        while skills.next_elem()? is .Some(s) {
+            let name = s.str_or("name", "")?
+            if name.is_empty() || !s.bool_or("enabled", true)? { continue }
+            found.push(CodexSkill { name, path: s.str_or("path", "")?, description: s.str_or("description", "")? })
+        }
+    }
+    found
+}
+
+/// What the picker offers. A mention has its path only where its name is not enough.
+pub fn codex_mentions(skills: [CodexSkill]) -> Vec<(Mention, str)> {
+    let count: Map<str, u64> = Map.new()
+    for s in skills { count.insert(s.name.clone(), (count.lookup(s.name) ?? 0) + 1) }
+    let out: Vec<(Mention, str)> = []
+    for s in skills {
+        let path = if (count.lookup(s.name) ?? 0) > 1 { s.path.clone() } else { "" }
+        out.push((Mention { kind: "skill", target: s.name.clone(), path, harness: "codex" }, s.description.clone()))
+    }
+    out
+}
+
+/// Asks an app-server of its own, because the Thread's may be gone. It opens no thread, so it
+/// saves no session and runs no turn. Without a thread nothing asks for approval either.
+pub fn discover_codex(dir: str, args: [str], env: [str]) -> Vec<(Mention, str)> needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    // `env` finds codex on the Thread's PATH, not on this process's.
+    let argv: Vec<str> = ["/usr/bin/env", "codex", "app-server", "--listen", "stdio://"]
+    for a in args { argv.push(a.clone()) }
+    argv.push("-c")
+    argv.push("check_for_update_on_startup=false")
+    let cmd = captured(argv)
+    std.sys.in_dir(mut cmd, dir)
+    cmd.env = .Some(env.to_vec())
+    // In this process's group: whoever kills that group also ends codex.
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true
+    })?
+    defer std.sys.IoChild.abort(move child)
+    let queue = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"regent\",\"title\":\"Regent\",\"version\":\"$VERSION\"},\"capabilities\":{\"experimentalApi\":true}}}\n"
+    let sent = 0u64
+    let buf = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let since = std.sys.Clock.now()
+    loop {
+        if std.sys.Clock.now() - since > 30_000_000_000 { fail Fault { text: "Codex did not list its skills in 30 seconds" } }
+        if sent < queue.len() {
+            sent += child.write_some(std.bytes.of_str(queue)[sent..]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => 0
+                // It is ending, which the read below reports.
+                std.sys.IoError { kind: .BrokenPipe, .. } => queue.len() - sent
+                _ => ?
+            }
+        }
+        buf.clear()
+        let n = child.read_stdout_within(mut buf, 20_000_000) catch { std.sys.IoError { kind: .TimedOut, .. } => continue, _ => ? }
+        if n == 0 { fail Fault { text: "Codex ended before it listed its skills" } }
+        for b in buf.view_of() {
+            if b != '\n' {
+                if line.len() >= FRAME_LIMIT { fail Fault { text: "Codex sent an oversize skill list" } }
+                line.push_byte(b)
+                continue
+            }
+            let text = std.sys.decode_utf8_lossy(line.view_of().to_vec())
+            line.clear()
+            let id = answered(text)?
+            if id == 1 {
+                queue = "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"skills/list\",\"params\":{\"cwds\":[${j(dir)}]}}\n"
+                sent = 0
+            }
+            if id == 2 {
+                let skills = try { codex_skills(std.json.Cursor.new(text).field("result")?)? } catch {
+                    std.json.Bad { .. } => fail Fault { text: "Codex sent a malformed skill list" }
+                    _ => ?
+                }
+                return codex_mentions(skills)
+            }
+        }
+    }
+}
+
+/// The request that a line answers, or 0 for a notification or any other output.
+priv fn answered(line: str) -> u64 fails { Fault } {
+    try {
+        let c = std.json.Cursor.new(line)
+        if !c.str_or("method", "")?.is_empty() { return 0 }
+        if c.opt_field("error")? is .Some(e) { fail Fault { text: "Codex cannot list its skills: ${clip(e.str_or("message", "unknown error")?, 200)}" } }
+        c.u64_or("id", 0)?
+    } catch { std.json.Bad { .. } => 0, _ => ? }
+}
