@@ -1577,6 +1577,24 @@ test "a delivery read without its starting hook still ends with its own turn" {
     assert state_of(f, request)? is .Done
 }
 
+test "a prompt that names a waiting Request takes up that one" {
+    let f = world(["a"])
+    let first = ask(mut f, HUMAN, "a", false)?
+    let second = ask(mut f, HUMAN, "a", false)?
+    for id in [first.clone(), second.clone()] {
+        let m = f.message(id)?
+        m.state = .Waiting
+        m.receipt = "receipt-$id"
+        f.put_message(m)
+    }
+    let a = f.agent("a")?
+    f.take_up(mut a, "<channel id=\"another\">typed text")?
+    assert a.turn.is_empty()
+    f.take_up(mut a, "<channel id=\"receipt-$second\">")?
+    assert a.turn == [second.clone()].to_vec()
+    assert state_of(f, second)? is .Running && state_of(f, first)? is .Waiting
+}
+
 test "the transcript tells a scheduled prompt from a typed one" {
     let rows = """
 {"type":"user","promptId":"p1","turnOrigin":"human","message":{"content":"p2"}}

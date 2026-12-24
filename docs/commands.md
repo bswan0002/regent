@@ -109,6 +109,8 @@ A delivery is stuck when an idle TUI has not shown it for a minute. **Later mess
 - `regent detach THREAD` closes the TUI and checks the transcript. The headless Thread then finishes the message and the ones behind it.
 - `regent doctor --fix` keeps the TUI open. It sends the message again unless the transcript shows it, so a harness that was only slow can get it twice.
 
+Regent looks for the message in the transcript and in Claude's own queue. If neither shows it, the message can be lost or only late, and nothing tells the two apart. If it was late, the model sees it twice after `--fix` and can do the work twice. Regent records one answer, from the turn that shows the message first. If a second run would do harm, look at the TUI before you use `--fix`.
+
 ### regent daemon
 
     regent daemon status

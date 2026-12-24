@@ -360,6 +360,23 @@ pub fn Fleet.absorb(mut f: Fleet, id: str) fails { Fault } {
     f.put_agent(a)
 }
 
+/// Claude queued a delivery, and Regent ended its turn before Claude came to it.
+/// The prompt names the Request, so its turn answers that one and no other.
+pub fn Fleet.take_up(mut f: Fleet, mut a: Agent, prompt: str) fails { Fault } {
+    for m in f.open_messages() {
+        if m.to != a.id || !(m.kind is .Request) || !(m.state is .Waiting) { continue }
+        let shown = m.clone()
+        shown.from = f.sender(m.from, a.project)
+        if !prompt.contains(heading(shown)) && (m.receipt.is_empty() || !prompt.contains(m.receipt)) { continue }
+        let taken = m.clone()
+        taken.state = .Running
+        f.put_message(taken)
+        a.turn = [m.id.clone()]
+        f.record_turn(mut a, "started", "")
+        return
+    }
+}
+
 /// The person spoke in a TUI: release what waited for them.
 pub fn Fleet.typed(mut f: Fleet, mut a: Agent) fails { Fault } {
     f.spoken_to(a.id)?
