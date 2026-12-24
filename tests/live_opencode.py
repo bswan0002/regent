@@ -1,14 +1,15 @@
 """The OpenCode driver on the real `opencode`, with the scripted loopback model of live.py.
 
-    python3 tests/live_opencode.py [skills|approvals|abort|settings|background]...
+    python3 tests/live_opencode.py [skills|approvals|abort|settings|background|model|subagent|crossing]...
 
 The model does what the newest prompt says: `TOOL name {json}` calls that tool, `HOLD` waits for
-the test, and anything else is answered with `ack` and the prompt's `#word`.
+the test, a subagent's `LINGER` too, and anything else is answered with `ack` and the prompt's `#word`.
 """
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -21,6 +22,7 @@ from live import until
 requests = []
 held = threading.Event()
 go = threading.Event()
+linger = threading.Event()
 
 
 def words(message):
@@ -33,6 +35,8 @@ def script(messages):
     if last["role"] == "tool":
         return "tool said " + words(last)[:400]
     text = words([m for m in messages if m["role"] == "user"][-1])
+    if "LINGER" in text and "TOOL subagent" not in text:
+        linger.wait(25)
     if "HOLD" in text and not go.is_set():
         held.set()
         go.wait(25)
@@ -257,6 +261,31 @@ def subagent(p):
     print("opencode kept a subagent's approval past two turns and an interrupt, and ran its call", flush=True)
 
 
+def crossing(p):
+    """A subagent asks while the main turn is being interrupted. The person can still answer it."""
+    task = "LINGER TOOL shell " + json.dumps(dict(command="touch crossed", description="child"))
+    p.answer(p.ask("TOOL subagent " + json.dumps(dict(agent="general", description="child", prompt=task, background=True)) + " #sub"))
+    held.clear()
+    mid = p.ask("HOLD #cut")
+    assert held.wait(20)
+    host = p.show()["host"]
+    os.kill(host, signal.SIGSTOP)
+    try:
+        p.r("cancel", mid)  # The host cannot take it yet, so the turn is still being interrupted.
+        linger.set()
+        time.sleep(2)  # The subagent's request reaches the stopped host's socket.
+        assert not p.show()["approvals"]
+    finally:
+        os.kill(host, signal.SIGCONT)
+    item = p.approval()
+    until(lambda: not p.show()["turn"])
+    time.sleep(.5)
+    assert [a["id"] for a in p.show()["approvals"]] == [item["id"]]
+    p.r("approve", item["id"])
+    until(lambda: (p.project / "crossed").exists(), 15)
+    print("opencode kept the request of a subagent that asked during an interrupt, and ran its call", flush=True)
+
+
 def model(p):
     def ran(name, tag):
         p.r("wait", p.r("send", name, "#" + tag, "--ask"), "--timeout", "25")
@@ -283,7 +312,8 @@ def turns(p):
 
 CASES = dict(skills=(skills, "auto"), approvals=(approvals, "manual"), abort=(abort, "manual"),
              settings=(settings, "manual"), background=(background, "bypassPermissions"), model=(model, "manual"),
-             subagent=(subagent, "manual"))
+             subagent=(subagent, "manual"),
+             crossing=(crossing, "manual"))
 
 
 def main():
