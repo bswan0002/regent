@@ -36,8 +36,14 @@ assert not any(i["kind"] == "lost-session" for i in read("_inbox")["items"])
 until(lambda: not show()["host"])
 second = Path(show()["session"])
 assert second != first and second.parent == home / "hosts"
+# A title is not another conversation. A prompt is.
 with second.open("a") as writer:
-    writer.write('{"type":"external"}\n')
+    writer.write('{"type":"session_info","name":"user"}\n')
+assert "titled" in run("send", "pilot", "--wait", "titled")
+assert show()["session"] == str(second) and not show()["conflict"]
+until(lambda: not show()["host"])
+with second.open("a") as writer:
+    writer.write('{"type":"message","id":"theirs","message":{"role":"user","content":"typed elsewhere"}}\n')
 pending = run("send", "pilot", "--ask", "stay queued")
 until(lambda: show()["conflict"])
 assert not show()["host"] and read("show", pending)["held"]

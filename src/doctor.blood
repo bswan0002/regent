@@ -41,7 +41,7 @@ pub fn diagnose(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails 
         let a = f.agent(id)?
         if !a.stuck(f.now) || f.message(a.turn[0])?.read_at > 0 { continue }
         data.stuck.push("${a.name} (${std.text.join(a.turn, ", ")})")
-        if c.words.contains("--fix") { f.recover_file(id)?; f.unstick(id)? }
+        if c.words.contains("--fix") { f.recover_file(id, true)?; f.unstick(id)? }
     }
     result(std.json.encode(data))
 }
