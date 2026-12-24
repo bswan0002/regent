@@ -84,11 +84,14 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     }
     m.delivery = if d.due > f.now { "delayed" } else if d.category == "notice" { "quiet" } else { "queued" }
     if d.to != HUMAN && d.due <= f.now {
+        let waited = f.expired(d.to)
         if d.from == HUMAN {
             f.spoken_to(d.to)?
             f.resolve_notice("dialog/${d.to}")
         }
         let a = f.agent(d.to)?
+        // What the person says to do instead comes before the turn that was cut.
+        if waited && d.from == HUMAN && a.turn.is_empty() { m.now = true }
         if a.stopped || a.conflict || (costly(m) && (a.budget == 0 || (f.open_messages().any { o => o.to == d.to && o.held }))) {
             m.held = true
             m.delivery = "held"
@@ -151,7 +154,7 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
             }
         }
     }
-    if a.attached || f.paused(a.account) {
+    if a.attached || f.paused(a.account) || f.expired(id) {
         for m in mut open { if m.to == id && !f.can_deliver(a, m) { m.held = true } }
     }
     if a.target is .Some(_) {
@@ -254,6 +257,7 @@ pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } 
 priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: bool) fails { Fault } {
     let a = f.agent(id)?
     if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
+    f.expire(mut a, "its turn ended")
     if ok {
         f.recovered(a)
         a.consumed = true
@@ -320,7 +324,6 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
     a.begun = false
     a.interrupt = false
     a.interrupt_sent = false
-    a.approvals = []
     if (a.harness == "exec" || a.restart) && !a.run.is_empty() && !a.attached { a.exit = true }
     a.activity = ""; a.runtime.preview = ""
     a.using_tool = false
@@ -335,10 +338,12 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
 
 pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     let a = f.agent(id)?
+    f.expire(mut a, if crashed { "its host exited" } else { "its turn was cut off" })
+    f.put_agent(a)
     if crashed && a.target is .Some(_) && !a.turn.is_empty() {
         return f.settle(id, false, "the host exited before writing a brief")?
     }
-    if crashed && a.backup is .Some(_) && !a.turn.is_empty() {
+    if crashed && a.backup is .Some(_) && !a.turn.is_empty() && !f.expired(id) {
         let first = f.message(a.turn[0])?
         if ((!a.begun && first.read_at == 0) || first.attempts + 1 >= MAX_ATTEMPTS) && f.rollback(id, "the new host failed")? { return }
     }
@@ -383,7 +388,6 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     a.begun = false
     a.interrupt = false
     a.interrupt_sent = false
-    a.approvals = []
     a.activity = ""; a.runtime.preview = ""
     a.using_tool = false
     a.tools = []
@@ -451,6 +455,7 @@ pub fn Fleet.issue(mut f: Fleet, id: str, op: str, key: str, text: str, data: st
 
 pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     let a = f.agent(id)?
+    f.expire(mut a, "its host exited")
     a.run = ""
     a.host = 0
     a.endpoint = ""
@@ -474,7 +479,6 @@ pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     a.reclaiming = false
     a.exit = false
     a.interrupt_sent = false
-    a.approvals = []
     a.holding = []
     a.background = false
     a.scheduled = 0
@@ -528,7 +532,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             }
             "deferred" => {
                 a.restart = true
-                if a.turn.is_empty() && !a.attached && !a.busy { a.exit = true }
+                if a.turn.is_empty() && !a.attached && !a.busy && a.approvals.is_empty() { a.exit = true }
                 f.put_agent(a)
                 f.record(Entry { event: "settings", thread: id.clone(), text: clip(p.text, 400), status: "restart when idle" })
             }
@@ -562,6 +566,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "typed" | "typed-failed" => {
                 if p.op == "typed" { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
                 else { f.turn_failure(a, p.data, p.text) }
+                f.expire(mut a, "its turn ended")
                 f.record_turn(a, if p.op == "typed" { "done" } else { "failed" }, p.text)
                 a.turn_origin = ""
                 a.busy = false
@@ -580,7 +585,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 f.put_agent(a)
             }
             "approval" => {
-                if a.turn.is_empty() || a.interrupt || a.exit {
+                // Work the harness started itself asks too, so there may be no mail behind this.
+                if a.interrupt || a.exit {
                     f.issue(id, "deny", p.id, "turn ended", "")?
                 } else if a.grants.contains("${p.text}\n${p.data}") {
                     f.issue(id, "allow", p.id, "", "")?
@@ -602,7 +608,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 }
             }
             "withdraw" => {
-                a.approvals = [v.clone() for v in a.approvals if v.key != p.id]
+                f.expire(mut a, "the harness withdrew it", p.id)
                 f.put_agent(a)
             }
             "limit" => {
@@ -660,10 +666,42 @@ pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails
             a.approvals = [v.clone() for v in a.approvals if v.id != key]
             if op == "session" { a.grants.push("${p.tool}\n${p.detail}") }
             f.put_agent(a)
-            return f.issue(id, op, p.key, reason, by)?
+            // The answer names its call: if the host never takes it, that call did not run.
+            return f.issue(id, op, p.key, reason, "${p.tool}: ${clip(p.detail, 200)}")?
         }
     }
     fail Fault { text: "$key is not pending" }
+}
+
+/// Whether a call of this Thread's never ran because its approval expired, and nobody has
+/// spoken to the Thread since. What was cut off meanwhile must not continue by itself.
+pub fn Fleet.expired(f: Fleet, id: str) -> bool { f.opened.contains("expired/$id") }
+
+/// Work that already reached the harness once, and waits for a person after such an expiry.
+/// Other mail still goes.
+pub fn Fleet.cut_off(f: Fleet, m: Message) -> bool { m.deliveries > 0 && f.expired(m.to) }
+
+/// The calls that waited for an answer, or whose answer the host never took, did not run.
+/// With `key`, only that call. Silent when someone stopped, interrupted or attached to the
+/// Thread, as they know, and a TUI asks again itself.
+priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "") {
+    let calls: Vec<str> = []
+    let waiting: Vec<Approval> = []
+    for p in a.approvals {
+        if key.is_empty() || p.key == key { calls.push("${p.tool}: ${clip(p.detail, 200)}") } else { waiting.push(p.clone()) }
+    }
+    let pending: Vec<Action> = []
+    for p in a.pending {
+        let answer = (p.op == "allow" || p.op == "session" || p.op == "deny") && !p.data.is_empty()
+        if answer && (key.is_empty() || p.id == key) { calls.push(p.data.clone()) } else { pending.push(p.clone()) }
+    }
+    a.approvals = move waiting
+    a.pending = move pending
+    if calls.is_empty() || a.interrupt || a.stopped || a.archived || a.attached || a.yield_until > f.now { return }
+    let text = std.text.join(calls, "; ")
+    f.record(Entry { thread: a.id.clone(), event: "approval", status: "expired", text: reason.clone(), detail: text.clone() })
+    f.notice(Alert { key: "expired/${a.id}", kind: "approval-expired", thread: a.id.clone(), sticky: true,
+        summary: "${a.name}'s approval expired before its call could run ($reason). $text", how: "send ${a.id} a message saying what to do next" })
 }
 
 /// Prepare a prompt or a control action. Only a committed action can leave the daemon.
@@ -679,7 +717,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
         a.pending = []
         f.put_agent(a)
     }
-    if a.restart && !a.run.is_empty() && !a.attached && !a.busy && a.turn.is_empty() { a.exit = true }
+    if a.restart && !a.run.is_empty() && !a.attached && !a.busy && a.turn.is_empty() && a.approvals.is_empty() { a.exit = true }
     let handoff = a.yield_until > f.now && !a.shared()
     if !a.run.is_empty() && (a.exit || a.stopped || a.archived || (handoff && (a.hurry || a.turn.is_empty() || !a.using_tool || f.now + 15_000 >= a.yield_until))) {
         if !a.close_sent {
@@ -733,7 +771,7 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
     let turn = f.claim(id)?
     if !turn.is_empty() {
         f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, turn[0].receipt, f.skill_input(a,turn)?)?
-    } else if !a.attached && a.yield_until <= f.now && !a.busy && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || a.expired(f.now)) {
+    } else if !a.attached && a.yield_until <= f.now && !a.busy && a.approvals.is_empty() && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || a.expired(f.now)) {
         a.exit = true
         f.put_agent(a)
         f.issue(id, "close", "", "", "")?
@@ -746,6 +784,7 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
     let a = f.agent(id)?
     a.stopped = true
     a.stop_reason = reason.clone()
+    f.expire(mut a, "")
     if !a.brief_id.is_empty() {
         f.finish(f.message(a.brief_id)?, .Cancelled, reason, false)
         a.brief_id = ""
@@ -755,6 +794,7 @@ pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fa
     if !archive { a.briefing = f.stop_summary(a, by, reason) }
     if archive {
         f.resolve_notice("turn/$id")
+        f.resolve_notice("expired/$id")
         a.archived = true
         a.archived_at = f.now
         a.layout_job = ""
@@ -806,6 +846,11 @@ pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } 
 }
 
 pub fn Fleet.spoken_to(mut f: Fleet, id: str) fails { Fault } {
+    f.resolve_notice("expired/$id")
+    f.release(id)?
+}
+
+priv fn Fleet.release(mut f: Fleet, id: str) fails { Fault } {
     for child in f.subtree(id) {
         let _ = f.refill(child, child == id)?
     }
@@ -822,7 +867,8 @@ pub fn Fleet.release_due(mut f: Fleet) fails { Fault } {
         let m = msg.to_owned()
         if m.to != HUMAN {
             let a = f.agent(m.to)?
-            if m.from == HUMAN && !a.stopped { f.spoken_to(m.to)? }
+            // Written before whatever has expired since, so it says nothing about that.
+            if m.from == HUMAN && !a.stopped { f.release(m.to)? }
             m.held = a.stopped || (costly(m) && a.budget == 0)
         }
         m.delivery = if m.held { "held" } else { "queued" }

@@ -166,7 +166,7 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         } else if f.agents.get_view(id) is .Some(a) && !a.archived && !a.stopped {
             if m.held && a.budget == 0 {
                 items.push(Alert { key: "budget/$id", kind: "budget", thread: id.clone(), summary: "${a.name} spent its wake budget", how: "budget $id --reset or speak to ${a.name}" })
-            } else if m.kind is .Request && !m.question && a.turn.is_empty() && !a.busy && a.holding.is_empty() && !a.once && !m.held && elapsed(f.now, start, cfg.request_ms) {
+            } else if m.kind is .Request && !m.question && !f.cut_off(m) && a.turn.is_empty() && !a.busy && a.holding.is_empty() && !a.once && !m.held && elapsed(f.now, start, cfg.request_ms) {
                 items.push(Alert { key: "request/$mid", kind: "request-stalled", thread: id, summary: label, request: mid.clone(), action: mid.clone(), how: "inspect requests $mid or cancel $mid" })
             }
         }

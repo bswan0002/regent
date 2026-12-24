@@ -1,0 +1,88 @@
+"""An approval whose process dies expires, and only a person sets its turn going again."""
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+
+# The daemon that the first command starts passes this on to its hosts.
+os.environ["REGENT_CLAUDE_SDK"] = str(Path(__file__).with_name("expiry.mjs"))
+from scratch import home, read, run, until
+
+
+def items(kind):
+    return [i for i in read("_inbox")["items"] if i["kind"] == kind]
+
+
+def prompts():
+    path = home / "prompts"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def blocked(text="need approval"):
+    mid = run("send", "bot", "--ask", text)
+    call, = until(lambda: read("_inbox")["approvals"])
+    return mid, call["id"]
+
+
+def crash():
+    # This scratch daemon started that host and recorded its pid.
+    os.kill(read("show", "bot")["host"], signal.SIGKILL)
+
+
+def stays_put(mid, count):
+    end = time.monotonic() + 2
+    while time.monotonic() < end:
+        assert len(prompts()) == count, prompts()[count:]
+        time.sleep(.2)
+    assert read("show", mid)["state"] == "Queued"
+    item, = items("approval-expired")
+    assert "Bash" in item["summary"] and "pwd" in item["summary"], item
+
+
+def killed():
+    mid, call = blocked()
+    run("daemon", "restart")
+    assert read("_inbox")["approvals"][0]["id"] == call
+    crash()
+    until(lambda: items("approval-expired"), 15)
+    assert not read("_inbox")["approvals"] and not items("approval")
+    assert "not pending" in run("approve", call, fail=True)
+    stays_put(mid, 1)
+    run("daemon", "restart")
+    run("budget", "bot", "--reset")
+    stays_put(mid, 1)
+    run("new", "other", "-H", "none")
+    run("send", "bot", "from an agent", actor="other")
+    until(lambda: len(prompts()) == 2)
+    stays_put(mid, 2)
+    run("send", "bot", "use another path")
+    until(lambda: len(prompts()) == 4)
+    assert "use another path" in prompts()[2] and "Continue where you left off" in prompts()[3]
+    assert not items("approval-expired")
+    call, = until(lambda: read("_inbox")["approvals"])
+    run("approve", call["id"])
+    assert run("wait", mid, "--timeout", "5") == "allow"
+
+
+def stopped():
+    mid, _ = blocked()
+    run("daemon", "stop")
+    until(lambda: items("approval-expired"))
+    stays_put(mid, 1)
+
+
+def alone():
+    mid, call = blocked("alone")
+    assert read("show", mid)["state"] == "Waiting"
+    run("approve", call)
+    assert run("wait", mid, "--timeout", "5") == "alone allow"
+    mid, call = blocked("alone again")
+    crash()
+    until(lambda: items("approval-expired"), 15)
+    assert len(prompts()) == 2 and read("show", mid)["state"] == "Waiting"
+
+
+run("new", "bot")
+{"killed": killed, "stopped": stopped, "alone": alone}[sys.argv[1]]()

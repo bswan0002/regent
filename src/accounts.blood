@@ -69,7 +69,7 @@ pub fn Fleet.paused(f: Fleet, account: str) -> bool {
 /// A person can test an account before the timer expires, without also delivering
 /// the work already waiting there. A successful turn clears even an indefinite pause.
 pub fn Fleet.can_deliver(f: Fleet, a: Agent, m: Message) -> bool {
-    (!a.attached || m.usage.is_empty()) && (!f.paused(a.account) || (m.from == HUMAN && m.usage.is_empty()))
+    !f.cut_off(m) && (!a.attached || m.usage.is_empty()) && (!f.paused(a.account) || (m.from == HUMAN && m.usage.is_empty()))
 }
 
 pub fn Fleet.lift(mut f: Fleet, account: str, success: bool) {
