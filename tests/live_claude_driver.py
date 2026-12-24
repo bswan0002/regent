@@ -1,6 +1,6 @@
 """Drive the installed Claude Code through skills, dialogs, permissions and background work.
 
-    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background|asks|queue]
+    REGENT_CLAUDE_SDK=PATH/sdk.mjs python3 tests/live_claude_driver.py [skills|dialogs|background|asks|closes|queue]
 """
 import json
 from pathlib import Path
@@ -283,6 +283,23 @@ def asks():
         print("an interrupt stopped the agent, its approval and its hold", flush=True)
 
 
+def closes():
+    """Claude runs on for seconds after its host closes it, so the host has to stop its work first."""
+    for word, state in [("RUN_ONE", "Running"), ("START_ASKER", "Waiting")]:
+        with live.scratch("claude") as (r, project, env):
+            turn_over.set()
+            show, _, _ = pilot(r)
+            mid = r("send", "pilot", word, "--ask")
+            live.until(lambda: json.loads(r("inbox", "--json"))["approvals"] and json.loads(r("show", mid))["state"] == state)
+            threading.Event().wait(.5)
+            seen = len(requests)
+            r("stop", "pilot")
+            live.until(lambda: not show()["host"])
+            threading.Event().wait(3)
+            assert len(requests) == seen, (word, len(requests) - seen, requests[seen][-300:])
+            print("no model request after a close during", word, flush=True)
+
+
 def queue():
     with live.scratch("claude") as (r, project, env):
         show, ask, _ = pilot(r)
@@ -306,5 +323,5 @@ def queue():
             print("interrupted" if urgent else "late steer", ran, flush=True)
 
 
-for part in sys.argv[1:] or ["skills", "dialogs", "background", "asks", "queue"]:
-    {"skills": skills, "dialogs": dialogs, "background": background, "asks": asks, "queue": queue}[part]()
+for part in sys.argv[1:] or ["skills", "dialogs", "background", "asks", "closes", "queue"]:
+    {"skills": skills, "dialogs": dialogs, "background": background, "asks": asks, "closes": closes, "queue": queue}[part]()

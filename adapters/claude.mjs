@@ -46,7 +46,7 @@ async function call(verb, input = "") {
   }
 }
 
-let ack = 0, number = 0, active = false, interrupted = false, closing = false
+let ack = 0, number = 0, active = false, background = false, interrupted = false, closing = false
 const events = [], decisions = new Map(), wakeups = new Set()
 let childClosed = Promise.resolve(), effortPinned = false, stderrTail = "", lost = ""
 const emit = (op, text = "", id = "", data = "") => events.push({ op, text, id, data })
@@ -154,6 +154,7 @@ async function observe(query) {
         active = running = true
       }
       if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
+        background = !!msg.tasks?.length
         emit("background", "", "", JSON.stringify(msg.tasks || []))
       }
       if (msg.type === "system" && msg.subtype === "commands_changed") note(msg.commands || [])
@@ -350,6 +351,11 @@ try {
           active = interrupted = false
           break
         case "close":
+          // Claude works on for seconds after a close, past a call that it can no longer ask about.
+          if (active || background) {
+            interrupted = active
+            await within(q.interrupt({ cancelQueued: true }), "the interrupt", 2_000).catch(error => console.error(String(error)))
+          }
           closing = true
           wake?.()
           q.close()

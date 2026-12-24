@@ -59,11 +59,11 @@ export function query({ prompt, options }) {
     initializationResult: async () => ({ commands: first }),
     reloadSkills: async () => { if (plan().broken) throw new Error("no reload"); commands = plan().commands; return { skills: [] } },
     supportedCommands: async () => commands,
-    async interrupt() { cut = true },
+    async interrupt() { cut = true; log("control", "interrupt") },
     async setModel(value) { log("model", value) },
     async setPermissionMode(value) { log("permission", value) },
     async applyFlagSettings(value) { log("flags", value) },
-    close() { closed = true },
+    close() { if (!closed) log("control", "close"); closed = true },
   })
 }
 """)
@@ -201,3 +201,13 @@ after = read("show", "pilot")
 assert after["session"] != before["session"] and after["superseded"] == [before["session"]], after["superseded"]
 assert "could not be resumed" in seen("prompt")[-1][0]
 print("settings applied live, and a lost session replaced", flush=True)
+
+# A turn is interrupted before its Claude is closed, which works on for a while.
+(home / "go").unlink(missing_ok=True)
+run("send", "pilot", "hold on")
+until(lambda: read("show", "pilot")["begun"])
+had = len(seen("control"))
+run("stop", "pilot")
+until(lambda: not read("show", "pilot")["host"])
+assert seen("control")[had:] == ["interrupt", "close"], seen("control")[had:]
+print("a stop interrupts the turn, then closes Claude", flush=True)
