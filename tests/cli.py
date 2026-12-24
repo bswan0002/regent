@@ -31,8 +31,10 @@ make("dead", "exit 7")
 c = call("thing", "a b", "--help", "--unknown", "--", "--json", data="payload")
 assert (c.stdout,c.stderr,c.returncode) == ("a b|--help|--unknown|--|--json|\npayload","side\n",19), c
 assert call("dead").returncode == 7
-assert call("foo/bar").returncode == 2
-assert call("--log-level", "info", "thing").returncode == 2
+# A hook that tolerates 2 must still hear of every mistake, whoever finds it.
+for args in [("foo/bar",), ("--log-level", "info", "thing"), ("nothing",)]:
+    c = call(*args)
+    assert c.returncode == 1 and c.stderr.startswith("regent: "), c
 assert not (home/"generation").exists()
 with subprocess.Popen([cli, "term"], stdout=subprocess.PIPE, cwd=home, text=True) as sleeper:
     assert sleeper.stdout.readline().strip() == "waiting"
@@ -56,10 +58,11 @@ for shell in ("bash", "fish", "zsh", "powershell", "pwsh", "sh"):
 assert not (home / "generation").exists()
 assert "terminal" in run("new", "--wizard", fail=True)
 assert read("list") == []
-for args in [("new","foo","--bad"),("daemon","bad"),("wait",),("set","unknown"),("send","x","--mode")]:
+for args in [("new","foo","--bad"),("daemon","bad"),("wait",),("set","unknown"),("send","x","--mode"),
+             ("wait","m999","--timeout","1s"),("archive","unknown","--if-idle"),("detach","unknown")]:
     c = call(*args, "--json")
     assert c.stdout, c
-    assert c.returncode and json.loads(c.stdout)["error"] and not c.stderr, c
+    assert c.returncode == 1 and json.loads(c.stdout)["error"] and not c.stderr, c
 
 # Wizard arguments are single fields. A cancelled review must do no work.
 for name, answer in [("cancelled","n"),("tester","y")]:
@@ -83,7 +86,7 @@ for name, answer in [("cancelled","n"),("tester","y")]:
                 child.wait(timeout=4)
 assert [t["name"] for t in read("list")] == ["tester"]
 mid = run("send","tester","--ask","-",data="line one\nline two")
-assert json.loads(run("wait", mid, "--json", "--timeout", "1s", fail=True))["error"].endswith(mid)
+assert json.loads(run("wait", mid, "--json", "--timeout", "1s", fail=2))["error"].endswith(mid)
 assert read("next","tester")[0]["body"] == "line one\nline two"
 assert read("settle","tester",data="ack")["ok"]
 assert read("wait", mid)["reply"] == "ack"

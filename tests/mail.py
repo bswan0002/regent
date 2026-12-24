@@ -213,13 +213,13 @@ def archive_guard():
             assert read("show", n)["attached"]
             if n == "viewer":
                 run("archive", parent, actor="opener", fail=True)
-                run("archive", parent, "--if-idle", actor="opener", fail=True)
+                run("archive", parent, "--if-idle", actor="opener", fail=2)
                 run("set", n, "--parent", "opener")
                 run("archive", parent)
                 assert read("show", child)["attached"]
                 run("archive", child, "--force", actor="opener")
             elif n == "recent":
-                run("archive", parent, "--if-idle", fail=True)
+                run("archive", parent, "--if-idle", fail=2)
                 assert read("show", child)["attached"]
                 run("archive", parent, "--if-idle", "--force")
             else:

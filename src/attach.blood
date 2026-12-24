@@ -132,6 +132,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         if args.has("--layout") { fail Fault { text: "--here and --layout cannot be combined" } }
         let a = f.find_thread(scope, one(args, "thread")?)?
         if cmd == "detach" {
+            if a.closing_tui { return result("detaching") }
             let opening = !a.attached && (a.yield_until > f.now || !a.layout_job.is_empty())
             if (a.attached || opening) && actor != HUMAN && !args.has("--force") && (a.attached_by == HUMAN || (a.attached && a.user_at >= a.viewer_at)) {
                 return declined("left the human's TUI open")

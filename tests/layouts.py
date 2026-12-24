@@ -99,11 +99,12 @@ def layouts():
     assert not read("_inbox")["items"]
     run("attach", bot, "--focus")
     assert "focus -s block:fixture" in (home / "rex-log").read_text()
-    assert "human" in run("detach", bot, actor=parent, fail=True)
+    assert "human" in run("detach", bot, actor=parent, fail=2)
     assert run("send", bot, "finish", "--wait") == "from the TUI"
     done(bot)
     run("detach", bot)
-    run("detach", bot)
+    # The human's TUI is already closing or closed, so there is nothing left to keep open.
+    run("detach", bot, actor=parent)
     run("send", bot, 'sh: "$REGENT_CLI" send human note-to-read', "--wait")
     def unread():
         return any(item["body"] == "note-to-read" for item in read("_inbox")["messages"])
@@ -284,7 +285,7 @@ else:
     run("new", "remote")
     run("attach", "remote", actor="owner")
     until(lambda: read("show", "remote")["user_at"])
-    assert "human" in run("detach", "remote", actor="owner", fail=True)
+    assert "human" in run("detach", "remote", actor="owner", fail=2)
     until(lambda: (home / "inspected").exists())
     assert read("show", "remote")["attached"]
     (home / "block-closed").touch()

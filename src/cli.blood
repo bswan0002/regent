@@ -226,11 +226,11 @@ pub fn wizard(mut args: Vec<str>) -> bool needs { std.sys.Stdio } fails { std.sy
     answer == "yes" || answer == "y"
 }
 
-pub fn cli_failure(words: [str], text: str, code: u8) -> u8 needs { std.sys.Stdio } {
+pub fn cli_failure(words: [str], text: str) -> u8 needs { std.sys.Stdio } {
     if option_given(words, "--json") {
         say("{\"error\":${j(text)}}") catch { std.sys.IoError { .. } => () }
     } else { std.sys.Stdio.eprintln("regent: $text") }
-    code
+    1
 }
 
 test "global flags stop at command data and are not option values" {

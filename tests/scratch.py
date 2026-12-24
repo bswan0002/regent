@@ -13,12 +13,13 @@ os.environ.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TER
 
 
 def run(*args, cwd=None, actor=None, data=None, fail=False, timeout=15, env=None):
+    """Every failure exits 1. Pass fail=2 where Regent leaves a TUI, a Thread or a wait as it is."""
     variables = dict(os.environ, **(env or {}))
     if actor:
         variables["REGENT_AGENT"] = actor
     result = subprocess.run([cli, *args], cwd=cwd or home, env=variables, input=data,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
-    assert bool(result.returncode) == fail, (args, result.returncode, result.stderr, result.stdout[:300])
+    assert result.returncode == int(fail), (args, result.returncode, result.stderr, result.stdout[:300])
     return (result.stderr or result.stdout).strip() if fail else result.stdout.strip()
 
 

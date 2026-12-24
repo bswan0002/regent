@@ -156,7 +156,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
             else { "${a.name}: $left/$limit wakes, $held held, $released released" })
     }
     let work: Vec<str> = []
-    if !a.barrier.is_empty() && cmd != "stop" { fail Fault { text: "waiting for ${a.barrier}" } }
+    if !a.barrier.is_empty() && cmd != "stop" { return if args.has("--if-idle") { declined("waiting for ${a.barrier}") } else { problem("waiting for ${a.barrier}") } }
     if cmd == "unarchive" {
         if a.archived {
             if (try f.find_thread(a.project, a.name)).is_ok() { fail Fault { text: "${a.name} is taken" } }
@@ -195,7 +195,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
         let close: Vec<str> = []
         for key in tree {
             let t = f.agent(key)?
-            if !t.barrier.is_empty() && archiving { fail Fault { text: "waiting for ${t.barrier}" } }
+            if !t.barrier.is_empty() && archiving { return if idle { declined("waiting for ${t.barrier}") } else { problem("waiting for ${t.barrier}") } }
             if idle {
                 if t.busy || !t.turn.is_empty() || !t.approvals.is_empty() { return declined("${t.name} is busy") }
                 for m in f.open_messages() {

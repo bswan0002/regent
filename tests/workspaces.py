@@ -214,6 +214,8 @@ echo restored > restored
         # The daemon stays responsive during an external workspace command.
         assert read("list", "--all")
         assert not pending.done()
+        assert "waiting for" in run("archive", "example:command", "--if-idle", fail=2)
+        assert "waiting for" in run("archive", "example:command", fail=True)
         run("daemon", "restart")
         thread = pending.result()
     path = Path(thread["dir"])

@@ -5,11 +5,11 @@ pub fn main() -> u8 needs { std.sys.Host } {
     try {
         provide { std.tasks.PoolTasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
     } catch {
-        Fault { text } => cli_failure(words, text, 2)
+        Fault { text } => cli_failure(words, text)
         std.sys.IoError { kind: .BrokenPipe, .. } => 0
-        std.sys.IoError { kind: .Denied, path } => cli_failure(words, "permission denied: $path\nIf this runs in a sandbox, see Sandboxes in README.md.", 1)
-        std.sys.IoError { kind, path } => cli_failure(words, "$kind: $path", 1)
-        std.os.Errno { code } => cli_failure(words, "system error $code", 1)
+        std.sys.IoError { kind: .Denied, path } => cli_failure(words, "permission denied: $path\nIf this runs in a sandbox, see Sandboxes in README.md.")
+        std.sys.IoError { kind, path } => cli_failure(words, "$kind: $path")
+        std.os.Errno { code } => cli_failure(words, "system error $code")
     }
 }
 
