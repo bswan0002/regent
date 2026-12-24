@@ -1,7 +1,7 @@
 namespace regent
 
 priv const READ_MS: u64 = 30_000
-priv const SAME_READS: u64 = 5
+priv const SAME_READS: u64 = 10
 
 /// The skills OpenCode has in `dir`, from a server of its own without a session.
 /// `env` is the whole environment and `args` are the role's. The server stays in
@@ -29,6 +29,7 @@ pub fn discover_opencode(dir: str, args: [str], env: [str]) -> Vec<(Mention, str
     let same = 0u64
     while now_ms() < deadline {
         let plugins = local.listed("/api/plugin?$place")?
+        quiet_wait(mut child, 50)?
         let skills = local.listed("/api/skill?$place")?
         let state = open_state(plugins, skills) catch { std.json.Bad { .. } => fail Fault { text: "OpenCode sent no skill list" } }
         same = if state.is_empty() { 0 } else if state == last { same + 1 } else { 1 }
@@ -36,7 +37,7 @@ pub fn discover_opencode(dir: str, args: [str], env: [str]) -> Vec<(Mention, str
             return opencode_skills(skills) catch { std.json.Bad { .. } => fail Fault { text: "OpenCode sent no skill list" } }
         }
         last = state
-        quiet_wait(mut child, 100)?
+        quiet_wait(mut child, 50)?
     }
     fail Fault { text: "OpenCode's skills did not settle in ${READ_MS / 1000} seconds" }
 }
