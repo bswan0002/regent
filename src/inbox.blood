@@ -482,6 +482,8 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 a.born = true
                 a.endpoint = p.data.clone()
                 a.credential = p.id.clone()
+                // An extension can move pi to another file, where its receipts then are.
+                if a.harness == "pi" && !p.text.is_empty() { a.transcript = a.session.clone() }
                 f.put_agent(a)
             }
             "begun" => {

@@ -1,0 +1,38 @@
+namespace regent
+
+priv fn holding(items: [PiInput]) -> Pi { Pi { agent: Agent { name: "a", harness: "pi", dir: "/" }, waiting: items.to_vec() } }
+
+test "pi echoes match by text and time, and an unknown echo leaves its candidates unresolved" {
+    let pi = holding([
+        PiInput { receipt: "one", text: "/skill:map there", written: 10 }
+        PiInput { receipt: "two", text: "/skill:map here", steer: true, written: 20 }
+    ])
+    assert pi.echoed("<skill name=\"map\" location=\"/x\">\nbody\n\n</skill>\n\nthere\n</skill>\n\nhere", 21) == "two"
+    assert pi.waiting.len() == 1 && !pi.waiting[0].unsure
+    // Older than the input, so it cannot be a rewritten form of it.
+    assert pi.echoed("an extension's own message", 9) == "" && !pi.waiting[0].unsure
+    assert pi.echoed("rewritten", 30) == "" && pi.waiting[0].unsure
+    let twins = holding([PiInput { receipt: "a", text: "same", written: 1 }, PiInput { receipt: "b", text: "same", written: 5 }, PiInput { receipt: "c", text: "other", written: 5 }])
+    assert twins.echoed("same", 3) == "a"
+    twins.waiting.push(PiInput { receipt: "d", text: "same", written: 6 })
+    assert twins.echoed("same", 7) == "" && twins.waiting.len() == 3
+    assert twins.waiting[0].unsure && !twins.waiting[1].unsure && twins.waiting[2].unsure
+}
+
+test "pi gets a skill command only for one listed skill from the selected file" {
+    let pick = Mention { kind: "skill", target: "map", path: "/s/map/SKILL.md", harness: "pi" }
+    let skill = r#"{"name":"skill:map","source":"skill","sourceInfo":{"path":"/s/map/SKILL.md"}}"#
+    assert pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill]}"), pick)?
+    assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[]}"), pick)?
+    assert !pi_has_skill(std.json.Cursor.new("{}"), pick)?
+    for source in ["extension", "prompt"] {
+        let other = "{\"name\":\"skill:map\",\"source\":\"$source\"}"
+        assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$other]}"), pick)?
+        assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$other,$skill]}"), pick)?
+        assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill,$other]}"), pick)?
+    }
+    pick.path = "/elsewhere/SKILL.md"
+    assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill]}"), pick)?
+    pick.path = ""
+    assert pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill]}"), pick)?
+}

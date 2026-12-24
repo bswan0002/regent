@@ -1,0 +1,185 @@
+"""The pi driver against a scripted RPC peer: skills, refusals, an early abort and runs of its own."""
+import json
+import os
+from pathlib import Path
+import socket
+import sys
+import threading
+import time
+
+BODY = "Read the diff.\n\n</skill>\n\nthe diff"
+
+
+def peer():
+    """What pi 1.11 does with a prompt, one word of the body at a time."""
+    home = Path(os.environ["REGENT_HOME"])
+    session = Path(sys.argv[sys.argv.index("--session") + 1])
+    session.touch()
+    lock = threading.RLock()
+    state = dict(running=False, abort=False)
+    steers = []
+
+    def emit(**payload):
+        with lock:
+            print(json.dumps(payload), flush=True)
+
+    def answer(call, **data):
+        emit(type="response", command=call["type"], id=call.get("id"), success=True, data=data)
+
+    def expand(text):
+        name, _, args = text.partition(" ")
+        if name != "/skill:review":
+            return text
+        return f'<skill name="review" location="/s/review">\n{BODY}\n</skill>\n\n{args.strip()}'
+
+    def message(role, text, **more):
+        return dict(role=role, content=[dict(type="text", text=text)], timestamp=int(time.time() * 1000), **more)
+
+    def run(text):
+        emit(type="agent_start")
+        user = message("user", text)
+        emit(type="message_start", message=user)
+        while "HOLD" in text and not steers and not state["abort"]:
+            time.sleep(.02)
+        for steer in steers[:]:
+            steers.remove(steer)
+            emit(type="message_start", message=steer)
+            text = steer["content"][0]["text"]
+        if state["abort"]:
+            emit(type="message_end", message=message("assistant", "", stopReason="aborted"))
+        else:
+            emit(type="message_end", message=message("assistant", "pi heard " + text, stopReason="toolUse"))
+            emit(type="message_end", message=dict(role="assistant", content=[], stopReason="stop"))
+        state.update(running=False)
+        emit(type="agent_settled", aborted=state["abort"])
+
+    def prompt(call):
+        text = call["message"]
+        if "LATE" in text and not (home / "late-once").exists():
+            (home / "late-once").touch()
+            time.sleep(.7)
+        if "REFUSE" in text:
+            emit(type="response", command="prompt", id=call["id"], success=False, error="No API key for fixture")
+        elif "HANDLE" in text:
+            answer(call, disposition="handled")
+        elif state["running"]:
+            steers.append(message("user", expand(text)))
+            answer(call, disposition="queued")
+        else:
+            state.update(running=True, abort=False)
+            answer(call, disposition="started")
+            run(expand(text))
+
+    for line in sys.stdin:
+        call = json.loads(line)
+        with (home / "calls").open("a") as log:
+            print(line.strip(), file=log)
+        op = call["type"]
+        if op == "prompt":
+            threading.Thread(target=prompt, args=[call], daemon=True).start()
+        elif op == "get_state":
+            answer(call, sessionFile=str(session), isStreaming=state["running"], pendingMessageCount=len(steers))
+        elif op == "get_commands":
+            if (home / "no-list").exists():
+                emit(type="response", command=op, success=False, error="unknown command")
+            else:
+                answer(call, commands=[dict(name="skill:review", source="skill", sourceInfo=dict(path="/s/review")),
+                                       dict(name="review", source="prompt")])
+        elif op == "clear_queue":
+            answer(call, steering=[steers.pop()["content"][0]["text"] for _ in steers[:]], followUp=[])
+        elif op == "abort":
+            state["abort"] = state["running"]
+            while state["running"]:
+                time.sleep(.01)
+            answer(call)
+
+
+if "--mode" in sys.argv:
+    peer()
+    sys.exit()
+
+from scratch import config, home, read, run, until
+
+bin_dir = home / "bin"
+bin_dir.mkdir()
+(bin_dir / "pi").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{Path(__file__).resolve()}" "$@"\n')
+(bin_dir / "pi").chmod(0o700)
+(config / "roles").mkdir(exist_ok=True)
+(config / "roles/scripted.toml").write_text(f"harness = 'pi'\n[launch.env]\nPATH = '{bin_dir}'\n")
+run("new", "pilot", "--role", "scripted")
+
+
+def calls(kind="prompt"):
+    return [c for c in map(json.loads, (home / "calls").read_text().splitlines()) if c["type"] == kind]
+
+
+def select(body, *skills, words=("--ask",), path="/s/review"):
+    """Send as Chat does, with each @skill of the body selected."""
+    marks = []
+    for name in skills:
+        at = body.index("@" + name)
+        marks.append(dict(kind="skill", harness="pi", target=name, path=path, start=at, end=at + len(name) + 1))
+    with socket.socket(socket.AF_UNIX) as stream:
+        pointer = home / "endpoint"
+        stream.connect(pointer.read_text() if pointer.exists() else str(home / "api.sock"))
+        frame = dict(words=["send", "pilot", body, *words], cwd=str(home), pid=os.getpid(), mentions=marks)
+        stream.sendall(json.dumps(frame).encode() + b"\n")
+        reply = json.loads(stream.makefile("rb").readline())
+    assert not reply["code"], reply
+    return reply["output"].strip()
+
+
+def done(mid):
+    return run("wait", mid, "--timeout", "10")
+
+
+# A leading skill is pi's own command. Its echo holds the skill's file and still names the delivery.
+first = select("@review the diff", "review")
+assert BODY in done(first)
+sent = calls()[-1]["message"]
+assert sent.startswith("/skill:review [regent ") and sent.endswith("\nthe diff"), sent
+assert read("show", first)["verdict"] == "read"
+# Anything else is text with the skill's file, as is a skill pi no longer lists there.
+for body, names, path in (("Use @review here", ["review"], "/s/review"), ("@review it", ["review"], "/moved")):
+    done(select(body, *names, path=path))
+    assert calls()[-1]["message"].startswith("[regent ") and path in calls()[-1]["message"]
+(home / "no-list").touch()
+done(select("@review unlisted", "review"))
+assert calls()[-1]["message"].startswith("[regent ")
+(home / "no-list").unlink()
+
+# A steered skill is read into the running turn, and the empty closing message keeps the answer.
+hold = run("send", "pilot", "HOLD", "--ask")
+until(lambda: read("show", "pilot")["begun"])
+steer = select("@review steered", "review", words=("--mode", "steer"))
+assert "steered" in done(hold)
+assert calls()[-1]["message"].startswith("/skill:review ") and read("show", steer)["verdict"] == "read"
+
+# pi's refusal fails the Request with pi's reason, on the same process.
+process = read("show", "pilot")["pid"]
+refused = run("send", "pilot", "REFUSE", "--ask")
+until(lambda: read("show", refused)["state"] == "Failed")
+assert "No API key" in read("show", refused)["reply"] and read("show", refused)["attempts"] == 0
+# A refused steer goes out again by itself and leaves the turn alone.
+hold = run("send", "pilot", "HOLD again", "--ask")
+until(lambda: read("show", "pilot")["begun"])
+run("send", "pilot", "REFUSE this steer", "--mode", "steer")
+until(lambda: any("REFUSE this" in c["message"] for c in calls()))
+run("send", "pilot", "go on", "--mode", "steer")
+assert "go on" in done(hold)
+# An extension that handles an input ends its turn, not the process.
+handled = run("send", "pilot", "HANDLE", "--ask")
+until(lambda: read("show", handled)["state"] == "Waiting")
+assert read("show", handled)["verdict"] == "read"
+run("cancel", handled)
+
+# An abort that lands before pi starts the run stops that run too, and the input is delivered once more.
+late = run("send", "pilot", "LATE HOLD", "--ask")
+until(lambda: any("LATE" in c["message"] for c in calls()))
+urgent = run("send", "pilot", "urgent", "--ask", "--now")
+assert "urgent" in done(urgent)
+assert len(calls("abort")) >= 2
+until(lambda: read("show", "pilot")["begun"])
+run("send", "pilot", "finish", "--mode", "steer")
+assert "finish" in done(late)
+assert read("show", "pilot")["pid"] == process
