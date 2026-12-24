@@ -599,12 +599,7 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
     let poll_at = 0u64
     loop {
         if !x.ready && now_ms() > deadline { fail Fault { text: "no Codex thread within 25 seconds: ${tail(errors)?}" } }
-        for line in x.web.read(fd)? {
-            x.event(fd, mut link, line) catch {
-                std.json.Bad { .. } => fail Fault { text: "malformed Codex event: ${clip(line, 256)}" }
-                _ => ?
-            }
-        }
+        x.hear(fd, mut link)?
         if x.web.open && !initialized {
             initialized = true
             x.request(fd, "initialize", "{\"clientInfo\":{\"name\":\"regent\",\"title\":\"Regent\",\"version\":\"$VERSION\"},\"capabilities\":{\"experimentalApi\":true}}")?
@@ -621,8 +616,19 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
         }
         if x.ready && now_ms() >= poll_at {
             let a = link.poll()?
+            // What the TUI answered before it closed must not go to the inbox again.
+            if a.op == "detached" { x.hear(fd, mut link)? }
             if !x.action(fd, mut link, a)? { return }
             poll_at = now_ms() + (if x.turn.is_empty() && !x.starting { 120 } else { 40 })
+        }
+    }
+}
+
+priv fn Codex.hear(mut x: Codex, fd: std.os.Fd, mut link: Link) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    for line in x.web.read(fd)? {
+        x.event(fd, mut link, line) catch {
+            std.json.Bad { .. } => fail Fault { text: "malformed Codex event: ${clip(line, 256)}" }
+            _ => ?
         }
     }
 }

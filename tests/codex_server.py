@@ -2,7 +2,7 @@
 
 The test appends JSON lines to `$CODEX_HOME/say`: {"send": MESSAGE} goes to the
 client as it is, and {"answer": METHOD, ...} changes how that request is answered,
-where {"hold": true} leaves it unanswered. Every message from the client is a line
+where {"hold": true} leaves it unanswered and "then" is the answer to later ones. Every message from the client is a line
 in `$CODEX_HOME/heard`.
 """
 import base64
@@ -74,6 +74,8 @@ def serve(path):
                 log.write(raw + "\n")
             if "method" in message and "id" in message:
                 answer = answers.get(message["method"], {})
+                if "then" in answer:
+                    answers[message["method"]] = answer.pop("then")
                 if not answer.get("hold"):
                     body = answer if "error" in answer else {"result": answer}
                     client.sendall(frame(json.dumps({"id": message["id"], **body})))

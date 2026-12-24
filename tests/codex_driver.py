@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import time
@@ -144,15 +145,14 @@ time.sleep(.5)
 assert state(note) == "Done" and read("show", note)["deliveries"] == 1 and len(heard("turn/start")) == 9
 
 # A prompt that Codex refuses once goes again, and is answered once.
-tell(answer="turn/start", error=dict(code=-32600, message="busy"))
+tell(answer="turn/start", error=dict(code=-32600, message="busy"), then=dict(turn=dict(id="u")))
 time.sleep(.2)
 third = ask("refused once")
-sent("turn/start", 10)
-tell(answer="turn/start", turn=dict(id="u"))
+sent("turn/start", 11)
 until(lambda: read("show", third)["deliveries"] >= 2)
 time.sleep(.5)
 tries = [m["params"]["clientUserMessageId"] for m in heard("turn/start")[9:]]
-assert len(tries) == len(set(tries)) == read("show", third)["deliveries"], tries
+assert len(tries) == len(set(tries)) == read("show", third)["deliveries"] == 2, tries
 end(begin(tries[-1]), "third answer")
 assert run("wait", third, "--timeout", "9") == "third answer"
 time.sleep(.4)
@@ -258,6 +258,24 @@ assert "q" in said(908)["answers"]
 run("approve", waiting("rm x")[0])
 run("deny", waiting("early")[-1])
 assert said(907) == dict(decision="accept") and said(909) == dict(decision="decline")
+
+# What they answered just before they closed it is settled, though the driver hears of both at once.
+event("item/commandExecution/requestApproval", id=910, turnId=turn, itemId="c4", command="late", cwd="/w")
+until(lambda: waiting("late"))
+viewer = subprocess.Popen([cli, "attach", "pilot", "--here"], cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+until(lambda: (codex / "tui").exists() and pilot()["attached"])
+time.sleep(.4)
+driver = pilot()["host"]
+os.kill(driver, signal.SIGSTOP)
+try:
+    event("serverRequest/resolved", requestId=910)
+    (codex / "tui").unlink()
+    viewer.wait(timeout=15)
+    time.sleep(.2)
+finally:
+    os.kill(driver, signal.SIGCONT)
+until(lambda: not waiting("late"))
+assert not [e for e in rows("approval") if e["status"] == "expired" and "late" in e["detail"]], rows("approval")
 
 # A failed turn keeps the error that Codex gave up on.
 event("error", turnId=turn, willRetry=True, error=dict(message="again", codexErrorInfo=None))
