@@ -1072,6 +1072,47 @@ test "a visit leaves a Request that nothing else would finish to one continuatio
     assert f.message(mid)?.reply == "finished"
 }
 
+test "a steer into a TUI's turn is read once or comes back, and an urgent message aborts it" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.attached = true
+    a.busy = true
+    a.turn_origin = "human"
+    f.put_agent(a)
+    let kept = f.post(Draft { to: "a", from: HUMAN.clone(), body: "also", kind: .Note, steer: true })?
+    let dropped = f.post(Draft { to: "a", from: HUMAN.clone(), body: "and", kind: .Note, steer: true })?
+    assert (f.join_tui("a")? is .Some(m)) && m.id == kept
+    assert (f.join_tui("a")? is .Some(n)) && n.id == dropped
+    assert f.join_tui("a")? is .None
+    // They belong to the person's turn, which serves no request.
+    assert f.serving("a")? == ""
+    f.evidence(f.agent("a")?, f.message(kept)?.receipt, "read", "")?
+    f.land_steers("a", [kept.clone(), dropped.clone()])?
+    f.end_attached_turn("a")?
+    assert state_of(f, kept)? is .Done
+    assert ids(f.claim("a")?) == dropped
+    let b = f.agent("a")?
+    b.begun = true
+    b.busy = true
+    f.put_agent(b)
+    f.settle("a", true, "")?
+    let task = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == task
+    let c = f.agent("a")?
+    c.begun = true
+    f.put_agent(c)
+    f.evidence(c, f.message(task)?.receipt, "read", "")?
+    let urgent = f.post(Draft { to: "a", from: HUMAN.clone(), body: "stop", now: true })?
+    assert (f.join_tui("a")? is .Some(u)) && u.now
+    assert f.join_tui("a")? is .None
+    f.interrupted_tui("a")?
+    assert ids(f.claim("a")?) == urgent
+    f.settle("a", true, "stopped")?
+    let again = f.claim("a")?
+    assert ids(again) == task && again[0].continuation
+}
+
 test "only a minute-old, unused attached delivery can be stuck" {
     let a = Agent { id: "pilot", name: "pilot", dir: "/", harness: "claude", last: 4000, turn: ["m1"], attached: true }
     assert !a.stuck(63999)

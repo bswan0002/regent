@@ -1,7 +1,12 @@
 namespace regent
 
 @derive(std.Json)
-pub struct Delivery { pub id: str, pub prompt: str }
+pub struct Delivery {
+    pub id: str
+    pub prompt: str
+    /// `steer` joins the running turn, and `interrupt` aborts it. Neither starts one.
+    pub mode: str = ""
+}
 
 @derive(std.Json)
 priv struct Ticket { agent: Agent, env: Vec<str>, keys: Vec<str>, rex: str, endpoint: str }
@@ -268,7 +273,14 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             if again { f.recover_file(a.id)?; f.redeliver(a.id)? }
         }
         let turn = f.claim(a.id)?
-        if turn.is_empty() { return result("") }
+        if turn.is_empty() {
+            if a.harness != "pi" { return result("") }
+            let .Some(m) = f.join_tui(a.id)? else { return result("") }
+            if m.now { return result(std.json.encode(Delivery { id: "", prompt: "", mode: "interrupt" })) }
+            let joined = Delivery { id: m.receipt.clone(), prompt: f.prompt(a, [m.clone()])?, mode: "steer" }
+            f.checkpoint(a.id, joined.id, joined.prompt)?
+            return result(std.json.encode(joined))
+        }
         let d = Delivery { id: turn[0].receipt.clone(), prompt: f.prompt(a, turn)? }
         f.checkpoint(a.id, d.id, d.prompt)?
         return result(std.json.encode(d))
@@ -320,6 +332,14 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             f.put_agent(a)
             f.end_attached_turn(actor)?
             return result("")
+        }
+    }
+    if a.harness == "pi" && (["Stop", "StopFailure", "Interrupt"].any { e => e == c.words[1] }) {
+        let steers = f.steered(a)?
+        if !steers.is_empty() {
+            f.recover_file(a.id)?
+            f.land_steers(a.id, steers)?
+            a = f.agent(actor)?
         }
     }
     if !session.is_empty() { a.born = true }
@@ -379,7 +399,17 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 }
             }
         }
+        // Typed into a running turn, which pi keeps.
+        "Input" => {
+            f.spoken_to(a.id)?
+            a = f.agent(actor)?
+            a.user_at = f.now
+        }
         "Interrupt" => {
+            if a.interrupt {
+                f.interrupted_tui(actor)?
+                return result("")
+            }
             f.end_attached_turn(actor)?
             // What waits for pi stays put until the person speaks again.
             a = f.agent(actor)?
@@ -417,6 +447,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             if ok && a.busy && a.turn.is_empty() && a.turn_origin != "human" { f.hand_back(a, said)? }
             f.record_turn(a, if ok { "done" } else { "failed" }, said)
             a.busy = false
+            a.interrupt = false
             a.turn_origin = ""
         }
         _ => ()

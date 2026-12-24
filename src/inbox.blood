@@ -824,18 +824,8 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
                 return
             }
             if !m.steer || !(m.kind is .Note) || a.harness == "exec" { continue }
-            let input = m.clone()
-            // A steer delivered into an existing turn is free. If it misses
-            // that turn, claim charges when it actually wakes this Thread.
-            if costly(input) && f.wakes_free(a) == 0 { input.held = true; input.delivery = "held"; f.put_message(input); continue }
-            let receipt = input.next_receipt(a)
-            input.dispatched(receipt)
-            input.delivery = "steered"
-            input.state = .Running
-            f.put_message(input)
-            a.turn.push(m.id.clone())
-            f.put_agent(a)
-            f.issue(id, "steer", m.id, f.prompt(a, [input.clone()])?, receipt, f.skill_input(a,[input.clone()])?)?
+            let .Some(input) = f.steer(mut a, m) else { continue }
+            f.issue(id, "steer", m.id, f.prompt(a, [input.clone()])?, input.receipt, f.skill_input(a,[input.clone()])?)?
             return
         }
         return
@@ -848,6 +838,78 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
         f.put_agent(a)
         f.issue(id, "close", "", "", "")?
     }
+}
+
+/// A steer delivered into an existing turn is free. If it misses that turn, claim charges when it
+/// actually wakes this Thread.
+priv fn Fleet.steer(mut f: Fleet, mut a: Agent, m: Message) -> Option<Message> {
+    let input = m.clone()
+    if costly(input) && f.wakes_free(a) == 0 {
+        input.held = true
+        input.delivery = "held"
+        f.put_message(input)
+        return .None
+    }
+    input.dispatched(input.next_receipt(a))
+    input.delivery = "steered"
+    input.state = .Running
+    f.put_message(input)
+    a.turn.push(m.id.clone())
+    f.put_agent(a)
+    .Some(input)
+}
+
+/// What a TUI that takes messages mid-turn is handed: an urgent one, for which it aborts the turn,
+/// or a steer, which is now Running.
+pub fn Fleet.join_tui(mut f: Fleet, id: str) -> Option<Message> fails { Fault } {
+    let a = f.agent(id)?
+    if (!a.busy && !a.begun) || a.interrupt || a.stopped || a.closing_tui { return .None }
+    for m in f.open_messages() {
+        if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) || !f.can_deliver(a, m) { continue }
+        if costly(m) && m.now && f.wakes_free(a) == 0 { continue }
+        if m.now {
+            a.interrupt = true
+            f.put_agent(a)
+            return .Some(m.clone())
+        }
+        if !m.steer || !(m.kind is .Note) { continue }
+        if f.steer(mut a, m) is .Some(input) { return .Some(input) }
+    }
+    .None
+}
+
+/// The messages steered into the turn that a TUI runs now.
+pub fn Fleet.steered(f: Fleet, a: Agent) -> Vec<str> fails { Fault } {
+    let found: Vec<str> = []
+    for mid in a.turn { if f.message(mid)?.delivery == "steered" { found.push(mid.clone()) } }
+    found
+}
+
+/// That turn ended, and its transcript shows which of `steered` were read. The TUI dropped the rest.
+pub fn Fleet.land_steers(mut f: Fleet, id: str, steered: [str]) fails { Fault } {
+    let a = f.agent(id)?
+    for mid in steered {
+        let m = f.message(mid)?
+        if m.verdict == "read" {
+            if a.begun { continue }
+            f.finish(m, .Done, "", false)
+        } else {
+            m.state = .Queued
+            m.steer = false
+            m.delivery = "queued"
+            f.put_message(m)
+        }
+        a.turn = [other.clone() for other in a.turn if other != mid]
+    }
+    f.put_agent(a)
+}
+
+/// The TUI aborted its turn for an urgent message. Work of ours comes back after that one.
+pub fn Fleet.interrupted_tui(mut f: Fleet, id: str) fails { Fault } {
+    if f.agent(id)?.begun { f.requeue(id, false)? } else { f.end_attached_turn(id)? }
+    let a = f.agent(id)?
+    a.interrupt = false
+    f.put_agent(a)
 }
 
 /// A stopped Thread keeps ordinary mail. Closing a subtree cancels work in child-first

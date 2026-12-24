@@ -63,8 +63,13 @@ export default function (pi) {
       const out = await next.done;
       if (waiting !== mine) return;
       // Nothing: the TUI is closing, or regent could not run. Either way, do not spin.
-      if (out.trim() === "") await new Promise((resolve) => setTimeout(resolve, 500));
-      else pi.sendUserMessage(JSON.parse(out).prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+      if (out.trim() === "") { await new Promise((resolve) => setTimeout(resolve, 500)); continue; }
+      const { prompt, mode } = JSON.parse(out);
+      if (!mode) pi.sendUserMessage(prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+      // The turn these were for is over. Its end, reported by now or soon, puts them back.
+      else if (ctx.isIdle()) continue;
+      else if (mode === "interrupt") ctx.abort();
+      else pi.sendUserMessage(prompt, { deliverAs: "steer" });
     }
   };
   const restore = async (ctx, source) => {
@@ -82,6 +87,9 @@ export default function (pi) {
   pi.on("session_shutdown", () => {
     waiting?.child?.kill();
     waiting = undefined;
+  });
+  pi.on("input", async (event, ctx) => {
+    if (event.source === "interactive" && !ctx.isIdle()) await report("Input", ctx, {});
   });
   pi.on("before_agent_start", async (event, ctx) => {
     said = error = stop = "";

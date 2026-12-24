@@ -116,6 +116,9 @@ class Pilot:
         live.release.set()
         # Its terminal is gone. Let the harness have what it still writes.
         ui, self.ui = self.ui, None
+        end = time.monotonic() + 10
+        while ui.child.poll() is None and time.monotonic() < end:
+            ui.pump(.05)
         ui.close()
 
     def close(self):
@@ -221,6 +224,46 @@ def visit_during_request(p):
     assert got.startswith(("ack", "resumed")), (got, p.message(mid)["state"], seen)
 
 
+def steered_in_tui(p):
+    """pi takes a steer into the turn that a person typed. Claude's TUI cannot, and keeps it for later."""
+    holding.add("BUSY")
+    p.open()
+    p.ready()
+    p.type("BUSY")
+    note = p.r("send", "pilot", "HAND_STEER", "--mode", "steer")
+    if p.harness == "pi":
+        p.ui.wait(lambda: p.message(note)["state"] == "Running")
+        assert p.show()["turn_origin"] == "human"
+    else:
+        p.settle(1.5)
+        assert p.message(note)["state"] == "Queued"
+    p.settle(.5)
+    live.release.set()
+    p.ui.wait(lambda: p.message(note)["state"] == "Done")
+    p.ui.wait(lambda: not p.show()["busy"])
+    assert seen.count("STEER") == 1 and p.message(note)["deliveries"] == 1, seen
+    p.answer(p.ask("NEXT"), "ack NEXT")
+
+
+def interrupted_in_tui(p):
+    """An urgent message aborts pi's turn. The Request that turn served comes back after it."""
+    holding.add("CUT")
+    p.open()
+    p.ready()
+    mid = p.ask("CUT")
+    p.ui.wait(lambda: live.slow.is_set() and p.show()["begun"])
+    urgent = p.ask("URGENT", "--now")
+    p.answer(urgent, "ack URGENT")
+    # Its continuation points at the session, where the urgent text is now the latest key.
+    p.answer(mid, "resumed URGENT")
+    assert not p.show()["stopped"] and p.show()["attached"]
+    # The same for a person's turn, which stays ended.
+    holding.add("MINE")
+    p.type("MINE")
+    p.answer(p.ask("AGAIN", "--now"), "ack AGAIN")
+    assert "resumed MINE" not in seen and not p.show()["busy"], seen
+
+
 def daemon_dies(p):
     """The TUI outlives the daemon, and a turn that ends meanwhile is not lost."""
     holding.add("DAEMON")
@@ -239,13 +282,16 @@ def daemon_dies(p):
 
 
 CASES = [takes_over_tool, typed_then_detached, typed_then_crashed, delegated_then_closed,
-         stopped_then_closed, visit_during_request, daemon_dies]
+         stopped_then_closed, visit_during_request, steered_in_tui, interrupted_in_tui, daemon_dies]
 
 
 def check(harness, names):
     failed = []
     for case in CASES:
         if names and case.__name__ not in names:
+            continue
+        if case is interrupted_in_tui and harness == "claude":
+            print("skip claude interrupted_in_tui: its TUI cannot be interrupted from outside", flush=True)
             continue
         holding.clear()
         seen.clear()
