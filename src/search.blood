@@ -4,6 +4,9 @@ namespace regent
 /// skills of its harness. Both are found by a child `regent _find`, so a slow
 /// harness or a huge directory never holds a frame. Nothing here reads the
 /// draft. The picker says what it wants and drops an answer it no longer does.
+///
+/// Every path query lists the workspace again, where the Node daemon kept one
+/// listing for three seconds. With 40,000 files an answer took about 100 ms.
 @derive(std.Json)
 pub struct SearchJob {
     pub kind: str = ""

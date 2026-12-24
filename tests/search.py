@@ -137,6 +137,8 @@ with Tui(cwd=project, **path) as t:
     assert len(launches("pi")) == n + 1
 
     # Only the query on screen is searched, and an answer for an old one never shows.
+    # The last one's git is done once its paths show.
+    t.expect("beta-file")
     hold_git.touch()
     t.send("b")
     until(lambda: len(launches("git")) == 1)
