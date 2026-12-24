@@ -104,12 +104,24 @@ priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys
     let pid = child.pid().to_u64()
     let since = 0u64
     let check = now_ms() + 3000
+    let heard = now_ms()
     while open_still(mut child) {
         if a.watch_block && !ticket.origin.is_empty() && now_ms() > check {
             check = now_ms() + 3000
             if closed_block(ticket.origin, a.dir, details.rex, details.endpoint) { call.words = ["_closed_block"] }
         }
-        let status = exchange(home, call) catch { std.sys.IoError { .. } => continue }
+        let status = exchange(home, call) catch {
+            std.sys.IoError { .. } => {
+                // The TUI outlives a daemon that crashed, and its hooks wait only seconds for the
+                // next one. A planned restart is back before this.
+                if now_ms() > heard + 2000 {
+                    heard = now_ms()
+                    let _ = autostart(home) catch { std.sys.IoError { .. } => false }
+                }
+                continue
+            }
+        }
+        heard = now_ms()
         if status.output == "detach" {
             if since == 0 { since = now_ms() }
             std.sys.Process.kill(pid, if now_ms() > since + 5000 { 9 } else { 15 }) catch { std.os.Errno { .. } => () }
@@ -301,8 +313,10 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             f.absorb(actor)?
             a = f.agent(actor)?
         }
+        // Any other SessionEnd is the TUI closing. Detach continues its open turn.
+        if event == "SessionEnd" && reason != "clear" { return result("") }
         if event == "SessionEnd" || event == "Interrupt" {
-            a.runtime.clearing = event == "SessionEnd" && reason == "clear"
+            a.runtime.clearing = event == "SessionEnd"
             f.put_agent(a)
             f.end_attached_turn(actor)?
             return result("")
@@ -367,6 +381,11 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         }
         "Interrupt" => {
             f.end_attached_turn(actor)?
+            // What waits for pi stays put until the person speaks again.
+            a = f.agent(actor)?
+            a.stopped = true
+            a.stop_reason = "you stopped its turn"
+            f.put_agent(a)
             return result("")
         }
         "PermissionRequest" => {
@@ -428,7 +447,11 @@ pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } 
         return
     }
     let shared = old.shared()
-    if !shared { f.recover_file(id)?; f.requeue(id, false)? }
+    if !shared {
+        f.recover_file(id)?
+        f.requeue(id, false)?
+        f.resume_headless(old)?
+    }
     let a = f.agent(id)?
     if !shared {
         a.pid = 0
@@ -479,9 +502,11 @@ pub fn begin_tui(mut f: Fleet, c: Call) -> Response fails { Fault } {
     result("")
 }
 
-priv fn next_delivery(home: str) -> Option<Delivery> needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
-    let call = request(["_deliver"])?
+/// The daemon may have claimed a delivery whose answer was lost on the way. Ask again with the
+/// same id until an answer comes, or nobody would ever show that delivery to Claude.
+priv fn next_delivery(home: str, mut call: Call) -> Option<Delivery> needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
     let r = exchange(home, call) catch { std.sys.IoError { .. } => return .None }
+    call.id = new_session("claude")?
     if r.code != 0 || r.output.is_empty() { return .None }
     .Some(std.json.decode<Delivery>(r.output) catch { std.json.Bad { .. } => return .None })
 }
@@ -522,6 +547,7 @@ pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { s
     let events: Vec<std.sys.PollEvent> = []
     let input = std.bytes.Bytes.new()
     let ready = false
+    let call = request(["_deliver"])?
     loop {
         events.clear()
         if orphaned(owner) { return }
@@ -541,7 +567,7 @@ pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { s
             input.clear()
             input.push_bytes(rest)
         }
-        if channel && ready && next_delivery(home)? is .Some(d) {
+        if channel && ready && next_delivery(home, mut call)? is .Some(d) {
             say("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/claude/channel\",\"params\":{\"content\":${std.json.encode(d.prompt)},\"meta\":{\"id\":\"${d.id}\"}}}")?
         }
     }
@@ -589,6 +615,8 @@ pub fn rewake(home: str, parent: str) -> u8 needs { std.sys.Host } fails { std.s
                 continue
             }
         }
+        // An empty answer is remembered under its id when that call also changed something.
+        call.id = new_session("claude")?
         if r.code != 0 { return 0 }
         if !r.output.is_empty() {
             let d = std.json.decode<Delivery>(r.output) catch { std.json.Bad { .. } => return 0 }

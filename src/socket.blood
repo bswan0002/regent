@@ -154,7 +154,7 @@ pub fn rpc(home: str, call: Call) -> Response needs { std.sys.Host } fails { std
     }
 }
 
-priv fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
+pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
     let gate = std.sys.Fs.open("$home/start.lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move gate)
     std.sys.Fs.lock(gate, .ExclusiveNonBlocking) catch {

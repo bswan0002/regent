@@ -162,7 +162,7 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     }
     let turn = next_turn(id, open, f.now)
     if turn.is_empty() { return turn }
-    if turn[0].kind is .Note && a.harness != "exec" {
+    if turn[0].kind is .Note && a.harness != "exec" && turn[0].category != "continuation" {
         for m in open {
             if m.to == id && m.kind is .Note && m.category != "notice" && m.state is .Queued && !m.held && m.due <= f.now && m.id != turn[0].id && m.resumed == turn[0].resumed { turn.push(m.clone()) }
         }
@@ -294,6 +294,32 @@ pub fn Fleet.typed(mut f: Fleet, mut a: Agent) fails { Fault } {
     a.stopped = false
     a.stop_reason = ""
     a.failed_resumes = 0
+}
+
+/// A TUI closed, and `old` is the Thread as it was then. Requeue has put back what the TUI was
+/// handed. Go on with a turn that a person typed, or else with a Request that nothing would wake.
+pub fn Fleet.resume_headless(mut f: Fleet, old: Agent) fails { Fault } {
+    if old.archived || old.stopped { return }
+    if old.busy && !old.begun {
+        let cut = old.clone()
+        cut.turn = []
+        f.record_turn(cut, "interrupted", "")
+        f.post(Draft { to: old.id.clone(), from: old.id.clone(), kind: .Note, now: true, category: "continuation", body: closed_tui(), parent: .Some("") })?
+        return
+    }
+    let mid = f.waiting_for(old.id)
+    if mid.is_empty() { return }
+    let m = f.message(mid)?
+    // The person's own turns were no Reply, and the TUI took its background work with it.
+    if old.user_at <= m.read_at && old.holding.is_empty() { return }
+    let open = f.open_messages()
+    if has_open_children(mid, old.id, open) || (open.any { o => o.from == old.id && o.kind is .Request && o.recipients.contains(old.id) }) { return }
+    m.state = .Queued
+    m.delivery = "queued"
+    m.now = true
+    m.resumed = true
+    m.continuation = m.continuation || m.verdict == "read"
+    f.put_message(m)
 }
 
 pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {

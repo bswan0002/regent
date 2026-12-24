@@ -1010,6 +1010,68 @@ test "Esc in an attached turn leaves a served Request open and frees the next de
     assert !f.agent("a")?.busy
 }
 
+test "a typed turn cut off by its TUI goes on headless, ahead of what waited" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let handed = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == handed
+    let note = f.post(Draft { to: "a", from: HUMAN.clone(), body: "a note", kind: .Note })?
+    let old = f.agent("a")?
+    old.busy = true
+    old.turn_origin = "human"
+    f.put_agent(old)
+    f.requeue("a", false)?
+    f.resume_headless(old)?
+    let turn = f.claim("a")?
+    assert turn.len() == 1 && turn[0].category == "continuation"
+    let prompt = f.prompt(f.agent("a")?, turn)?
+    assert prompt.contains("Continue where you left off") && !prompt.contains("no answer wanted")
+    f.settle("a", true, "went on")?
+    assert ids(f.claim("a")?) == handed
+    f.settle("a", true, "answered")?
+    assert f.message(handed)?.reply == "answered"
+    assert ids(f.claim("a")?) == note
+}
+
+test "a visit leaves a Request that nothing else would finish to one continuation" {
+    let f = world(["a", "b"])
+    f.now = 100
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let mid = ask(mut f, HUMAN, "a", false)?
+    let receipt = f.claim("a")?[0].receipt.clone()
+    f.evidence(f.agent("a")?, receipt, "read", "")?
+    let b = f.agent("a")?
+    b.begun = true
+    b.busy = true
+    f.put_agent(b)
+    f.end_attached_turn("a")?
+    // The person stopped it and left without a word: theirs to pick up again.
+    let old = f.agent("a")?
+    f.resume_headless(old)?
+    assert state_of(f, mid)? is .Waiting
+    old.user_at = 200
+    let stopped = old.clone()
+    stopped.stopped = true
+    f.resume_headless(stopped)?
+    assert state_of(f, mid)? is .Waiting
+    // A child still at work on it wakes the Thread by itself.
+    let waiting = f.clone()
+    waiting.post(Draft { to: "b", from: "a", body: "part", parent: .Some(mid.clone()) })?
+    waiting.resume_headless(old)?
+    assert state_of(waiting, mid)? is .Waiting
+    f.resume_headless(old)?
+    let turn = f.claim("a")?
+    assert ids(turn) == mid && turn[0].continuation
+    f.settle("a", true, "finished")?
+    assert f.message(mid)?.reply == "finished"
+}
+
 test "only a minute-old, unused attached delivery can be stuck" {
     let a = Agent { id: "pilot", name: "pilot", dir: "/", harness: "claude", last: 4000, turn: ["m1"], attached: true }
     assert !a.stuck(63999)

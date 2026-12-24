@@ -34,6 +34,7 @@ The shell commands below work as this Thread too. Quote text and use stdin for l
 /// The line above a message's text. An attached TUI's prompt is known by it.
 pub fn heading(m: Message) -> str {
     if m.category == "notice" { return "[regent child notice from ${m.from}]" }
+    if m.category == "continuation" { return "[regent ${m.id}]" }
     if m.due > 0 && m.from == m.to { return "[regent ${m.id}] You sent yourself this message earlier, to read now." }
     if m.question { return "[regent question ${m.id} from ${m.from}, answer with regent_answer]" }
     match m.kind {
@@ -41,6 +42,11 @@ pub fn heading(m: Message) -> str {
         .Note => "[regent ${m.id} from ${m.from}, no answer wanted]"
         .Reply => if m.outcome is .Done { "[regent reply to ${m.re} from ${m.from}]" } else { "[regent reply to ${m.re} from ${m.from}: ${m.outcome.label()}]" }
     }
+}
+
+/// Starts the headless turn that goes on with one a person typed.
+pub fn closed_tui() -> str {
+    "The TUI the human had open on this session closed while you were working on the turn they typed, so Regent resumed you headless. Continue where you left off. A command or other action from that turn may have finished or may still be running. Before you repeat one that changes state, check that it did not take effect and is not still running. If you cannot tell, say so instead of repeating it."
 }
 
 /// A body with every line that could pass for a heading marked, so that a sender cannot speak as another.

@@ -10,7 +10,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
     for id in f.agents.keys_view().to_vec() {
         let .Some(old) = f.agents.get_view(id) else { continue }
         if !old.attached && old.yield_until != 0 {
-            let last = f.heartbeat.lookup("opening/$id") ?? old.viewer_at
+            let last = std.num.max(f.heartbeat.lookup("opening/$id") ?? 0, old.viewer_at)
             let expired = old.yield_until <= f.now
             let abandoned = old.viewer > 1 && f.now > last + 2000 && !(started_at(old.viewer)? is .Some(at) && at <= old.viewer_at + 2000)
             if expired || abandoned {

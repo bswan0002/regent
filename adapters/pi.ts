@@ -1,6 +1,18 @@
 import { spawn, execFileSync } from "node:child_process";
 const cli = process.env.REGENT_CLI;
 
+// A closed pane makes pi abort its turn on the way out, which is not the person's Esc. pi hears
+// of it as a signal or as an error on its terminal, whichever comes first. It runs the function
+// below again for each new session.
+let closing = false, watched = false;
+function watchTerminal() {
+  if (watched) return;
+  watched = true;
+  const lost = () => { closing = true; };
+  for (const signal of ["SIGHUP", "SIGTERM"]) process.on(signal, lost);
+  for (const stream of [process.stdin, process.stdout, process.stderr]) stream.on("error", lost);
+}
+
 export default function (pi) {
   if (!cli) return;
   const { tools } = JSON.parse(execFileSync(cli, ["_catalog"], { encoding: "utf8" }));
@@ -26,7 +38,8 @@ export default function (pi) {
     });
   }
   if (!process.env.REGENT_ATTACHED) return;
-  let waiting, said = "", error = "";
+  let waiting, said = "", error = "", stop = "", aborted = false;
+  watchTerminal();
   // Runs regent and resolves to its output.
   const regent = (args, input = "") => {
     const child = spawn(cli, args, { stdio: ["pipe", "pipe", "ignore"] });
@@ -71,7 +84,8 @@ export default function (pi) {
     waiting = undefined;
   });
   pi.on("before_agent_start", async (event, ctx) => {
-    said = error = "";
+    said = error = stop = "";
+    aborted = false;
     const context = await report("UserPromptSubmit", ctx, { prompt: event.prompt });
     if (context.trim()) {
       const content = JSON.parse(context).hookSpecificOutput?.additionalContext;
@@ -81,10 +95,18 @@ export default function (pi) {
   pi.on("message_end", (event) => {
     if (event.message.role !== "assistant") return;
     error = event.message.errorMessage || "";
+    stop = event.message.stopReason;
     const text = event.message.content.filter((part) => part.type === "text").map((part) => part.text);
     if (text.length > 0) said = text.join("\n\n");
   });
+  pi.on("turn_end", (event) => {
+    if (event.outcome === "aborted") aborted = true;
+  });
   pi.on("agent_settled", async (event, ctx) => {
-    await report(event.aborted ? "Interrupt" : error ? "StopFailure" : "Stop", ctx, { last_assistant_message: said, error });
+    // Regent continues a turn that never settled. pi leaves out `aborted` at times, and sets it
+    // for an abort that landed after the answer was complete.
+    if (closing) return;
+    const cut = stop === "aborted" && (event.aborted || aborted);
+    await report(cut ? "Interrupt" : error ? "StopFailure" : "Stop", ctx, { last_assistant_message: said, error });
   });
 }
