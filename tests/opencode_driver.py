@@ -291,6 +291,8 @@ def twins(b):
     asked = until(lambda: len(b.show()["approvals"]) == 2 and b.show()["approvals"], 15)
     run("approve", asked[0]["id"], "--session")
     assert b.answer(mid) == "always" and not b.show()["approvals"]
+    # Both calls ran, so neither expired.
+    assert not [i for i in read("inbox")["items"] if i["kind"] == "approval-expired"]
 
 
 def form(b):
