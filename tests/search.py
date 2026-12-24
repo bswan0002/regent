@@ -7,6 +7,18 @@ import signal
 from scratch import config, home, read, repo, run, until
 from terminal import Tui
 
+# Only what the scenario needs is passed on: a store that a failed run leaves
+# behind must hold none of the caller's secrets.
+KEEP = {"R", "HOME", "PATH", "SHELL", "TMPDIR", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "USER", "LOGNAME",
+        "REGENT_HOME", "REGENT_CONFIG_DIR", "REGENT_CLAUDE_SDK", "REGENT_DAEMON_IDLE_SECONDS",
+        "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+        "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR",
+        "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"}
+for name in set(os.environ) - KEEP:
+    del os.environ[name]
+# It reaches the harness as a secret of the caller's would, and no file.
+canary = os.environ["SEARCH_CANARY"] = "canary-" + os.urandom(16).hex()
+
 seen = home / "seen"
 hold = home / "hold-skills"
 hold_git = home / "hold-git"
@@ -26,7 +38,10 @@ def program(path, text):
 # the end of its input, as a harness's own servers can.
 fake = f"""import json, os, pathlib, subprocess, sys, time
 child = subprocess.Popen(["/bin/sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-row = dict(name="pi", bin=sys.argv[0], pids=[os.getpid(), child.pid], args=sys.argv[1:], cwd=os.getcwd(), env=dict(os.environ))
+row = dict(name="pi", bin=sys.argv[0], pids=[os.getpid(), child.pid], args=sys.argv[1:], cwd=os.getcwd(),
+           # Never whole: it holds whatever secrets the caller has.
+           env={{k: v if k == "ROLE_ONLY" else "" for k, v in os.environ.items() if k == "ROLE_ONLY" or k.startswith("REGENT_")}})
+row["canary"] = "SEARCH_CANARY" in os.environ
 try:
     os.close(os.open("/dev/tty", os.O_RDWR))
     row["tty"] = True
@@ -232,3 +247,7 @@ with Tui(cwd=project, **path) as t:
     t.send("@", "alpha-skill")
     assert len(launches("pi")) == n + 1
     leave_chat(t)
+
+assert all(row["canary"] for row in launches("pi"))
+kept = [f for f in home.parent.rglob("*") if f.is_file() and canary.encode() in f.read_bytes()]
+assert not kept, kept
