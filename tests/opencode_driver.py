@@ -46,8 +46,12 @@ class Double:
         return f"{prefix}_{self.count}"
 
     def record(self, **entry):
-        self.log.append(entry)
-        (STATE / f"{os.environ['REGENT_THREAD_ID']}.json").write_text(json.dumps(self.log))
+        with self.lock:
+            self.log.append(entry)
+            whole = STATE / f"{os.environ['REGENT_THREAD_ID']}.json"
+            part = whole.with_suffix(".part")
+            part.write_text(json.dumps(self.log))
+            part.replace(whole)  # The test never reads half a log.
 
     def enqueue(self, text, metadata=None, kind="user"):
         row = dict(id=self.next_id("msg"), type=kind, payload=dict(text=text, metadata=metadata or {}))
