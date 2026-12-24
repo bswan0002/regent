@@ -14,6 +14,8 @@ pub struct SearchJob {
     pub harness: str = ""
     pub dir: str = ""
     pub query: str = ""
+    /// Which launch settings a list of skills is for.
+    pub launch: str = ""
 }
 
 @derive(std.Json)
@@ -50,6 +52,9 @@ pub struct Search {
     pub skill: str = ""
     pub path_done: str = ""
     pub skill_done: str = ""
+    /// A digest of the Thread's launch settings, and the @ it was read for.
+    pub launch: str = ""
+    pub launch_for: str = ""
     pub lists: Vec<SkillList> = []
 }
 
@@ -178,6 +183,16 @@ priv fn poll_find(mut jobs: Vec<ScriptChild>, home: str, job: SearchJob, timeout
     .Some(std.json.decode<SearchReply>(text) catch { std.json.Bad { .. } => SearchReply { error: "unreadable search result" } })
 }
 
+/// A role edited since the last @ gives another launch, and so another list.
+priv fn App.launch_digest(app: App, thread: str) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let call = app.call.clone()
+    call.id = ""
+    call.words = ["_skills", thread.clone()]
+    let r = exchange(app.home, call, 1200)?
+    if r.code != 0 { fail Fault { text: r.error } }
+    std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(r.output)), .UrlNoPad)
+}
+
 /// Once per frame. It starts what the picker wants, ends what it no longer
 /// does, and hands over an answer only for the want it was started for.
 pub fn App.search_tick(mut app: App, mut find: Finders) needs { std.sys.Host } {
@@ -187,12 +202,25 @@ pub fn App.search_tick(mut app: App, mut find: Finders) needs { std.sys.Host } {
         job = SearchJob { kind: "skills", thread: t.id.clone(), harness: t.harness.clone(), dir: t.dir.clone() }
     }
     let open = !want.thread.is_empty() && want.thread == job.thread
+    let reader = "${want.round}\n${std.json.encode(job)}"
+    let trouble = ""
+    if open && app.search.launch_for != reader {
+        app.search.launch_for = reader
+        app.search.launch = app.launch_digest(job.thread) catch {
+            Fault { text } => { trouble = text; "" }
+            std.sys.IoError { kind, path } => { trouble = "$kind: $path"; "" }
+        }
+    }
+    job.launch = app.search.launch.clone()
     // A list still coming when the picker closes is there for the next @.
     let list = std.json.encode(job)
     if !find.skills.is_empty() && app.search.skill != list { cancel_find(mut find.skills) }
     let asked = "${want.round}\n$list"
     let wanted = open && app.search.skill_done != asked
-    if wanted && find.skills.is_empty() && app.search.list(list, std.sys.Clock.now()) is .Some(items) {
+    if !trouble.is_empty() {
+        app.search.skill_done = asked
+        app.chat.skills_found(SearchFound { thread: want.thread.clone(), query: want.query.clone(), round: want.round, error: trouble })
+    } else if wanted && find.skills.is_empty() && app.search.list(list, std.sys.Clock.now()) is .Some(items) {
         app.search.skill_done = asked.clone()
         app.chat.skills_found(SearchFound { thread: want.thread.clone(), query: want.query.clone(), round: want.round, items })
     } else if wanted || !find.skills.is_empty() {
@@ -208,6 +236,7 @@ pub fn App.search_tick(mut app: App, mut find: Finders) needs { std.sys.Host } {
     }
 
     job.kind = "paths"
+    job.launch = ""
     job.query = want.query.clone()
     let typed = "${want.round}\n${std.json.encode(job)}"
     if !find.paths.is_empty() && (!open || app.search.path != typed) { cancel_find(mut find.paths) }

@@ -10,6 +10,7 @@ from terminal import Tui
 seen = home / "seen"
 hold = home / "hold-skills"
 hold_git = home / "hold-git"
+slow_git = home / "slow-git"
 bins = home / "bin"
 role = home / "role-bin"
 for d in (bins, role):
@@ -45,6 +46,8 @@ program(bins / "git", f"""import json, os, pathlib, sys, time
 if pathlib.Path({str(hold_git)!r}).exists():
     with open({str(seen)!r}, "a") as out: out.write(json.dumps(dict(name="git", pids=[os.getpid()])) + "\\n")
     time.sleep(60)
+if pathlib.Path({str(slow_git)!r}).exists():
+    time.sleep(.1)
 os.execv({shutil.which("git")!r}, ["git", *sys.argv[1:]])
 """)
 
@@ -72,6 +75,7 @@ def find(actor=None, **job):
 
 project = repo(home / "project")
 (project / "beta-file").write_text("")
+(project / "better-one").write_text("")
 (project / "other").mkdir()
 run("project", "add", str(project))
 (config / "roles").mkdir(exist_ok=True)
@@ -111,6 +115,11 @@ def open_chat(t, name="first"):
     t.send("C", "Message")
 
 
+def rows(t):
+    """The picker's, without the composer under them."""
+    return "\n".join(t.lines[:-3])
+
+
 def leave_chat(t):
     if "Esc close" in t.text:
         t.send("\x1b")
@@ -136,6 +145,22 @@ with Tui(cwd=project, **path) as t:
     t.send("@", "alpha-skill")
     assert len(launches("pi")) == n + 1
 
+    # A list is for the launch settings it was read with. An edited role asks
+    # again at the next @, well inside the time a list is kept.
+    toml = config / "roles/find.toml"
+    for old, new in (("--edited", "--later"), ("ROLE_ONLY='1'", "ROLE_ONLY='2'")):
+        before = len(launches("pi"))
+        toml.write_text(toml.read_text().replace(old, new))
+        t.send("\x7f")
+        t.check(lambda t: "@" not in t.lines[-3])
+        t.send("@", "alpha-skill")
+        assert len(launches("pi")) == before + 1
+    assert "--later" in launches("pi")[-1]["args"] and launches("pi")[-1]["env"]["ROLE_ONLY"] == "2"
+    t.send("\x7f")
+    t.check(lambda t: "@" not in t.lines[-3])
+    t.send("@", "alpha-skill")
+    assert len(launches("pi")) == before + 1
+
     # Only the query on screen is searched, and an answer for an old one never shows.
     # The last one's git is done once its paths show.
     t.expect("beta-file")
@@ -148,6 +173,26 @@ with Tui(cwd=project, **path) as t:
     hold_git.unlink()
     t.send("t", "beta-file")
     ended(launches("git")[1])
+    t.send("\x1b")
+    t.check(lambda t: "Esc close" not in t.text)
+
+    # Typing faster than a search answers, with an Enter that comes too soon.
+    # What it inserts is always for the whole query, never for the start of it.
+    slow_git.touch()
+    for name, other in [("beta-file", "better-one"), ("better-one", "beta-file")] * 3:
+        t.send("\x15")
+        t.check(lambda t: "@" not in t.lines[-3])
+        for ch in "@" + name[:6]:
+            t.send(ch)
+            t.pump(.02)
+        t.send("\r")
+        t.check(lambda t: "Esc close" not in t.text or (name in rows(t) and other not in rows(t)))
+        if "Esc close" in t.text:
+            t.send("\r")
+        t.check(lambda t: "Esc close" not in t.text)
+        assert f"@{name}" in "\n".join(t.lines[-4:]) and other not in t.text, t.text
+    slow_git.unlink()
+    t.send("\x15")
     leave_chat(t)
 
 # Leaving the Chat, quitting and a hangup each end a search with all it started.
