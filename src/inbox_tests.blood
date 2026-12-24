@@ -806,6 +806,38 @@ test "a stop or a failed brief leaves the old driver in place" {
     }
 }
 
+test "a Thread with no model keeps the first one its harness reports" {
+    let f = world(["new", "named", "gone", "swapped"])
+    let report = Pulse { number: 1, op: "model", text: "default-model" }
+    f.pulse("new", report)?
+    assert f.agent("new")?.model == "default-model"
+    f.pulse("new", Pulse { number: 2, op: "model", text: "changed-default" })?
+    assert f.agent("new")?.model == "default-model"
+
+    let a = f.agent("named")?
+    a.model = "named-model"
+    f.put_agent(a)
+    f.pulse("named", report)?
+    assert f.agent("named")?.model == "named-model"
+
+    a = f.agent("gone")?
+    a.archived = true
+    f.put_agent(a)
+    f.pulse("gone", report)?
+    assert f.agent("gone")?.model.is_empty()
+
+    // The old harness's host still runs when the Thread moves to another harness.
+    let old = f.agent("swapped")?
+    old.harness = "codex"
+    old.run = "old-host"
+    a = old.clone()
+    a.harness = "claude"
+    f.swap(mut a, old, false)?
+    f.put_agent(a)
+    f.pulse("swapped", report)?
+    assert f.agent("swapped")?.harness == "claude" && f.agent("swapped")?.model.is_empty()
+}
+
 test "receipts distinguish a retry, a steer and different messages in one native input" {
     let f = world(["a"])
     let a = f.agent("a")?
