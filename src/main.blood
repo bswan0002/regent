@@ -67,6 +67,7 @@ priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termina
         "_daemon" => daemon(home)?
         "_host" => host(home)?
         "_worker" => worker(home)?
+        "_find" => find(home)?
         "_channel" => cmd_channel(home, true, false)?
         "_tools" => cmd_channel(home, false, false)?
         "_opencode" => cmd_channel(home, false, true)?

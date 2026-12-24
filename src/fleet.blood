@@ -36,6 +36,7 @@ pub struct App {
     pub prefs: Preferences = Preferences {}
     pub visits: Visits = Visits {}
     pub chat: Chat = Chat {}
+    pub search: Search = Search {}
     pub shelf: Vec<Drafts> = []
     pub palette: Palette = Palette {}
     pub recent: Vec<str> = []
@@ -246,13 +247,15 @@ pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.H
     app.load_prefs()
     let jobs = Vec.new_linear<ScriptChild>()
     defer app.finish_visits(move jobs)
-    app.drive(mut jobs)?
+    let find = Finders.new()
+    defer Finders.close(move find)
+    app.drive(mut jobs, mut find)?
     0
 }
 
-priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>) needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys, std.sys.Signals } fails { std.sys.IoError, std.os.Errno, Fault } {
+priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys, std.sys.Signals } fails { std.sys.IoError, std.os.Errno, Fault } {
     while !app.quit {
-        if !app.edit.path.is_empty() { app.flush_visits(mut jobs,true); app.edit_now() }
+        if !app.edit.path.is_empty() { find.cancel(); app.flush_visits(mut jobs,true); app.edit_now() }
         let h = terminal.Host.open_options(terminal.HostOptions { probes: false })
         defer terminal.Host.close(move h)
         if !h.is_tty() { fail Fault { text: "tui needs a terminal" } }
@@ -284,13 +287,14 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>) needs { std.sys.Host
                 let _ = h.write(if mouse { "\u{1b}[?1002h\u{1b}[?1006h" } else { "\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l" })
             }
             app.refresh()?
+            app.search_tick(mut find)
             app.draw(mut screen)
             app.prefs.theme(mut screen.grid)
             rev += 1
             let bytes = screen.present(rev)
             if !h.show(mut screen, bytes) { app.quit = true; break }
             app.presented()?
-            let delay = if jobs.is_empty() { 250_000_000u64 } else { 30_000_000u64 }
+            let delay = if jobs.is_empty() && find.idle() { 250_000_000u64 } else { 30_000_000u64 }
             let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)
             if n < 0 { app.quit = true; break }
             screen.keys_from_host(h)

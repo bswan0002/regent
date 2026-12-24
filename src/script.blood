@@ -10,6 +10,10 @@ pub struct Script {
     pub input: str = ""
     pub limit: u64 = 65536
     pub timeout_ms: u64 = 60000
+    /// A session of its own: no terminal, and an abort ends its whole group.
+    pub detached: bool = false
+    /// How long one poll may wait for output.
+    pub wait_ns: u64 = 3_000_000
 }
 
 pub struct ScriptChild {
@@ -43,7 +47,7 @@ pub fn poll_script(mut jobs: Vec<ScriptChild>, s: Script) -> Option<str> needs {
         std.sys.in_dir(mut cmd,s.cwd)
         cmd.env = .Some(s.env.clone())
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-            stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true
+            stdin: .Pipe, stdout: .Capture, stderr: .Capture, own_group: s.detached, detached: s.detached, reset_sigpipe: true
         })?
         jobs.push_linear(ScriptChild { child, since: std.sys.Clock.now() })
     }
@@ -79,13 +83,13 @@ priv fn ScriptChild.pump(mut task: ScriptChild, s: Script) -> bool needs { std.s
     }
     if task.sent == payload.len() { task.child.close_stdin() }
     if task.stdout {
-        task.stdout = try { task.child.read_stdout_within(mut task.out,3_000_000)? > 0 } catch {
+        task.stdout = try { task.child.read_stdout_within(mut task.out,s.wait_ns)? > 0 } catch {
             std.sys.IoError { kind: .TimedOut, .. } => true
             _ => ?
         }
     }
     if task.stderr {
-        task.stderr = try { task.child.read_stderr_within(mut task.err,3_000_000)? > 0 } catch {
+        task.stderr = try { task.child.read_stderr_within(mut task.err,s.wait_ns)? > 0 } catch {
             std.sys.IoError { kind: .TimedOut, .. } => true
             _ => ?
         }

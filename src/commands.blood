@@ -149,6 +149,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             let args = parse_args(w, [])?
             return native_source(f, f.find_thread(project, one(args, "Thread")?)?, speaker)?
         }
+        "_skills" => return skill_source(home, f.find_thread(project, one(parse_args(w, [])?, "Thread")?)?, speaker)?
         "_fleet" => return fleet_frame(f, project, w)?
         "_upgrade_access" => {
             if actor == HUMAN || c.run.is_empty() || actor.starts_with("hook:") { return problem("upgrade needs an authenticated launch") }
