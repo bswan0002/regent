@@ -8,7 +8,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.argv[1:] = [sys.argv[1], Path(os.environ["REGENT_HOME"], "plugin-probe").read_text()[:-3].replace("_", "-")]
-from plugin_channel import Channel, ask, claude_says, cli, hook, root, session, show, write  # noqa: E402
+from plugin_channel import Channel, ask, claude_says, cli, hook, regent, root, session, show, write  # noqa: E402
 
 REFUSED = "skipped: channels feature is not currently available"
 
@@ -63,8 +63,46 @@ def slow(said):
     channel.close()
 
 
+def queued():
+    """The push waits in Claude's own queue while the server restarts. That counts as read."""
+    channel = Channel(session)
+    hook("UserPromptSubmit", prompt_id="p0", prompt="typed")
+    # Work that the person started holds back a claim, so let the push come first.
+    hook("Stop", prompt_id="p0", last_assistant_message="to the person")
+    first = ask("first")
+    receipt, prompt = channel.push()
+    write(type="queue-operation", operation="enqueue", content=prompt)
+    channel.close()
+    channel = Channel(session)
+    channel.quiet(7)
+    assert show(first)["read_at"] and show()["turn"] == [first]
+    turn(first, prompt, "p1")
+    second = ask("second")
+    _, prompt = channel.push()
+    assert "second" in prompt and "first" not in prompt
+    turn(second, prompt, "p2")
+    channel.close()
+
+
+def lost():
+    """No trace after a restart. Only a detach sends it again, and plugin.py sees who answers."""
+    channel = Channel(session)
+    first = ask("only once")
+    channel.push()
+    channel.close()
+    channel = Channel(session)
+    channel.quiet(7)
+    assert show()["turn"] == [first] and show(first)["verdict"] == "unknown"
+    (root / f"fake-{session}").touch()  # the headless stand-in resumes only a session it knows
+    (root / "lost-id").write_text(first)
+    (root / "plugin_lost-passed").touch()
+    regent("detach", "plugin-lost")
+    time.sleep(30)
+
+
 write(type="system")
 hook("SessionStart", source="startup")
 probe = sys.argv[2]
-{"plugin-declined": refused, "plugin-slow": lambda: slow("registered"), "plugin-unsaid": lambda: slow("")}[probe]()
+{"plugin-declined": refused, "plugin-slow": lambda: slow("registered"), "plugin-unsaid": lambda: slow(""),
+ "plugin-queued": queued, "plugin-lost": lost}[probe]()
 (root / (probe.replace("-", "_") + "-passed")).touch()

@@ -110,13 +110,13 @@ def main():
     assert nested.threads()["isError"]
     nested.close()
 
-    # What a lost server took is given to the next one.
+    # Claude can still read what a lost server pushed, so the next one does not push it again.
     mine = Channel(session)
-    lost, _ = mine.push()
+    _, prompt = mine.push()
     mine.close()
     mine = Channel(session)
-    again, prompt = mine.push()
-    assert again != lost and "first" in prompt
+    mine.quiet(12)
+    assert "first" in prompt and show()["turn"] == [first] and not show(first)["read_at"]
     hook("UserPromptSubmit", prompt_id="p1", prompt=prompt)
     assert show()["begun"]
     hook("Stop", prompt_id="p1", last_assistant_message="answered")

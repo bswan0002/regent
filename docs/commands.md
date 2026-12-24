@@ -379,7 +379,7 @@ Opens the Thread's session in its harness's own TUI. A Thread that runs a comman
 | `--now` | do not wait for a tool to finish. Interrupt the turn, which the TUI continues. |
 | `--idle-wake auto`, `channel`, or `hook` | how a message wakes an idle Claude Code TUI. Default: `auto` |
 
-`auto` uses the channel if the `regent@regent` plugin is installed, enabled, and allowed in your managed settings. Otherwise it uses the hook, which needs none of these. Claude can still decline a channel that is allowed, for example in a profile that is not signed in, and then messages do not reach the open TUI. Close the TUI and attach again with the hook:
+`auto` uses the channel if the `regent@regent` plugin is installed, enabled, and allowed in your managed settings. Otherwise it uses the hook, which needs none of these. Claude can still decline a channel that is allowed, for example in a profile that is not signed in. Regent then changes to the hook, if Claude's log says so. Regent never repeats a message that the channel may already have delivered, also when Claude restarts the channel. If a message stays unread, close the TUI, which gives the message to the headless Thread. Then attach again with the hook:
 
     regent detach THREAD
     regent attach THREAD --idle-wake hook

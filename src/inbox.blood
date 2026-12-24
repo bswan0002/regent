@@ -360,19 +360,6 @@ pub fn Fleet.absorb(mut f: Fleet, id: str) fails { Fault } {
     f.put_agent(a)
 }
 
-/// A new channel server delivers what the last one lost, without ending a turn
-/// that a person is running meanwhile.
-pub fn Fleet.redeliver(mut f: Fleet, id: str) fails { Fault } {
-    let a = f.agent(id)?
-    if a.begun || a.turn.is_empty() || f.message(a.turn[0])?.read_at > 0 { return }
-    f.requeue(id, false)?
-    let b = f.agent(id)?
-    b.busy = a.busy
-    b.cut = a.cut
-    b.turn_origin = if a.busy { a.turn_origin.clone() } else { "" }
-    f.put_agent(b)
-}
-
 /// The person spoke in a TUI: release what waited for them.
 pub fn Fleet.typed(mut f: Fleet, mut a: Agent) fails { Fault } {
     f.spoken_to(a.id)?

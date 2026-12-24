@@ -288,12 +288,17 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             fail Fault { text: "a newer waiter took over" }
         }
         if a.idle_wake != "hook" && a.harness == "claude" && c.pid != a.waiter {
-            // Claude started its channel server again. What the last one held
-            // without a trace in the transcript, or in Claude's own queue, never reached the model.
+            // Claude started its channel server again, and can still read what the last
+            // one pushed. A trace, also in Claude's own queue, says that it was read.
+            // No trace says nothing, so the push is not sent again: a detach settles it.
             let again = a.waiter != 0 && !a.turn.is_empty() && !a.begun
             a.waiter = c.pid
             f.put_agent(a)
-            if again { f.recover_file(a.id, true)?; f.redeliver(a.id)? }
+            if again {
+                let receipt = f.message(a.turn[0])?.receipt.clone()
+                f.recover_file(a.id, true)?
+                f.evidence(f.agent(a.id)?, receipt, "unknown", "")?
+            }
         }
         let turn = f.claim(a.id)?
         if turn.is_empty() {
