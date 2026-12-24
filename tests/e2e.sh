@@ -203,6 +203,7 @@ test_visits() { python3 "$here/visits.py" || fail "Chat visit lifecycle"; }
 test_chat() { python3 "$here/chat.py" || fail "Chat and replies"; }
 test_native() { python3 "$here/native.py" || fail "native history"; }
 test_fleet() { python3 "$here/fleet.py" || fail "interactive fleet"; }
+test_skills_claude() { python3 "$here/skills_claude.py" || fail "Claude skill discovery"; }
 test_tui() {
   $R new pilot -H none || { fail new; return; }
   python3 "$here/terminal.py" || fail "terminal client"
