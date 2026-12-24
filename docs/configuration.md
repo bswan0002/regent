@@ -101,7 +101,7 @@ pi has no permission modes. Regent shows the mode of a pi Thread and does not en
 
 ## Roles
 
-A role is a reusable starting point for a Thread. `general` is built in. Pass another with `-r NAME`. `regent roles` lists each role, its settings, and the file that each setting comes from.
+A role is a reusable starting point for a Thread. `general` is built in. Pass another with `-r NAME`. `regent roles` lists each role with its settings, their values, and the file that each one comes from. Of `[launch.env]` it shows only the names.
 
 ```toml
 # roles/reviewer.toml
@@ -131,27 +131,42 @@ EXAMPLE = "1"
 | `[launch]` | | `args` and `env` for the harness. Regent refuses the options that it sets itself. |
 | `[hooks]` | | see [Hooks](#hooks) |
 
-Later layers win: the project's `[defaults]`, `roles/NAME.toml`, the project's `[roles.NAME]`, and then the options of the command. A layer replaces `[launch]` as a whole.
+Up to three files can describe one role. Each changes only the keys that it sets, and a later one wins:
 
-A Thread reads its role again when its harness starts, so new instructions, `args`, and `env` reach existing Threads.
+1. a [Markdown role](#markdown-roles)
+2. `roles/NAME.toml`
+3. `[roles.NAME]` in the project's file
+
+`[launch]` counts as one key, so a file that sets it replaces both `args` and `env`. The project's `[defaults]` fill in what the role leaves out, and the options of a command win over the role.
+
+A Thread keeps the `args` that it was created with. Its `env` and instructions follow the role, and a change reaches it when its harness next starts.
 
 ### Markdown roles
 
-A role can also be one Markdown file, in `$REGENT_HOME/roles` or in the nearest `.regent/roles` of the project. Its text is the instructions:
+A role can also be a Markdown file, in `$REGENT_HOME/roles` or in the nearest `.regent/roles` of the project. If both have a file for the role, Regent reads only yours. The text below the settings is the agent's instructions:
 
 ```markdown
 ---
 description: Implements one ticket in its own worktree.
 harness: claude
 model: opus
-workspace: git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"
+isolation: isolated
+reply: creator, human
+args: --add-dir ../shared
+env: EXAMPLE=1
 ---
 Open a pull request and answer with its URL.
 ```
 
-The settings are `description`, `harness`, `model`, `effort`, `args`, and `workspace`, and all are optional. `args` is split at spaces. Your file wins over the project's, and a TOML role wins over both.
+It takes the settings of a TOML role, except for hooks, which need TOML. These are written differently:
 
-`workspace` is a shell command. The last line that it prints is the Thread's directory. Regent does not remove that directory. Only you can create a Thread from a role that has a `workspace` command. For Threads that agents create, use a TOML role with `isolation = "isolated"`.
+- `args`, `layout`, and `reply` are words with spaces between them. `reply` also takes commas.
+- `args` and `env` stand on their own, without a `[launch]` table.
+- `env` takes one `NAME=value`. Write a line for each variable.
+
+A setting with no value counts as not set. Regent disables a role that sets a key twice.
+
+A Markdown role has one more setting, `workspace`: a shell command that makes the Thread's directory and prints it on its last line, as in `git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"`. Regent does not remove that directory. Only you can create a Thread from a role that has a `workspace` command. For Threads that agents create, use `isolation: isolated`.
 
 ## Workspaces
 
