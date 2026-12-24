@@ -105,6 +105,9 @@ assert "#42 open" in run("list", "--all")
 run("pr", "unlink", child)
 assert "#42" not in run("list", "--all")
 assert len(changes()) == 2
+# Refreshing the child also queued its owner. If that read met the limit, the next
+# refresh would rightly wait out the backoff.
+current(own)
 (home / "limit").touch()
 limited = refresh(own)
 assert limited["error"] and limited["next"] > initial["pulls"][0]["updated"]
