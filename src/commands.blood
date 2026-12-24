@@ -1,8 +1,5 @@
 namespace regent
 
-/// Who is at the command line: the agent whose harness ran it, or the human.
-pub fn caller() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty("REGENT_AGENT") ?? HUMAN }
-
 pub fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
 
 /// What follows the name or id. Text that starts with a dash goes after `--`.
@@ -31,8 +28,6 @@ pub fn one(a: Args, what: str) -> str fails { Fault } {
     if a.rest.len() != 1 { fail Fault { text: "expected one $what" } }
     a.rest[0].clone()
 }
-
-priv fn cwd() -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.resolve(".")? }
 
 priv fn dir_of(args: Args, otherwise: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
     let .Some(dir) = args.get("--dir") else { return otherwise.clone() }

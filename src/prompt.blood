@@ -2,6 +2,9 @@ namespace regent
 
 // Every word regent puts in front of an agent.
 
+/// Why a Request failed when the harness kept discarding it. Its sender reads this.
+pub const DROPPED_INPUT: str = "The harness repeatedly dropped this input before reading it."
+
 /// Tells an agent who it is and how to reach the others. `cli` is regent's absolute path, because a
 /// harness's shell may not have it on PATH.
 pub fn guide(a: Agent, cli: str) -> str {

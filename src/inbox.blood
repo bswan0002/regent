@@ -865,7 +865,7 @@ pub fn Fleet.dropped(mut f: Fleet, agent: Agent, receipt: str) fails { Fault } {
         m.now = false
         f.record(Entry { thread: a.id.clone(), event: "dropped", message: mid.clone(), source: receipt.clone(), status: "unread" })
         if m.attempts >= MAX_ATTEMPTS {
-            f.finish(m, .Failed, "The harness repeatedly dropped this input before reading it.", true)
+            f.finish(m, .Failed, DROPPED_INPUT, true)
         } else {
             m.state = .Queued
             f.put_message(m)
