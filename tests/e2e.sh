@@ -258,18 +258,21 @@ test_delegation_rex() {
 }
 test_codex_driver() { python3 "$here/codex_driver.py" || fail "Codex driver"; }
 test_opencode_driver() { python3 "$here/opencode_driver.py" || fail "OpenCode driver"; }
-test_expiry_killed() { python3 "$here/expiry.py killed" || fail "approval lost with its host"; }
-test_expiry_stopped() { python3 "$here/expiry.py stopped" || fail "approval lost with the daemon"; }
-test_expiry_alone() { python3 "$here/expiry.py alone" || fail "approval without mail"; }
-test_limit_creator() { python3 "$here/limits.py limit_creator" || fail "limit_creator"; }
-test_limit_depth() { python3 "$here/limits.py limit_depth" || fail "limit_depth"; }
-test_limit_wakes() { python3 "$here/limits.py limit_wakes" || fail "limit_wakes"; }
-test_limit_idle() { python3 "$here/limits.py limit_idle" || fail "limit_idle"; }
-test_limit_hook() { python3 "$here/limits.py limit_hook" || fail "limit_hook"; }
-test_workspace_scripts() { python3 "$here/workspaces.py scripts" || fail "role and --workspace commands"; }
-test_project_cycle() { python3 "$here/workspaces.py cycle" || fail "repeated project add and rm"; }
-test_foreign_worktree() { python3 "$here/workspaces.py foreign" || fail "foreign worktrees and branch names"; }
-test_slash_names() { python3 "$here/workspaces.py slashes" || fail "names with a slash"; }
+test_expiry_killed() { python3 "$here/expiry.py" killed || fail "approval lost with its host"; }
+test_expiry_stopped() { python3 "$here/expiry.py" stopped || fail "approval lost with the daemon"; }
+test_expiry_alone() { python3 "$here/expiry.py" alone || fail "approval without mail"; }
+test_limit_creator() { python3 "$here/limits.py" limit_creator || fail "limit_creator"; }
+test_limit_depth() { python3 "$here/limits.py" limit_depth || fail "limit_depth"; }
+test_limit_wakes() { python3 "$here/limits.py" limit_wakes || fail "limit_wakes"; }
+test_limit_idle() { python3 "$here/limits.py" limit_idle || fail "limit_idle"; }
+test_limit_values() { python3 "$here/limits.py" limit_values || fail "limit_values"; }
+test_limit_projects() { python3 "$here/limits.py" limit_projects || fail "limit_projects"; }
+test_limit_targets() { python3 "$here/limits.py" limit_targets || fail "limit_targets"; }
+test_limit_hook() { python3 "$here/limits.py" limit_hook || fail "limit_hook"; }
+test_workspace_scripts() { python3 "$here/workspaces.py" scripts || fail "role and --workspace commands"; }
+test_project_cycle() { python3 "$here/workspaces.py" cycle || fail "repeated project add and rm"; }
+test_foreign_worktree() { python3 "$here/workspaces.py" foreign || fail "foreign worktrees and branch names"; }
+test_slash_names() { python3 "$here/workspaces.py" slashes || fail "names with a slash"; }
 test_chat_approval() { python3 "$here/chat_approval.py" || fail "Chat approval"; }
 test_login() { python3 "$here/login.py" || fail login; }
 test_launch_roles() { python3 "$here/launch_roles.py" || fail launch_roles; }
