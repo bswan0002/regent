@@ -239,3 +239,47 @@ test "an approval stays open while a TUI joins its shared server" {
         assert how != "gone" || f.message(id)?.state is .Queued
     }
 }
+
+// Each way out of a turn that a person typed in a TUI has to report the calls it leaves behind.
+// Nothing here names how the inbox ends such a turn, so a merge cannot quietly go round it.
+test "a typed turn never drops an approval without a word" {
+    for harness in ["codex", "opencode"] {
+        for ending in ["typed", "typed-failed", "esc", "gone"] {
+            for answer in ["", "allow", "session", "deny"] {
+                for attached in [true, false] {
+                    let f = Fleet { now: 1000 }
+                    f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/", run: "r", born: true, attached })
+                    f.pulse("a", Pulse { number: 1, op: "user" })?
+                    f.pulse("a", Pulse { number: 2, op: "approval", id: "7", text: "Bash", data: "pwd" })?
+                    let key = f.agent("a")?.approvals[0].id.clone()
+                    assert look(mut f) == "approval"
+                    // An answer that the host has not taken allowed nothing either.
+                    if !answer.is_empty() { f.decide(key, answer, "", HUMAN)? }
+                    let op = if ending == "esc" { "typed-failed" } else { ending.clone() }
+                    f.pulse("a", Pulse { number: 3, op, data: if ending == "esc" { "interrupted" } else { "" } })?
+                    assert f.agent("a")?.approvals.is_empty()
+                    assert look(mut f).split(" ").contains("approval-expired")
+                    assert f.attention(false).any { item => item.kind == "approval-expired" && item.summary.contains("pwd") }
+                    assert (try f.decide(key, "allow", "", HUMAN)).is_err()
+                }
+            }
+        }
+    }
+}
+
+test "a typed turn whose approvals were all settled ends without an item" {
+    for how in ["taken", "withdraw", "stop"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: "codex", dir: "/", run: "r", born: true, attached: true })
+        f.pulse("a", Pulse { number: 1, op: "user" })?
+        f.pulse("a", Pulse { number: 2, op: "approval", id: "7", text: "Bash", data: "pwd" })?
+        if how == "taken" { f.decide(f.agent("a")?.approvals[0].id, "allow", "", HUMAN)? }
+        // The person answered in the TUI a call that Regent had shown before they attached.
+        else if how == "withdraw" { f.pulse("a", Pulse { number: 3, op: "withdraw", id: "7" })? }
+        else { f.halt("a", HUMAN, "", false)? }
+        let next = f.agent("a")?.received + 1
+        f.pulse("a", Pulse { ack: if how == "taken" { 1 } else { 0 }, number: next, op: "typed", text: "ok" })?
+        assert f.agent("a")?.approvals.is_empty()
+        assert !look(mut f).contains("approval")
+    }
+}
