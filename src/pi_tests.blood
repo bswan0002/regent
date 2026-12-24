@@ -45,3 +45,30 @@ test "pi's receipts are looked for in the file it moved to" {
     f.pulse("a", Pulse { number: 2, op: "session" })?
     assert f.agent("a")?.transcript == "/s/new.jsonl"
 }
+
+test "only what pi says after it reads a prompt answers it" {
+    let pi = holding([PiInput { receipt: "p", text: "ask", written: 10 }, PiInput { receipt: "s", text: "more", steer: true, written: 20 }])
+    pi.turn.text = "an extension's run"
+    assert pi.echoed("ask", 11) == "p" && pi.turn.text.is_empty()
+    pi.turn.text = "the answer"
+    assert pi.echoed("more", 21) == "s" && pi.turn.text == "the answer"
+    // An extension rewrote the prompt.
+    let other = holding([PiInput { receipt: "p", text: "ask", written: 10 }])
+    other.turn.text = "an extension's run"
+    assert other.echoed("ask nicely", 11) == "" && other.turn.text.is_empty()
+    other.turn.text = "the answer"
+    assert other.echoed("one more", 12) == "" && other.turn.text == "the answer"
+}
+
+test "a run of pi's own that also took a prompt ends that turn with what the driver kept" {
+    for said in ["", "the answer"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: "pi", dir: "/" })
+        let m = f.post(Draft { from: HUMAN, to: "a", body: "work", kind: .Request })?
+        f.advance("a")?
+        f.pulse("a", Pulse { number: 1, op: "autonomous" })?
+        f.pulse("a", Pulse { ack: 1, number: 2, op: "read", id: f.message(m)?.receipt })?
+        f.pulse("a", Pulse { ack: 1, number: 3, op: "final", text: said.clone() })?
+        if said.is_empty() { assert f.message(m)?.state is .Waiting } else { assert f.message(m)?.reply == "the answer" }
+    }
+}

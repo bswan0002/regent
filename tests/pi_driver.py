@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import sys
 import threading
@@ -62,6 +63,29 @@ def peer():
             emit(type="message_end", message=dict(role="assistant", content=[], stopReason="stop"))
         state.update(running=False)
         emit(type="agent_settled", aborted=state["abort"])
+
+    def own_run():
+        """An extension's run. An input that arrives meanwhile is read before the run ends."""
+        while True:
+            while not (home / "own").exists():
+                time.sleep(.02)
+            state.update(running=True, abort=False)
+            emit(type="agent_start")
+            emit(type="message_start", message=message("user", "extension's own"))
+            emit(type="message_end", message=message("assistant", "OWN TEXT", stopReason="stop"))
+            (home / "own").unlink()
+            while not steers and not (home / "own-end").exists():
+                time.sleep(.02)
+            for steer in steers[:]:
+                steers.remove(steer)
+                emit(type="message_start", message=steer)
+                text = steer["content"][0]["text"]
+                said = [] if "SILENT" in text else [dict(type="text", text="pi heard " + text)]
+                emit(type="message_end", message=dict(role="assistant", content=said, stopReason="stop"))
+            state.update(running=False)
+            emit(type="agent_settled")
+
+    threading.Thread(target=own_run, daemon=True).start()
 
     def prompt(call):
         text = call["message"]
@@ -196,6 +220,35 @@ assert len(calls("abort")) >= 2
 assert "Continue where you left off" in done(late)
 assert sum("LATE" in c["message"] for c in calls()) == 1
 assert read("show", "pilot")["pid"] == process
+
+# pi takes a Request while an extension's run is under way. That run's own text never answers it. The host is
+# held still until the run is under way and the prompt waits, so that it always hands pi the prompt then.
+
+
+def during_own_run(body):
+    host = read("show", "pilot")["host"]
+    os.kill(host, signal.SIGSTOP)
+    try:
+        (home / "own").touch()
+        until(lambda: not (home / "own").exists())
+        mid = run("send", "pilot", body, "--ask")
+        until(lambda: any(p["op"] == "prompt" for p in read("show", "pilot")["pending"]))
+    finally:
+        os.kill(host, signal.SIGCONT)
+    until(lambda: any(body in c["message"] for c in calls()))
+    return mid
+
+
+talk = during_own_run("TALK")
+assert "TALK" in done(talk) and "OWN TEXT" not in done(talk), done(talk)
+for body in ("SILENT", "HANDLE this too"):
+    mute = during_own_run(body)
+    until(lambda: read("show", mute)["verdict"] == "read")
+    (home / "own-end").touch()
+    until(lambda: read("show", mute)["state"] != "Running")
+    assert read("show", mute)["state"] == "Waiting", (body, read("show", mute)["reply"])
+    (home / "own-end").unlink()
+    run("cancel", mute)
 
 # An extension moves pi to another file. pi then saves an input there and dies before it says so. The receipt
 # is in the new file, so the input is continued, and the next process opens that file.

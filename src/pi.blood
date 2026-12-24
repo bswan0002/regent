@@ -16,7 +16,7 @@ pub struct PiInput {
 }
 
 pub struct Pi {
-    turn: Turn = Turn {}
+    pub turn: Turn = Turn {}
     agent: Agent
     model: str = ""
     session: str = ""
@@ -47,13 +47,22 @@ priv fn Pi.write(mut pi: Pi, line: str) {
 pub fn Pi.echoed(mut pi: Pi, text: str, created: u64) -> str {
     let fits = [i.receipt.clone() for i in pi.waiting if (created == 0 || created >= i.written) && pi_echo(i.text, text)]
     if fits.len() == 1 {
-        pi.forget(fits[0])
+        pi.taken(fits[0])
         return fits[0].clone()
     }
     for i in mut pi.waiting {
-        if (created == 0 || created >= i.written) && (fits.is_empty() || fits.contains(i.receipt)) { i.unsure = true }
+        if (created == 0 || created >= i.written) && (fits.is_empty() || fits.contains(i.receipt)) {
+            if !i.steer && !i.unsure { pi.turn = Turn {} }
+            i.unsure = true
+        }
     }
     ""
+}
+
+/// pi read this input. What an extension's run said before it is no answer to it.
+priv fn Pi.taken(mut pi: Pi, receipt: str) {
+    if (pi.waiting.any { i => i.receipt == receipt && !i.steer }) { pi.turn = Turn {} }
+    pi.forget(receipt)
 }
 
 priv fn Pi.forget(mut pi: Pi, receipt: str) {
@@ -146,7 +155,7 @@ priv fn Pi.answered(mut pi: Pi, mut link: Link, receipt: str, how: str, error: s
         if i.receipt == receipt { i.answered = true; steer = i.steer }
     }
     if how == "refused" || how == "handled" {
-        pi.forget(receipt)
+        if how == "handled" { pi.taken(receipt) } else { pi.forget(receipt) }
         pi.probes = 0
         pi.probe = true
         if how == "handled" { link.send("read", receipt, "", "")?; return }

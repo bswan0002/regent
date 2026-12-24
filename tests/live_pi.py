@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import sys
 import threading
@@ -29,6 +30,7 @@ export default function (pi) {
 """
 seen = []
 block, release = threading.Event(), threading.Event()
+own, own_release = threading.Event(), threading.Event()
 
 
 def script(messages):
@@ -41,6 +43,9 @@ def script(messages):
     if case == "CASE_BLOCK" and not block.is_set():
         block.set()
         release.wait(20)
+    if case == "CASE_OWN":
+        own.set()
+        own_release.wait(20)
     return "ack " + case
 
 
@@ -50,7 +55,21 @@ def send_tool(model, req, answer):
         return "regent_send", dict(to="human", body="TOOL_NOTE")
 
 
+def anthropic(model, req, answer=live.Model.anthropic):
+    """Answer CASE_MUTE with an empty message."""
+    if not req.get("stream") or "CASE_MUTE" not in json.dumps(req["messages"][-1:]):
+        return answer(model, req)
+    usage = dict(input_tokens=1, output_tokens=1)
+    model.sse([
+        dict(type="message_start", message=dict(id="msg_mute", type="message", role="assistant", content=[],
+                                                usage=usage, model=req["model"], stop_reason=None, stop_sequence=None)),
+        dict(type="message_delta", delta=dict(stop_reason="end_turn", stop_sequence=None), usage=usage),
+        dict(type="message_stop"),
+    ])
+
+
 live.script = script
+live.Model.anthropic = anthropic
 live.Model.send_tool = send_tool
 
 
@@ -142,6 +161,33 @@ def main():
         assert sum("CASE_LATE" in p for p in prompts()) == 1
         print("an abort before the run started was not lost, and its input was sent once", flush=True)
 
+        def during_own_run(body):
+            """Regent hands pi this Request while an extension's run is under way."""
+            own.clear()
+            own_release.clear()
+            expect(send("CASE_ALONE"), "CASE_ALONE")
+            until(lambda: not show()["busy"] and not show()["turn"])
+            host = show()["host"]
+            os.kill(host, signal.SIGSTOP)
+            try:
+                assert own.wait(10)
+                mid = send(body)
+                until(lambda: any(a["op"] == "prompt" for a in show()["pending"]))
+            finally:
+                os.kill(host, signal.SIGCONT)
+            until(lambda: not show()["pending"])
+            assert show()["turn"] == [mid] and not own_release.is_set()
+            own_release.set()
+            return mid
+
+        expect(during_own_run("CASE_TALK"), "CASE_TALK")
+        mute = during_own_run("CASE_MUTE")
+        until(lambda: show(mute)["state"] != "Running")
+        assert show(mute)["state"] == "Waiting", show(mute)["reply"]
+        r("cancel", mute)
+        print("an extension's run did not answer a Request that pi took meanwhile", flush=True)
+
+        own_release.set()
         expect(send("CASE_ALONE"), "CASE_ALONE")
         until(lambda: any(p == "CASE_OWN run" for p in prompts()))
         until(lambda: not show()["busy"])
