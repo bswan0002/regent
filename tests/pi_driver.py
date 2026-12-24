@@ -18,6 +18,11 @@ def peer():
     session.touch()
     files = [session]
     lock = threading.RLock()
+    # Whatever Regent asked for, so that a test can tell a report from a choice.
+    ran = home / "pi-model"
+    model = dict(zip(("provider", "id"), ran.read_text().split("/"))) if ran.exists() else None
+    with (home / "launches").open("a") as log:
+        print(json.dumps(sys.argv), file=log)
     state = dict(running=False, abort=False)
     steers = []
 
@@ -112,7 +117,7 @@ def peer():
         if op == "prompt":
             threading.Thread(target=prompt, args=[call], daemon=True).start()
         elif op == "get_state":
-            answer(call, sessionFile=str(files[-1]), isStreaming=state["running"], pendingMessageCount=len(steers))
+            answer(call, model=model, sessionFile=str(files[-1]), isStreaming=state["running"], pendingMessageCount=len(steers))
         elif op == "get_commands":
             if (home / "no-list").exists():
                 emit(type="response", command=op, success=False, error="unknown command")
@@ -256,6 +261,29 @@ for body in ("SILENT", "HANDLE this too"):
 assert done(mute) == "OWN TEXT"
 until(lambda: not read("show", "pilot")["busy"])
 (home / "own-end").unlink()
+
+# A Thread that names no model keeps the first one pi reports, also when pi's default changes. A named one
+# stays, whatever pi reports.
+
+
+def launched(name):
+    """The --model of each launch of this Thread's pi."""
+    session = read("show", name)["session"]
+    rows = [json.loads(line) for line in (home / "launches").read_text().splitlines()]
+    return [row[row.index("--model") + 1] if "--model" in row else None for row in rows if session in row]
+
+
+assert read("show", "pilot")["model"] == ""
+for name, words in (("plain", ()), ("chosen", ("--model", "mine/picked"))):
+    run("new", name, "--role", "scripted", *words)
+    for default in ("loop/first", "loop/second"):
+        (home / "pi-model").write_text(default)
+        run("send", name, "hello", "--wait")
+        run("stop", name)
+        until(lambda: not read("show", name)["host"])
+assert read("show", "plain")["model"] == "loop/first" and launched("plain") == [None, "loop/first"], launched("plain")
+assert read("show", "chosen")["model"] == "mine/picked" and launched("chosen") == ["mine/picked"] * 2, launched("chosen")
+(home / "pi-model").unlink()
 
 # An extension moves pi to another file. pi then saves an input there and dies before it says so. The receipt
 # is in the new file, so the input is continued, and the next process opens that file.

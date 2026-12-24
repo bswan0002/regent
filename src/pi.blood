@@ -226,7 +226,9 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
         if cmd != "get_state" { return }
         let data = c.field("data")?
         if data.opt_field("model")? is .Some(current) && current.kind()? is .Object {
-            pi.model = "${current.str_or("provider", "")?}/${current.str_or("id", "")?}"
+            let provider = current.str_or("provider", "")?
+            let id = current.str_or("id", "")?
+            if !provider.is_empty() && !id.is_empty() { pi.model = "$provider/$id" }
         }
         if pi.ready {
             if pi.running { pi.settle(mut link, data)? }
@@ -239,6 +241,7 @@ priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } 
             pi.write("{\"id\":\"effort\",\"type\":\"set_thinking_level\",\"level\":${j(level)}}")
         }
         link.send("session", "", pi.session, "")?
+        if !pi.model.is_empty() { link.send("model", "", pi.model, "")? }
         pi.ready = true
         return
     }

@@ -206,6 +206,16 @@ def main():
         assert notes.count("TOOL_NOTE") == 2, notes
         print("two tool calls with one id each sent their Message", flush=True)
 
+        # This role names no model, so its Thread keeps the one pi chose.
+        (roles / "plain.toml").write_text("harness = 'pi'\n")
+        # Without this pi picks a real provider.
+        (Path(env["PI_CODING_AGENT_DIR"]) / "settings.json").write_text(
+            json.dumps(dict(defaultProvider="loop", defaultModel="claude-sonnet-4-6")))
+        r("new", "plain", "--role", "plain")
+        expect(r("send", "plain", "CASE_LAST", "--ask"), "CASE_LAST")
+        assert show("plain")["model"] == "loop/claude-sonnet-4-6" == show()["model"], show("plain")["model"]
+        print("a Thread with no model kept the one pi runs", flush=True)
+
         # Refused for want of a key: the Request fails with pi's reason.
         models = Path(env["PI_CODING_AGENT_DIR"]) / "models.json"
         config = json.loads(models.read_text())
