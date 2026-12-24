@@ -43,7 +43,7 @@ pub struct OverLimit { pub text: str }
 pub fn child_limits(home: str, a: Agent) -> Limits needs { std.sys.Env, std.sys.Fs } fails { Fault, std.sys.IoError } {
     let cfg = read_settings(home)?
     let p = project_for(home, a.project, a.dir)?
-    Limits { children: p.file.count("max_live_children", cfg.children)?, depth: p.file.count("max_child_depth", cfg.depth)? }
+    Limits { children: p.file.positive("max_live_children", cfg.children)?, depth: p.file.positive("max_child_depth", cfg.depth)? }
 }
 
 /// None for the user, who has no limits, and for a change that names no parent.

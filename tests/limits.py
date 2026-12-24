@@ -109,6 +109,29 @@ def limit_depth():
     run("set", low, "--parent", top)
 
 
+def limit_values():
+    """Zero is refused where main refuses it, and still means "at once" for the idle timeout."""
+    _, write = project("alpha")
+    lead = thread("lead", "alpha")
+    keys = ["wake_budget", "max_child_depth", "max_live_children", "question_attention_after_seconds",
+            "request_attention_after_seconds", "turn_silent_after_seconds", "turn_silent_tool_after_seconds",
+            "usage_limit_fallback_seconds"]
+    for key in keys:
+        for value in ["0", "-1", "1.5"]:
+            settings.write_text(f"{key}={value}\n")
+            assert f"{key}: expected a positive integer" in run("list", fail=True), (key, value)
+        settings.write_text(f"{key}=1\n")
+        run("list")
+    settings.write_text("headless_idle_timeout_seconds=0\n")
+    run("list")
+    for key in ["max_child_depth", "max_live_children"]:
+        write(f"{key}=0\n")
+        refused = run("create", "-H", "none", "--no-parent", actor=lead, fail=True)
+        assert f"{key}: expected a positive integer" in refused, refused
+    write("")
+    run("create", "-H", "none", "--no-parent", actor=lead)
+
+
 def limit_wakes():
     settings.write_text("wake_budget=2\n")
     run("new", "from", "-H", "none")

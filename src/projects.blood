@@ -60,8 +60,8 @@ priv fn declaration(t: Table, name: str) -> Project needs { std.sys.Fs, std.sys.
     let _ = d.choice("permission_mode", MODES, "auto")?
     let _ = d.string("model", "")?
     let _ = d.string("effort", "")?
-    let _ = t.count("max_child_depth", 4)?
-    let _ = t.count("max_live_children", 8)?
+    let _ = t.positive("max_child_depth", 4)?
+    let _ = t.positive("max_live_children", 8)?
     let _ = t.string("rex_session", "")?
     let _ = t.string("default_role", "general")?
     let _ = t.argv("layout")?

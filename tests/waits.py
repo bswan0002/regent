@@ -22,8 +22,11 @@ def shell(text, **opts):
 
 workspace = home / "space included"
 workspace.mkdir()
-run("new", "bot", "-H", "none", "-d", str(workspace))
-(config / "config.toml").write_text("max_live_children=0\nwake_budget=0\n")
+# A command wait is neither a child nor a wake: bot has no room and no wakes for one.
+run("new", "bot", "-H", "none", "-d", str(workspace), "--wake-budget", "0")
+(config / "config.toml").write_text("max_live_children=1\n")
+run("new", "kid", "-H", "none", "--parent", "bot")
+run("create", "-H", "none", actor="bot", fail=True)
 root = run("send", "bot", "workspace", "--ask")
 run("next", "bot")
 w = shell("test ! -t 0 && test ! -t 1 && pwd; echo second >&2; exit 3", actor="bot")

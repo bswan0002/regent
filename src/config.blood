@@ -82,6 +82,12 @@ pub fn Table.count(t: Table, key: str, fallback: u64) -> u64 fails { Fault } {
     fail Fault { text: "${t.origin}.$key: expected a nonnegative integer" }
 }
 
+pub fn Table.positive(t: Table, key: str, fallback: u64) -> u64 fails { Fault } {
+    let n = t.count(key, fallback) catch { Fault { .. } => 0 }
+    if n == 0 { fail Fault { text: "${t.origin}.$key: expected a positive integer" } }
+    n
+}
+
 pub fn Table.strings(t: Table, key: str) -> Vec<str> fails { Fault } {
     if !t.has(key) { return [] }
     let problem = Fault { text: "${t.origin}.$key: expected an array of strings" }
@@ -126,12 +132,12 @@ pub fn read_settings(home: str) -> Settings needs { std.sys.Env, std.sys.Fs } fa
     let layouts = t.sub("layouts")?
     for name in layouts.keys() { let _ = layouts.argv(name)? }
     Settings {
-        budget: t.count("wake_budget", 20)?, idle_ms: t.count("headless_idle_timeout_seconds", 120)? * 1000,
-        depth: t.count("max_child_depth", 4)?, children: t.count("max_live_children", 8)?,
-        question_ms: t.count("question_attention_after_seconds", 600)? * 1000,
-        request_ms: t.count("request_attention_after_seconds", 1800)? * 1000,
-        silent_ms: t.count("turn_silent_after_seconds", 300)? * 1000, tool_ms: t.count("turn_silent_tool_after_seconds", 1800)? * 1000,
-        resume: t.flag("resume_after_usage_limit", true)?, fallback_ms: t.count("usage_limit_fallback_seconds", 1800)? * 1000,
+        budget: t.positive("wake_budget", 20)?, idle_ms: t.count("headless_idle_timeout_seconds", 120)? * 1000,
+        depth: t.positive("max_child_depth", 4)?, children: t.positive("max_live_children", 8)?,
+        question_ms: t.positive("question_attention_after_seconds", 600)? * 1000,
+        request_ms: t.positive("request_attention_after_seconds", 1800)? * 1000,
+        silent_ms: t.positive("turn_silent_after_seconds", 300)? * 1000, tool_ms: t.positive("turn_silent_tool_after_seconds", 1800)? * 1000,
+        resume: t.flag("resume_after_usage_limit", true)?, fallback_ms: t.positive("usage_limit_fallback_seconds", 1800)? * 1000,
         source: t
     }
 }
