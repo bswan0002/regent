@@ -31,7 +31,8 @@ pub struct SearchReply {
 }
 
 /// How to ask a Thread's harness for its skills, from the daemon: only it has
-/// the login shell's PATH and the role as it is now.
+/// the login shell's PATH. As for a launch, the arguments are the Thread's own
+/// and the environment is its role's as it is now.
 @derive(std.Json)
 pub struct SkillSource {
     pub harness: str
@@ -183,7 +184,7 @@ priv fn poll_find(mut jobs: Vec<ScriptChild>, home: str, job: SearchJob, timeout
     .Some(std.json.decode<SearchReply>(text) catch { std.json.Bad { .. } => SearchReply { error: "unreadable search result" } })
 }
 
-/// A role edited since the last @ gives another launch, and so another list.
+/// A role's environment edited since the last @ can give another list.
 priv fn App.launch_digest(app: App, thread: str) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     let call = app.call.clone()
     call.id = ""

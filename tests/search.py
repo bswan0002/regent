@@ -86,15 +86,16 @@ two = read("new", "second", "-H", "none", cwd=project)
 work = str(project.resolve())
 place = next(t["dir"] for t in read("list", cwd=project) if t["id"] == one["id"])
 
-# The Thread's workspace, its role as it is now, and none of Regent's identity.
-(config / "roles/find.toml").write_text((config / "roles/find.toml").read_text().replace("--first", "--edited"))
+# The Thread's workspace, the arguments it was created with, its role's
+# environment as it is now, and none of Regent's identity.
+(config / "roles/find.toml").write_text((config / "roles/find.toml").read_text().replace("--first", "--edited").replace("='1'", "='2'"))
 job = dict(kind="skills", thread=one["id"], harness="pi", dir=place, query="")
 got = find(**job)
 assert got["error"] == "" and [(h["item"]["target"], h["item"]["harness"], h["about"]) for h in got["items"]] == [
     ("alpha-skill", "pi", "Does alpha")], got
 ran = launches("pi")[-1]
-assert Path(ran["bin"]).parent == role and "--edited" in ran["args"] and "--first" not in ran["args"], ran["args"]
-assert os.path.realpath(ran["cwd"]) == work and ran["env"]["ROLE_ONLY"] == "1"
+assert Path(ran["bin"]).parent == role and "--first" in ran["args"] and "--edited" not in ran["args"], ran["args"]
+assert os.path.realpath(ran["cwd"]) == work and ran["env"]["ROLE_ONLY"] == "2"
 assert {k for k in ran["env"] if k.startswith("REGENT_")} == {"REGENT_HOME", "REGENT_CONFIG_DIR"}
 ended(ran)
 n = len(launches("pi"))
@@ -145,21 +146,19 @@ with Tui(cwd=project, **path) as t:
     t.send("@", "alpha-skill")
     assert len(launches("pi")) == n + 1
 
-    # A list is for the launch settings it was read with. An edited role asks
-    # again at the next @, well inside the time a list is kept.
+    # A list is for the launch settings it was read with. An edit to the role's
+    # environment asks again at the next @, well inside the time a list is kept.
+    # One to its arguments is for new Threads, so this one's list still holds.
     toml = config / "roles/find.toml"
-    for old, new in (("--edited", "--later"), ("ROLE_ONLY='1'", "ROLE_ONLY='2'")):
+    for old, new, asks in (("--edited", "--later", 0), ("ROLE_ONLY='2'", "ROLE_ONLY='3'", 1), ("", "", 0)):
         before = len(launches("pi"))
         toml.write_text(toml.read_text().replace(old, new))
         t.send("\x7f")
         t.check(lambda t: "@" not in t.lines[-3])
         t.send("@", "alpha-skill")
-        assert len(launches("pi")) == before + 1
-    assert "--later" in launches("pi")[-1]["args"] and launches("pi")[-1]["env"]["ROLE_ONLY"] == "2"
-    t.send("\x7f")
-    t.check(lambda t: "@" not in t.lines[-3])
-    t.send("@", "alpha-skill")
-    assert len(launches("pi")) == before + 1
+        assert len(launches("pi")) == before + asks, (old, new)
+    ran = launches("pi")[-1]
+    assert "--first" in ran["args"] and "--later" not in ran["args"] and ran["env"]["ROLE_ONLY"] == "3"
 
     # Only the query on screen is searched, and an answer for an old one never shows.
     # The last one's git is done once its paths show.
