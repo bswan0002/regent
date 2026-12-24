@@ -132,6 +132,33 @@ def limit_values():
     run("create", "-H", "none", "--no-parent", actor=lead)
 
 
+def limit_projects():
+    """An agent's Thread is its child, so another project needs a parent there, or none."""
+    project("alpha")
+    project("beta", "[roles.top]\nparent='none'\n")
+    lead = thread("lead", "alpha")
+    boss = thread("boss", "beta")
+    before = names()
+    for args in [["--project", "beta"], ["--project", "beta", "--role", "general"]]:
+        refused = run("create", "-H", "none", "--name", "lost", *args, actor=lead, fail=True)
+        assert "--no-parent" in refused and "alpha" in refused and "beta" in refused, refused
+    assert names() == before
+
+    def made(name, *args, actor=lead):
+        out = read("create", "-H", "none", "--name", name, *args, actor=actor)
+        t = read("show", out["id"])
+        return t["project"], t["parent"]
+    assert made("own", "--project", "alpha") == ("alpha", lead)
+    assert made("loose", "--project", "beta", "--no-parent") == ("beta", "")
+    assert made("role", "--project", "beta", "--role", "top") == ("beta", "")
+    assert made("under", "--project", "beta", "--parent", boss) == ("beta", boss)
+    # A command wait is no child, so it may run there.
+    out = json.loads(run("run", "--project", "beta", "--json", "--", "true", actor=lead))
+    assert read("show", out["id"])["parent"] == ""
+    # The user has no Thread to be the parent.
+    assert made("mine", "--project", "beta", actor=None) == ("beta", "")
+
+
 def limit_wakes():
     settings.write_text("wake_budget=2\n")
     run("new", "from", "-H", "none")

@@ -235,7 +235,13 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let p = project_for(home, project, if parent.is_empty() { c.cwd.clone() } else { f.agent(parent)?.dir })?
     let role = if wait { Role { name: "general" } }
         else { resolve_role(home, p, args.get("--role") ?? p.file.string("default_role", "general")?)? }
-    if explicit.is_empty() && actor != HUMAN && !actor.starts_with("hook:") && !args.has("--no-parent") && role.parent == "creator" && scope == project { parent = actor.clone() }
+    if explicit.is_empty() && actor != HUMAN && !actor.starts_with("hook:") && !args.has("--no-parent") && role.parent == "creator" {
+        if scope == project { parent = actor.clone() }
+        else if !wait {
+            let own = if scope.is_empty() { "outside any project" } else { "in project $scope" }
+            fail Fault { text: "a Thread is created in its parent's project, and its parent, you, is $own. To create one in project $project, give it no parent (--no-parent, or parent null) or a parent there" }
+        }
+    }
     let dir = if !parent.is_empty() { f.agent(parent)?.dir }
         else if wait && actor == HUMAN { c.cwd.clone() } else { p.info.root.clone() }
     let _ = directory(dir)?
