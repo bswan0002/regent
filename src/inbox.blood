@@ -391,6 +391,7 @@ pub fn Fleet.resume_headless(mut f: Fleet, old: Agent) fails { Fault } {
         cut.turn = []
         cut.turn_origin = old.turn_origin.clone()
         f.record_turn(mut cut, "interrupted", "")
+        cut.turn_origin = ""
         f.put_agent(cut)
         f.post(Draft { to: old.id.clone(), from: old.id.clone(), kind: .Note, now: true, category: "continuation", body: closed_tui(), parent: .Some("") })?
         return
