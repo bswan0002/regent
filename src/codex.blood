@@ -17,10 +17,10 @@ priv struct Codex {
     hidden: Vec<str> = []
     effort: str = ""
     model: str = ""
-    approvals: Map<str, str> = Map.new()
-    elicitations: Vec<str> = []
-    permissions: Map<str, str> = Map.new()
-    pending: Map<str, str> = Map.new()
+    asks: Map<str, Ask> = Map.new()
+    /// What each running file change touches. Its approval request does not say.
+    files: Map<str, str> = Map.new()
+    pending: Map<str, Sent> = Map.new()
     serial: u64 = 0
     limits: CodexLimits = CodexLimits {}
     refresh_until: u64 = 0
@@ -29,15 +29,53 @@ priv struct Codex {
     receipts: Receipts = Receipts {}
     deleting: u64 = 0
     pages: u64 = 0
+    /// The turn started, and its first item has not said yet whose it is.
+    unclaimed: bool = false
+    /// Regent asked for this turn's interruption. Any other is the user's Esc.
+    stopping: bool = false
+    /// Regent's prompt in Codex's queue, behind a turn that the user typed.
+    queue_id: str = ""
+    /// The prompt that Codex has and has not begun, by its receipt.
+    sent: str = ""
+    /// Steers that the running turn has not read.
+    steers: Vec<str> = []
+    /// The error that Codex gave up on, from before the turn's end.
+    fatal: str = ""
+    /// Skills listed again for the action with this number.
+    listed_for: u64 = 0
+    listed: Option<Vec<(str, str)>> = .None
+    list_until: u64 = 0
+    background: bool = false
+    watch_at: u64 = 0
 }
+
+priv struct Sent { method: str, key: str, at: u64 }
+
+/// A request that waits for a person, with every reply that it accepts. One
+/// without a tool is a dialog, which only the TUI can answer.
+priv struct Ask {
+    thread: str
+    tool: str = ""
+    /// What the dialog is, for the inbox.
+    dialog: str = ""
+    detail: str
+    once: str = ""
+    session: str = ""
+    deny: str
+    shown: bool = false
+}
+
+priv const REQUEST_LIMIT: u64 = 120_000
+priv const SKILLS_LIMIT: u64 = 10_000
+priv const NO_ANSWER: str = "{\"action\":\"cancel\",\"content\":null,\"_meta\":null}"
 
 pub fn raw_json(c: std.json.Cursor) -> str fails { std.json.Bad } { std.sys.decode_utf8_lossy(c.raw()?.to_vec()) }
 pub fn j(s: str) -> str { std.json.encode(s) }
 pub fn member(key: str, value: str) -> str { if value.is_empty() { "" } else { ",${j(key)}:${j(value)}" } }
 
-priv fn Codex.request(mut x: Codex, fd: std.os.Fd, method: str, params: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+priv fn Codex.request(mut x: Codex, fd: std.os.Fd, method: str, params: str, key: str = "") needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     x.serial += 1
-    x.pending.insert("${x.serial}", method.clone())
+    x.pending.insert("${x.serial}", Sent { method: method.clone(), key: key.clone(), at: now_ms() })
     x.web.write(fd, "{\"id\":${x.serial},\"method\":${j(method)},\"params\":$params}")?
 }
 
@@ -64,22 +102,174 @@ priv fn Codex.open_thread(mut x: Codex, fd: std.os.Fd, link: Link) needs { std.s
     } else { x.request(fd, "thread/start", "{$params}")? }
 }
 
-priv fn Codex.decide(mut x: Codex, fd: std.os.Fd, a: Action) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    if !x.approvals.contains(a.id) { return }
-    let scope = if a.op == "session" { "session" } else { "turn" }
-    let answer = if x.elicitations.contains(a.id) {
-        if a.op == "deny" { "{\"action\":\"decline\",\"content\":null,\"_meta\":null}" }
-        else { "{\"action\":\"accept\",\"content\":{},\"_meta\":null}" }
-    } else if x.permissions.lookup(a.id) is .Some(info) {
-        let allowed = if a.op == "deny" { "{}" } else { info.clone() }
-        "{\"permissions\":$allowed,\"scope\":\"$scope\"}"
-    } else {
-        let choice = if a.op == "deny" { "decline" } else if a.op == "session" { "acceptForSession" } else { "accept" }
-        "{\"decision\":\"$choice\"}"
+/// The members of an object that say something, for a person to read.
+priv fn picked(c: std.json.Cursor, keys: [str]) -> str fails { std.json.Bad } {
+    let out = ""
+    for key in keys {
+        if c.opt_field(key)? is .Some(v) { out.push(",${j(key)}:${raw_json(v)?}") }
     }
-    x.web.write(fd, "{\"id\":${a.id},\"result\":$answer}")?
-    let _ = x.approvals.remove(a.id)
-    let _ = x.permissions.remove(a.id)
+    if out.is_empty() { "{}" } else { "{${out[1..]}}" }
+}
+
+priv fn changed_files(item: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
+    let out: Vec<str> = []
+    if item.opt_field("changes")? is .Some(changes) {
+        while changes.next_elem()? is .Some(change) { out.push(change.str_or("path", "")?) }
+    }
+    out
+}
+
+/// A tool's name and what it works on, for the Thread's activity.
+priv fn codex_tool(item: std.json.Cursor) -> (str, str) fails { std.json.Bad } {
+    let kind = item.str_or("type", "")?
+    match kind {
+        "commandExecution" => ("command", item.str_or("command", "")?)
+        "fileChange" => ("fileChange", std.text.join(changed_files(item)?, ", "))
+        "mcpToolCall" => ("${item.str_or("server", "mcp")?}.${item.str_or("tool", "tool")?}", if item.opt_field("arguments")? is .Some(v) { raw_json(v)? } else { "" })
+        "webSearch" => ("webSearch", item.str_or("query", "")?)
+        _ => (kind, raw_json(item)?)
+    }
+}
+
+priv fn codex_ask(method: str, p: std.json.Cursor, files: Map<str, str>, child: bool) -> Option<Ask> fails { std.json.Bad } {
+    let thread = p.str_or("threadId", "")?
+    let decided = Ask {
+        thread: thread.clone(), detail: ""
+        once: "{\"decision\":\"accept\"}", session: "{\"decision\":\"acceptForSession\"}", deny: "{\"decision\":\"decline\"}"
+    }
+    match method {
+        "item/commandExecution/requestApproval" => {
+            decided.tool = "command"
+            decided.detail = picked(p, ["command", "cwd", "reason", "networkApprovalContext", "additionalPermissions"])?
+            .Some(decided)
+        }
+        "item/fileChange/requestApproval" => {
+            decided.tool = "fileChange"
+            // Unknown files keep the item's id, so that a grant for the session
+            // cannot match a later change that is unknown too.
+            let known = files.lookup(p.str_or("itemId", "")?)
+            let rest = if known is .Some(_) { picked(p, ["reason", "grantRoot"])? } else { picked(p, ["itemId", "reason", "grantRoot"])? }
+            decided.detail = if known is .Some(list) { "{\"files\":$list${if rest == "{}" { "}" } else { ",${rest[1..]}" }}" } else { rest }
+            .Some(decided)
+        }
+        "item/permissions/requestApproval" => {
+            let wanted = p.field("permissions")?
+            let granted = picked(wanted, ["network", "fileSystem"])?
+            .Some(Ask {
+                thread, tool: "permissions", detail: picked(p, ["permissions", "reason"])?
+                once: "{\"permissions\":$granted,\"scope\":\"turn\"}"
+                session: "{\"permissions\":$granted,\"scope\":\"session\"}"
+                deny: "{\"permissions\":{},\"scope\":\"turn\"}"
+            })
+        }
+        "mcpServer/elicitation/request" => {
+            let server = p.str_or("serverName", "An MCP server")?
+            if p.opt_field("_meta")? is .Some(m) && m.kind()? is .Object && m.str_or("codex_approval_kind", "")? == "mcp_tool_call" {
+                let accept = "{\"action\":\"accept\",\"content\":{},\"_meta\":null}"
+                return .Some(Ask {
+                    thread, tool: "$server ${m.str_or("tool_name", "tool")?}"
+                    detail: if m.opt_field("tool_params")? is .Some(v) { raw_json(v)? } else { "{}" }
+                    once: accept.clone(), session: accept
+                    deny: "{\"action\":\"decline\",\"content\":null,\"_meta\":null}"
+                })
+            }
+            .Some(Ask { thread, dialog: "MCP elicitation", detail: "$server asked: ${p.str_or("message", p.str_or("title", "")?)?}", deny: NO_ANSWER })
+        }
+        "item/tool/requestUserInput" => {
+            let asked: Vec<str> = []
+            let answers = ""
+            if p.opt_field("questions")? is .Some(questions) {
+                while questions.next_elem()? is .Some(q) {
+                    asked.push(q.str_or("question", "")?)
+                    let id = q.str_or("id", "")?
+                    if !id.is_empty() { answers.push(",${j(id)}:{\"answers\":[${j(dialog_answer(method, child))}]}") }
+                }
+            }
+            let title = std.text.join(asked, "\n").trim()
+            .Some(Ask { thread, dialog: method.clone(), detail: if title.is_empty() { "Codex asked for input" } else { title }, deny: "{\"answers\":{${if answers.is_empty() { "" } else { answers[1..].clone() }}}}" })
+        }
+        _ => .None
+    }
+}
+
+priv fn Codex.reply(mut x: Codex, fd: std.os.Fd, id: str, result: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let _ = x.asks.remove(id)
+    x.web.write(fd, "{\"id\":$id,\"result\":$result}")?
+}
+
+/// Nobody is at the TUI, so an approval goes to the inbox and a dialog ends.
+priv fn Codex.headless(mut x: Codex, fd: std.os.Fd, mut link: Link, id: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let .Some(ask) = x.asks.lookup(id) else { return }
+    if ask.shown { return }
+    if ask.tool.is_empty() {
+        x.reply(fd, id, ask.deny)?
+        let _ = link.send("dialog", "", ask.dialog, clip(ask.detail, 2048))?
+        return
+    }
+    ask.shown = true
+    let _ = link.send("approval", id, ask.tool, ask.detail)?
+    x.asks.insert(id.clone(), ask)
+}
+
+/// Codex keeps every skill of one name, and only the path tells them apart.
+priv fn codex_skills(result: std.json.Cursor) -> Vec<(str, str)> fails { std.json.Bad } {
+    let out: Vec<(str, str)> = []
+    let folders = result.field("data")?
+    while folders.next_elem()? is .Some(folder) {
+        let skills = folder.field("skills")?
+        while skills.next_elem()? is .Some(skill) {
+            let item = (skill.str_or("name", "")?, skill.str_or("path", "")?)
+            if skill.bool_or("enabled", true)? && !item.0.is_empty() && !item.1.is_empty() && !out.contains(item) { out.push(item) }
+        }
+    }
+    out
+}
+
+/// The one file that each selected skill can be. A shorter result than the
+/// selection means that Codex lacks one, or cannot say which was meant.
+priv fn chosen_skills(listed: [(str, str)], selected: [Mention]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for pick in selected {
+        let found = [s.clone() for s in listed if s.0 == pick.target && (pick.path.is_empty() || s.1 == pick.path)]
+        if found.len() == 1 { out.push(found[0].clone()) }
+    }
+    out
+}
+
+/// Codex loads each `skill` item of a prompt, by its path. It accepts one in
+/// `turn/steer` too and never loads it, so a steer names the files instead.
+priv fn codex_input(a: Action, listed: [(str, str)], steer: bool) -> str {
+    let found = chosen_skills(listed, a.skills.selected)
+    let native = !a.skills.native.is_empty() && !steer && found.len() == a.skills.selected.len()
+    let text = if native { a.skills.native.clone() } else { "${a.text}${skill_files(found)}" }
+    let items = "{\"type\":\"text\",\"text\":${j(text)},\"text_elements\":[]}"
+    if native {
+        for skill in found { items.push(",{\"type\":\"skill\",\"name\":${j(skill.0)},\"path\":${j(skill.1)}}") }
+    }
+    "\"input\":[$items],\"clientUserMessageId\":${j("regent:${a.data}")}"
+}
+
+/// The turn is over for the inbox once the reset time is known, or late.
+priv fn Codex.end_limit(mut x: Codex, mut link: Link) needs { std.sys.Host } fails { Fault } {
+    let reason = x.limits.reached.clone()
+    let credits = reason == "workspace_owner_credits_depleted" || reason == "workspace_member_credits_depleted"
+    let _ = link.send(if credits { "failed" } else { "limit" }, x.turn, x.answer, if credits { reason } else { "${x.limits.reset()}" })?
+    x.refresh_until = 0
+    x.turn = ""
+}
+
+/// A turn is Regent's when it reads Regent's prompt. The user may have typed
+/// one just before, in the same server. `client` is who sent the first prompt.
+priv fn Codex.claim_turn(mut x: Codex, mut link: Link, client: str) needs { std.sys.Host } fails { Fault } {
+    x.unclaimed = false
+    x.own = client.starts_with("regent:") || (client.is_empty() && x.starting && x.queue_id.is_empty())
+    if x.own {
+        x.starting = false
+        x.queue_id = ""
+        x.sent = ""
+    }
+    // Codex starts a turn by itself too, which is nobody speaking.
+    let _ = link.send(if x.own { "begun" } else if client.is_empty() { "autonomous" } else { "user" }, x.turn, "", "")?
 }
 
 priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> bool needs { std.sys.Host } fails { std.sys.IoError, Fault } {
@@ -95,34 +285,64 @@ priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> 
         "attached" | "detached" => {
             x.attached = a.op == "attached"
             if !x.attached {
-                for id in x.approvals.keys_view() {
-                    link.send("approval", id, "Codex", x.approvals.lookup(id) ?? "")?
-                }
+                for id in x.asks.keys_view().to_vec() { x.headless(fd, mut link, id)? }
             }
         }
         "settings" => {
             let s = std.json.decode<LiveSettings>(a.data) catch { std.json.Bad { .. } => fail Fault { text: "bad Codex settings" } }
             x.effort = s.effort.clone()
         }
-        "allow" | "deny" | "session" => x.decide(fd, a)?
+        "allow" | "deny" | "session" => {
+            if x.asks.lookup(a.id) is .Some(ask) {
+                x.reply(fd, a.id, if a.op == "deny" { ask.deny } else if a.op == "session" { ask.session } else { ask.once })?
+            }
+        }
         "interrupt" => {
+            if !x.queue_id.is_empty() {
+                // Take back what Regent queued. The turn that runs is the user's.
+                let row = x.queue_id.clone()
+                x.queue_id = ""
+                x.request(fd, "thread/queue/delete", "{$thread,\"queuedSubmissionId\":${j(row)}}", x.sent.clone())?
+                return true
+            }
             if x.starting { return true }
-            if !x.turn.is_empty() {
+            if x.refresh_until > 0 { x.refresh_until = 0; x.turn = "" }
+            // The user's own turn stops only for a Message that was sent to interrupt it.
+            if x.own || (a.data == "typed" && !x.turn.is_empty()) {
+                x.stopping = true
                 x.request(fd, "turn/interrupt", "{$thread,\"turnId\":${j(x.turn)}}")?
                 x.request(fd, "thread/backgroundTerminals/clean", "{$thread}")?
-            } else { let _ = link.send("interrupted", "", "", "")? }
+            } else {
+                if x.turn.is_empty() { x.request(fd, "thread/backgroundTerminals/clean", "{$thread}")? }
+                let _ = link.send("interrupted", "", "", "")?
+            }
         }
         "prompt" | "steer" => {
             if x.starting { return true }
-            let items = "\"input\":[{\"type\":\"text\",\"text\":${j(a.text)},\"text_elements\":[]}],\"clientUserMessageId\":${j("regent:${a.data}")}"
-            if a.op == "steer" && !x.turn.is_empty() {
-                x.request(fd, "turn/steer", "{$thread,\"expectedTurnId\":${j(x.turn)},$items}")?
+            let skilled = !a.skills.native.is_empty()
+            if skilled && x.listed_for != a.seq {
+                // The author picked from an earlier list. Files can move or be switched off since.
+                x.listed_for = a.seq
+                x.listed = .None
+                x.list_until = now_ms() + SKILLS_LIMIT
+                x.request(fd, "skills/list", "{\"cwds\":[${j(x.info.agent.dir)}],\"forceReload\":true}", "${a.seq}")?
+                return true
+            }
+            if skilled && x.listed is .None && now_ms() < x.list_until { return true }
+            let listed = if skilled && x.listed is .Some(found) { found.clone() } else { [] }
+            let steer = a.op == "steer" && !x.turn.is_empty()
+            let items = codex_input(a, listed, steer)
+            if steer {
+                x.steers.push(a.data.clone())
+                x.request(fd, "turn/steer", "{$thread,\"expectedTurnId\":${j(x.turn)},$items}", a.data)?
             } else if !x.turn.is_empty() {
-                x.request(fd, "thread/queue/add", "{$thread,$items}")?
                 x.starting = true
+                x.sent = a.data.clone()
+                x.request(fd, "thread/queue/add", "{$thread,$items}", a.data)?
             } else {
                 x.starting = true
-                x.request(fd, "turn/start", "{$thread,$items,\"turnTrigger\":\"regent\"${member("model", x.model)}${member("effort", x.effort)}}")?
+                x.sent = a.data.clone()
+                x.request(fd, "turn/start", "{$thread,$items,\"turnTrigger\":\"regent\"${member("model", x.model)}${member("effort", x.effort)}}", a.data)?
             }
         }
         _ => fail Fault { text: "unknown Codex command ${a.op}" }
@@ -136,8 +356,8 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
     let method = c.str_or("method", "")?
     let id = if c.opt_field("id")? is .Some(v) { raw_json(v)? } else { "" }
     if method.is_empty() {
-        let op = x.pending.lookup(id) ?? ""
-        let _ = x.pending.remove(id)
+        let .Some(sent) = x.pending.remove(id) else { return }
+        let op = sent.method.clone()
         if c.opt_field("error")? is .Some(error) {
             let reason = error.str_or("message", "unknown error")?
             if op == "thread/name/set" {
@@ -146,12 +366,55 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
                 link.send("activity", "", "Codex could not name the session: $reason", "")?
                 return
             }
-            if op == "thread/backgroundTerminals/clean" || op == "account/rateLimits/read" { return }
+            match op {
+                "thread/backgroundTerminals/clean" | "thread/backgroundTerminals/list" | "account/rateLimits/read" => return
+                "skills/list" => { if sent.key == "${x.listed_for}" { x.listed = .Some([]) }; return }
+                // The turn ended first. Its own end is on the way, or came already.
+                "turn/interrupt" => { if reason.contains("active turn") { return } }
+                "thread/queue/delete" => { if !sent.key.is_empty() { return } }
+                "turn/start" | "thread/queue/add" | "turn/steer" => {
+                    // An error reply holds nothing of the input, so it goes back to the inbox.
+                    if op != "turn/steer" { x.starting = false }
+                    else if !x.steers.contains(sent.key) { return }
+                    x.steers = [k.clone() for k in x.steers if k != sent.key]
+                    let _ = link.send("activity", "", "Codex refused $op: ${clip(reason, 400)}", "")?
+                    let _ = link.send("dropped", sent.key, "", "")?
+                    return
+                }
+                "thread/resume" => {
+                    if std.text.lower(reason).contains("active writer") {
+                        fail Fault { text: "another Codex session holds thread ${x.info.agent.session} ($reason). Close the TUI or app-server that has it open." }
+                    }
+                }
+                _ => ()
+            }
             fail Fault { text: "Codex $op: $reason" }
         }
         if op == "account/rateLimits/read" {
             if c.field("result")?.opt_field("rateLimits")? is .Some(limits) { x.limits.update(limits)? }
             if x.refresh_until > 0 { x.refresh_until = 1 }
+        } else if op == "skills/list" {
+            if sent.key == "${x.listed_for}" { x.listed = .Some(codex_skills(c.field("result")?) catch { std.json.Bad { .. } => [] }) }
+        } else if op == "thread/queue/add" {
+            // Its turn may have started before this answer.
+            if x.starting && c.field("result")?.opt_field("queuedSubmission")? is .Some(row) { x.queue_id = row.str_or("id", "")? }
+        } else if op == "thread/queue/delete" && !sent.key.is_empty() {
+            if c.field("result")?.bool_or("deleted", false)? {
+                x.starting = false
+                let _ = link.send("dropped", sent.key, "", "")?
+                let _ = link.send("interrupted", "", "", "")?
+            }
+        } else if op == "thread/backgroundTerminals/clean" {
+            x.request(fd, "thread/backgroundTerminals/list", "{\"threadId\":${j(x.thread)}}", "clean")?
+        } else if op == "thread/backgroundTerminals/list" {
+            let left = 0u64
+            if c.opt_field("result")? is .Some(r) && r.opt_field("data")? is .Some(rows) { while rows.next_elem()? is .Some(_) { left += 1 } }
+            if left > 0 && sent.key == "clean" { let _ = link.send("activity", "", "$left background terminal(s) still run after the interruption", "")? }
+            if (left > 0) != x.background {
+                x.background = left > 0
+                let _ = link.send("background", "", "", if x.background { "[{\"type\":\"shell\"}]" } else { "[]" })?
+            }
+            x.watch_at = if x.background { now_ms() + 5000 } else { 0 }
         } else if op == "initialize" {
             x.web.write(fd, "{\"method\":\"initialized\"}")?
             if x.info.agent.born {
@@ -174,28 +437,40 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
     }
     let .Some(p) = c.opt_field("params")? else { return }
     let thread = p.str_or("threadId", "")?
-    if !thread.is_empty() && thread != x.thread { return }
+    // A subagent's requests wait for the same person. Its events are its own.
+    if id.is_empty() && !thread.is_empty() && thread != x.thread && method != "serverRequest/resolved" { return }
     match method {
         "account/rateLimits/updated" => {
             if p.opt_field("rateLimits")? is .Some(limits) { x.limits.update(limits)? }
         }
         "turn/started" => {
+            if x.refresh_until > 0 { x.end_limit(mut link)? }
             x.hidden = []
             x.turn = p.field("turn")?.str_or("id", "")?
-            x.own = x.starting
-            x.starting = false
+            x.unclaimed = true
+            x.own = false
+            x.stopping = false
+            x.steers = []
+            x.fatal = ""
             x.answer = ""
-            let _ = link.send(if x.own { "begun" } else { "user" }, x.turn, "", "")?
+        }
+        "error" => {
+            if !p.bool_or("willRetry", true)? && p.str_or("turnId", "")? == x.turn && p.opt_field("error")? is .Some(e) { x.fatal = raw_json(e)? }
         }
         "item/agentMessage/delta" => {
             let id = p.str_or("itemId", "")?
-            if !x.turn.is_empty() && p.str_or("turnId", "")? == x.turn && thread == x.thread && !id.is_empty() && !x.hidden.contains(id) {
+            if !x.turn.is_empty() && !x.unclaimed && p.str_or("turnId", "")? == x.turn && thread == x.thread && !id.is_empty() && !x.hidden.contains(id) {
                 link.stream(id, p.str_or("delta", "")?)?
             }
         }
         "item/started" | "item/completed" => {
             let item = p.field("item")?
             let kind = item.str_or("type", "")?
+            if method == "item/started" {
+                let client = if kind == "userMessage" { item.str_or("clientId", "")? } else { "" }
+                // A prompt can also join a turn that something else started just before it.
+                if x.unclaimed || (!x.own && !x.sent.is_empty() && client == "regent:${x.sent}") { x.claim_turn(mut link, client)? }
+            }
             if kind == "contextCompaction" {
                 if method == "item/completed" { link.send("compacted", "", "", "")? }
                 return
@@ -218,21 +493,41 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             } else if kind == "userMessage" {
                 if method == "item/started" {
                     let client = item.str_or("clientId", "")?
-                    if client.starts_with("regent:") { let _ = link.send("read", client[7..], item.str_or("id", "")?, "")? }
+                    if client.starts_with("regent:") {
+                        let key = client[7..].clone()
+                        x.steers = [k.clone() for k in x.steers if k != key]
+                        let _ = link.send("read", key, item.str_or("id", "")?, "")?
+                    }
                 }
             } else if kind != "agentMessage" && kind != "reasoning" && kind != "plan" {
-                let event = if method == "item/started" { "tool" } else { "tool-end" }
-                let _ = link.send(event, item.str_or("id", "")?, kind, clip(raw_json(item)?, 2048))?
+                let key = item.str_or("id", "")?
+                let (name, summary) = codex_tool(item)?
+                if method == "item/started" {
+                    if kind == "fileChange" { x.files.insert(key.clone(), std.json.encode(changed_files(item)?)) }
+                    let _ = link.send("tool", key, name, clip(summary, 2048))?
+                } else {
+                    let _ = x.files.remove(key)
+                    let _ = link.send("tool-end", key, name, clip(raw_json(item)?, 2048))?
+                }
             }
         }
         "turn/completed" => {
             let turn = p.field("turn")?
             if turn.str_or("id", "")? != x.turn { return }
+            // A turn can fail before its first item.
+            if x.unclaimed { x.claim_turn(mut link, "")? }
+            // Codex forgets a steer that its turn did not read.
+            for key in x.steers.clone() { let _ = link.send("dropped", key, "", "")? }
+            x.steers = []
             let status = turn.str_or("status", "")?
             let ok = status == "completed"
-            let op = if !x.own { if ok { "typed" } else { "typed-failed" } } else if ok { "final" } else if status == "interrupted" { "interrupted" } else { "failed" }
-            let signal = ""
-            if status == "failed" && turn.opt_field("error")? is .Some(e) {
+            let op = if status == "interrupted" && x.stopping { "interrupted" } else if !x.own { if ok { "typed" } else { "typed-failed" } } else if ok { "final" } else if status == "interrupted" { "interrupted" } else { "failed" }
+            // The user stopped a turn from the TUI: Regent's, or their own.
+            let signal = if status == "interrupted" && !x.stopping { if x.own && x.attached { "human" } else if !x.own { "interrupted" } else { "" } } else { "" }
+            let fatal = x.fatal.clone()
+            if turn.opt_field("error")? is .Some(e) { fatal = raw_json(e)? }
+            if status == "failed" && !fatal.is_empty() {
+                let e = std.json.Cursor.new(fatal)
                 x.answer = e.str_or("message", "Codex turn failed")?
                 if e.opt_field("codexErrorInfo")? is .Some(info) {
                     if info.kind()? is .Str { signal = info.as_str()? }
@@ -253,43 +548,27 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
                 x.turn = ""
             }
             x.own = false
-            x.approvals = Map.new()
-            x.permissions = Map.new()
-            x.elicitations = []
-        }
-        "mcpServer/elicitation/request" => {
-            let meta = p.opt_field("_meta")?
-            if meta is .Some(m) && m.kind()? is .Object && m.str_or("codex_approval_kind", "")? == "mcp_tool_call" {
-                let detail = raw_json(m.field("tool_params")?)?
-                let name = "${p.str_or("serverName", "MCP")?} ${m.str_or("tool_name", "tool")?}"
-                x.approvals.insert(id.clone(), detail.clone())
-                x.elicitations.push(id.clone())
-                if !x.attached { let _ = link.send("approval", id, name, detail)? }
-            } else if !x.attached {
-                x.web.write(fd, "{\"id\":$id,\"result\":{\"action\":\"cancel\",\"content\":null,\"_meta\":null}}")?
-                let _ = link.send("activity", "", "Headless MCP dialog cancelled", "")?
+            x.stopping = false
+            x.files = Map.new()
+            x.watch_at = now_ms()
+            // Codex settled this thread's own requests. With the turn over the
+            // inbox can no longer answer for a subagent, which must not hang.
+            for key in x.asks.keys_view().to_vec() {
+                let .Some(ask) = x.asks.lookup(key) else { continue }
+                if ask.thread == x.thread { let _ = x.asks.remove(key) }
+                else if !x.attached { x.reply(fd, key, ask.deny)? }
             }
-        }
-        "item/tool/requestUserInput" => {
-            if !x.attached {
-                x.web.write(fd, "{\"id\":$id,\"result\":{\"answers\":{}}}")?
-                let _ = link.send("activity", "", "Headless Codex dialog cancelled", "")?
-            }
-        }
-        "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" | "item/permissions/requestApproval" => {
-            let detail = raw_json(p)?
-            if method == "item/permissions/requestApproval" { x.permissions.insert(id.clone(), raw_json(p.field("permissions")?)?) }
-            x.approvals.insert(id.clone(), detail.clone())
-            if !x.attached { let _ = link.send("approval", id, method, detail)? }
         }
         "serverRequest/resolved" => {
             let key = raw_json(p.field("requestId")?)?
-            let _ = x.approvals.remove(key)
-            let _ = x.permissions.remove(key)
-            let _ = link.send("withdraw", key, "", "")?
+            if x.asks.remove(key) is .Some(ask) && ask.shown { let _ = link.send("withdraw", key, "", "")? }
         }
         _ => {
-            if !id.is_empty() && !x.attached {
+            if id.is_empty() { return }
+            if codex_ask(method, p, x.files, !x.info.agent.parent.is_empty())? is .Some(ask) {
+                x.asks.insert(id.clone(), ask)
+                if !x.attached { x.headless(fd, mut link, id)? }
+            } else if !x.attached {
                 x.web.write(fd, "{\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"This request needs an attached client\"}}")?
             }
         }
@@ -342,11 +621,14 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
             x.request(fd, "initialize", "{\"clientInfo\":{\"name\":\"regent\",\"title\":\"Regent\",\"version\":\"$VERSION\"},\"capabilities\":{\"experimentalApi\":true}}")?
         }
         if x.refresh_until > 0 && now_ms() >= x.refresh_until {
-            let reason = x.limits.reached.clone()
-            let credits = reason == "workspace_owner_credits_depleted" || reason == "workspace_member_credits_depleted"
-            let _ = link.send(if credits { "failed" } else { "limit" }, x.turn, x.answer, if credits { reason } else { "${x.limits.reset()}" })?
-            x.refresh_until = 0
-            x.turn = ""
+            x.end_limit(mut link)?
+        }
+        for key in x.pending.keys_view() {
+            if x.pending.get_view(key) is .Some(sent) && now_ms() > sent.at + REQUEST_LIMIT { fail Fault { text: "Codex did not answer ${sent.method} within two minutes" } }
+        }
+        if x.watch_at > 0 && now_ms() >= x.watch_at && x.turn.is_empty() && !x.starting {
+            x.watch_at = 0
+            x.request(fd, "thread/backgroundTerminals/list", "{\"threadId\":${j(x.thread)}}")?
         }
         if x.ready && now_ms() >= poll_at {
             let a = link.poll()?
@@ -430,4 +712,59 @@ test "Codex history excludes the user's queue and missing client ids prevent a d
     assert report.verdict("abc") == "read" && report.verdict("missing") == "unknown"
     assert native_ref(std.json.Cursor.new("{\"clientUserMessageId\":\"tui\"}"), "clientUserMessageId")?.is_empty()
     assert native_ref(std.json.Cursor.new("{\"clientUserMessageId\":null}"), "clientUserMessageId")?.is_empty()
+}
+
+test "Codex loads the skills that it still has, each from one file" {
+    let raw = "{\"data\":[{\"skills\":[{\"name\":\"review\",\"path\":\"/r\",\"enabled\":true},{\"name\":\"tdd\",\"path\":\"/t\"},{\"name\":\"tdd\",\"path\":\"/old\",\"enabled\":false}]},{\"skills\":[{\"name\":\"lint\",\"path\":\"/a\"},{\"name\":\"lint\",\"path\":\"/b\"}]}]}"
+    let listed = codex_skills(std.json.Cursor.new(raw))?
+    assert listed.len() == 4
+    let review = Mention { kind: "skill", target: "review" }
+    let tdd = Mention { kind: "skill", target: "tdd" }
+    let lint = Mention { kind: "skill", target: "lint", path: "/b" }
+    let a = Action { op: "prompt", data: "one", text: "plain", skills: SkillInput { native: "native", selected: [move tdd, review.clone(), lint.clone()] } }
+    let sent = codex_input(a, listed, false)
+    assert sent.contains("\"text\":\"native\"") && sent.contains("regent:one")
+    assert sent.contains("{\"type\":\"skill\",\"name\":\"tdd\",\"path\":\"/t\"},{\"type\":\"skill\",\"name\":\"review\",\"path\":\"/r\"},{\"type\":\"skill\",\"name\":\"lint\",\"path\":\"/b\"}")
+    // A steer never loads one. The model still learns where each file is.
+    let steer = codex_input(a, listed, true)
+    assert steer.contains("plain") && steer.contains("/r") && !steer.contains("\"skill\"")
+    // One that is gone, or that could be either file, sends them all as text.
+    lint.path = "/gone"
+    a.skills.selected = [review.clone(), lint.clone()]
+    let gone = codex_input(a, listed, false)
+    assert gone.contains("plain") && gone.contains("/r") && !gone.contains("/gone") && !gone.contains("\"skill\"")
+    lint.path = ""
+    assert chosen_skills(listed, [lint.clone()]).is_empty()
+    a.skills = SkillInput {}
+    assert codex_input(a, listed, false).starts_with("\"input\":[{\"type\":\"text\",\"text\":\"plain\"")
+}
+
+test "an approval says what Codex wants, and a session grant matches only the same thing" {
+    let files: Map<str, str> = Map.new()
+    files.insert("i1", "[\"/w/a\"]")
+    let command = codex_ask("item/commandExecution/requestApproval", std.json.Cursor.new("{\"threadId\":\"t\",\"itemId\":\"i\",\"command\":\"ls\",\"cwd\":\"/w\",\"reason\":null,\"startedAtMs\":4}"), files, false)?
+    assert command is .Some(c) && c.tool == "command" && c.detail == "{\"command\":\"ls\",\"cwd\":\"/w\"}" && c.session.contains("acceptForSession")
+    let change = "item/fileChange/requestApproval"
+    let known = codex_ask(change, std.json.Cursor.new("{\"itemId\":\"i1\",\"reason\":\"why\"}"), files, false)?
+    assert known is .Some(k) && k.detail == "{\"files\":[\"/w/a\"],\"reason\":\"why\"}"
+    let plain = codex_ask(change, std.json.Cursor.new("{\"itemId\":\"i1\"}"), files, false)?
+    assert plain is .Some(k) && k.detail == "{\"files\":[\"/w/a\"]}"
+    let unknown = codex_ask(change, std.json.Cursor.new("{\"itemId\":\"i2\"}"), files, false)?
+    assert unknown is .Some(k) && k.detail.contains("i2")
+    let more = codex_ask("item/permissions/requestApproval", std.json.Cursor.new("{\"permissions\":{\"network\":null,\"fileSystem\":{\"write\":[\"/x\"]}}}"), files, false)?
+    assert more is .Some(m) && m.once == "{\"permissions\":{\"fileSystem\":{\"write\":[\"/x\"]}},\"scope\":\"turn\"}" && m.deny.contains("{}")
+}
+
+test "a dialog has no approval, and a child is told to ask its parent" {
+    let files: Map<str, str> = Map.new()
+    let input = "{\"questions\":[{\"id\":\"q1\",\"question\":\"Which?\"},{\"id\":\"q2\",\"question\":\"When?\"}]}"
+    let top = codex_ask("item/tool/requestUserInput", std.json.Cursor.new(input), files, false)?
+    assert top is .Some(a) && a.tool.is_empty() && a.detail == "Which?\nWhen?" && a.deny.contains("their inbox")
+    let child = codex_ask("item/tool/requestUserInput", std.json.Cursor.new(input), files, true)?
+    assert child is .Some(a) && a.deny.contains("\"q2\":{\"answers\":[") && a.deny.contains("regent_ask")
+    let form = codex_ask("mcpServer/elicitation/request", std.json.Cursor.new("{\"serverName\":\"db\",\"message\":\"Name?\"}"), files, false)?
+    assert form is .Some(a) && a.tool.is_empty() && a.detail == "db asked: Name?" && a.deny == NO_ANSWER
+    let tool = codex_ask("mcpServer/elicitation/request", std.json.Cursor.new("{\"serverName\":\"db\",\"_meta\":{\"codex_approval_kind\":\"mcp_tool_call\",\"tool_name\":\"drop\"}}"), files, false)?
+    assert tool is .Some(a) && a.tool == "db drop" && a.deny.contains("decline")
+    assert codex_ask("item/tool/call", std.json.Cursor.new("{}"), files, false)? is .None
 }

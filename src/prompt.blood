@@ -289,6 +289,14 @@ priv fn Message.rendered(m: Message, form: str) -> str {
     "$text\n\n[regent] The author selected these skills: $names. $instruction"
 }
 
+/// Where skills are that go to the model as text. It may not know of one that
+/// only a user can start.
+pub fn skill_files(found: [(str, str)]) -> str {
+    if found.is_empty() { return "" }
+    let names = std.text.join(["${code_span(s.0)} is ${code_span(s.1)}" for s in found], ", ")
+    "\n\n[regent] Skill files: $names."
+}
+
 /// Render both deliveries before issuing the action. A driver that cannot
 /// verify the selection in its current session uses the ordinary text.
 pub fn Fleet.skill_input(f: Fleet, a: Agent, turn: [Message]) -> SkillInput fails { Fault } {
