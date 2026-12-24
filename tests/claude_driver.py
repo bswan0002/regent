@@ -68,6 +68,7 @@ export function query({ prompt, options }) {
 }
 """)
 os.environ["REGENT_CLAUDE_SDK"] = str(sdk)
+os.environ.pop("CLAUDE_CODE_EFFORT_LEVEL", None)  # It pins the effort until the next launch.
 CLEAR = dict(name="clear", builtin=True)
 DEBUG = dict(name="debug", builtin=True)
 BASE = [dict(name="probe"), dict(name="acme:long"), dict(name="short", aliases=["acme:tool", "nick"]), DEBUG]
