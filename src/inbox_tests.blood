@@ -616,6 +616,29 @@ test "quiet tool reports name, pauses for approval, resets on new activity" {
     assert f.attention(false).is_empty()
 }
 
+test "an idle harness that dies gives back mail it was not handed" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.run = "r"
+    f.put_agent(a)
+    f.pulse("a", Pulse { number: 1, op: "session", text: "/tmp/a.jsonl" })?
+    let m = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    assert f.message(m)?.prompt_hash.is_empty()
+    f.pulse("a", Pulse { number: 2, op: "gone", text: "pi RPC ended: " })?
+    assert f.message(m)?.state is .Queued
+    // The next host cannot start at all: its reason is the answer, not three silent attempts.
+    let next = f.agent("a")?
+    next.run = "s"
+    f.put_agent(next)
+    f.claim("a")?
+    f.pulse("a", Pulse { number: 1, op: "gone", text: "pi is not installed" })?
+    let failed = f.message(m)?
+    assert failed.state is .Failed
+    assert failed.reply == "pi is not installed"
+}
+
 test "a stuck adapter and a missing native session each have one remedy" {
     let f = world(["a"])
     let cfg = Settings { source: Table { origin: "scratch" } }

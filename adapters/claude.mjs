@@ -39,6 +39,8 @@ async function call(verb, input = "") {
       if (reply.code) throw new Error(reply.error)
       return JSON.parse(reply.output)
     }
+    // There may be no daemon for a while, but without its store none will return.
+    if (!existsSync(home)) throw new Error("the store is gone")
     await sleep(100)
   }
 }

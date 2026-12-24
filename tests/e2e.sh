@@ -229,6 +229,7 @@ test_emergency() { python3 "$here/service.py" emergency || fail emergency; }
 test_launch_environment() { python3 "$here/launch_environment.py" || fail launch_environment; }
 test_compact() { python3 "$here/compact.py" || fail compact; }
 test_background() { python3 "$here/background.py" || fail background; }
+test_lost_host() { python3 "$here/lost_host.py" || fail "lost host"; }
 test_receipts() { python3 "$here/receipts.py" || fail receipts; }
 test_swap() { python3 "$here/swap.py" || fail swap; }
 test_accounts() { python3 "$here/accounts.py" || fail accounts; }

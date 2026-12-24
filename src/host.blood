@@ -20,7 +20,9 @@ pub fn Link.call_daemon(link: Link, name: str, input: str) -> str needs { std.sy
         let r = exchange(link.home, call) catch {
             std.sys.IoError { kind: .Invalid, path } => fail Fault { text: "invalid host frame: $path" }
             std.sys.IoError { .. } => {
-                // There may be no daemon for a while. Stay with the harness until it returns.
+                // There may be no daemon for a while. Stay with the harness until it returns,
+                // unless it has no store to return to.
+                if !(std.sys.Fs.exists(link.home) ?? true) { fail Fault { text: "the store is gone" } }
                 std.sys.Clock.sleep(std.time.millis(100))
                 continue
             }

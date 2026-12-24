@@ -55,6 +55,18 @@ pub fn harness_runs(a: Agent) -> bool needs { std.sys.Process, std.sys.Clock } f
         .None => false
     }
 }
+
+/// The process group of `pid`, or 0 when there is no such process.
+pub fn group_of(pid: u64) -> u64 needs { std.sys.Process } fails { std.sys.IoError } {
+    let out = std.sys.Process.run_status(captured(["/bin/ps", "-o", "pgid=", "-p", "$pid"]))?
+    std.num.parse_u64(out.stdout.trim()) ?? 0
+}
+
+/// Signals every process in a group. One that is already gone is no error.
+pub fn signal_group(group: u64, sig: i32) needs { std.sys.ProcSys } {
+    if group > 1 { let _ = std.sys.ProcSys.kill(0 - group.to_i32(), sig) }
+}
+
 /// Wraps a harness's command line so that its process records itself and only then becomes the
 /// harness. However its runner dies, nothing runs that `recover` does not know of.
 pub fn recorded(cli: str, l: Launch) -> std.sys.Command {

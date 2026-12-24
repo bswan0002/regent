@@ -599,7 +599,9 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 }
                 if !a.turn.is_empty() {
                     if a.interrupt || a.exit || missing { f.requeue(id, false)? }
-                    else if a.native() && !f.message(a.turn[0])?.prompt_hash.is_empty() { f.requeue(id, true)? }
+                    // A harness that worked and then died says nothing about mail it had not been
+                    // handed. One that could not start will not start for the next attempt either.
+                    else if a.native() && (p.number > 1 || !f.message(a.turn[0])?.prompt_hash.is_empty()) { f.requeue(id, true)? }
                     else if !p.text.is_empty() { f.settle(id, false, p.text)? }
                     else { f.requeue(id, true)? }
                 }
