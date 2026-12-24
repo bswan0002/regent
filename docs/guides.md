@@ -85,7 +85,6 @@ Claude Code 2.1.357 asks in the TUI before it trusts an `--add-dir` directory, s
 
 ## Still different
 
-- **The Claude channel has no fallback.** With the plugin installed and allowed, `attach` picks the channel. Where Claude declines it ("channels aren't available right now", seen in a profile with no login), a Message sent to the open TUI is never picked up. Main has the same limit. Add `--idle-wake hook`, which the walk does for the attach in the middle of a turn. A real login was not tried.
 - The words differ. Each command says what main's does, with these exceptions:
   - `send` prints only the Message's id when it starts a turn. When it has to wait, a line on stderr tells you why. An agent gets only the id.
   - `wait` on one Request prints only the answer. It names the Thread and Request when it waits for several, or when the Request failed.

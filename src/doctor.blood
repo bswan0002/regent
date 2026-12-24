@@ -221,7 +221,7 @@ priv fn Report.plugin(mut report: Report, data: Machine, projects: Vec<str>) nee
             report.add("claude-plugin", "warn", "Stale or missing $plugin/$different", "Point the regent marketplace at $root and update regent@regent. $fallback")
         } else { report.add("claude-plugin", "ok", "Claude reads Regent at $plugin") }
     }
-    if allowed_channel(small_file(path)) { report.add("channel-allowlist", "ok", "regent@regent is allowed in $path") }
+    if allowed_channel(small_file(path)) { report.add("channel-allowlist", "ok", "regent@regent is allowed in $path. If Claude still turns channels off, attach uses hooks") }
     else {
         report.add("channel-allowlist", "warn", "Managed settings do not allow regent@regent",
             "$fallback For channels, an administrator can enable channelsEnabled and add {\"marketplace\":\"regent\",\"plugin\":\"regent\"} to allowedChannelPlugins in $path.")

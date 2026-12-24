@@ -230,7 +230,7 @@ pub fn request(words: [str]) -> Call needs { std.sys.Host } fails { std.os.Errno
     }
     // Claude names its session to the MCP servers it starts. A claude that an
     // agent's shell started inherits the launch, but not the Thread's session.
-    if (words[0] == "tools" || words[0] == "_deliver") && std.sys.Env.var_non_empty("CLAUDE_CODE_SESSION_ID") is .Some(session) {
+    if (words[0] == "tools" || words[0] == "_deliver" || words[0] == "_listens") && std.sys.Env.var_non_empty("CLAUDE_CODE_SESSION_ID") is .Some(session) {
         shell = "claude"
         proof = session
     }

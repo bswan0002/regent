@@ -41,6 +41,9 @@ pub struct Runtime {
     pub stopping_typed: bool = false
     /// Native keys of the approvals that a subagent asked for. They outlive the root turn.
     pub side_calls: Vec<str> = []
+    /// Claude's own word that it listens to the channel. Until then a hook's waiter stands by.
+    pub channel_on: bool = false
+    pub standby: u64 = 0
     pub preview: str = ""
     pub database: str = ""
 }

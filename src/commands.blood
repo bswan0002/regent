@@ -162,7 +162,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "attach" => return layout_command(home, mut f, c, actor, project)?
         "pr" => return review_command(mut f, project, w)?
         "hooks" => return hooks_command(home, f, project, c)?
-        "_seize" | "_hurry" | "_opening" | "_leave" | "_closed_block" | "_watch_tui" | "_waiter" | "_deliver" | "_noted" | "_hook" | "detach" => return attach_event(home, mut f, c, actor, project)?
+        "_seize" | "_hurry" | "_opening" | "_leave" | "_closed_block" | "_watch_tui" | "_waiter" | "_listens" | "_deliver" | "_noted" | "_hook" | "detach" => return attach_event(home, mut f, c, actor, project)?
         "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
         "list" | "ls" => return listing(f, project, w)?
         "_threads" => return result(thread_lines(f, project, actor)?)

@@ -256,22 +256,43 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
         return result("")
     }
     if cmd == "_waiter" {
-        if a.idle_wake != "hook" || (!c.input.is_empty() && c.input != a.session) { fail Fault { text: "not this hook session" } }
-        a.waiter = c.pid
+        if a.harness != "claude" || (!c.input.is_empty() && c.input != a.session) { fail Fault { text: "not this hook session" } }
+        if a.idle_wake == "hook" { a.waiter = c.pid }
+        else {
+            if a.runtime.channel_on { fail Fault { text: "the channel works" } }
+            a.runtime.standby = c.pid
+        }
         f.put_agent(a)
         return result("")
     }
+    if cmd == "_listens" {
+        if a.harness != "claude" || a.idle_wake == "hook" { return result("hook") }
+        if c.words.len() == 2 && c.words[1] == "on" { a.runtime.channel_on = true }
+        if a.runtime.channel_on { f.put_agent(a); return result("on") }
+        // What the channel already took may have been read, whatever Claude says
+        // now. It is never sent again by itself: a detach settles it.
+        if !a.turn.is_empty() { return result("") }
+        a.idle_wake = "hook"
+        a.waiter = a.runtime.standby
+        f.record(Entry { thread: a.id.clone(), event: "wake", status: "hook", text: "Claude turned its channel down" })
+        f.put_agent(a)
+        return result("hook")
+    }
     if cmd == "_deliver" {
+        if a.idle_wake != "hook" && c.words.len() == 2 {
+            if a.runtime.channel_on || c.pid != a.runtime.standby { fail Fault { text: "the channel works, or a newer waiter took over" } }
+            return result("")
+        }
         if a.idle_wake == "hook" && a.harness == "claude" && c.pid != a.waiter {
             fail Fault { text: "a newer waiter took over" }
         }
         if a.idle_wake != "hook" && a.harness == "claude" && c.pid != a.waiter {
             // Claude started its channel server again. What the last one held
-            // without a trace in the transcript never reached the model.
+            // without a trace in the transcript, or in Claude's own queue, never reached the model.
             let again = a.waiter != 0 && !a.turn.is_empty() && !a.begun
             a.waiter = c.pid
             f.put_agent(a)
-            if again { f.recover_file(a.id)?; f.redeliver(a.id)? }
+            if again { f.recover_file(a.id, true)?; f.redeliver(a.id)? }
         }
         let turn = f.claim(a.id)?
         if turn.is_empty() {
@@ -376,6 +397,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 m.from = f.sender(m.from, a.project)
                 if prompt.contains(heading(m)) || (!m.receipt.is_empty() && prompt.contains(m.receipt)) {
                     a.begun = true
+                    a.runtime.channel_on = a.idle_wake == "channel"
                     a.turn_origin = "regent"
                     f.evidence(a, m.receipt, "read", "")?
                 }
@@ -498,6 +520,8 @@ pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } 
     a.attached = false
     a.runtime.clearing = false
     a.runtime.hook_prompt = ""
+    a.runtime.channel_on = false
+    a.runtime.standby = 0
     a.lease = ""
     a.waiter = 0
     a.yield_until = 0
@@ -542,16 +566,18 @@ priv fn next_delivery(home: str, mut call: Call) -> Option<Delivery> needs { std
     if r.code != 0 || r.output.is_empty() { return .None }
     .Some(std.json.decode<Delivery>(r.output) catch { std.json.Bad { .. } => return .None })
 }
+
 /// Claude accepts channels only from an installed, approved marketplace.
 /// With hook delivery the same plugin can be loaded for this session alone.
+/// The waiter is there for a channel too, in case Claude turns the channel down.
 priv fn claude_adapter(wake: bool, mut args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     if !wake {
         args.push("--channels")
         args.push("plugin:regent@regent")
-        return
+    } else {
+        args.push("--plugin-dir")
+        args.push("${assets()?}/plugins/regent")
     }
-    args.push("--plugin-dir")
-    args.push("${assets()?}/plugins/regent")
     let run = j("\"$$REGENT_CLI\" _rewake \"$$PPID\"")
     let waiter = "{\"type\":\"command\",\"command\":$run,\"asyncRewake\":true,\"timeout\":86400,\"rewakeMessage\":\"Messages from Regent\",\"rewakeSummary\":\"Regent\"}"
     args.push("--settings")
@@ -560,6 +586,23 @@ priv fn claude_adapter(wake: bool, mut args: Vec<str>) needs { std.sys.Fs, std.s
 
 /// A stdio MCP server. Only an attached Claude channel also takes deliveries.
 /// The plugin names Claude's pid, as a pipe held elsewhere can outlive Claude.
+/// Whether to push now. Claude logs whether it listens to this server a moment
+/// after the handshake. Without that log, push after a pause: Regent cannot tell
+/// then, and `--idle-wake hook` avoids the question.
+priv fn listens(home: str, mut said: str, mut told: bool, began: u64, ready: u64) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    if said.is_empty() {
+        let waited = now_ms() - ready
+        if waited < 60_000 { said = channel_verdict(channel_log(began), std.sys.Env.var("CLAUDE_CODE_SESSION_ID") ?? "", began) }
+        if said.is_empty() { return waited > 5_000 }
+    }
+    if !told {
+        let r = exchange(home, request(["_listens", said.clone()])?) catch { std.sys.IoError { .. } => return false, _ => ? }
+        told = r.code == 0 && (said == "on" || !r.output.is_empty())
+        if told { said = r.output.clone() }
+    }
+    told && said == "on"
+}
+
 priv fn pid_of(text: str) -> u64 {
     std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
 }
@@ -578,8 +621,12 @@ pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { s
     std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
     let events: Vec<std.sys.PollEvent> = []
     let input = std.bytes.Bytes.new()
+    let began = now_ms()
     let ready = false
     let call = request(["_deliver"])?
+    let ready_at = 0u64
+    let said = ""
+    let told = false
     loop {
         events.clear()
         if orphaned(owner) { return }
@@ -591,7 +638,7 @@ pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { s
                 // The last line is unfinished until its newline comes.
                 if end + line.len() >= text.len() { break }
                 end += line.len() + 1
-                if line.contains("\"notifications/initialized\"") { ready = true }
+                if line.contains("\"notifications/initialized\"") && !ready { ready = true; ready_at = now_ms() }
                 let answer = answer_mcp(home, line, channel, short) catch { std.json.Bad { .. } => "" }
                 if !answer.is_empty() { say(answer)? }
             }
@@ -599,7 +646,7 @@ pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { s
             input.clear()
             input.push_bytes(rest)
         }
-        if channel && ready && next_delivery(home, mut call)? is .Some(d) {
+        if channel && ready && listens(home, mut said, mut told, began, ready_at)? && next_delivery(home, mut call)? is .Some(d) {
             say("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/claude/channel\",\"params\":{\"content\":${std.json.encode(d.prompt)},\"meta\":{\"id\":\"${d.id}\"}}}")?
         }
     }
@@ -638,7 +685,7 @@ pub fn rewake(home: str, parent: str) -> u8 needs { std.sys.Host } fails { std.s
     if rpc(home, call)?.code != 0 { return 0 }
     std.sys.Clock.sleep(std.time.millis(2100))
     call.id = new_session("claude")?
-    call.words = ["_deliver"]
+    call.words = ["_deliver", "hook"]
     loop {
         if orphaned(owner) { return 0 }
         let r = exchange(home, call) catch {

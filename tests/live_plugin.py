@@ -1,4 +1,4 @@
-"""The Claude plugin in the real client: live_plugin.py [tools|attach|nested|wakeup]...
+"""The Claude plugin in the real client: live_plugin.py [tools|attach|nested|wakeup|declined]...
 
 Same isolation as live.py, whose scripted loopback model answers every request.
 """
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 
@@ -18,7 +19,21 @@ def pilot(r):
     return json.loads(r("show", "pilot"))
 
 
-def attached(r, project, env, *flags):
+def guard(project, env, claude=None):
+    """Refuse to start a Claude unless its profile is scratch and it is the one meant."""
+    root = project.parent.resolve()
+    assert root.parent == Path("/private/tmp") and root.name.startswith("rgt-"), root
+    for key in ("HOME", "CLAUDE_CONFIG_DIR", "REGENT_HOME", "REGENT_CONFIG_DIR", "XDG_CACHE_HOME"):
+        assert root in (Path(env[key]).resolve() / "x").parents, (key, env.get(key))
+    assert env["ANTHROPIC_BASE_URL"].startswith("http://127.0.0.1:"), "not the loopback model"
+    # Regent takes PATH from the login shell, so ask that shell and not this process.
+    shell = env.get("SHELL", "/bin/zsh")
+    found = subprocess.check_output([shell, "-ilc", "command -v claude"], env=env, cwd=project, text=True, timeout=10).split()[-1]
+    assert Path(found) == Path(claude or shutil.which("claude")), found
+
+
+def attached(r, project, env, *flags, claude=None):
+    guard(project, env, claude)
     harness_pty.prepare("claude", project, env)
     return harness_pty.NativeUI(REGENT, project, env, r, "claude", *flags)
 
@@ -36,6 +51,7 @@ def tools():
         return send_tool(self, req, answer)
     live.Model.send_tool = record
     with scratch("claude") as (r, project, env):
+        guard(project, env)
         r("daemon", "stop")
         env["ENABLE_TOOL_SEARCH"] = "true"
         r("new", "pilot", "-H", "claude")
@@ -150,6 +166,58 @@ def wakeup():
             ui.close()
 
 
+def declined():
+    """Claude turns the channel down on its screen alone. The message must still arrive, once."""
+    prompts = []
+
+    def answer(req, text):
+        if "PARITY_DECLINED" in text:
+            prompts.append(text)
+        return None
+
+    scripted(answer)
+    with scratch("claude") as (r, project, env):
+        folder = project.parent / "bin"
+        folder.mkdir()
+        # A scratch profile has no approved marketplace. The development flag asks for the
+        # same channel, and Claude's own feature gate answers.
+        fake = folder / "claude"
+        fake.write_text(f"""#!/bin/bash
+args=()
+while [ $# -gt 0 ]; do
+  if [ "$1" = --channels ]; then
+    args+=(--plugin-dir "{ROOT}/plugins/regent" --dangerously-load-development-channels plugin:regent@inline)
+    args+=(--debug-file "{project.parent}/debug"); shift 2
+  else args+=("$1"); shift; fi
+done
+exec "{shutil.which("claude")}" "${{args[@]}}"
+""")
+        fake.chmod(0o755)
+        r("daemon", "stop")
+        env["PATH"] = f"{folder}:{env['PATH']}"
+        r("new", "pilot", "-H", "claude", "--permission-mode", "manual")
+        ui = attached(r, project, env, "--idle-wake", "channel", claude=fake)
+        try:
+            ui.wait(lambda: "not currently available" in ui.text)
+            assert pilot(r)["idle_wake"] == "channel"
+            sent = r("send", "pilot", "PARITY_DECLINED", "--ask")
+            began = time.monotonic()
+            ui.wait(lambda: json.loads(r("show", sent))["state"] == "Done", seconds=40)
+            took = time.monotonic() - began
+            assert pilot(r)["idle_wake"] == "hook"
+            second = r("send", "pilot", "PARITY_DECLINED again", "--ask")
+            ui.wait(lambda: json.loads(r("show", second))["state"] == "Done", seconds=15)
+            rows = Path(pilot(r)["transcript"]).read_text()
+            shown = [x for x in map(json.loads, rows.splitlines()) if x.get("type") == "user" and "PARITY_DECLINED" in json.dumps(x)]
+            assert len(shown) == 2, len(shown)
+            log = (project.parent / "debug").read_text()
+            why = [x for x in log.splitlines() if "Channel notifications skipped" in x]
+            assert why, "Claude took the channel, so this proved nothing"
+            print(f"claude declined its channel ({why[0].split('skipped:')[1].strip()}); the message came by hook after {took:.0f}s", flush=True)
+        finally:
+            ui.close()
+
+
 if __name__ == "__main__":
-    for name in sys.argv[1:] or ["tools", "attach", "nested", "wakeup"]:
+    for name in sys.argv[1:] or ["tools", "attach", "nested", "wakeup", "declined"]:
         globals()[name]()

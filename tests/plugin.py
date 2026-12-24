@@ -43,7 +43,12 @@ until(lambda: gone(pid))
 os.close(hold)
 os.close(keep)
 
-for probe, wake in ("plugin_hooks", "hook"), ("plugin_channel", "channel"):
+# Regent finds claude by the login shell's PATH. Never let that be the real one.
+found = subprocess.check_output([os.environ["SHELL"], "-ilc", "command -v claude"], text=True, cwd=home).split()[-1]
+assert Path(found).resolve() == root / "tests/bin/claude", found
+assert home.parent in Path(os.environ["HOME"]).resolve().parents, "HOME is not scratch"
+
+for probe, wake in ("plugin_hooks", "hook"), ("plugin_channel", "channel"), ("plugin_declined", "channel"), ("plugin_slow", "channel"), ("plugin_unsaid", "channel"):
     (home / "plugin-probe").write_text(probe + ".py")
     run("new", probe.replace("_", "-"))
     run("attach", probe.replace("_", "-"), "--here", "--idle-wake", wake, timeout=60)
