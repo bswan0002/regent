@@ -441,6 +441,18 @@ priv fn open_port(mut child: std.sys.IoChild) -> u16 needs { std.sys.Host } fail
     fail Fault { text: "OpenCode did not start: ${clip(std.sys.decode_utf8_lossy(b.view_of().to_vec()), 600)}" }
 }
 
+/// Takes what the server has sent. False when that completes no event.
+priv fn OpenCode.hear(mut x: OpenCode, mut feed: Feed, fd: std.os.Fd, mut link: Link) -> bool needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let lines = feed.read(fd)?
+    for line in lines {
+        x.event(mut link, line) catch {
+            std.json.Bad { .. } => fail Fault { text: "invalid OpenCode event: ${clip(line, 300)}" }
+            _ => ?
+        }
+    }
+    !lines.is_empty()
+}
+
 pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     let a = info.agent.clone()
     let args: Vec<str> = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
@@ -480,13 +492,7 @@ pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } f
         if n == 0 { fail Fault { text: "OpenCode server exited" } }
         if logs.len() > 0 { say(std.sys.decode_utf8_lossy(logs.view_of().to_vec()))? }
         if now_ms() > last + 90_000 { fail Fault { text: "OpenCode event stream went silent" } }
-        for line in feed.read(fd)? {
-            last = now_ms()
-            x.event(mut link, line) catch {
-                std.json.Bad { .. } => fail Fault { text: "invalid OpenCode event: ${clip(line, 300)}" }
-                _ => ?
-            }
-        }
+        if x.hear(mut feed, fd, mut link)? { last = now_ms() }
         if !opened && feed.open {
             x.open(info, link.home)?
             if a.born { x.reclaim(mut link, a.reclaim)? }
@@ -495,6 +501,13 @@ pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } f
         }
         if opened && now_ms() >= poll_at {
             let action = link.poll()?
+            if action.op == "detached" {
+                // What the TUI answered before it closed must not go to the inbox again.
+                let until = now_ms() + 2000
+                while now_ms() < until && wait_fd(fd, false, 40)? {
+                    if x.hear(mut feed, fd, mut link)? { last = now_ms() }
+                }
+            }
             if !x.action(mut link, action)? { return }
             poll_at = now_ms() + (if x.running { 40 } else { 130 })
         }

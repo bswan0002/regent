@@ -20,6 +20,13 @@ STATE = Path(os.environ["REGENT_HOME"]) / "opencode"
 NAMES = ("PATH", "HOME", "REGENT_CLI", "REGENT_OPENCODE_SESSION", "OPENCODE_PASSWORD")
 
 
+def wait_for(path, there=True):
+    end = time.monotonic() + 20
+    while path.exists() != there:
+        assert time.monotonic() < end, path
+        time.sleep(.02)
+
+
 class Double:
     def __init__(self):
         self.lock = threading.RLock()
@@ -82,6 +89,16 @@ class Double:
             if self.reply["decision"] == "reject" and not self.reply.get("message"):
                 return False
             self.say(self.reply.get("message") or self.reply["decision"])
+        elif word == "LATE":
+            ask = self.next_id("per")
+            self.emit("permission.asked", id=ask, action="shell", resources=["ls"])
+            (STATE / "asked").touch()
+            wait_for(STATE / "answered")
+            for _ in range(64):
+                self.emit("noise", text="x" * 16384)
+            self.emit("permission.replied", requestID=ask, reply="once")
+            wait_for(STATE / "finish")
+            self.say("once")
         elif word == "TWINS":
             # OpenCode answers every waiting request that a session approval covers.
             self.answered.clear()
@@ -214,10 +231,17 @@ def serve():
 if sys.argv[1:2] == ["serve"]:
     serve()
     sys.exit()
+if sys.argv[1:2] == ["--server"]:
+    # The TUI. It closes when the test removes this file.
+    (STATE / "tui").touch()
+    wait_for(STATE / "tui", there=False)
+    sys.exit()
 
+import signal  # noqa: E402
 import socket  # noqa: E402
+import subprocess  # noqa: E402
 
-from scratch import home, read, run, until  # noqa: E402
+from scratch import cli, home, read, run, until  # noqa: E402
 
 
 class Bot:
@@ -302,6 +326,46 @@ def twins(b):
     assert not [i for i in read("inbox")["items"] if i["kind"] == "approval-expired"]
 
 
+def tui(b):
+    """A TUI takes over what waits, and gives back only what nobody answered there."""
+    def attach():
+        viewer = subprocess.Popen([cli, "attach", b.name, "--here"], cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until(lambda: (STATE / "tui").exists() and b.show()["attached"])
+        until(lambda: not b.show()["pending"])
+        return viewer
+
+    def close(viewer):
+        (STATE / "tui").unlink()
+        viewer.wait(timeout=15)
+
+    mid = b.ask("APPROVE")
+    b.approval()
+    close(attach())
+    run("approve", b.approval()["id"])
+    assert b.answer(mid) == "once"
+
+    # They answer a new one and close the TUI at once, and the host hears of both together.
+    viewer = attach()
+    mid = b.ask("LATE")
+    wait_for(STATE / "asked")
+    time.sleep(.4)
+    assert not b.show()["approvals"]
+    host = b.show()["host"]
+    os.kill(host, signal.SIGSTOP)
+    try:
+        (STATE / "answered").touch()
+        close(viewer)
+        time.sleep(.2)
+    finally:
+        os.kill(host, signal.SIGCONT)
+    end = time.monotonic() + 1.5
+    while time.monotonic() < end:
+        assert not b.show()["approvals"], "asked again after its answer"
+    (STATE / "finish").touch()
+    assert b.answer(mid) == "once"
+    assert not [i for i in read("inbox")["items"] if i["kind"] == "approval-expired"]
+
+
 def form(b):
     mid = b.ask("FORM")
     assert "inbox" in b.answer(mid)
@@ -359,7 +423,7 @@ def model(b):
     assert b.log("model")[-1] == dict(providerID="loop", id="first"), b.log("model")
 
 
-CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, form, skills, background, environment, model]
+CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, tui, form, skills, background, environment, model]
 
 
 def main():
