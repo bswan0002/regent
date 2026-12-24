@@ -259,23 +259,31 @@ run("approve", waiting("rm x")[0])
 run("deny", waiting("early")[-1])
 assert said(907) == dict(decision="accept") and said(909) == dict(decision="decline")
 
-# What they answered just before they closed it is settled, though the driver hears of both at once.
+# What they answered just before they closed it is settled, though the driver hears of both at once
+# and Codex said much else first.
 event("item/commandExecution/requestApproval", id=910, turnId=turn, itemId="c4", command="late", cwd="/w")
 until(lambda: waiting("late"))
 viewer = subprocess.Popen([cli, "attach", "pilot", "--here"], cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 until(lambda: (codex / "tui").exists() and pilot()["attached"])
 time.sleep(.4)
+event("item/commandExecution/requestApproval", id=911, turnId=turn, itemId="c5", command="latest", cwd="/w")
+time.sleep(.4)
 driver = pilot()["host"]
 os.kill(driver, signal.SIGSTOP)
 try:
+    for _ in range(20):
+        event("item/commandExecution/outputDelta", turnId=turn, itemId="c4", delta="x" * 50_000)
     event("serverRequest/resolved", requestId=910)
+    event("serverRequest/resolved", requestId=911)
     (codex / "tui").unlink()
     viewer.wait(timeout=15)
     time.sleep(.2)
 finally:
     os.kill(driver, signal.SIGCONT)
+time.sleep(.5)
 until(lambda: not waiting("late"))
 assert not [e for e in rows("approval") if e["status"] == "expired" and "late" in e["detail"]], rows("approval")
+assert pilot()["host"] == driver
 
 # A failed turn keeps the error that Codex gave up on.
 event("error", turnId=turn, willRetry=True, error=dict(message="again", codexErrorInfo=None))
