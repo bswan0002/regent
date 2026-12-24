@@ -63,6 +63,20 @@ with Tui(cols=140, rows=30, cwd=root) as t:
     message = run("send", grandkid, "need approval\ncall: " + json.dumps({"command": "true"}), "--ask")
     t.check(lambda s: "grandkid !1" in s.text and "1 approval" in s.lines[0])
     assert "!" not in row(t, "lead")
+    # The Fleet names the call and the way to review it, and never decides it.
+    t.click(0, y(t, "grandkid"))
+    t.send("\x1b")
+    t.check(lambda s: any(line.startswith("grandkid") for line in pane(s)))
+    assert '! Bash: {"command":"true"}' in pane(t), t.text
+    assert any(line.startswith("approve approval-") for line in pane(t)), t.text
+    t.resize(104, 24)
+    t.expect('! Bash: {"command":"true"}')
+    t.expect("C review in Chat")
+    t.send("yY")
+    t.pump(.5)
+    assert read("show", grandkid)["approvals"], t.text
+    t.resize(140, 30)
+    t.check(pane)
     run("send", "human", "from kid", "--ask", actor=kid)
     t.check(lambda s: "kid !1" in row(s, "kid"))
     t.click(0, y(t, "lead"))

@@ -173,8 +173,12 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Det
     else { add(mut out, shorten(wrapped(head, width), 1, width), 6); add(mut out, shorten(wrapped(facts, width), 2, width), 8) }
     let items = [item.clone() for item in app.frame.alerts if item.thread == a.id && item.resolved == 0]
     for i in 0..std.num.min(items.len(), 3u64) {
-        add(mut out, shorten(wrapped("! ${literal(items[i].summary.replace("\n", " "))}", width), 2, width), if items[i].kind == "approval" { 1 } else { 3 })
-        if app.pane() > 0 { add(mut out, shorten(wrapped("  ${items[i].how}", width), 2, width), 8) }
+        let wide = app.pane() > 0
+        let kind = items[i].kind
+        add(mut out, shorten(wrapped("! ${literal(items[i].summary.replace("\n", " "))}", width), if wide { 2 } else { 1 }, width), if kind == "approval" { 1 } else { 3 })
+        // A command cut off in a strip is no way to review a call, so point to the way.
+        if wide { add(mut out, shorten(wrapped("  ${items[i].how}", width), 2, width), 8) }
+        else if kind == "approval" || kind == "question" { add(mut out, ["  C review in Chat   i Inbox"], 8) }
     }
     if items.len() > 3 { add(mut out, ["+${items.len() - 3} more   i Inbox"], 3) }
     let folded = offset(r.attention, a.attention)
