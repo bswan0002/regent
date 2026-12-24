@@ -406,7 +406,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             if a.begun { f.put_agent(a); return result("") }
             if prompt.trim().starts_with("<agent-message") || automatic {
                 a.turn_origin = if automatic { "harness" } else { "subagent" }
-                f.record_turn(a, "started", "")
+                f.record_turn(mut a, "started", "")
             } else {
                 a.turn_origin = "human"
                 // A Claude wakeup fires this hook with a typed prompt's fields.
@@ -469,7 +469,7 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
                 return result("")
             }
             if ok && a.busy && a.turn.is_empty() && a.turn_origin != "human" { f.hand_back(a, said)? }
-            f.record_turn(a, if ok { "done" } else { "failed" }, said)
+            f.record_turn(mut a, if ok { "done" } else { "failed" }, said)
             a.busy = false
             a.interrupt = false
             a.turn_origin = ""

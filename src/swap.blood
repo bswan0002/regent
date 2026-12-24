@@ -99,6 +99,9 @@ pub fn Fleet.rollback(mut f: Fleet, id: str, reason: str) -> bool fails { Fault 
     a.briefing = ""
     f.put_agent(a)
     f.requeue(id, false)?
+    let back = f.agent(id)?
+    back.cut = a.cut
+    f.put_agent(back)
     for mid in a.turn {
         let m = f.message(mid)?
         if !(m.state is .Queued) { continue }

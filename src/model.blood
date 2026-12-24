@@ -155,6 +155,8 @@ pub struct Agent {
     pub turn: Vec<str> = []
     /// An attached TUI is mid-turn.
     pub busy: bool = false
+    /// The last turn was stopped, interrupted or lost before it could end.
+    pub cut: bool = false
     pub attached: bool = false
     /// The attached TUI's turn is about `turn`: a message handed to it can wait behind one the user typed.
     pub begun: bool = false

@@ -537,12 +537,11 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
         let held = 0u64
         let waiting = ""
         let count = 0u64
-        let cut = false
         for mid in f.pending {
             let .Some(m) = f.messages.get_view(mid) else { continue }
             if m.to != id { continue }
             if m.state is .Waiting { waiting = m.id.clone() }
-            if m.state is .Queued { count += 1; if m.resumed { cut = true } }
+            if m.state is .Queued { count += 1 }
             if m.held { held += 1 }
         }
         let state = if a.archived { "archived" } else if a.attached { "attached" }
@@ -557,7 +556,7 @@ pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
             started = request.created
         }
         let turn_state = if !a.approvals.is_empty() { "approval" } else if a.busy || !a.turn.is_empty() { "working" }
-            else if cut { "cut-off" } else if !waiting.is_empty() { "waiting" } else if a.attached { "idle" } else { state.clone() }
+            else if a.cut && !a.archived { "cut-off" } else if !waiting.is_empty() { "waiting" } else if a.attached { "idle" } else { state.clone() }
         let depth = 0u64
         let cursor = a.parent.clone()
         while !cursor.is_empty() && depth < f.agents.len() {

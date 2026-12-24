@@ -181,7 +181,7 @@ pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
     a.interrupt_sent = false
     a.last = f.now
     f.put_agent(a)
-    f.record_turn(a, "started", "")
+    f.record_turn(mut a, "started", "")
     let receipt = turn[0].next_receipt(a)
     for m in mut turn {
         m.dispatched(receipt)
@@ -325,7 +325,7 @@ pub fn Fleet.end_attached_turn(mut f: Fleet, id: str) fails { Fault } {
     let a = f.agent(id)?
     if !a.attached || (!a.busy && !a.begun) { return }
     if a.begun && !a.turn.is_empty() { return f.end_turn(id, true, "", true)? }
-    f.record_turn(a, "interrupted", "")
+    f.record_turn(mut a, "interrupted", "")
     a.turn_origin = ""
     a.busy = false
     a.begun = false
@@ -368,6 +368,7 @@ pub fn Fleet.redeliver(mut f: Fleet, id: str) fails { Fault } {
     f.requeue(id, false)?
     let b = f.agent(id)?
     b.busy = a.busy
+    b.cut = a.cut
     b.turn_origin = if a.busy { a.turn_origin.clone() } else { "" }
     f.put_agent(b)
 }
@@ -386,9 +387,11 @@ pub fn Fleet.typed(mut f: Fleet, mut a: Agent) fails { Fault } {
 pub fn Fleet.resume_headless(mut f: Fleet, old: Agent) fails { Fault } {
     if old.archived || old.stopped { return }
     if old.busy && !old.begun {
-        let cut = old.clone()
+        let cut = f.agent(old.id)?
         cut.turn = []
-        f.record_turn(cut, "interrupted", "")
+        cut.turn_origin = old.turn_origin.clone()
+        f.record_turn(mut cut, "interrupted", "")
+        f.put_agent(cut)
         f.post(Draft { to: old.id.clone(), from: old.id.clone(), kind: .Note, now: true, category: "continuation", body: closed_tui(), parent: .Some("") })?
         return
     }
@@ -460,7 +463,7 @@ priv fn Fleet.end_typed(mut f: Fleet, id: str, status: str, text: str) fails { F
     }
     a.turn = []
     a.turn_origin = HUMAN.clone()
-    f.record_turn(a, status, text)
+    f.record_turn(mut a, status, text)
     a.turn = move left
     a.turn_origin = ""
     a.busy = false
@@ -528,7 +531,7 @@ priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: 
         a.pending = [p.clone() for p in a.pending if p.op != "prompt"]
     }
     a.pending = [p.clone() for p in a.pending if p.op != "steer" && (asking || !a.turn_answer(p))]
-    f.record_turn(a, if interrupted { "interrupted" } else if ok { "done" } else { "failed" }, text)
+    f.record_turn(mut a, if interrupted { "interrupted" } else if ok { "done" } else { "failed" }, text)
     if ok && a.turn.is_empty() && a.busy && a.turn_origin != "human" { f.hand_back(a, text)? }
     if !a.turn.is_empty() {
         a.backup = .None
@@ -595,7 +598,12 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
         let first = f.message(a.turn[0])?
         if ((!a.begun && first.read_at == 0) || first.attempts + 1 >= MAX_ATTEMPTS) && f.rollback(id, "the new host failed")? { return }
     }
-    if !a.turn.is_empty() { f.record_turn(a, if crashed { "crashed" } else { "interrupted" }, "") }
+    // What never reached the harness was no turn, so it cuts none off. Nor does input withdrawn
+    // from behind a turn of the person's, which goes on.
+    let cut = a.cut || (!typed && (a.busy || a.begun))
+    for mid in a.turn { if !typed && f.message(mid)?.verdict != "unread" { cut = true } }
+    if !a.turn.is_empty() { f.record_turn(mut a, if crashed { "crashed" } else { "interrupted" }, "") }
+    a.cut = cut
     for m in f.open_messages() {
         if m.to != id || !(m.state is .Running) { continue }
         if typed && m.kind is .Note && m.verdict == "read" { kept.push(m.id.clone()); continue }
@@ -769,7 +777,11 @@ pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
     a.holding = []
     a.background = false
     a.scheduled = 0
-    if !a.attached { a.busy = false; a.turn_origin = "" }
+    if !a.attached {
+        if a.busy { f.record_turn(mut a, "interrupted", "") }
+        a.busy = false
+        a.turn_origin = ""
+    }
     if a.once { a.archived = true }
     f.put_agent(a)
 }
@@ -845,7 +857,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
                 a.turn_origin = if p.text.is_empty() { "harness" } else { p.text.clone() }
                 if a.turn_origin == "continuation" { a.spent += 1 }
                 f.put_agent(a)
-                f.record_turn(a, "started", "")
+                f.record_turn(mut a, "started", "")
             }
             "subagent-start" | "subagent-end" | "holds" | "background" | "scheduled" => {
                 a.background_event(p.op, p.id, p.data)?

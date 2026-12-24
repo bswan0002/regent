@@ -1665,3 +1665,90 @@ test "attaching while a call waits for approval cuts its turn at once and drops 
         assert f.prompt(a, turn)?.contains("Continue where you left off")
     }
 }
+
+priv fn turn_state_of(f: Fleet, id: str) -> str fails { Fault } {
+    for row in survey(f, true)? { if row.id == id { return row.turn_state.clone() } }
+    fail Fault { text: "no $id" }
+}
+
+test "a Thread whose last turn was interrupted is cut off until one ends by itself" {
+    let f = world(["a", "b"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    assert turn_state_of(f, "a")? == "working"
+    f.requeue("a", true)?
+    assert turn_state_of(f, "a")? == "cut-off"
+    // It goes on by itself, and either way of ending clears it.
+    f.claim("a")?
+    assert turn_state_of(f, "a")? == "working"
+    f.settle("a", false, "it broke")?
+    assert turn_state_of(f, "a")? == "idle"
+    // Someone's stop cancels the work and leaves nothing queued, yet the turn was cut.
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let sub = ask(mut f, "a", "b", false)?
+    f.halt("a", HUMAN, "enough", false)?
+    assert !f.message(sub)?.state.is_open() && turn_state_of(f, "a")? == "cut-off"
+    f.typed(mut f.agent("a")?)?
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.settle("a", true, "done")?
+    assert turn_state_of(f, "a")? == "idle"
+}
+
+test "a cut turn comes before what the Thread waits on, and after an approval" {
+    let f = world(["a", "b"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    ask(mut f, "a", "b", false)?
+    f.settle("a", true, "")?
+    assert turn_state_of(f, "a")? == "waiting"
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    a.busy = true
+    a.turn_origin = "human"
+    f.put_agent(a)
+    f.end_attached_turn("a")?
+    assert turn_state_of(f, "a")? == "cut-off"
+    a = f.agent("a")?
+    a.approvals = [Approval { id: "x", key: "x", tool: "Bash", detail: "{}", at: 1 }]
+    f.put_agent(a)
+    assert turn_state_of(f, "a")? == "approval"
+    a.approvals = []
+    a.archived = true
+    f.put_agent(a)
+    assert turn_state_of(f, "a")? != "cut-off"
+}
+
+test "mail that the harness never took cuts no turn off" {
+    let f = world(["a"])
+    let mid = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let m = f.message(mid)?
+    m.verdict = "unread"
+    f.put_message(m)
+    f.requeue("a", true)?
+    assert turn_state_of(f, "a")? == "queued" && !f.agent("a")?.cut
+}
+
+test "a turn the harness began by itself is cut off when its host dies" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.busy = true
+    a.turn_origin = "harness"
+    f.put_agent(a)
+    f.retire("a")?
+    assert turn_state_of(f, "a")? == "cut-off" && !f.agent("a")?.busy
+}
+
+test "a person's turn that a shared server cuts off shows it, and one that goes on does not" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "codex"; a.run = "r"; a.busy = true; a.turn_origin = "human"
+    f.put_agent(a)
+    f.requeue("a", false)?
+    assert turn_state_of(f, "a")? == "working" && !f.agent("a")?.cut
+    f.pulse("a", Pulse { ack: 0, number: 1, op: "typed-failed", data: "interrupted" })?
+    assert turn_state_of(f, "a")? == "cut-off"
+}
