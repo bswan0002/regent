@@ -140,7 +140,8 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
         "unarchive" => parse_args(w, ["--json", "--parent=", "--no-parent"])?
         "stop" => parse_args(w, ["--json", "--reason="])?
         "rename" => parse_args(w, ["--json"])?
-        _ => parse_args(w, ["--json", "--force", "--if-idle"])?
+        // --retry is what the daemon tells a client to add once it has asked TUIs to close.
+        _ => parse_args(w, ["--json", "--force", "--if-idle", "--retry"])?
     }
     if !args.after.is_empty() { fail Fault { text: "unexpected arguments after --" } }
     if args.rest.len() != (if cmd == "rename" { 2 } else { 1 }) { fail Fault { text: "expected a thread${if cmd == "rename" { " and new name" } else { "" }}" } }
@@ -156,7 +157,14 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
             else { "${a.name}: $left/$limit wakes, $held held, $released released" })
     }
     let work: Vec<str> = []
-    if !a.barrier.is_empty() && cmd != "stop" { return if args.has("--if-idle") { declined("waiting for ${a.barrier}") } else { problem("waiting for ${a.barrier}") } }
+    let force = args.has("--force")
+    let archiving = cmd == "archive" || cmd == "rm"
+    let idle = args.has("--if-idle") || (cmd == "rm" && !force)
+    let restoring = f.jobs.get_view(a.barrier) is .Some(job) && job.op == "restore"
+    if archiving && a.archived && !restoring {
+        // A hook's archive may run twice, and one may archive a Thread whose TUI this archive closed.
+        if !idle && !args.has("--retry") { fail Fault { text: "${a.name} (${a.id}) is already archived" } }
+    } else if !a.barrier.is_empty() && cmd != "stop" { return if args.has("--if-idle") { declined("waiting for ${a.barrier}") } else { problem("waiting for ${a.barrier}") } }
     if cmd == "unarchive" {
         if a.archived {
             if (try f.find_thread(a.project, a.name)).is_ok() { fail Fault { text: "${a.name} is taken" } }
@@ -189,9 +197,6 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
         f.put_agent(a)
     } else if !a.archived {
         let tree = f.subtree(a.id)
-        let force = args.has("--force")
-        let archiving = cmd != "stop"
-        let idle = args.has("--if-idle") || (cmd == "rm" && !force)
         let close: Vec<str> = []
         for key in tree {
             let t = f.agent(key)?
@@ -219,7 +224,10 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
                 t.detached_cause = f.cause.clone()
                 f.put_agent(t)
             }
-            return Response { again: true }
+            // By id, as the name is free once a hook has archived the Thread.
+            let words: Vec<str> = [cmd.clone(), a.id.clone(), "--retry"]
+            for flag in ["--json", "--force", "--if-idle"] { if args.has(flag) { words.push(flag.clone()) } }
+            return Response { again: true, output: std.json.encode(words) }
         }
         tree.reverse()
         for id in tree {

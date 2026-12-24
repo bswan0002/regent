@@ -39,6 +39,12 @@ pub fn problem(text: str) -> Response { Response { code: 1, error: text.clone() 
 /// Hooks run `regent detach X || [ $? -eq 2 ]`, so no failure may end with this code.
 pub fn declined(text: str) -> Response { Response { code: 2, error: text.clone() } }
 
+/// The same call once more, in the words the daemon gave if it gave any.
+pub fn Call.repeat(mut c: Call, r: Response) needs { std.sys.Random } fails { std.os.Errno } {
+    c.id = new_session("claude")?
+    if !r.output.is_empty() { c.words = std.json.decode<Vec<str>>(r.output) catch { std.json.Bad { .. } => c.words.clone() } }
+}
+
 /// Small enough for Darwin's sockaddr_un even with a long TMPDIR or a deep worktree.
 /// The locator lives in the private store. Only the daemon under the ownership lock replaces it.
 pub const SOCKET_LIMIT: u64 = 80

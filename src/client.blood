@@ -44,7 +44,7 @@ pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.Host
         if r.again {
             if now_ms() > deadline { fail Fault { text: "still waiting for attached TUI to close" } }
             std.sys.Clock.sleep(std.time.millis(100))
-            call.id = new_session("claude")?
+            call.repeat(r)?
             continue
         }
         if here {

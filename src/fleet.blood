@@ -83,7 +83,7 @@ pub fn App.submit(mut app: App, c: Call) -> bool needs { std.sys.Host } fails { 
     if r.code != 0 { app.notice = r.error; return false }
     if !r.work.is_empty() || r.again {
         let next = c.clone()
-        if r.again { next.id = new_session("claude")? }
+        if r.again { next.repeat(r)? }
         app.pending.push(next)
         app.notice = "Working on ${c.words[0]}…"
     } else if c.words[0] != "seen" && c.words[0] != "read" { app.notice = clip(r.output, 256) }

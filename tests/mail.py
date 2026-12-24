@@ -229,10 +229,26 @@ def archive_guard():
                 t = read("show", ref)
                 assert t["archived"] and t["pid"] == 0 and not t["attached"]
                 run("archive", ref, "--if-idle")
+                # Only a hook's archive may run twice. Another is a mistake, such as a wrong id.
+                assert "already archived" in run("archive", ref, fail=True)
         finally:
             if wrapper.poll() is None:
                 run("detach", child, "--force")
                 wrapper.wait(7)
+    # Closing the TUI runs a hook that archives the Thread first, which frees its name.
+    ref = read("create", "--name", "hooked")["id"]
+    (config / "config.toml").write_text(f"[hooks.post-detach]\ndone={json.dumps([str(cli), 'archive', '--if-idle', ref])}\n")
+    wrapper = subprocess.Popen([cli, "attach", "hooked", "--here"], cwd=home,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        until(lambda: (home / "ready-hooked").exists())
+        assert ref in run("archive", "hooked")
+        assert wrapper.wait(6) == 0 and read("show", ref)["archived"]
+        assert ref in run("archive", ref, "--retry")
+    finally:
+        if wrapper.poll() is None:
+            run("detach", ref, "--force")
+            wrapper.wait(7)
 
 
 if __name__ == "__main__":
