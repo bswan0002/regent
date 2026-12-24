@@ -2,7 +2,7 @@
 
 Workflows made of roles, hooks, layouts and skills. Regent ships none of them: copy what you want, and change it.
 
-1. Copy `roles`, `hooks` and `layouts` into Regent's config directory: `$REGENT_CONFIG_DIR`, by default `~/.config/regent-blood`. Paths in a role are relative to it.
+1. Copy `roles`, `hooks` and `layouts` into Regent's config directory: `$REGENT_CONFIG_DIR`, by default `~/.config/regent-blood`. A hook's path is relative to it. If yours is elsewhere, change the `layout` paths in the roles, as a role's relative `layout` starts at the project's root.
 2. Copy `skills` to where your harness reads skills, such as `~/.claude/skills`, and `bin` to a directory on the PATH that your shell profile sets.
 3. Replace each `<your ... model>`. The scripts need `jq`, and the layouts and the Advisor need Rex.
 

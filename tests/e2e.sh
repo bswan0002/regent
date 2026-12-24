@@ -279,6 +279,12 @@ test_launch_roles() { python3 "$here/launch_roles.py" || fail launch_roles; }
 test_inbox_approvals() { python3 "$here/inbox_guard.py" approvals || fail "approvals from the Inbox"; }
 test_inbox_seen() { python3 "$here/inbox_guard.py" seen || fail "items seen in the Inbox"; }
 test_docs() { python3 "$here/docs.py" "$R" || fail "command reference"; }
+test_handoff_lost() { python3 "$here/handoff.py" lost || fail "lost delivery answer"; }
+test_handoff_waiter() { python3 "$here/handoff.py" waiter || fail "waiting hook"; }
+test_handoff_closed() { python3 "$here/handoff.py" closed || fail "closed TUI"; }
+test_handoff_stopped() { python3 "$here/handoff.py" stopped || fail "stopped turn"; }
+test_fleet_details() { python3 "$here/fleet_details.py" || fail "Fleet details"; }
+test_program_status() { python3 "$here/program_status.py" || fail "Rex program status"; }
 test_wait_lifecycle() { python3 "$here/waits.py" || fail "wait lifecycle"; }
 
 test_daemon() {
