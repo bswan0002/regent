@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # blood-rewrite is here to give pull requests to it a cache. It goes when the branch does.
+    branches: [main, blood-rewrite]
 
 permissions:
   contents: read
@@ -13,19 +14,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Branch protection requires a check of this name.
-  Check:
+  test:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            job: Check
-          - os: macos-15
-            job: Check on macOS
-    name: ${{ matrix.job }}
+        os: [ubuntu-24.04, macos-15]
+        part: [code, e2e 1/2, e2e 2/2]
+    name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: scripts/check.sh
+      # What Blood fetched and compiled, which it stores by the hash of what went in. A branch builds
+      # from nothing and saves that. A pull request starts from its branch's, or saves its own.
+      - id: key
+        run: |
+          part='${{ matrix.part }}'
+          clang=$(clang --version | cksum | cut -d ' ' -f 1)
+          echo "key=blood-${{ matrix.os }}-${part%% *}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
+      - id: cache
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/blood
+          key: ${{ steps.key.outputs.key }}${{ github.sha }}
+          restore-keys: ${{ steps.key.outputs.key }}
+      - run: scripts/check.sh ${{ matrix.part }}
+      - if: steps.cache.outputs.cache-matched-key == '' && matrix.part != 'e2e 2/2'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/blood
+          key: ${{ steps.key.outputs.key }}${{ github.sha }}
+
+  # Branch protection requires a check of this name. It passes only when every part did.
+  Check:
+    needs: test
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: '[ "${{ needs.test.result }}" = success ]'
