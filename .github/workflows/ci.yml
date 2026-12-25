@@ -25,26 +25,36 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # What Blood fetched and compiled, which it stores by the hash of what went in. A branch builds
-      # from nothing and saves that. A pull request starts from its branch's, or saves its own.
+      # What Blood fetched and compiled, which it stores by the hash of what went in. A branch saves it
+      # at each push. A pull request starts from its branch's, or saves its own, which no branch can read.
+      # The build also keeps its store, so that it checks only what changed. The unit tests must not:
+      # with a store, Blood repeats the result of a test instead of running it.
       - id: key
         run: |
           clang=$(clang --version | cksum | cut -d ' ' -f 1)
           echo "key=blood-${{ matrix.os }}-${{ matrix.part }}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
       - id: cache
-        if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/blood
+          path: |
+            ~/.cache/blood
+            ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
           restore-keys: ${{ steps.key.outputs.key }}
+      # Each change adds to it, so now and then a branch starts from nothing.
+      - if: github.event_name == 'push'
+        run: |
+          size=$(du -scm ~/.cache/blood .blood/store-main 2> /dev/null | tail -n 1 | cut -f 1)
+          [ "${size:-0}" -lt 800 ] || rm -rf ~/.cache/blood .blood/store-main
       - run: scripts/check.sh ${{ matrix.part }}
         env:
           E2E_JOBS: 24
-      - if: steps.cache.outputs.cache-matched-key == ''
+      - if: github.event_name == 'push' || steps.cache.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/blood
+          path: |
+            ~/.cache/blood
+            ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
 
   # Branch protection requires a check of this name. It passes only when every part did.
