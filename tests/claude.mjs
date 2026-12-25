@@ -50,7 +50,7 @@ export function query({ prompt, options }) {
       }
       if (text.includes("account fixture") && !existsSync(seen + "-limit")) {
         writeFileSync(seen + "-limit", "")
-        const seconds = Math.ceil(Date.now() / 1000) + 3
+        const seconds = Math.ceil(Date.now() / 1000) + Number(text.match(/reported for (\d+)s/)?.[1] ?? 3)
         if (text.includes("reported")) emit({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: seconds } })
         const error = text.includes("billing") ? "billing_error" : "rate_limit"
         emit({ type: "assistant", error, message: { content: [] } })

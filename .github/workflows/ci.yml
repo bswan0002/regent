@@ -13,15 +13,15 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Linux only. A Mac runs the same checks before a change lands: see the deliver skill.
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
         part: [code, e2e]
-    name: ${{ matrix.part }} (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -32,29 +32,30 @@ jobs:
       - id: key
         run: |
           clang=$(clang --version | cksum | cut -d ' ' -f 1)
-          echo "key=blood-${{ matrix.os }}-${{ matrix.part }}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
+          echo "key=blood-${{ matrix.part }}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &blood |
             ~/.cache/blood
             ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
           restore-keys: ${{ steps.key.outputs.key }}
-      # Each change adds to it, so now and then a branch starts from nothing.
-      - if: github.event_name == 'push'
-        run: |
+      # Start from nothing after a restore that broke off, as Blood refuses half a store. A branch also
+      # does at 800 MB: its cache starts at 480, and a large change adds 20 to 80.
+      - run: |
           size=$(du -scm ~/.cache/blood .blood/store-main 2> /dev/null | tail -n 1 | cut -f 1)
-          [ "${size:-0}" -lt 800 ] || rm -rf ~/.cache/blood .blood/store-main
+          if [ -z "${{ steps.cache.outputs.cache-matched-key }}" ] ||
+            { [ "${{ github.event_name }}" = push ] && [ "$size" -ge 800 ]; }; then
+            rm -rf ~/.cache/blood .blood/store-main
+          fi
       - run: scripts/check.sh ${{ matrix.part }}
         env:
           E2E_JOBS: 24
       - if: github.event_name == 'push' || steps.cache.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/blood
-            ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
+          path: *blood
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
 
   # Branch protection requires a check of this name. It passes only when every part did.

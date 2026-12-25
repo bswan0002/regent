@@ -224,7 +224,7 @@ Until the rewrite lands, always name a branch or commit of this version. Without
 
 ```sh
 scripts/build.sh                 # build/regent
-scripts/check.sh                 # everything that CI runs
+scripts/check.sh                 # everything that CI runs, which is on Linux only
 ```
 
 Set `REGENT_HOME` to a scratch directory before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.

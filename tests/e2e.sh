@@ -690,13 +690,13 @@ fi
 # The longest go first, so that none of them starts last. Each line of the output has its time.
 long='codex_driver plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
+all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
 if [ $# -eq 0 ]; then
-  all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
-  all=$(printf '%s\n' $long $all | awk '!seen[$0]++') || exit 1
-  set -- $all
+  first=$(printf '%s\n' $long $all | awk '!seen[$0]++') && [ -n "$first" ] || exit 1
+  set -- $first
 fi
 for t in "$@"; do
-  command -v "test_$t" > /dev/null || { echo "unknown e2e test: $t" >&2; exit 1; }
+  printf '%s\n' "$all" | grep -qxF -e "$t" || { echo "unknown e2e test: $t" >&2; exit 1; }
 done
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
