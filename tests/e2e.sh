@@ -1,6 +1,6 @@
 #!/bin/sh
 # Drives a built regent through whole workflows, in a store of its own.
-#   tests/e2e.sh [PATH_TO_REGENT [TEST...]]   or 1/2 for the first of two shares, and 2/2 for the rest
+#   tests/e2e.sh [PATH_TO_REGENT [TEST...]]
 #   E2E_JOBS=4 tests/e2e.sh                    runs fewer at once
 set -u
 # Regent gives its environment to every harness, and a failed test leaves its store behind.
@@ -687,16 +687,13 @@ all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0")
 # The longest go first, so that none of them starts last. Each line of the output has its time.
 long='codex_driver plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
-share=1/1
-case ${1:-} in [1-9]/[1-9]) share=$1; shift ;; esac
-[ "${share%/*}" -le "${share#*/}" ] || { echo "there is no share $share" >&2; exit 1; }
 [ $# -gt 0 ] || set -- $(printf '%s\n' $long $all | awk '!seen[$0]++')
 for t in "$@"; do
   echo "$all" | grep -qx -- "$t" || { echo "unknown e2e test: $t" >&2; exit 1; }
 done
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
-printf '%s\n' "$@" | awk -v n="${share%/*}" -v of="${share#*/}" 'NR % of == n % of' | xargs -n 1 -P "${E2E_JOBS:-12}" /bin/sh "$0" "$R"
+printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-12}" /bin/sh "$0" "$R"
 status=$?
 [ $status -ne 0 ] || rm -rf "$root"
 exit $status

@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15]
-        part: [code, e2e 1/2, e2e 2/2]
+        part: [code, e2e]
     name: ${{ matrix.part }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -29,9 +29,8 @@ jobs:
       # from nothing and saves that. A pull request starts from its branch's, or saves its own.
       - id: key
         run: |
-          part='${{ matrix.part }}'
           clang=$(clang --version | cksum | cut -d ' ' -f 1)
-          echo "key=blood-${{ matrix.os }}-${part%% *}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
+          echo "key=blood-${{ matrix.os }}-${{ matrix.part }}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
       - id: cache
         if: github.event_name == 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -40,7 +39,7 @@ jobs:
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
           restore-keys: ${{ steps.key.outputs.key }}
       - run: scripts/check.sh ${{ matrix.part }}
-      - if: steps.cache.outputs.cache-matched-key == '' && matrix.part != 'e2e 2/2'
+      - if: steps.cache.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/blood
