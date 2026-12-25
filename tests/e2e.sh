@@ -696,7 +696,8 @@ if [ $# -eq 0 ]; then
   set -- $first
 fi
 for t in "$@"; do
-  printf '%s\n' "$all" | grep -qxF -e "$t" || { echo "unknown e2e test: $t" >&2; exit 1; }
+  case $t in *[!a-z_]*) false ;; *) printf '%s\n' "$all" | grep -qxF -e "$t" ;; esac ||
+    { echo "unknown e2e test: $t" >&2; exit 1; }
 done
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
