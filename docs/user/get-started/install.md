@@ -2,7 +2,7 @@
 
 Before you install Regent, you need these:
 
-- macOS 15 or later on Apple silicon, or Linux on x86-64-v3 or arm64.
+- macOS 15 or later on Apple silicon, or Linux with glibc 2.31 or later. On Linux, the processor is x86-64-v3, or arm64 from Armv8.2, such as Graviton2 or Raspberry Pi 5.
 - npm, to install Regent. Claude Code Threads also need Node 20 or later.
 - [Rex](https://superlogical.com/rex), the terminal multiplexer that your agents' TUIs open in.
 - At least one [harness](../reference/glossary.md#harness), on your PATH and signed in: Claude Code, pi, Codex, or OpenCode.
@@ -23,7 +23,7 @@ This version replaces the earlier `regent` command and starts fresh. It doesn't 
 
 Run the install command again. The next `regent` command restarts the [daemon](../reference/glossary.md#daemon) on the new build. If a Thread is busy, Regent leaves the daemon running and tells you so. Run `regent daemon restart` when you're ready.
 
-To install a specific version, put it in the URL twice. For version 1.0.0:
+To install a specific version, or any prerelease, put the version in the URL twice. For version 1.0.0:
 
 ```sh
 npm i -g https://github.com/bswan0002/regent/releases/download/v1.0.0/regent-1.0.0.tgz
