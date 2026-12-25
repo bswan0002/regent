@@ -180,7 +180,39 @@ test "cancelling input that joined a typed shared turn leaves the turn running" 
         f.pulse("bot", Pulse { number: if end == "final" { 5 } else { 6 }, op: end.clone(), text: "theirs" })?
         assert !f.agent("bot")?.busy && f.agent("bot")?.turn.is_empty() && !f.agent("bot")?.interrupt
         assert f.message(mid)?.state is .Cancelled
+        // It was the person's turn, so its answer stays in their history.
+        let turns = [e.clone() for e in f.changes if e.event == "turn"]
+        let last = turns[turns.len() - 1].clone()
+        assert last.status == (if end == "typed-failed" { "failed" } else { "done" })
+        assert last.text == "theirs" && last.source == HUMAN && last.message.is_empty()
     }
+}
+
+test "a joined turn that ends before a cancel reaches it keeps its end in history" {
+    for end in ["final", "failed", "limit"] {
+        let (f, mid) = joined_turn()?
+        f.cancel_for(mid, HUMAN, "")?
+        f.pulse("bot", Pulse { number: 4, op: end.clone(), text: "theirs" })?
+        let ends = [e.clone() for e in f.changes if e.event == "turn" && e.text == "theirs"]
+        assert ends.len() == 1 && ends[0].source == HUMAN && ends[0].message.is_empty()
+        assert ends[0].status == (if end == "final" { "done" } else { "failed" })
+        let a = f.agent("bot")?
+        assert !a.busy && !a.begun && a.turn.is_empty() && a.pending.is_empty() && !a.interrupt
+        assert f.message(mid)?.state is .Cancelled && !f.messages.contains("$mid.r")
+    }
+}
+
+test "a joined turn that ends before a now message stops it keeps its answer, and the Request goes again" {
+    let (f, mid) = joined_turn()?
+    f.pulse("bot", Pulse { number: 4, op: "approval", id: "7", text: "command", data: "touch x" })?
+    f.post(Draft { to: "bot", from: "peer", body: "now", now: true })?
+    f.advance("bot")?
+    f.pulse("bot", Pulse { number: 5, op: "final", text: "theirs" })?
+    let ends = [e.clone() for e in f.changes if e.event == "turn" && e.text == "theirs"]
+    assert ends.len() == 1 && ends[0].status == "done" && ends[0].source == HUMAN && ends[0].message.is_empty()
+    let a = f.agent("bot")?
+    assert !a.busy && a.turn.is_empty() && a.pending.is_empty() && !a.interrupt && !a.runtime.stopping_typed && !lapsed(f)
+    assert state_of(f, mid)? is .Queued
 }
 
 test "the end of a turn that Regent's input joined answers it and frees the Thread" {

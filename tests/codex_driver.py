@@ -257,6 +257,35 @@ for order in ("read, then cancelled", "cancelled, then read"):
     assert (last["status"], last["text"], last["message"]) == ("done", "for the user, " + order, ""), last
     assert state(queued) == "Cancelled"
 
+# Codex can also read Regent's prompt and end the turn before the host hears either, so the cancel is
+# still on its way to that turn. What Codex answered is the user's all the same.
+for status in ("completed", "failed"):
+    queued = ask("cancelled, then read at the " + status + " end")
+    after += 1
+    row = sent("turn/start", after)
+    typed = begin("tui-late-" + status)
+    until(lambda: pilot()["busy"] and pilot()["turn_origin"] == "human")
+    run("cancel", queued)
+    until(lambda: not pilot()["pending"])
+    driver = pilot()["host"]
+    os.kill(driver, signal.SIGSTOP)
+    try:
+        read_by(typed, row["clientUserMessageId"])
+        end(typed, "late, for the user", status)
+        time.sleep(.3)
+    finally:
+        os.kill(driver, signal.SIGCONT)
+    until(lambda: not pilot()["busy"] and not pilot()["turn"] and not pilot()["pending"])
+    last = rows("turn")[-1]
+    wanted = "done" if status == "completed" else "failed"
+    assert (last["status"], last["text"], last["message"]) == (wanted, "late, for the user", ""), last
+    assert state(queued) == "Cancelled" and pilot()["host"] == driver
+    # The interruption went with that turn, and does not cut the next one.
+    following = ask("after the " + status + " end")
+    after += 1
+    end(begin(sent("turn/start", after)["clientUserMessageId"]), "not cut")
+    assert run("wait", following, "--timeout", "9") == "not cut" and not heard("turn/interrupt")
+
 # Only a Message that says so stops such a turn.
 queued = ask("joined again")
 after += 1
