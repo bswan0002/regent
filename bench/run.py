@@ -3,7 +3,8 @@
 The same commands on this Regent and on the Node one it replaces, taking turns. Build NODE_PACKAGE
 with bench/reference.sh. Both run the reference's own stand-in for pi, so no model is called.
 
-It refuses to start on a busy machine, and records how busy the machine was before each round.
+It refuses to start on a busy machine. Before each round it records how busy the machine is, and
+waits while that is over the limit. After five minutes of waiting it gives up, and keeps the samples so far.
 SMOKE=1 runs one small round on any machine, to check the benchmark: it prints no times.
 ROUNDS=10, QUIET=10 (percent of all cores that other work may use) and FAN=20 are the defaults.
 
@@ -50,6 +51,13 @@ def machine(seconds=2):
     for _ in range(10): sp.run(["/usr/bin/true"], check=True)
     return dict(busy_percent=100 * (user + system + nice) / (user + system + nice + idle),
                 spawn_true_ms=(time.perf_counter() - start) * 100, load=os.getloadavg()[0])
+
+def power():
+    """Where the power comes from, the charge, and macOS's low-power mode. Only reads them."""
+    ask = lambda *a: sp.check_output(["/usr/bin/pmset", "-g", *a], text=True).splitlines()
+    battery = ask("batt")
+    return dict(source=battery[0].split("'")[1], battery=[l.split("\t")[1] for l in battery[1:] if "\t" in l],
+                low_power_mode=next((l.split()[1] for l in ask() if l.split()[:1] == ["lowpowermode"]), "unknown"), thermal=ask("therm"))
 
 class Variant:
     def __init__(self, name, cli, fake):
@@ -219,7 +227,9 @@ def main():
         sys.exit(f"not run: other work uses {first['busy_percent']:.0f}% of this Mac, above QUIET={QUIET:.0f}")
     fake = node.parents[2] / "source/bench/rex-hooks/fake-pi.ts"
     if not fake.is_file(): sys.exit(f"no {fake}: build NODE_PACKAGE with bench/reference.sh")
-    samples, machines, versions, variants, errors = {}, [first], {}, [], []
+    samples, machines, versions, variants, errors = {}, [dict(first, round=0)], {}, [], []
+    done, waited, began, stopped = 0, 0, time.time(), ""
+    power_before = power()
     def step(work, r, keep=True):
         for v in variants[:: 1 if r % 2 else -1]:
             work(v, r, lambda key, value: keep and samples[v.name].setdefault(key, []).append(value))
@@ -235,13 +245,18 @@ def main():
         time.sleep(0 if SMOKE else 5)
         step(at_rest, 0)
         for r in range(1, ROUNDS + 1):
-            machines.append(machine())
+            while machines.append(dict(machine(), round=r)) or (not SMOKE and machines[-1]["busy_percent"] > QUIET):
+                if waited >= 300: stopped = f"the Mac stayed busy before round {r}"; break
+                time.sleep(10); waited += 12
+            if stopped: break
             for work in STEPS: step(work, r)
             if r % 2: step(fan_out, r)
             if r % 5 == 0 or SMOKE: step(loaded, r); time.sleep(0 if SMOKE else 5); step(at_rest, r)
             for v in variants:
                 if v.daemon() != v.pid: raise RuntimeError(f"{v.name}: its daemon was replaced")
-        machines.append(machine())
+            done = r
+            print(f"round {r} of {ROUNDS} done, {time.time() - began:.0f} s", file=sys.stderr, flush=True)
+        machines.append(dict(machine(), round="end"))
     finally:
         for v in variants:
             try: v.close()
@@ -249,14 +264,15 @@ def main():
         if errors: print("\n".join(errors), file=sys.stderr)
     if errors: sys.exit(1)
     busy = [m["busy_percent"] for m in machines]
-    facts = dict(smoke=SMOKE, rounds=ROUNDS, quiet=QUIET, versions=versions, node=NODE.parent.parent.name,
+    facts = dict(smoke=SMOKE, rounds=done, rounds_asked=ROUNDS, stopped=stopped, began=began, seconds=time.time() - began, waited_seconds=waited, quiet=QUIET, versions=versions, node=NODE.parent.parent.name,
                  cpu=sp.check_output(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], text=True).strip(), cores=os.cpu_count(),
-                 macos=platform.mac_ver()[0], power=sp.check_output(["/usr/bin/pmset", "-g", "batt"], text=True).splitlines()[0],
+                 macos=platform.mac_ver()[0], power=[power_before, power()],
                  binary_bytes=blood.stat().st_size)
     out.write_text(json.dumps(dict(facts, machine=machines, samples=samples), indent=1) + "\n")
+    if stopped: print(f"INCOMPLETE after {done} rounds: {stopped}")
     if SMOKE: return print(f"smoke passed, no times: {len(samples['blood'])} measurements on each")
     print(f"Other work used {statistics.median(busy):.1f}% of the cores [{min(busy):.1f}–{max(busy):.1f}], over {QUIET:.0f}% before "
-          f"{sum(b > QUIET for b in busy)} of {len(busy)} checks. {facts['power']}\n\n| median [range] (samples) | Blood | Node |\n| --- | ---: | ---: |")
+          f"{sum(b > QUIET for b in busy)} of {len(busy)} checks. {done} rounds. Power: {facts['power'][0]['source']}, low-power mode {facts['power'][0]['low_power_mode']}\n\n| median [range] (samples) | Blood | Node |\n| --- | ---: | ---: |")
     for key in samples["blood"]:
         cells = [f"{statistics.median(s):.3g} [{min(s):.3g}–{max(s):.3g}] ({len(s)})" for s in (samples[n][key] for n in ("blood", "node"))]
         print(f"| {key} | {cells[0]} | {cells[1]} |")
