@@ -398,11 +398,12 @@ pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) ->
             let automatic = prompt.trim().starts_with("<task-notification")
             let envelope = automatic || prompt.starts_with("<channel ") || prompt.starts_with("[regent")
             a.begun = false
-            if envelope && a.turn.is_empty() { f.take_up(mut a, prompt)? }
+            if envelope && a.turn.is_empty() { f.take_up(mut a, prompt) }
             if envelope && !a.turn.is_empty() {
                 let m = f.message(a.turn[0])?
                 m.from = f.sender(m.from, a.project)
-                if prompt.contains(heading(m)) || (!m.receipt.is_empty() && prompt.contains(m.receipt)) {
+                // Claude can change a hook's text, or come to a copy sent before this one.
+                if delivers(prompt, m) || headed(prompt, heading(m)) {
                     a.begun = true
                     a.runtime.channel_on = a.idle_wake == "channel"
                     a.turn_origin = "regent"

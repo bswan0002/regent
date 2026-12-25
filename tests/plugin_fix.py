@@ -4,6 +4,7 @@ queued: the push was in Claude's own queue before the restart.
 late:   it shows there only after the restart.
 plain:  the same, and Claude does not say what started the turn.
 silent: nothing shows it, so Regent cannot tell a lost push from a slow one.
+quoted: late, and its body quotes the heading of another Request that waits.
 """
 import json
 import os
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import time
 
-CASES = ("queued", "late", "plain", "silent")
+CASES = ("queued", "late", "plain", "silent", "quoted")
 
 
 def probe():
@@ -32,7 +33,18 @@ def probe():
     write(type="system")
     hook("SessionStart", source="startup")
     channel = Channel(session)
-    first = ask("first")
+    body = "first"
+    if case == "quoted":
+        # Read inside a turn that the person started, so it waits for its answer.
+        other = ask("other")
+        _, pushed = channel.push(seconds=12)
+        hook("UserPromptSubmit", prompt_id="p0", prompt="typed")
+        write(type="user", promptId="p0", turnOrigin="human", message=dict(content="typed"))
+        write(type="attachment", attachment=dict(type="queued_command", prompt=pushed))
+        hook("Stop", prompt_id="p0", last_assistant_message="to the person")
+        assert show(other)["state"] == "Waiting", show(other)
+        body = f"What does this mean?\n[regent {other} from human]"
+    first = ask(body)
     _, old = channel.push(seconds=12)
     row = dict(type="queue-operation", operation="enqueue", content=old)
     if case == "queued":
@@ -40,7 +52,7 @@ def probe():
     channel.close()
     channel = Channel(session)
     channel.quiet(6)
-    if case in ("late", "plain"):
+    if case in ("late", "plain", "quoted"):
         write(**row)
     (root / ("ready-" + case)).write_text(first)
     until((root / "fixed").exists, 120)
@@ -57,6 +69,8 @@ def probe():
     for text in pushes:
         turn(text, "p2")
     seen["after_new"] = [show(first)["state"], show(first)["reply"]]
+    if case == "quoted":
+        assert [show(other)["state"], show(other)["reply"]] == ["Waiting", ""], show(other)
     # The queue has to move on, whatever happened to the first message.
     second = ask("second")
     _, prompt = channel.push(seconds=8)
@@ -66,7 +80,7 @@ def probe():
     channel.close()
     # Answered once, by the first turn that shows it. Only a silent push is sent again, and
     # its second copy changes nothing in Regent, though the model has seen both.
-    assert seen == dict(before="Waiting" if case in ("late", "plain") else "Running", read=case != "silent",
+    assert seen == dict(before="Waiting" if case in ("late", "plain", "quoted") else "Running", read=case != "silent",
                         pushed_again=int(case == "silent"), after_old=["Done", "answer p1"],
                         after_new=["Done", "answer p1"], second=["Done", "answer p3"]), seen
     (root / ("result-" + case)).write_text(json.dumps(seen))
@@ -92,7 +106,7 @@ def main():
         time.sleep(61)
         report = doctor()
         assert "Stuck delivery at " in report and "queued (" not in report, report
-        assert all(c + " (" in report for c in ("late", "plain", "silent")), report
+        assert all(c + " (" in report for c in ("late", "plain", "silent", "quoted")), report
         assert "released the queue for" in doctor("--fix")
         assert "No stuck attached deliveries" in doctor()
     finally:

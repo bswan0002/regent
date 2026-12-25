@@ -362,12 +362,10 @@ pub fn Fleet.absorb(mut f: Fleet, id: str) fails { Fault } {
 
 /// Claude queued a delivery, and Regent ended its turn before Claude came to it.
 /// The prompt names the Request, so its turn answers that one and no other.
-pub fn Fleet.take_up(mut f: Fleet, mut a: Agent, prompt: str) fails { Fault } {
+pub fn Fleet.take_up(mut f: Fleet, mut a: Agent, prompt: str) {
     for m in f.open_messages() {
         if m.to != a.id || !(m.kind is .Request) || !(m.state is .Waiting) { continue }
-        let shown = m.clone()
-        shown.from = f.sender(m.from, a.project)
-        if !prompt.contains(heading(shown)) && (m.receipt.is_empty() || !prompt.contains(m.receipt)) { continue }
+        if !delivers(prompt, m) { continue }
         let taken = m.clone()
         taken.state = .Running
         f.put_message(taken)

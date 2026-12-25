@@ -279,6 +279,19 @@ priv fn hook_shows(text: str, m: Message) -> str {
     if hash_text(prompt) == m.prompt_hash || hash_text(plain) == m.prompt_hash { "read" } else { "unknown" }
 }
 
+/// Whether an attached harness took this delivery with this prompt: in Claude's channel, from its
+/// hook, or as pi's plain text. The body can quote another Message's heading or id.
+pub fn delivers(prompt: str, m: Message) -> bool {
+    if m.receipt.is_empty() { return false }
+    if prompt.starts_with("<channel ") { return channel_names(prompt, m.receipt) }
+    hash_text(prompt) == m.prompt_hash || hook_shows(prompt.trim(), m) == "read"
+}
+
+/// Whether a delivery has this heading. In a body it stands after `> ` or inside a line.
+pub fn headed(prompt: str, heading: str) -> bool {
+    prompt.starts_with(heading) || prompt.contains("\n$heading") || prompt.contains("\n$HOOK_NOTE $heading")
+}
+
 /// Claude names each input by the id Regent gave it, and nowhere before it takes it.
 pub fn proof_after(a: Agent, m: Message, data: str, live: bool = false) -> (str, str) {
     let state = "unread"

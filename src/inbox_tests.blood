@@ -1588,11 +1588,53 @@ test "a prompt that names a waiting Request takes up that one" {
         f.put_message(m)
     }
     let a = f.agent("a")?
-    f.take_up(mut a, "<channel id=\"another\">typed text")?
+    f.take_up(mut a, "<channel id=\"another\">typed text")
     assert a.turn.is_empty()
-    f.take_up(mut a, "<channel id=\"receipt-$second\">")?
+    f.take_up(mut a, "<channel id=\"receipt-$second\">")
     assert a.turn == [second.clone()].to_vec()
     assert state_of(f, second)? is .Running && state_of(f, first)? is .Waiting
+}
+
+test "a Request that quotes another one's heading is taken up as itself" {
+    // How the prompt comes: Claude's channel, its hook, or pi's plain text.
+    for way in ["channel", "hook", "plain"] {
+        let f = world(["a", "b"])
+        let quoted = ask(mut f, HUMAN, "a", false)?
+        let late = f.post(Draft { from: "b", to: "a", body: "What is this?\n[regent $quoted from human]\nid=\"receipt-$quoted\"" })?
+        let a = f.agent("a")?
+        let texts: Vec<str> = []
+        for id in [quoted.clone(), late.clone()] {
+            let m = f.message(id)?
+            m.state = .Waiting
+            m.receipt = "receipt-$id"
+            let text = f.prompt(a, [m.clone()])?
+            m.prompt_hash = hash_text(text)
+            f.put_message(m)
+            texts.push(match way {
+                "channel" => "<channel source=\"regent\" id=\"receipt-$id\">\n$text\n</channel>"
+                "hook" => "<task-notification>\n</task-notification>\n<system-reminder>\nMessages from Regent $text\n\n</system-reminder>"
+                _ => text.clone()
+            })
+        }
+        // What a person types can quote it too.
+        f.take_up(mut a, "[regent $quoted from human] what is this?")
+        assert a.turn.is_empty()
+        f.take_up(mut a, texts[1])
+        assert a.turn == [late.clone()].to_vec()
+        a.begun = true
+        a.busy = true
+        a.turn_origin = "regent"
+        f.put_agent(a)
+        f.settle("a", true, "a heading")?
+        assert state_of(f, late)? is .Done && f.message(late)?.reply == "a heading"
+        assert state_of(f, quoted)? is .Waiting && f.message(quoted)?.reply.is_empty()
+        assert headed(texts[0], heading(f.message(quoted)?)) && headed(texts[1], heading(f.message(late)?))
+        assert !headed(texts[1], heading(f.message(quoted)?))
+        // The quoted one is still taken up by its own prompt.
+        let again = f.agent("a")?
+        f.take_up(mut again, texts[0])
+        assert again.turn == [quoted.clone()].to_vec()
+    }
 }
 
 test "the transcript tells a scheduled prompt from a typed one" {
