@@ -10,10 +10,10 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 
 - [x] D1 One auto-started daemon per private home, versioned Unix API, one bsqlite writer, lock contention, stale sockets, simultaneous clients and long paths. daemon.writer, handshake, daemonLifetime
 - [x] D2 Process-free inbox, atomic transitions and pending actions, crash seeds, command idempotency and bounded event replay. engine, staging, boundedFeed, senderOperations
-- [ ] D3 One socket host per working Thread, lease and launch token, capture pid before work, stale process refusal, full duplex large input and log, crash cleanup. processTracker, launchToken, watchedProcess
+- [x] D3 One socket host per working Thread, lease and launch token, capture pid before work, stale process refusal, full duplex large input and log, crash cleanup. processTracker, launchToken, watchedProcess
 - [x] D4 Same warm Claude session for multiple turns, steer into a running turn, answer an approval, interrupt and continue, observe in Fleet and attach. claude.live, claudeInterrupt.live, chatAttached
 - [x] D5 Restart daemon mid-turn, reconnect to host, replay only unacknowledged results, no second launch or duplicate Reply. daemonRestart, recovery, restart.process
-- [ ] D6 daemon status/stop/restart, preflight incompatible database and build, downgrade guard, exit report, idle timeout, clean shutdown. daemonStop, buildIdentity, cliDaemon
+- [x] D6 daemon status/stop/restart, preflight incompatible database and build, downgrade guard, exit report, idle timeout, clean shutdown. daemonStop, buildIdentity, cliDaemon
 - [x] D7 Command agent, manual next/settle, Markdown role, custom workspace, nested fan-out and preserved crash and prompt protections from #964. tests/e2e.sh
 
 ### Threads, messages and time
@@ -22,16 +22,16 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 - [x] M2 Multi-target create including JSON defaults, partial workspace failures, batch handles, all vs each, separate delivery per recipient including none. batchAll, batchHandle, batchWorkspaces
 - [ ] M3 send queue/steer/interrupt, first outcome, compound delay, later self-wake, cancellation/stop/hold and due timers across restarts. sendAfter, due, deliveryModes
 - [ ] M4 Request/Note/Reply, explicit fail, cancellation chain, no early answer while waiting, late work keeps origin, human turns never answer. responderFail, turnLedger, replyDelivery
-- [ ] M5 requests open/all/id/batch, wait streaming through restart, timeout 2, summarize once at 120 characters, metadata stays out of prompt. requestSummary, wait
+- [x] M5 requests open/all/id/batch, wait streaming through restart, timeout 2, summarize once at 120 characters, metadata stays out of prompt. requestSummary, wait
 - [x] M6 Command waits in workspace, detached from harness, log tail, success/failure/timeout/cancel, wake with status, stop cancels. realWait, waits.process
 - [x] M7 ask parent or human by ID, first answer wins, timeout attention and cancellation. questions
-- [ ] M8 Wake budget, agent and hook charges, exempt Replies and waits, human subtree refill, reset releases held inbox. wakeBudget, drainHeld
+- [x] M8 Wake budget, agent and hook charges, exempt Replies and waits, human subtree refill, reset releases held inbox. wakeBudget, drainHeld
 - [x] M9 Account pause, scheduled reset and growing fallback, implausible reset, optional continuation, user bypass and early success. accountPauseFallback, usageLimitLoop
 - [ ] M10 Approval once/session/deny reason, expire withdrawn calls, stale decision refused and hook restrictions. approvals, permissionCap
 - [ ] M11 inbox ordering and history, attention deduplication/auto-resolve/seen vs read, silence thresholds for idle/tool/request, adapter, session, workspace, failure and hook diagnostics. attentionSeen, turnSilent, failureAttention
 - [x] M12 list project/all/archived/descendants/watch, show leases, waits, turns, hooks and messages, peek activity, changes only and clean broken pipe. listWatch, cliText, fleetScope
-- [ ] M13 set parent/order and subtree restrictions, limits, same workspace and promised recipients after move, rename without changing identity. moveThread, unarchive
-- [ ] M14 stop child first with reason, no stray work, idle until human wake, archive subtree, attached guards/force and if-idle exit 2, unarchive by ID, reusable name. cancelStop, archiveAttached, archiveIfIdle
+- [x] M13 set parent/order and subtree restrictions, limits, same workspace and promised recipients after move, rename without changing identity. moveThread, unarchive
+- [x] M14 stop child first with reason, no stray work, idle until human wake, archive subtree, attached guards/force and if-idle exit 2, unarchive by ID, reusable name. cancelStop, archiveAttached, archiveIfIdle
 
 ### Sessions and tools
 
@@ -40,9 +40,9 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 - [ ] H3 Codex shared app-server, native attach, MCP, sandbox, approvals, steer, interrupt, turn overrides, resume and compaction. codexTransport, attachCodex.live, contextReinjection
 - [ ] H4 OpenCode shared server, attach, model/variant and permissions live, MCP, approvals, steering, abort, resume. openCodeServer, openCode.live
 - [x] H5 Agent shell and MCP identity, credentials, retries, safe quoting, unidentified agent accounting, no sandbox inheritance. agentScope, agentShell.live, shellIdentity
-- [ ] H6 Tools regent_{threads,roles,create,send,request,cancel,ask,answer,fail,stop,wait} from every harness. AdapterModule, AgentLink, pi/extension
+- [x] H6 Tools regent_{threads,roles,create,send,request,cancel,ask,answer,fail,stop,wait} from every harness. AdapterModule, AgentLink, pi/extension
 - [ ] H7 Per-delivery receipts and native evidence, lost, dropped and identical prompts, possible repeat warning, transcript changes and recovery, skill expansion. ADRs 17 and 28, *Evidence, settle, transcriptTip
-- [ ] H8 Idle timeout, model/effort/clear/permission changes, idle harness swap, brief and rollback, session birth and resume failure, external writers. harnessSwap, sessionChanges, resume
+- [x] H8 Idle timeout, model/effort/clear/permission changes, idle harness swap, brief and rollback, session birth and resume failure, external writers. harnessSwap, sessionChanges, resume
 - [ ] H9 Claude plugin marketplace, channel inert outside Regent, hooks, turn origin, interrupt and live child band with click. plugins/regent, channelServer, claudeBand.live
 - [ ] H10 Launch args/env, login PATH, colour, cwd, role refresh, instructions at first typed prompt and after compaction, headless dialog handling. launchEnv.live, roleInstructions.live
 - [ ] H11 Claude and pi attach, tool-boundary handoff, attached delivery, user turns, delegated work continues after close/crash, restart. attachClaude, piExtension, detachOnClose.live
@@ -50,14 +50,14 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 
 ### Projects, configuration and integrations
 
-- [ ] P1 TOML reload, unknown keys and scoped errors, project add/list/rename/rm including manual rename and disabled entries, git root and deepest project, projectless cwd and missing directory. projectCli, projectless
+- [x] P1 TOML reload, unknown keys and scoped errors, project add/list/rename/rm including manual rename and disabled entries, git root and deepest project, projectless cwd and missing directory. projectCli, projectless
 - [ ] P2 roles and provenance, general/default, inheritance and layer precedence, parent/reply, launch validation, role hooks and project overrides. roles, launchEnv, create
 - [x] P3 Shared and isolated single/multi-repo git worktrees, inherited base, existing branches, safe rename, concurrent create, rollback. workspaces, workspaceProviders
 - [x] P4 Command and wt providers, environment, repo-owned defaults without executable commands, restore hook and failed restore rollback. workspaces.live, unarchive
-- [ ] P5 Keep dirty, unpushed or in-use workspace, attention and workspace rm/force, branch rules, restore at same path. workspaces, archiveIfIdle
+- [x] P5 Keep dirty, unpushed or in-use workspace, attention and workspace rm/force, branch rules, restore at same path. workspaces, archiveIfIdle
 - [x] P6 hooks list/test, sources and exact inputs for pre-start and ten post events across global/project/role. hookConfig, hookLayers, modeHooks
-- [ ] P7 Ordered durable hooks, timeouts, recursion bound, failure recovery, principal and permission cap, pre-start attach barrier. hookPrincipal, hooks.process, preStart.live
-- [ ] P8 attach here/dry-run/role/project/override and named layout JSON, Rex tab/float, origin, session, focus, fallback binary, readiness, block watch. fakeLayout, defaultLayout.live, rexScratch.live
+- [x] P7 Ordered durable hooks, timeouts, recursion bound, failure recovery, principal and permission cap, pre-start attach barrier. hookPrincipal, hooks.process, preStart.live
+- [x] P8 attach here/dry-run/role/project/override and named layout JSON, Rex tab/float, origin, session, focus, fallback binary, readiness, block watch. fakeLayout, defaultLayout.live, rexScratch.live
 - [x] P9 Pane first, cancellable wait, failure/timeout, detach guard for user activity, idempotent close, human-only read receipts. attachPaneFirst, attachOpenTimeout, detach
 - [x] P10 gh workspace PR discovery, polling after turns, branch and owner matching, link/unlink/refresh, state, badge, URL, hooks only for genuine workspace transitions. pullRequestMatch, pullRequestLinks, pullRequestHooks
 - [ ] P11 init interactive and unattended, plugin handling, doctor dependencies/adapters/trust/stuck delivery fix and actionable output. doctor, cliProjects
@@ -66,7 +66,7 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 
 ### Fleet, Inbox and Chat
 
-- [ ] T1 Live scoped tree, modes, state, details, badges, counts, ages, PR links, refresh and ASCII, fold, archive visibility, reconnect and retry. tuiFeed, tuiRows, tuiDetail
+- [x] T1 Live scoped tree, modes, state, details, badges, counts, ages, PR links, refresh and ASCII, fold, archive visibility, reconnect and retry. tuiFeed, tuiRows, tuiDetail
 - [x] T2 Keyboard and mouse bindings, scroll and hidden selection safety, jump to attention, contextual menu/layout, wait cancel, archive confirmation and help. tuiBindings, tuiTreeScroll, tuiMenu
 - [x] T3 Drag and keyboard reorder/reparent, validation, confirmation, unfold, autoscroll, cross-client order. tuiMove
 - [ ] T4 Inbox groups, read and seen receipts, detail safety, approvals, denial and reply composer, questions, reset, chat/attach. tuiInbox, tuiSeen
@@ -95,38 +95,43 @@ Read paths below against the pinned tree. The sources are docs/user/{get-started
 
 On 2026-12-24 an independent audit ([docs/parity-audit.md](parity-audit.md), gaps numbered below) and a fit review found gaps in rows that were ticked. Each stays open until its fix is on this branch and verified. The older evidence in the record below still stands for the parts it names.
 
-The code for every gap is on this branch, and the tests named here passed on macOS with a development build. "Open" says what is still missing before the row's box is ticked. Nothing here has run on Linux yet.
+The code for every gap is on this branch. "Open" says what is still missing before the row's box is ticked. The tests named here passed on macOS and Linux at 7ffb8f48 ([CI](https://github.com/bswan0002/regent/actions/runs/51688246800)), except `inbox_approvals`, which failed on Linux because its call was too short to be cut off there (d076369a), and `rex`, which needs a private Rex and ran on macOS only. The rows after H6 marked "after 7ffb8f48" have run on macOS only.
 
 | Rows | Gap | Fix and test | Open |
 | --- | --- | --- | --- |
 | P1, P2, M8, M13, H8 | 1. Limits, Wake budget and idle timeout were copied at create | Read from the config at use: 5fc0ccd0, 1959408b. `limit_values`, `limit_wakes`, `limit_idle`, `limit_depth` | |
 | M13, P2, M2 | 2. `--no-parent` escaped the child limit | Counted against the creator: 5fc0ccd0, 1c955f4e. One invalid target refuses the whole batch: 6e17fddd. `limit_creator`, `limit_projects`, `limit_hook`, `limit_targets` | |
 | P8 | 3, 19. Project layout paths, and the Rex version check at attach | 7a79fe6e. `layouts` | |
-| P2, H10 | 4, 5, 11, 12. Role env and args after a change, conflicting effort, values in `roles`, TOML layers over a Markdown role | 97909d43, 675dc48e, 4da223ed, c063ceda. `launch_roles`, `launch_environment`, `login` | `live_launch.py` on this head |
+| P2, H10 | 4, 5, 11, 12. Role env and args after a change, conflicting effort, values in `roles`, TOML layers over a Markdown role | 97909d43, 675dc48e, 4da223ed, c063ceda. `launch_roles`, `launch_environment`, `login` | `live_launch.py claude` where `/bin/ps` runs. pi, Codex and OpenCode passed at 7ffb8f48 |
 | P13, M5, M14 | 6. Errors exited 2 where main exits 1 | 71dd8685, 172be912. `cli`, `refusals`, `archive_guard` | |
 | P1, P5, P11, D6 | 7. Commands refused to agents | d122ed03. `identity`, `service`, `native`, `wait_lifecycle` | |
 | P1, P5 | 8, 9. Scope in a foreign worktree, and removing a project whose workspace is kept, or removing it twice | f7b024aa. `foreign_worktree`, `project_cycle` | |
 | P1, M1 | 10. Names with `/` | f7b024aa, 22857002. `slash_names`, `foreign_worktree` | |
-| M10, M11 | 13. Approvals that expire with their harness, and dialogs that a headless harness raises | 3758a9a8, 723de60c, 2c4351ba, 2f7d363b, e4fb54d3. `expiry_alone`, `expiry_busy`, `expiry_killed`, `expiry_stopped` | A real expiry on each harness |
-| T4 | 14, 15. Allowing a call that is not fully shown, and items seen in passing | a9cd949a, 3f0d16f9, 8989d01a. `inbox_approvals`, `inbox_seen`, `chat_approval` | |
+| M10, M11 | 13. Approvals that expire with their harness, and dialogs that a headless harness raises | 3758a9a8, 723de60c, 2c4351ba, 2f7d363b, e4fb54d3. `expiry_alone`, `expiry_busy`, `expiry_killed`, `expiry_stopped` | `live_picker.py expire claude` where `/bin/ps` runs. A typed approval expired on real Codex and OpenCode at 7ffb8f48 |
+| T4 | 14, 15. Allowing a call that is not fully shown, and items seen in passing | a9cd949a, 3f0d16f9, 8989d01a. `inbox_approvals`, `inbox_seen`, `chat_approval` | `inbox_approvals` on Linux |
 | T1 | 16, 17. Rex Program Status, side pane and details, header, new marks, cut off | 99a94926, c36c658c, 52962064, 7f56b623. `program_status`, `fleet_details`, `fleet`, `rex` | |
 | P7 | 18. What hooks may do | d122ed03. "a hook keeps main's limits" | |
 | M1, P2 | Fit review: an agent could not create from a Markdown role with `workspace:`, and that workspace was not recorded | f7b024aa. `workspace_scripts` | |
-| M3, M4 | Correctness review 1–4: an answer could go to the wrong Request, and an unread steer was lost | Claude 04738dde, pi cfd972bb, Codex 6d8deef6, OpenCode 9c4c1ca2, steers 1da114a3 and 0b298ba1. `claude_queue`, `claude_driver`, `pi_driver`, `codex_driver`, `opencode_driver` | Final review |
-| D3 | Correctness review 5, 10 and A–D: a command outlived its killed host, hosts retried forever once their store was gone, and a daemon could start or end beside its replacement | fd3c1871, 8bb2d3e8, a307834d, 08d272bb, d37732cb, 2f9d0f06. `lost_host`, `store_removed`, `store_replaced`, `emergency`. The reviewer's scripts for 5, 6 and 10 passed on 8bb2d3e8 when the integrator ran them | Final review |
-| M3 | Correctness review 6: a Request failed when an idle harness died before the prompt reached it | fd3c1871. `lost_host`, "an idle harness that dies gives back mail it was not handed" | Final review |
-| M10 | Correctness review 7: an approval raised in a turn without mail was denied | 3758a9a8, 9c4c1ca2. "every way a call can end leaves the right thing behind", `opencode_driver` | Final review |
-| H11 | Correctness review 11: a lost response stranded an attached delivery until recovery | f387da29, 835935a5. `handoff_lost`, `handoff_closed`, `handoff_stopped`, `handoff_waiter`, `handoff_approval` | `live_handoff.py` on this head |
-| H12 | Turns a person types in a Codex or OpenCode TUI were taken for Regent's | 5ebdc5f9, d8e6a333. `codex_driver`, `opencode_driver` | `live_shared.py` on this head |
+| M3, M4 | Correctness review 1–4: an answer could go to the wrong Request, and an unread steer was lost | Claude 04738dde, pi cfd972bb, Codex 6d8deef6, OpenCode 9c4c1ca2, steers 1da114a3 and 0b298ba1. `claude_queue`, `claude_driver`, `pi_driver`, `codex_driver`, `opencode_driver` | The rest of 3, in the first row after 7ffb8f48 |
+| D3 | Correctness review 5, 10 and A–D: a command outlived its killed host, hosts retried forever once their store was gone, and a daemon could start or end beside its replacement | fd3c1871, 8bb2d3e8, a307834d, 08d272bb, d37732cb, 2f9d0f06. `lost_host`, `store_removed`, `store_replaced`, `emergency`. The reviewer's scripts for 5, 6 and 10 passed on 8bb2d3e8 when the integrator ran them | |
+| M3 | Correctness review 6: a Request failed when an idle harness died before the prompt reached it | fd3c1871. `lost_host`, "an idle harness that dies gives back mail it was not handed" | |
+| M10 | Correctness review 7: an approval raised in a turn without mail was denied | 3758a9a8, 9c4c1ca2. "every way a call can end leaves the right thing behind", `opencode_driver` | |
+| H11 | Correctness review 11: a lost response stranded an attached delivery until recovery | f387da29, 835935a5. `handoff_lost`, `handoff_closed`, `handoff_stopped`, `handoff_waiter`, `handoff_approval` | `live_handoff.py` for Claude and pi where `/bin/ps` runs |
+| H12 | Turns a person types in a Codex or OpenCode TUI were taken for Regent's | 5ebdc5f9, d8e6a333. `codex_driver`, `opencode_driver` | Codex's approvals and `closes_mid_turn` on both, which exited 77 at 7ffb8f48. The other cases passed on both |
 | H9 | Claude's channel had no way back when Claude refused it | cdd9ae6d. `plugin` | A real Claude that accepts the channel. Redelivery is not proven when a channel server restarts and leaves no trace |
 | M5 | A finished batch gave the human one inbox entry for each Reply | e34dd8ed. `batch`, `summaries` | |
 | M5 | The last line of a command that exits at once could be lost, and its answer recorded as empty | 02b884f1. `last_line`, which failed 6 of 6 on the build before it | |
-| H6 | Fit review: `regent_threads` listed every project as JSON, and a reason that starts with `--` was refused | a855dd25, 5d1267b4. `agent_tools` | `live.py --catalog` on this head |
-| P11 | `init` and `doctor` missed tools on PATH that are links | 818b6d41. `init` | A packaged build |
+| H6 | Fit review: `regent_threads` listed every project as JSON, and a reason that starts with `--` was refused | a855dd25, 5d1267b4. `agent_tools` | |
+| P11 | `init` and `doctor` missed tools on PATH that are links | 818b6d41. `init`. It passed with a packaged build of 7ffb8f48 | |
+| M3 | After 7ffb8f48. Final correctness review: a steer that the harness never read was marked Done when its turn ended while its host was closing, and nobody was told | 4db48ef2. "a steer nobody read goes back once, also when its host is closing" on all four harnesses, "an ended Message stays ended", and `codex_driver` with a paused host, which failed 4 of 4 before the fix and passed 8 of 8 after | The reviewer's own rerun, and Linux |
+| H9, P11 | After 7ffb8f48. A message could be sent twice when Claude's channel server restarted, and `doctor --fix` could lose the answer to one that Claude reached late | 05c5c435, e6311161, 939814f6. `plugin`, `plugin_fix`, `doctor_stuck` | Linux, and a restart on a real Claude that accepts the channel |
+| M1, P13 | After 7ffb8f48. Final fit review: `create -H claude -- "a task"` made an idle command agent and lost the task | 22128b5a. `task_or_command` | Linux |
+| M1, P2 | After 7ffb8f48. A child on its creator's harness, and a child with no parent in its creator's project, did not take the creator's settings | fc69df71, 942bd55c. `creation` | Linux |
+| T4 | After 7ffb8f48. The Inbox did not have main's groups, and opened at its top | 65a6998d. `inbox_groups` | Linux |
 
 ## Deliberate differences
 
-Each was decided for this version. None is a gap.
+Each is a choice of this version and not a gap, except the limits on agents in the next table, which Ben has not decided yet.
 
 | Where | pinned main | This version |
 | --- | --- | --- |
@@ -134,13 +139,26 @@ Each was decided for this version. None is a gap.
 | P2, TOML roles | `harness` names one of the four harnesses | It can also be `exec` or `none`, as in a Markdown role. A project's `[defaults]` still takes only the four |
 | P2, Markdown roles | Roles are TOML | A Markdown role works too. It is refused when it sets a key twice, where #964 used the last value. `env:` may repeat, one line for each variable |
 | M8 | `wake_budget` must be positive | The setting must be too. The flag `--wake-budget 0` makes a Thread that other agents cannot wake |
-| P1, `--workspace` | Agents choose how a workspace is made with `--isolation` | The same, and an agent may use a role that has a `workspace` command. Only the human can pass a raw command |
 | M4, H12, Codex and OpenCode | A cancel stops the responder's running turn, also one that the person typed in the TUI | The person's turn goes on, and only Regent's input is withdrawn. A cancel cannot take back input that Codex has already joined to that turn and read, so Codex may still act on it there. `--now` or a stop ends the shared turn |
 | H12, history | A delivery already on its way when the person's turn starts takes that turn: one entry, under the delivery | Two entries. The person's turn keeps its own text and names no message. The delivery's turn names its message and has its own answer |
-| P12, T6 | There is no `uninstall` command, and an agent can open the config editor from the Fleet | `uninstall` exists, and only the human can run it. Only the human can open the config editor. An agent can still edit those files with its own tools |
 | M5, T4 | Each Reply in a batch is an item of its own | One Message for the batch. Attaching to its first child does not mark it read |
 | T7, Codex | A compressed or very long legacy rollout reports unavailable | Legacy rollouts page at any size. Compressed ones without a projection still report unavailable. A rollback after a page cursor is noticed within 1 MB, and main does not notice it |
-| T10, `@` search | Folds accents, and keeps a listing for 3 s | `cafe` does not find `café`, and each query lists the workspace again. The median was 98–121 ms with 40,000 files |
+| T10, `@` search | Keeps a listing for 3 s | Lists the workspace again for each query. The median was 98–121 ms with 40,000 files. Both fold accents |
+| T4, Inbox groups | A blank line between groups when everything fits | No blank line |
+| H9, P11 | | After a channel server restarts, Regent does not send its message again by itself, and later messages wait behind it. `regent detach` recovers without a repeat. `doctor --fix` sends it again when there is no trace of it, so Claude can do that work twice, although Regent records one answer |
+
+These limits on agents are **provisional**. The lead of this work set them, and Ben has not decided. Everywhere else an agent can do what the human can.
+
+| An agent cannot | pinned main | What it can do here |
+| --- | --- | --- |
+| Pass its own `--workspace` command | Chooses with `--isolation` only | Use `--isolation`, or a role that has a `workspace` command |
+| Run `regent uninstall` | Has no such command | |
+| Open the config editor from the Fleet | Can | Edit the files with its own tools |
+
+Main ships these, and this branch does not:
+
+- `.github/workflows/release.yml`. No release is built or published, so R1 stays open. `scripts/package.sh` makes the bundle by hand.
+- `.github/workflows/docs.yml` and the VitePress site in `docs/user/.vitepress`, with its concept, guide and reference pages. `README.md` and `docs/*.md` replace the text (R2). The examples in `docs/user/examples` are here (R3).
 
 Limits of the harnesses, which both versions have:
 
@@ -206,4 +224,7 @@ The test references below are relative to the Blood checkout. Each real-harness 
 | H12 | At 6ad2a26d (2330a241 on this branch) the owner of the shared sessions ran `native_approval`, `approval_follows_the_terminal` and `typed_approval_after_close` in `tests/live_shared.py` directly, outside another sandbox, and they passed. `d8e6a333` has the regression test for a person's turn that a cancel leaves running, on the double and in `live_shared.py`. | To repeat on this head. The history difference above was seen on OpenCode's double only. |
 | V1 | `tests/live_guides.py` walks first-thread, write-a-role, hand-off-and-walk-away, triage and usage-limit-loop on real Claude Code. | Run by its owner on its own branch. To repeat on this head. |
 | V2 | `tests/e2e.sh build/regent delegation_follow delegation_review delegation_fanout delegation_ensemble delegation_advisor delegation_shared example_create_in example_nudge example_summary`, and `example_rex delegation_rex` on a private Rex. | `live_delegation.py` and `live_summary.py` are to repeat on this head. |
-| D1–D7, M1–M14, P1–P13, T1–T11 | On the head that 7f56b623 names: all 148 end-to-end scenarios and 236 unit tests, on macOS with a development build. A canary in the caller's environment reached no store, WAL or log. | The slow, Worktrunk and private Rex scenarios last passed at cf30d329. No optimized build, Linux or real harness on this head yet. |
+| D1–D7, M1–M14, P1–P13, T1–T11 | At 7ffb8f48 `scripts/check.sh` passed on macOS with an optimized build: 236 unit tests, 148 end-to-end scenarios and 400 crash seeds. 12,000 more seeds passed. [CI](https://github.com/bswan0002/regent/actions/runs/51688246800) passed on macOS. On Linux it passed everything but `inbox_approvals`. A reviewer ran the slow and private Rex scenarios there too. | Seven scenarios need a flag and do nothing without it. A canary in the caller's environment reached no store, WAL or log in an earlier run at 7f56b623. |
+| D3, D6 | `emergency` with a build from before d37732cb failed 3 of 3 with "daemon did not answer". At 7ffb8f48 it passed 3 of 3, and 8 of 8 at once. | A daemon that ended as another one started. |
+| P11, P12 | `scripts/package.sh` at 7ffb8f48 made a 15 MB bundle. `init`, `plugin`, `service` and `docs` passed with its binary. | Not installed on a clean profile, and no release was made. |
+| V3, H1–H12, T10 | The matrix at 7ffb8f48, with Claude Code 2.1.358, pi 1.11.0, Codex 0.179.0, OpenCode 2.5.1 and Rex 1.0.1 on a scripted loopback provider: 271 cells, of which 157 passed, 3 failed, 109 were blocked and 2 were skipped. The 3 failures were `--catalog` expecting old words (6176afe5). With that line corrected all four harnesses passed. A skill picked in Chat reached the model natively on pi, Codex and OpenCode. | The matrix's sandbox refuses `/bin/ps`, which Regent needs. That blocked 60 end-to-end cells, of which 56 ran and passed in the run above, and 42 real-harness cells, most of them on Claude. Those 42 stay unproven at this commit, also where the test itself exited 0. Five more hit Codex's nested sandbox limit, and `closes_mid_turn` exited 77 on Codex and OpenCode. |
