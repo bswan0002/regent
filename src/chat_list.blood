@@ -1,0 +1,144 @@
+namespace regent
+
+/// The open list as drawn over the conversation's last rows, so nothing moves
+/// when it opens. A click takes what the author saw, never what came since.
+pub struct ChatList {
+    pub rows: Vec<ListRow> = []
+    pub index: u64 = 0
+    pub live: u64 = 0
+    pub query: str = ""
+    pub status: str = ""
+    pub note: str = ""
+    pub hints: str = ""
+    pub y: u64 = 0
+    pub height: u64 = 0
+    pub top: u64 = 0
+}
+
+pub struct ListRow {
+    pub name: str
+    pub about: str = ""
+    pub label: str = ""
+    pub pick: Option<Mention> = .None
+}
+
+pub fn ChatList.open(l: ChatList) -> bool { !l.hints.is_empty() }
+
+pub fn ChatList.lines(l: ChatList) -> u64 { l.height + if l.note.is_empty() { 0u64 } else { 1u64 } }
+
+/// The conversation rows in sight. Those under the list aren't read yet.
+pub fn Chat.uncovered(chat: Chat) -> u64 {
+    if chat.list.open() { std.num.min(chat.shown,offset(chat.list.y,1)) } else { chat.shown }
+}
+
+priv fn App.slash_commands(app: App) -> Vec<SlashCommand> {
+    let c = app.chat.drafts.active
+    if (c.purpose != "message" && c.purpose != "reply") || !c.receipt.is_empty() { return [] }
+    if app.frame.thread(app.chat.id) is .Some(t) { slash_commands(t,app.call.actor == HUMAN) } else { [] }
+}
+
+/// Lay the list out in the rows above `end`.
+pub fn App.place_list(mut app: App, end: u64) {
+    let l = ChatList {}
+    let text = app.chat.drafts.active.box.current.text
+    let want = app.chat.search_want()
+    if !want.thread.is_empty() {
+        let v = app.chat.picker.rows(want.query)
+        let (status,note) = app.chat.picker.status()
+        l = ChatList { index: v.index, live: v.live, query: want.query, status, note }
+        for item in v.items {
+            let m = item.0
+            let skill = m.kind == "skill"
+            // Only the file tells two skills of one name apart.
+            let about = if skill && (item.1.is_empty() || app.chat.picker.shares_name(m)) { m.path.clone() } else { item.1.clone() }
+            l.rows.push(ListRow { name: "@${m.target}", about, label: if skill { "skill" } else { "" }, pick: .Some(m.clone()) })
+        }
+        if !v.items.is_empty() { l.hints = "Enter insert   " }
+        if !v.items.is_empty() && v.items[v.index].0.kind == "directory" { l.hints.push("Tab open   ") }
+    } else {
+        let v = app.chat.slash.view(text,app.slash_commands())
+        if v.items.is_empty() { app.chat.list = l; return }
+        let widest = 0u64
+        for c in v.items { widest = std.num.max(widest,text_cols(c.name)) }
+        for c in v.items {
+            l.rows.push(ListRow { name: "/${c.name}${" ".repeat(widest-text_cols(c.name))}", about: c.title.clone() })
+        }
+        l.index = v.index
+        l.live = v.items.len()
+        l.query = text.clone()
+        l.hints = if v.runs.is_empty() { "Enter send   " } else { "Enter run   " }
+        if text != "/${v.items[v.index].name}" { l.hints.push("Tab complete   ") }
+    }
+    l.hints.push("Esc close")
+    let room = std.num.max(1u64,offset(end,1))
+    if l.rows.is_empty() || room < 2 { l.note = "" }
+    l.height = std.num.max(1u64,std.num.min(std.num.min(room-l.lines(),10u64),l.rows.len()))
+    l.top = offset(l.index+1,l.height)
+    l.y = offset(end,l.lines())
+    app.chat.list = l
+}
+
+pub fn App.draw_list(app: App, mut u: terminal.Screen) {
+    let l = app.chat.list
+    if !l.open() { return }
+    let w = app.width
+    for i in 0..l.lines() {
+        let at = l.top+i
+        let y = l.y+i
+        let selected = i < l.height && at == l.index && !l.rows.is_empty()
+        let _ = put(mut u,0,y," ".repeat(w),255,selected)
+        if i >= l.height || l.rows.is_empty() {
+            let _ = put(mut u,2,y,ui.tokens.fit(if l.rows.is_empty() { l.status.clone() } else { l.note.clone() },offset(w,2),.Right),8,false)
+            continue
+        }
+        let r = l.rows[at]
+        if selected { let _ = put(mut u,0,y,if app.ascii { "> " } else { "› " },6,true) }
+        // A path says what it is: a directory's ends in a slash.
+        let label = if w >= 40 { r.label.clone() } else { "" }
+        let spare = offset(w,2+if label.is_empty() { 0u64 } else { text_cols(label)+3 })
+        let x = put(mut u,2,y,ui.tokens.fit(one_line(r.name),spare,.Middle),255,selected)
+        let left = offset(spare+2,x+2)
+        if !r.about.is_empty() && left >= 8 { let _ = put(mut u,x+2,y,ui.tokens.fit(one_line(r.about),left,.Right),8,selected) }
+        if !label.is_empty() { let _ = put(mut u,w-text_cols(label)-1,y,label,8,selected) }
+    }
+}
+
+priv fn one_line(s: str) -> str { terminal.sanitize(std.text.join(s.lines()," ")) }
+
+pub fn App.list_click(mut app: App, y: u64) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    let l = app.chat.list.clone()
+    if !l.open() || y < l.y || y >= l.y+l.lines() { return false }
+    let i = l.top+y-l.y
+    if y >= l.y+l.height || i >= l.live { return true }
+    if l.rows[i].pick is .Some(m) { app.chat.pick_row(l.query,m) }
+    else if app.chat.drafts.active.box.current.text == l.query { app.run_slash(l.rows[i].name[1..].trim())? }
+    true
+}
+
+/// Whether the key was the "/" list's.
+pub fn App.slash_key(mut app: App, code: u32, mods: u8, repeat: bool) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    let commands = app.slash_commands()
+    if commands.is_empty() { return false }
+    let text = app.chat.drafts.active.box.current.text.clone()
+    let act = app.chat.slash.key(text,commands,code,mods,repeat)
+    if act.text is .Some(full) { app.chat.drafts.active.box.replace(0,text.len(),full); app.chat.track("other") }
+    if !act.run.is_empty() { app.run_slash(act.run)? }
+    act.used
+}
+
+/// The draft goes as one step to undo.
+priv fn App.run_slash(mut app: App, name: str) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline && name != "keys" { app.notice = "Offline. Reconnect first."; return }
+    let len = app.chat.drafts.active.box.current.text.len()
+    app.chat.drafts.active.box.replace(0,len,"")
+    app.chat.track("other")
+    app.notice = ""
+    let id = app.chat.id.clone()
+    match name {
+        "keys" => app.menu = chat_keys()
+        // Closing them comes back here, not to a palette nobody opened.
+        "settings" => { app.open_settings(0); app.menu.target = "chat" }
+        "attach" => { app.visit(id); let _ = app.command(["attach",id.clone()])? }
+        _ => ()
+    }
+}

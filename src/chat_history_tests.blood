@@ -1,0 +1,21 @@
+namespace regent
+
+priv fn entry(event: str, source: str, text: str, at: u64, status: str) -> Entry {
+    Entry { thread: "a", event: event.clone(), source: source.clone(), text: text.clone(), at, status: status.clone() }
+}
+
+test "a tool shows once however its harness names it, and a repeated tool shows each time" {
+    let log = ChatHistory {}
+    log.rows = [
+        entry("tool", "c1", "commandExecution", 10, ""),
+        entry("text", "", "Done.", 30, ""),
+    ]
+    log.saved.rows = [
+        entry("tool", "c0", "command", 5, "native"),
+        entry("tool", "c1", "command", 11, "native"),
+        entry("tool", "c2", "command", 20, "native"),
+        entry("text", "m1", "Done.", 31, "native"),
+    ]
+    let shown = ["${e.event} ${e.source} ${e.text}" for e in log.merged()]
+    assert shown == ["tool c0 command", "tool c1 commandExecution", "tool c2 command", "text  Done."]
+}

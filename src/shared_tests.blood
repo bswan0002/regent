@@ -1,0 +1,296 @@
+namespace regent
+
+priv fn on_server() -> Fleet fails { Fault } {
+    let f = world(["bot", "peer"])
+    f.now = 1000
+    let a = f.agent("bot")?
+    a.harness = "codex"
+    a.attached = true
+    f.put_agent(a)
+    f
+}
+
+test "Esc on a delivered shared turn keeps the Request and holds the inbox until the person speaks" {
+    let f = on_server()?
+    let id = ask(mut f, HUMAN, "bot", false)?
+    f.claim("bot")?
+    f.pulse("bot", Pulse { number: 1, op: "begun" })?
+    f.pulse("bot", Pulse { number: 2, op: "read", id: f.message(id)?.receipt })?
+    f.pulse("bot", Pulse { number: 3, op: "interrupted", data: "human" })?
+    assert state_of(f, id)? is .Waiting && !f.messages.contains("$id.r")
+    let note = f.post(Draft { kind: .Note, to: "bot", from: "peer", body: "hi" })?
+    assert f.message(note)?.delivery == "held" && f.claim("bot")?.is_empty()
+    assert f.refill("bot", false)? == 0 && f.claim("bot")?.is_empty()
+    f.spoken_to("bot")?
+    assert ids(f.claim("bot")?) == note
+}
+
+test "Esc before a shared server read the prompt puts it back, and Regent's own interrupt holds nothing" {
+    let f = on_server()?
+    let id = ask(mut f, HUMAN, "bot", false)?
+    f.claim("bot")?
+    f.pulse("bot", Pulse { number: 1, op: "interrupted", data: "human" })?
+    assert state_of(f, id)? is .Queued && f.claim("bot")?.is_empty()
+    f.spoken_to("bot")?
+    f.claim("bot")?
+    f.pulse("bot", Pulse { number: 2, op: "interrupted" })?
+    assert ids(f.claim("bot")?) == id
+}
+
+test "a steer into a typed shared turn is done with it, and the turn answers no Request" {
+    let f = on_server()?
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    let id = ask(mut f, "peer", "bot", false)?
+    let note = f.post(Draft { kind: .Note, to: "bot", from: "peer", body: "now", steer: true })?
+    f.advance("bot")?
+    let a = f.agent("bot")?
+    assert a.turn == [note.clone()] && a.pending[0].op == "steer"
+    f.pulse("bot", Pulse { number: 2, ack: a.pending[0].seq, op: "read", id: f.message(note)?.receipt })?
+    assert f.serving("bot")?.is_empty()
+    f.pulse("bot", Pulse { number: 3, op: "typed", text: "for the person" })?
+    assert state_of(f, note)? is .Done && state_of(f, id)? is .Queued
+    assert ids(f.claim("bot")?) == id
+}
+
+test "a steer that no typed turn took wakes the next turn" {
+    let f = on_server()?
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    let note = f.post(Draft { kind: .Note, to: "bot", from: "peer", body: "now", steer: true })?
+    f.advance("bot")?
+    f.pulse("bot", Pulse { number: 2, op: "typed", text: "done" })?
+    assert f.agent("bot")?.pending.is_empty() && ids(f.claim("bot")?) == note
+}
+
+test "a now message interrupts a typed shared turn once and holds nothing" {
+    let f = on_server()?
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    let id = f.post(Draft { to: "bot", from: "peer", body: "now", now: true })?
+    f.advance("bot")?
+    f.advance("bot")?
+    let a = f.agent("bot")?
+    assert a.pending.len() == 1 && a.pending[0].op == "interrupt" && a.pending[0].data == "typed"
+    f.pulse("bot", Pulse { number: 2, ack: a.pending[0].seq, op: "typed-failed" })?
+    assert !f.agent("bot")?.busy && ids(f.claim("bot")?) == id
+}
+
+test "a shared approval keeps one row while a TUI comes and goes, also with no turn of Regent's" {
+    let f = on_server()?
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    f.pulse("bot", Pulse { number: 2, op: "approval", id: "7", text: "command", data: "touch x" })?
+    let id = f.agent("bot")?.approvals[0].id.clone()
+    f.pulse("bot", Pulse { number: 3, op: "approval", id: "7", text: "command", data: "touch x" })?
+    assert f.agent("bot")?.approvals.len() == 1 && f.agent("bot")?.approvals[0].id == id
+    f.pulse("bot", Pulse { number: 4, op: "typed", text: "done" })?
+    assert f.agent("bot")?.approvals.is_empty()
+    f.pulse("bot", Pulse { number: 5, op: "approval", id: "8", text: "command", data: "touch y" })?
+    assert f.agent("bot")?.approvals.len() == 1
+}
+
+test "a shared server that dies under a TUI ends the typed turn and the attach" {
+    let f = on_server()?
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    f.pulse("bot", Pulse { number: 2, op: "gone", text: "socket ended" })?
+    let a = f.agent("bot")?
+    assert a.closing_tui && !a.busy
+    assert f.changes.any { e => e.event == "turn" && e.status == "crashed" }
+    let id = ask(mut f, HUMAN, "bot", false)?
+    assert ids(f.claim("bot")?) == id
+}
+
+/// Regent's prompt reached the host in the moment that the person typed.
+priv fn queued_behind_typed() -> (Fleet, str) fails { Fault } {
+    let f = on_server()?
+    let a = f.agent("bot")?
+    a.run = "r"
+    f.put_agent(a)
+    let id = ask(mut f, HUMAN, "bot", false)?
+    f.advance("bot")?
+    f.pulse("bot", Pulse { number: 1, ack: 1, op: "user" })?
+    f.pulse("bot", Pulse { number: 2, ack: 1, op: "approval", id: "7", text: "command", data: "touch x" })?
+    (f, id)
+}
+
+test "withdrawing a prompt queued behind a typed shared turn leaves that turn alone" {
+    let (f, id) = queued_behind_typed()?
+    f.cancel_for(id, HUMAN, "")?
+    f.advance("bot")?
+    assert f.agent("bot")?.pending[0].op == "interrupt" && f.agent("bot")?.pending[0].data.is_empty()
+    f.pulse("bot", Pulse { number: 3, ack: 2, op: "interrupted" })?
+    let a = f.agent("bot")?
+    assert a.busy && a.turn_origin == "human" && a.turn.is_empty() && a.approvals.len() == 1
+    assert !(f.changes.any { e => e.event == "turn" && e.source == HUMAN && e.message.is_empty() })
+    f.pulse("bot", Pulse { number: 4, ack: 2, op: "typed", text: "for the person" })?
+    let ends = [e.status.clone() for e in f.changes if e.event == "turn" && e.message.is_empty()]
+    assert ends == ["done"] && !f.agent("bot")?.busy
+}
+
+test "a typed shared turn that ends first still withdraws the prompt behind it" {
+    let (f, id) = queued_behind_typed()?
+    f.cancel_for(id, HUMAN, "")?
+    f.advance("bot")?
+    f.pulse("bot", Pulse { number: 3, ack: 1, op: "typed", text: "done" })?
+    assert f.agent("bot")?.pending.any { p => p.op == "interrupt" }
+    assert f.claim("bot")?.is_empty()
+    f.pulse("bot", Pulse { number: 4, ack: 2, op: "interrupted" })?
+    assert f.agent("bot")?.turn.is_empty() && !f.agent("bot")?.interrupt
+}
+
+test "a usage limit in a typed shared turn frees the Thread" {
+    let f = on_server()?
+    let a = f.agent("bot")?
+    a.account = "shared"
+    a.attached = false
+    f.put_agent(a)
+    f.resume_limits = true
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    f.pulse("bot", Pulse { number: 2, op: "limit", text: "limit" })?
+    assert !f.agent("bot")?.busy && f.paused("shared")
+}
+
+/// Codex joined Regent's Request to the turn that the person just typed.
+priv fn joined_turn() -> (Fleet, str) fails { Fault } {
+    let f = on_server()?
+    let a = f.agent("bot")?
+    a.run = "r"
+    f.put_agent(a)
+    let mid = ask(mut f, HUMAN, "bot", false)?
+    f.claim("bot")?
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    f.pulse("bot", Pulse { number: 2, op: "begun" })?
+    f.pulse("bot", Pulse { number: 3, op: "read", id: f.message(mid)?.receipt.clone() })?
+    assert f.serving("bot")? == mid
+    (f, mid)
+}
+
+test "cancelling input that joined a typed shared turn leaves the turn running" {
+    for end in ["typed", "typed-failed", "final"] {
+        let (f, mid) = joined_turn()?
+        f.pulse("bot", Pulse { number: 4, op: "approval", id: "7", text: "command", data: "touch x" })?
+        f.cancel_for(mid, HUMAN, "")?
+        f.advance("bot")?
+        let held = f.agent("bot")?.pending
+        let stop = held[held.len() - 1].clone()
+        assert stop.op == "interrupt" && stop.data.is_empty()
+        // The turn can also end before its host hears of that.
+        if end != "final" {
+            f.pulse("bot", Pulse { number: 5, ack: stop.seq, op: "interrupted" })?
+            let a = f.agent("bot")?
+            assert a.busy && a.typed_turn() && a.turn.is_empty() && !a.interrupt && a.approvals.len() == 1
+        }
+        f.pulse("bot", Pulse { number: if end == "final" { 5 } else { 6 }, op: end.clone(), text: "theirs" })?
+        assert !f.agent("bot")?.busy && f.agent("bot")?.turn.is_empty() && !f.agent("bot")?.interrupt
+        assert f.message(mid)?.state is .Cancelled
+    }
+}
+
+test "the end of a turn that Regent's input joined answers it and frees the Thread" {
+    for end in ["final", "failed", "limit", "esc", "now"] {
+        let (f, mid) = joined_turn()?
+        if end == "now" {
+            f.post(Draft { to: "bot", from: "peer", body: "now", now: true })?
+            f.advance("bot")?
+            assert f.agent("bot")?.pending[0].op == "interrupt" && f.agent("bot")?.pending[0].data == "typed"
+        }
+        let op = if end == "esc" || end == "now" { "interrupted" } else { end.clone() }
+        f.pulse("bot", Pulse { number: 4, op, text: "both", data: if end == "esc" { "human" } else { "" } })?
+        assert !f.agent("bot")?.busy && f.agent("bot")?.turn.is_empty() && !f.agent("bot")?.runtime.stopping_typed
+        assert f.message(mid)?.state.is_open() == (end != "final" && end != "failed" && end != "limit")
+        assert end != "final" || f.message("$mid.r")?.body == "both"
+    }
+}
+
+priv fn lapsed(f: Fleet) -> bool { f.opened.contains("expired/bot") }
+
+/// A typed turn asked, and its TUI closed.
+priv fn typed_asks() -> Fleet fails { Fault } {
+    let f = on_server()?
+    let a = f.agent("bot")?
+    a.attached = false
+    f.put_agent(a)
+    f.pulse("bot", Pulse { number: 1, op: "user" })?
+    f.pulse("bot", Pulse { number: 2, op: "approval", id: "7", text: "command", data: "touch x" })?
+    f
+}
+
+test "a typed shared turn's approval expires however the turn ends" {
+    for op in ["typed", "typed-failed", "gone"] {
+        let f = typed_asks()?
+        let key = f.agent("bot")?.approvals[0].id.clone()
+        f.pulse("bot", Pulse { number: 3, op: op.clone(), text: "over" })?
+        assert lapsed(f) && f.agent("bot")?.approvals.is_empty()
+        assert (try f.decide(key, "allow", "", HUMAN)).is_err()
+        f.spoken_to("bot")?
+        assert !lapsed(f)
+    }
+}
+
+test "an answer that a typed shared turn never took expires with it" {
+    let f = typed_asks()?
+    f.decide(f.agent("bot")?.approvals[0].id, "allow", "", HUMAN)?
+    f.pulse("bot", Pulse { number: 3, op: "typed", text: "over" })?
+    assert lapsed(f) && f.agent("bot")?.pending.is_empty()
+}
+
+test "a typed shared turn that Regent was told to stop drops its approval quietly" {
+    for how in ["now", "stop"] {
+        let f = typed_asks()?
+        if how == "now" {
+            f.post(Draft { to: "bot", from: "peer", body: "now", now: true })?
+            f.advance("bot")?
+        } else if how == "stop" { f.halt("bot", HUMAN, "", false)? }
+        f.pulse("bot", Pulse { number: 3, op: "typed-failed" })?
+        assert !lapsed(f) && f.agent("bot")?.approvals.is_empty()
+    }
+}
+
+test "a subagent's approval outlives root turns, and expires with its call or its server" {
+    for last in ["withdraw", "gone"] {
+        let f = on_server()?
+        let a = f.agent("bot")?
+        a.attached = false
+        f.put_agent(a)
+        ask(mut f, HUMAN, "bot", false)?
+        f.claim("bot")?
+        f.pulse("bot", Pulse { number: 1, op: "side-approval", id: "sub", text: "shell", data: "touch x" })?
+        f.pulse("bot", Pulse { number: 2, op: "approval", id: "root", text: "shell", data: "touch y" })?
+        let id = f.agent("bot")?.approvals[0].id.clone()
+        f.pulse("bot", Pulse { number: 3, op: "withdraw", id: "root" })?
+        f.spoken_to("bot")?
+        f.pulse("bot", Pulse { number: 4, op: "final", text: "spawned" })?
+        assert !lapsed(f) && f.agent("bot")?.approvals[0].id == id
+        f.pulse("bot", Pulse { number: 5, op: "user" })?
+        f.pulse("bot", Pulse { number: 6, op: "typed", text: "hello" })?
+        assert !lapsed(f) && f.agent("bot")?.approvals[0].id == id
+        f.pulse("bot", Pulse { number: 7, op: last.clone(), id: "sub" })?
+        assert lapsed(f) && f.agent("bot")?.approvals.is_empty() && f.agent("bot")?.runtime.side_calls.is_empty()
+    }
+}
+
+test "an answer for a subagent still reaches it after the root turn ended" {
+    let f = on_server()?
+    ask(mut f, HUMAN, "bot", false)?
+    f.claim("bot")?
+    f.pulse("bot", Pulse { number: 1, op: "side-approval", id: "sub", text: "shell", data: "touch x" })?
+    f.decide(f.agent("bot")?.approvals[0].id, "allow", "", HUMAN)?
+    f.pulse("bot", Pulse { number: 2, op: "final", text: "spawned" })?
+    assert f.agent("bot")?.pending[0].op == "allow" && !lapsed(f)
+}
+
+test "a typed shared turn's approval expires when its host dies while Regent's input is withdrawn" {
+    for exiting in [false, true] {
+        let f = on_server()?
+        let mid = ask(mut f, HUMAN, "bot", false)?
+        f.claim("bot")?
+        f.pulse("bot", Pulse { number: 1, op: "user" })?
+        f.pulse("bot", Pulse { number: 2, op: "approval", id: "7", text: "command", data: "touch x" })?
+        f.pulse("bot", Pulse { number: 3, op: "side-approval", id: "8", text: "command", data: "touch y" })?
+        f.cancel_for(mid, HUMAN, "")?
+        assert f.agent("bot")?.interrupt && f.agent("bot")?.approvals.len() == 2
+        let a = f.agent("bot")?
+        a.exit = exiting
+        f.put_agent(a)
+        f.pulse("bot", Pulse { number: 4, op: "gone" })?
+        assert lapsed(f) && f.agent("bot")?.approvals.is_empty() && !f.agent("bot")?.busy
+        assert f.attention(false).any { i => i.kind == "approval-expired" && i.summary.contains("touch x") && i.summary.contains("touch y") }
+    }
+}

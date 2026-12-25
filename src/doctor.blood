@@ -1,0 +1,329 @@
+namespace regent
+
+@derive(std.Json)
+pub struct Check {
+    pub id: str
+    pub status: str
+    pub summary: str
+    pub fix: str = ""
+}
+
+@derive(std.Json)
+pub struct Report {
+    pub ok: bool = true
+    pub checks: Vec<Check> = []
+}
+
+@derive(std.Json)
+priv struct Machine {
+    root: str
+    search: str
+    sdk: str
+    rex: str
+    endpoint: str
+    stuck: Vec<str> = []
+}
+
+priv fn machine() -> Machine needs { std.sys.Host } fails { std.sys.IoError } {
+    let root = assets()?
+    Machine {
+        root: root.clone(), search: std.sys.Env.var("PATH") ?? "",
+        sdk: std.sys.Env.var_non_empty("REGENT_CLAUDE_SDK") ?? "$root/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
+        rex: rex_program(), endpoint: std.sys.Env.var("REX_SERVER") ?? ""
+    }
+}
+
+/// Only the daemon can settle a delivery. Do this with the current generation
+/// still attached, without starting an external program in the writer.
+pub fn diagnose(mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let data = machine()?
+    for id in f.agents.keys_view().to_vec() {
+        let a = f.agent(id)?
+        if !a.stuck(f.now) || f.message(a.turn[0])?.read_at > 0 { continue }
+        data.stuck.push("${a.name} (${std.text.join(a.turn, ", ")})")
+        if c.words.contains("--fix") { f.recover_file(id, true)?; f.unstick(id)? }
+    }
+    result(std.json.encode(data))
+}
+
+/// Native installs are often links to a versioned file. Follow them to check,
+/// and return the link, as some shims choose the tool by the name it is run as.
+pub fn executable(name: str, search: str) -> str needs { std.sys.Fs } {
+    let dirs = if name.starts_with("/") { ["/"].to_vec() } else { search.split(":") }
+    for dir in dirs {
+        if !dir.starts_with("/") { continue }
+        let path = if name.starts_with("/") { name.clone() } else { std.path.join(dir, name) }
+        let .Ok(target) = try std.sys.Fs.resolve(path) else { continue }
+        let .Ok(st) = try std.sys.Fs.stat(target) else { continue }
+        if st.kind is .File && (st.mode & 0o111) != 0 { return path }
+    }
+    ""
+}
+
+pub fn small_file(path: str, max: u64 = 4_194_304) -> str needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(std.sys.Fs.resolve(path)?, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let st = std.sys.Fs.stat_fd(fd)?
+        if !(st.kind is .File) || st.len > max { return "" }
+        std.sys.decode_utf8_lossy(std.sys.Fs.read_exact_at(fd, 0, st.len)?)
+    } catch { std.sys.IoError { .. } => "" }
+}
+
+pub fn Report.add(mut report: Report, key: str, status: str, summary: str, fix: str = "") {
+    if status == "fail" { report.ok = false }
+    report.checks.push(Check { id: key.clone(), status: status.clone(), summary: summary.clone(), fix: fix.clone() })
+}
+
+priv fn Report.file(mut report: Report, key: str, path: str, needed: bool) needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(st) && st.kind is .File && st.len > 0 {
+        report.add(key, "ok", path)
+    } else {
+        report.add(key, if needed { "fail" } else { "warn" }, "Missing $path", "Restore the adapter and its dependencies in this build.")
+    }
+}
+
+pub fn version_text(text: str) -> str {
+    for word in text.trim().replace("\n", " ").split(" ") {
+        let s = if word.starts_with("v") { word[1..].clone() } else { word.clone() }
+        if release_version(s) { return s }
+    }
+    ""
+}
+
+priv fn probe(args: Vec<str>, home: str, search: str) -> str needs { std.sys.Host } fails { Fault } {
+    let env = [v.clone() for v in clean_env() if !v.starts_with("PATH=")]
+    env.push("PATH=$search")
+    env.push("DISABLE_AUTOUPDATER=1")
+    env.push("PI_SKIP_VERSION_CHECK=1")
+    env.push("OPENCODE_DISABLE_AUTOUPDATE=true")
+    run_script(Script { args: args.clone(), cwd: if (std.sys.Fs.exists(home) ?? false) { home.clone() } else { "/" }, env, timeout_ms: 5000, limit: 32768 }) catch {
+        std.sys.IoError { kind, .. } => fail Fault { text: "could not run ${args[0]} ($kind)" }
+        _ => ?
+    }
+}
+
+priv fn Report.binary(mut report: Report, home: str, data: Machine, tool: str, minimum: str, needed: bool) -> bool needs { std.sys.Host } {
+    let name = if tool == "rex" { data.rex.clone() } else { tool.clone() }
+    let path = executable(name, data.search)
+    let severity = if needed { "fail" } else { "warn" }
+    let need = if minimum.is_empty() { "" } else { " $minimum or later" }
+    let fix = "Install $tool$need on the daemon's PATH, then run regent daemon restart."
+    if path.is_empty() {
+        report.add(tool, severity, "$tool missing from PATH", fix)
+        return false
+    }
+    let args: Vec<str> = [path.clone()]
+    if tool == "rex" {
+        if !data.endpoint.is_empty() { args.push("-S"); args.push(data.endpoint.clone()) }
+        args.push("--autostart=false")
+    }
+    let version = args.clone()
+    version.push(if tool == "rex" { "version" } else { "--version" })
+    let text = probe(version, home, data.search) catch {
+        Fault { text } => { report.add(tool, severity, "$path failed its version check", fix); return false }
+    }
+    let value = version_text(text)
+    if value.is_empty() || (!minimum.is_empty() && newer_build(minimum, value)) {
+        report.add(tool, severity, "$path returned ${clip(text.trim(), 100)}", fix)
+        return false
+    }
+    if tool == "rex" {
+        args.push("server")
+        args.push("status")
+        args.push("--json")
+        let server = probe(args, home, data.search) catch {
+            Fault { .. } => { report.add(tool, "warn", "Rex $value installed, server unavailable", "Open Rex before attaching."); return true }
+        }
+        let running = std.json.Cursor.new(server).str_or("rex_version", "") ?? ""
+        if !running.is_empty() && newer_build(minimum, running) {
+            report.add(tool, "fail", "Rex server $running is too old", "Restart the server after upgrading Rex.")
+            return true
+        }
+    }
+    report.add(tool, "ok", "$tool $value ($path)")
+    true
+}
+
+pub fn claude_config() -> str needs { std.sys.Env } {
+    std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"
+}
+
+pub fn installed_plugin(dir: str) -> str needs { std.sys.Fs } {
+    let raw = small_file("$dir/plugins/installed_plugins.json")
+    try {
+        let entries = std.json.Cursor.new(raw).field("plugins")?.field("regent@regent")?
+        while entries.next_elem()? is .Some(e) {
+            if e.str_or("scope", "user")? == "user" { return e.str_or("installPath", "")? }
+        }
+        ""
+    } catch { std.json.Bad { .. } => "" }
+}
+
+priv fn allowed_channel(raw: str) -> bool {
+    try {
+        let cfg = std.json.Cursor.new(raw)
+        if !cfg.field("channelsEnabled")?.as_bool()? { return false }
+        let allowed = cfg.field("allowedChannelPlugins")?
+        while allowed.next_elem()? is .Some(p) {
+            if p.str_or("marketplace", "")? == "regent" && p.str_or("plugin", "")? == "regent" { return true }
+        }
+        false
+    } catch { std.json.Bad { .. } => false }
+}
+
+priv fn trusted(raw: str, root: str) -> bool {
+    let folder = root.clone()
+    loop {
+        let yes = try { std.json.Cursor.new(raw).field("projects")?.field(folder)?.field("hasTrustDialogAccepted")?.as_bool()? } catch { std.json.Bad { .. } => false }
+        if yes { return true }
+        let .Ok(up) = try std.path.parent(folder) else { break }
+        if up == folder || up.is_empty() { break }
+        folder = up.clone()
+    }
+    false
+}
+
+priv fn managed_path() -> str needs { std.sys.Env } {
+    let managed = std.sys.Env.var_non_empty("REGENT_SYSTEM_ROOT") ?? "/"
+    std.path.join(managed, if std.os.linux() { "etc/claude-code/managed-settings.json" } else { "Library/Application Support/ClaudeCode/managed-settings.json" })
+}
+
+priv fn plugin_enabled(dir: str) -> bool needs { std.sys.Fs } {
+    let settings = small_file("$dir/settings.json")
+    try { std.json.Cursor.new(settings).field("enabledPlugins")?.field("regent@regent")?.as_bool()? } catch { std.json.Bad { .. } => false }
+}
+
+pub fn claude_wake(dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
+    if !installed_plugin(dir).is_empty() && plugin_enabled(dir) && allowed_channel(small_file(managed_path())) { "channel" }
+    else { "hook" }
+}
+
+priv fn Report.plugin(mut report: Report, data: Machine, projects: Vec<str>) needs { std.sys.Fs, std.sys.Env } {
+    let dir = claude_config()
+    let plugin = installed_plugin(dir)
+    let root = data.root.clone()
+    let local = "$root/plugins/regent"
+    let path = managed_path()
+    let enabled = plugin_enabled(dir)
+    let fallback = "Use attach --here --idle-wake hook for session-local delivery."
+    if plugin.is_empty() {
+        report.add("claude-plugin", "warn", "No regent@regent user plugin", "Run regent init to add the marketplace. $fallback")
+    } else if !enabled {
+        report.add("claude-plugin", "warn", "regent@regent is disabled", "Run claude plugin enable regent@regent. $fallback")
+    } else {
+        let different = ""
+        for file in [".mcp.json", "hooks/hooks.json", "hooks/launch.sh", "hooks/band.tsx", "hooks/interrupt.json", "hooks/disabled.pl"] {
+            let copy = small_file("$plugin/$file")
+            if copy.is_empty() || copy != small_file("$local/$file") { different = file.clone(); break }
+        }
+        if !different.is_empty() {
+            report.add("claude-plugin", "warn", "Stale or missing $plugin/$different", "Point the regent marketplace at $root and update regent@regent. $fallback")
+        } else { report.add("claude-plugin", "ok", "Claude reads Regent at $plugin") }
+    }
+    if allowed_channel(small_file(path)) { report.add("channel-allowlist", "ok", "regent@regent is allowed in $path. If Claude still turns channels off, attach uses hooks") }
+    else {
+        report.add("channel-allowlist", "warn", "Managed settings do not allow regent@regent",
+            "$fallback For channels, an administrator can enable channelsEnabled and add {\"marketplace\":\"regent\",\"plugin\":\"regent\"} to allowedChannelPlugins in $path.")
+    }
+    let state = if std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") is .Some(_) { "$dir/.claude.json" } else { "$dir.json" }
+    let trust = small_file(state)
+    for project in projects {
+        if trusted(trust, project) { report.add("claude-trust", "ok", "Claude trusts $project") }
+        else { report.add("claude-trust", "warn", "Claude may ask for trust in $project", "Open Claude there and review the trust dialog.") }
+    }
+}
+
+priv fn inspect_daemon(home: str, mut report: Report, fix: bool) -> Machine needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    let local = machine()?
+    let status = request(["daemon", "status", "--json"])?
+    let result = exchange(home, status, 5000) catch {
+        std.sys.IoError { kind: .NotFound, .. } => { report.add("daemon", "ok", "Stopped. Starts on demand."); return local }
+        std.sys.IoError { kind, .. } => {
+            report.add("daemon", "fail", "Could not reach daemon ($kind)", "Check $home/logs/regent.log and run regent daemon restart.")
+            return local
+        }
+    }
+    let service = std.json.decode<Service>(result.output) catch {
+        std.json.Bad { .. } => { report.add("daemon", "fail", "Daemon protocol mismatch", "Run regent daemon restart with the current build."); return local }
+    }
+    let running = "Daemon ${service.pid} on ${service.build}"
+    if service.build != current_build() {
+        report.add("daemon", "warn", "$running, CLI on ${current_build()}", "Run regent daemon restart.")
+    } else { report.add("daemon", "ok", running) }
+    let call = request(["doctor"])?
+    if fix { call.words.push("--fix") }
+    let read = exchange(home, call, 5000) catch { std.sys.IoError { .. } => Response { code: 1 } }
+    let data = std.json.decode<Machine>(read.output) catch {
+        std.json.Bad { .. } => { report.add("deliveries", "fail", "Cannot check attached deliveries", "Check the daemon build and retry."); return local }
+    }
+    let names = std.text.join(data.stuck, ", ")
+    if data.stuck.is_empty() { report.add("deliveries", "ok", "No stuck attached deliveries") }
+    else if fix { report.add("deliveries", "ok", "Checked the native transcript and released the queue for $names") }
+    else { report.add("deliveries", "fail", "Stuck delivery at $names. Later messages wait behind it", "Run regent detach THREAD to finish it headless. Or run regent doctor --fix to keep the TUI open, which sends it again unless the transcript shows it, so it can arrive twice.") }
+    data
+}
+
+pub fn health(home: str, fix: bool) -> Report needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    let report = Report {}
+    let data = inspect_daemon(home, mut report, fix)?
+    let root = data.root.clone()
+    let managed = managed_root() catch { Fault { .. } | std.sys.IoError { .. } => "" }
+    if !managed.is_empty() && (std.sys.Fs.exists("$managed/current") ?? false) {
+        let live = std.sys.Fs.resolve("$managed/current") ?? ""
+        if live == root { report.add("install", "ok", "Using the managed build at $root") }
+        else { report.add("install", "warn", "Using adapters at $root, managed link points to $live", "Check PATH and run $managed/current/regent daemon restart to use the managed build.") }
+    } else { report.add("install", "ok", "Using a standalone build at $root") }
+    let required: Vec<str> = []
+    let claude: Vec<str> = []
+    let wt = false
+    if (try read_settings(home)) is .Err(Fault { text }) { report.add("config", "fail", text, "Fix ${config_dir(home)}/config.toml.") }
+    for d in declarations(home)? {
+        if !d.error.is_empty() { report.add("project", "fail", d.error, "Fix ${d.file}."); continue }
+        let p = project_for(home, d.name, d.root) catch { Fault { .. } => continue, _ => ? }
+        let harness = p.defaults.value.get_str("harness") ?? "claude"
+        required.push(harness.clone())
+        if harness == "claude" { claude.push(d.root.clone()) }
+        if (try p.file.sub("workspace")) is .Ok(t) && t.value.get_str("preset") is .Some("wt") { wt = true }
+        let roles = load_roles(home, p) catch {
+            Fault { text } => { report.add("roles", "fail", text, "Check the role files for ${d.name}."); continue }
+            _ => ?
+        }
+        for role in roles {
+            if !role.error.is_empty() { report.add("roles", "fail", role.error, "Fix role ${role.name} in ${d.name}.") }
+        }
+    }
+    if required.is_empty() { required.push("claude") }
+    let needs_claude = required.contains("claude")
+    let _ = report.binary(home, data, "git", if wt { "2.43.0" } else { "" }, wt)
+    if wt || !executable("wt", data.search).is_empty() { let _ = report.binary(home, data, "wt", "", wt) }
+    let _ = report.binary(home, data, "rex", REX_MINIMUM, false)
+    let _ = report.binary(home, data, "node", "20.0.0", needs_claude)
+    for (driver, version) in [("claude", ""), ("pi", "0.84.4"), ("codex", "0.171.0"), ("opencode", "2.4.6")] {
+        let needed = required.contains(driver)
+        if !report.binary(home, data, driver, version, needed) && !needed { continue }
+        if driver == "claude" {
+            report.file("claude-host", "$root/adapters/claude.mjs", needed)
+            report.file("claude-sdk", data.sdk, needed)
+            report.file("channel", "$root/plugins/regent/hooks/launch.sh", needed)
+            report.plugin(data, claude)
+        } else if driver == "pi" { report.file("pi-extension", "$root/adapters/pi.ts", needed) }
+        else { report.add("$driver-adapter", "ok", "Built into the Blood host") }
+    }
+    report
+}
+
+pub fn print_health(report: Report) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for c in report.checks {
+        say("${c.status} ${c.id}  ${terminal.sanitize(c.summary)}")?
+        if !c.fix.is_empty() { say("  ${terminal.sanitize(c.fix)}")? }
+    }
+}
+
+pub fn doctor(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let args = parse_args(words[1..], ["--json", "--fix"])?
+    if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "usage: regent doctor [--fix] [--json]" } }
+    let report = health(home, args.has("--fix"))?
+    if args.has("--json") { say(std.json.encode(report))? } else { print_health(report)? }
+    if report.ok { 0 } else { 1 }
+}

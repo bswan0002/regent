@@ -1,0 +1,387 @@
+namespace regent
+
+// CLI flags and the tool's object are defaults for each individual target. In
+// particular, null clears an inherited parent and [] promises no Reply delivery.
+pub fn target_args(base: Args, item: std.json.Cursor) -> Args fails { std.json.Bad, Fault } {
+    let args = base.clone()
+    let fields = item
+    while fields.next_field()? is .Some(field) {
+        let key = std.sys.decode_utf8_lossy(field.key_raw.to_vec())
+        let value = field.value
+        match key {
+            "task" => args.rest = [value.as_str()?]
+            "role" | "name" | "summary" | "branch" | "isolation" | "project" | "wake" => args.set("--$key", value.as_str()?)
+            "parent" => {
+                args.unset("--no-parent")
+                args.unset("--parent")
+                if value.kind()? is .Null { args.set("--no-parent", "") }
+                else { args.set("--parent", value.as_str()?) }
+            }
+            "attach" => {
+                args.unset("--attach")
+                args.unset("--no-attach")
+                args.set(if value.as_bool()? { "--attach" } else { "--no-attach" }, "")
+            }
+            "reply" => args.set("--reply", std.text.join(value.decode<Vec<str>>()?, ","))
+            "overrides" => {
+                while value.next_field()? is .Some(o) {
+                    let name = std.sys.decode_utf8_lossy(o.key_raw.to_vec())
+                    match name {
+                        "harness" | "model" | "effort" | "permission_mode" | "layout" => args.set("--${name.replace("_", "-")}", o.value.as_str()?)
+                        _ => fail Fault { text: "unknown override $name" }
+                    }
+                }
+            }
+            "targets" | "client_request_id" => ()
+            _ => fail Fault { text: "unknown target field $key" }
+        }
+    }
+    args
+}
+
+priv fn targets(args: Args, c: Call) -> Vec<Args> fails { Fault, std.json.Bad } {
+    let all: Vec<Args> = []
+    if args.has("--targets") {
+        if args.rest.len() > 1 { fail Fault { text: "only one default task may go with --targets" } }
+        let input = std.json.Cursor.new(c.input)
+        while input.next_elem()? is .Some(value) {
+            let target = target_args(args, value)?
+            if target.rest.is_empty() { fail Fault { text: "each target needs a task" } }
+            all.push(target)
+        }
+        if all.is_empty() { fail Fault { text: "no targets" } }
+    } else if c.words[0] == "create" && args.rest.len() > 1 {
+        for task in args.rest {
+            let target = args.clone()
+            target.rest = [task.clone()]
+            all.push(target)
+        }
+    } else {
+        let target = args.clone()
+        if c.words[0] == "create" && args.rest.len() == 1 && args.rest[0] == "-" { target.rest = [c.input.clone()] }
+        all.push(target)
+    }
+    if all.len() > 1 && (args.has("--name") || args.has("--branch") || args.has("--summary") || args.has("--here")) {
+        fail Fault { text: "set name, branch and summary on individual targets and use --here for one thread" }
+    }
+    if all.len() > 256 { fail Fault { text: "at most 256 targets per call" } }
+    all
+}
+
+pub fn promised(reply: str, parent: str, creator: str) -> Vec<str> fails { Fault } {
+    let out: Vec<str> = []
+    if reply.is_empty() { return out }
+    for part in reply.split(",") {
+        let dest = match part.trim() {
+            "parent" => if parent.is_empty() { HUMAN } else { parent.clone() }
+            "creator" => creator.clone()
+            "human" => HUMAN
+            _ => fail Fault { text: "unknown reply recipient $part" }
+        }
+        if !out.contains(dest) { out.push(dest) }
+    }
+    out
+}
+
+@derive(std.Json)
+pub struct Creation {
+    pub id: str = ""
+    pub name: str = ""
+    pub request: str = ""
+    pub error: str = ""
+    pub recipients: Vec<str> = []
+    pub log: str = ""
+}
+
+pub fn create_thread(home: str, mut f: Fleet, c: Call, actor: str, project: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let args = if c.words[0] == "run" {
+        parse_args(c.words[1..], ["--name=", "--json", "--parent=", "--no-parent", "--project=", "-d|--dir=", "--timeout=", "--join", "--summary="])?
+    } else {
+        parse_args(c.words[1..], THREAD_OPTIONS)?
+    }
+    if c.words[0] != "run" && args.has("--timeout") { fail Fault { text: "--timeout is for run" } }
+    if c.words[0] == "new" {
+        for flag in ["--targets", "--name", "--summary", "--join", "--wake", "--reply"] {
+            if args.has(flag) { fail Fault { text: "use create with $flag" } }
+        }
+    }
+    if args.has("--before") || args.has("--after") { fail Fault { text: "use set to order Threads" } }
+    if c.words[0] == "tool-create" {
+        let json = std.json.Cursor.new(c.input)
+        args = target_args(args, json) catch {
+            std.json.Bad { .. } => fail Fault { text: "bad create arguments" }
+            _ => ?
+        }
+        args.set("--json", "")
+    }
+    let input = c.clone()
+    if c.words[0] == "tool-create" {
+        input.words[0] = "create"
+        let json = std.json.Cursor.new(c.input)
+        let nested = try {
+            if json.opt_field("targets")? is .Some(list) { raw_json(list)? } else { "" }
+        } catch { std.json.Bad { .. } => fail Fault { text: "invalid target list" } }
+        if !nested.is_empty() {
+            args.set("--targets", "-")
+            input.input = nested
+        } else if !args.rest.is_empty() { input.input = args.rest[0].clone() }
+    }
+    let all = targets(args, input) catch {
+        std.json.Bad { .. } => fail Fault { text: "expected a JSON array of targets" }
+        _ => ?
+    }
+    if args.has("--here") && all.len() != 1 { fail Fault { text: "--here opens a single Thread" } }
+    let wake = args.get("--wake") ?? "all"
+    if wake != "all" && wake != "each" { fail Fault { text: "use --wake all or each" } }
+    // One bad target refuses the call. Workspaces, layouts and hosts start only from a commit,
+    // so going back to this copy leaves nothing behind.
+    let before: Option<Fleet> = if all.len() > 1 { .Some(f.clone()) } else { .None }
+    let batch = if all.len() > 1 { "batch-${f.sequence()}" } else { "" }
+    let named = [n for t in all if t.get("--name") is .Some(n)]
+    let out: Vec<Creation> = []
+    let work: Vec<str> = []
+    for i in 0..all.len() {
+        let item = create_one(home, mut f, input, all[i], actor, project, batch, named) catch {
+            Fault { text } => {
+                let .Some(old) = before else { fail Fault { text } }
+                f = old
+                let label = if all[i].get("--name") is .Some(n) { "targets[$i] (${j(n)})" } else { "targets[$i]" }
+                fail Fault { text: "$label: $text" }
+            }
+            std.sys.IoError { kind, path } => {
+                let .Some(old) = before else { fail std.sys.IoError { kind, path } }
+                f = old
+                fail Fault { text: "targets[$i]: $kind: $path" }
+            }
+            _ => ?
+        }
+        if !item.id.is_empty() {
+            let pending = f.agent(item.id)?
+            if !pending.barrier.is_empty() { work.push(pending.barrier.clone()) }
+            if !pending.layout_job.is_empty() && !actor.starts_with("hook:") { work.push(pending.layout_job.clone()) }
+        }
+        out.push(item)
+    }
+    let record = CreateResult { json: args.has("--json"), wait: input.words[0] == "run", human: actor == HUMAN, batch, wake, targets: out }
+    if work.is_empty() { return display_creation(f, record) }
+    Response { format: "create", work, output: std.json.encode(record) }
+}
+
+@derive(std.Json)
+priv struct CreateResult { json: bool, wait: bool, human: bool, batch: str, wake: str, targets: Vec<Creation> }
+
+pub fn creations_done(f: Fleet, encoded: str, done: [Job]) -> Response {
+    let r = std.json.decode<CreateResult>(encoded) catch { std.json.Bad { .. } => return problem("invalid creation receipt") }
+    for i in 0..r.targets.len() {
+        for job in done {
+            if job.agent == r.targets[i].id && !job.error.is_empty() { r.targets[i].error = job.error.clone() }
+        }
+    }
+    display_creation(f, r)
+}
+
+/// Where the Replies of `c` go, as its creator reads it.
+priv fn Fleet.route(f: Fleet, c: Creation, human: bool) -> str {
+    if c.recipients.is_empty() { return "nobody. Read it with show ${c.request}" }
+    let names = [if to == HUMAN { if human { "your inbox" } else { "the human's inbox" } } else { f.label(to) } for to in c.recipients]
+    std.text.join(names, " and ")
+}
+
+/// What a new Thread runs, and where.
+priv fn describe_thread(a: Agent) -> str {
+    let runs: Vec<str> = [a.harness.clone()]
+    if a.native() {
+        runs.push(if a.model.is_empty() { "default model" } else { "model ${a.model}" })
+        if !a.effort.is_empty() { runs.push("effort ${a.effort}") }
+        runs.push("permission mode ${a.permission}")
+    }
+    let branch = if a.checkout.branch.is_empty() { "" } else { ", branch ${a.checkout.branch}" }
+    "  role ${a.role}: ${std.text.join(runs, ", ")}\n  workspace ${a.dir} (${a.isolation}$branch)"
+}
+
+priv fn display_creation(f: Fleet, r: CreateResult) -> Response {
+    let lines: Vec<str> = []
+    if r.batch.is_empty() {
+        if !r.targets[0].error.is_empty() { return problem(r.targets[0].error) }
+        if r.json { return result(std.json.encode(r.targets[0])) }
+    } else {
+        if r.json { return result("{\"batch\":${j(r.batch)},\"wake\":${j(r.wake)},\"targets\":${std.json.encode(r.targets)}}") }
+        lines.push("${r.batch} (${r.wake})")
+    }
+    for item in r.targets {
+        if !item.error.is_empty() { lines.push("${item.name} failed: ${item.error}") }
+        else if r.wait { lines.push(item.request.clone()) }
+        else {
+            lines.push("${item.name} ${item.request}".trim())
+            if f.agents.get_view(item.id) is .Some(a) { lines.push(describe_thread(a.to_owned())) }
+            if !item.request.is_empty() {
+                let verb = if r.batch.is_empty() || r.wake == "each" { "goes" } else { "goes, with the rest of the batch," }
+                lines.push("  its Reply $verb to ${f.route(item, r.human)}")
+            }
+        }
+    }
+    result(std.text.join(lines, "\n"))
+}
+
+/// The shell command that makes this Thread's directory, or "" for none. Regent runs it outside
+/// any harness, so an agent may choose a role that has one, but not the command or where it runs.
+priv fn workspace_script(args: Args, role: Role, speaker: str, placed: bool) -> str fails { Fault } {
+    if args.get("--workspace") is .Some(own) {
+        if !own.is_empty() && speaker != HUMAN { fail Fault { text: "only the human can pass --workspace. Use a role that has a workspace command" } }
+        return own
+    }
+    // An isolation named in the call replaces the role's own way to make a workspace.
+    if role.workspace.is_empty() || args.has("--isolation") { return "" }
+    if speaker != HUMAN && (args.has("--dir") || !placed) {
+        fail Fault { text: "the workspace command of role ${role.name} runs in its project or parent's directory, so give it one and no --dir" }
+    }
+    role.workspace.clone()
+}
+
+test "an agent gets a workspace command from a role and not from its call" {
+    let role = Role { name: "worker", workspace: "make" }
+    let own = parse_args(["-w", "mine"], THREAD_OPTIONS)?
+    let none = parse_args([], THREAD_OPTIONS)?
+    assert workspace_script(own, role, HUMAN, false)? == "mine"
+    assert workspace_script(none, role, HUMAN, false)? == "make"
+    assert workspace_script(none, role, "thread-1", true)? == "make"
+    assert workspace_script(parse_args(["--isolation", "shared"], THREAD_OPTIONS)?, role, "thread-1", true)?.is_empty()
+    assert (try workspace_script(none, role, "thread-1", false)).is_err()
+    assert (try workspace_script(parse_args(["-d", "/x"], THREAD_OPTIONS)?, role, "thread-1", true)).is_err()
+    for by in ["thread-1", "hook:x", UNKNOWN] { assert (try workspace_script(own, role, by, true)).is_err() }
+}
+
+priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str, named: [str]) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let cmd = c.words[0].clone()
+    let wait = cmd == "run"
+    if args.has("--brief") { fail Fault { text: "--brief is for set --harness" } }
+    let speaker = if f.cause.by == UNKNOWN { UNKNOWN } else { actor.clone() }
+    if wait && (args.after.is_empty() || !args.rest.is_empty()) { fail Fault { text: "expected -- COMMAND" } }
+    if args.has("--no-parent") && args.has("--parent") { fail Fault { text: "choose --parent or --no-parent" } }
+    if args.has("--attach") && args.has("--no-attach") { fail Fault { text: "choose --attach or --no-attach" } }
+    let explicit = args.get("--parent") ?? ""
+    let parent = if explicit.is_empty() { "" } else { f.find_thread(scope, explicit)?.id }
+    let project = if !parent.is_empty() { f.agent(parent)?.project } else { args.get("--project") ?? scope }
+    if args.has("--project") && args.get("--project") != .Some(project.clone()) { fail Fault { text: "--project disagrees with the parent" } }
+    let p = project_for(home, project, if parent.is_empty() { c.cwd.clone() } else { f.agent(parent)?.dir })?
+    let role = if wait { Role { name: "general" } }
+        else { resolve_role(home, p, args.get("--role") ?? p.file.string("default_role", "general")?)? }
+    command_fits(args, role)?
+    if explicit.is_empty() && actor != HUMAN && !actor.starts_with("hook:") && !args.has("--no-parent") && role.parent == "creator" {
+        if scope == project { parent = actor.clone() }
+        else if !wait {
+            let own = if scope.is_empty() { "outside any project" } else { "in project $scope" }
+            fail Fault { text: "a Thread is created in its parent's project, and its parent, you, is $own. To create one in project $project, give it no parent (--no-parent, or parent null) or a parent there" }
+        }
+    }
+    let dir = if !parent.is_empty() { f.agent(parent)?.dir }
+        else if wait && actor == HUMAN { c.cwd.clone() } else { p.info.root.clone() }
+    let _ = directory(dir)?
+    let isolation = args.get("--isolation") ?? role.isolation
+    if isolation != "shared" && isolation != "isolated" { fail Fault { text: "use --isolation shared or isolated" } }
+    if isolation == "shared" && args.has("--branch") { fail Fault { text: "--branch needs isolated work" } }
+    let script = workspace_script(args, role, speaker, !project.is_empty() || !parent.is_empty())?
+    let shell = parent.is_empty() && !wait && (actor == HUMAN || actor.starts_with("hook:"))
+    if shell && isolation == "shared" && script.is_empty() && !project.is_empty() && !args.has("--project") && !args.has("--dir") {
+        let tree = p.worktree_at(c.cwd)
+        if !tree.is_empty() {
+            let branch = git_probe(tree, ["symbolic-ref", "--short", "--quiet", "HEAD"])?.stdout.trim()
+            let adopt = if branch.is_empty() { "a branch checked out there and --isolation isolated --branch BRANCH" } else { "--isolation isolated --branch $branch" }
+            fail Fault { text: "$tree is a worktree of project $project, and a shared Thread would run in ${p.info.root}. To run in this worktree, use $adopt. To run in the root, use --project $project" }
+        }
+    }
+    if !parent.is_empty() {
+        let above = f.agent(parent)?
+        if above.checkout.provider == SCRIPT && above.checkout.state == "creating" { fail Fault { text: "the workspace of ${above.name} is not ready" } }
+    }
+    let name = if cmd == "new" { one(args, "name")? } else { args.get("--name") ?? "" }
+    let i = 0u64
+    while name.is_empty() {
+        i += 1
+        let prefix = if wait { "run" } else { role.name.clone() }
+        let candidate = "$prefix-$i"
+        if (named.any { n => n == candidate }) || (try f.find_thread(project, candidate)).is_ok() { continue }
+        // An archived Thread can leave its branch behind, and a command names one after the Thread.
+        if !script.is_empty() && git_probe(dir, ["rev-parse", "--verify", "--quiet", "refs/heads/$candidate"])?.status is .Code(0) { continue }
+        name = candidate
+    }
+    validate_name(name)?
+    if (try f.find_thread(project, name)).is_ok() { fail Fault { text: "$name already exists" } }
+    let id = "thread-${f.agents.len() + 1}"
+    // An agent passes on its own settings within its project, but not to a Thread under another one.
+    let inherit = !wait && f.agents.contains(actor) && (parent.is_empty() || parent == actor) && f.agent(actor)?.project == project
+    let harness = p.defaults.string("harness", "claude")?
+    let permission = p.defaults.string("permission_mode", "auto")?
+    if inherit {
+        let creator = f.agent(actor)?
+        if creator.harness != "exec" { harness = creator.harness.clone() }
+        permission = creator.permission.clone()
+    }
+    if !role.harness.is_empty() { harness = role.harness.clone() }
+    if !role.permission.is_empty() { permission = role.permission.clone() }
+    if args.get("--harness") is .Some(h) { harness = h }
+    let model = p.defaults.string("model", "")?
+    let effort = p.defaults.string("effort", "")?
+    if inherit && f.agent(actor)?.harness == harness {
+        // Even none: the child then runs the harness's own default too, as its creator does.
+        let creator = f.agent(actor)?
+        model = creator.model.clone()
+        effort = creator.effort.clone()
+    }
+    if !role.model.is_empty() { model = role.model.clone() }
+    if !role.effort.is_empty() { effort = role.effort.clone() }
+    let layout = role.layout.clone()
+    if args.has("--here") && (args.has("--layout") || args.has("--no-attach")) { fail Fault { text: "--here cannot use --layout or --no-attach" } }
+    let a = Agent {
+        id: id.clone(), name: name.clone(), parent: parent.clone(), project: project.clone(), role: role.name.clone(),
+        harness, dir, model, effort, args: role.args.clone(), launch_env: role.launch_env.clone(), permission, layout,
+        instructions: role.instructions.clone(), creator: speaker.clone(), once: wait,
+        isolation, auto_attach: !args.has("--no-attach") && (args.has("--attach") || args.has("--here") || role.attach),
+        created: f.now
+    }
+    if wait { a.deadline = f.now + duration(args.get("--timeout") ?? "2h")? }
+    a.order = f.siblings(a.project, a.parent).len()
+    f.validate_parent(a, a.parent)?
+    // Without a parent, an agent's Thread still counts against the agent. A hook's does not.
+    let owner = if !parent.is_empty() || actor.starts_with("hook:") { parent.clone() } else { actor.clone() }
+    if actor != HUMAN && !owner.is_empty() && !wait { f.fits(a, owner, child_limits(home, f.agent(owner)?)?, "create")? }
+    apply(mut a, args)?
+    validate_launch(a.harness, a.args, a.effort)?
+    if actor.starts_with("hook:") {
+        if !args.after.is_empty() || args.has("--workspace") || args.has("--dir") { fail Fault { text: "hook create requires a configured launch" } }
+        a.permission = capped(a.permission, f.cause.cap, args.has("--permission-mode"))?
+    }
+    let task = if cmd == "create" && !args.rest.is_empty() { body(args.rest, "")? } else { "" }
+    let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? role.reply }, parent, actor)?
+    let origin = sent_for(f, c)?
+    a.account = account_key(a, role.launch_env)
+    a.session = session_ref(home, a)?
+    if a.auto_attach && !args.has("--here") { let _ = request_layout(home, f, a, args, actor, c.origin, "")? }
+    plan_workspace(mut f, mut a, p, args)?
+    if !script.is_empty() { plan_script(mut f, mut a, script) }
+    if args.has("--here") { a.yield_until = f.now + 60_000 }
+    else if a.auto_attach { let _ = queue_layout(home, mut f, mut a, args, actor, c.origin)? }
+    name = a.name.clone()
+    f.put_agent(a)
+    let request = if wait || !task.is_empty() {
+        f.post(Draft {
+            from: speaker.clone(), to: id.clone(), body: task, category: if wait { "wait" } else { "create" }, batch: batch.clone(), recipients: .Some(recipients.clone()),
+            join: args.has("--join") || (!batch.is_empty() && (args.get("--wake") ?? "all") == "all"),
+            summary: summary_of(args.get("--summary") ?? ""), parent: origin
+        })?
+    } else { "" }
+    if !wait && !parent.is_empty() && parent != actor && f.agents.contains(actor) {
+        let notice = f.child_notice(a, if request.is_empty() { "" } else { f.message(request)?.body }, request, recipients)
+        let _ = f.post(Draft {
+            from: actor.clone(), to: parent.clone(), body: notice, category: "notice", kind: .Note, parent: .Some("")
+        })?
+    }
+    let log = if wait { "$home/logs/$id.log" } else { "" }
+    if wait {
+        let m = f.message(request)?
+        m.log = log.clone()
+        m.command = a.command.clone()
+        f.put_message(m)
+    }
+    Creation { id, name, request, recipients, log }
+}

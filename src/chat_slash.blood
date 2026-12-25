@@ -1,0 +1,104 @@
+namespace regent
+
+/// Regent's own commands behind a leading "/" in Chat. Any other /name is
+/// the harness's and is sent as written. No command takes arguments, so the
+/// whole draft must be the name.
+pub struct SlashCommand {
+    pub name: str
+    pub title: str
+    pub aliases: Vec<str> = []
+}
+
+pub struct Slash {
+    /// Closed with Esc, until the draft no longer starts with a slash.
+    pub dismissed: bool = false
+    /// The command the user moved to, and the draft it was listed for.
+    pub picked: str = ""
+    pub text: str = ""
+}
+
+/// Not used: the key is Chat's, and Enter sends the draft literally.
+pub struct SlashAct {
+    pub used: bool = false
+    pub run: str = ""
+    pub text: Option<str> = .None
+}
+
+/// `runs` is what Enter would run. It can be set while the list is closed.
+pub struct SlashView {
+    pub items: Vec<SlashCommand> = []
+    pub index: u64 = 0
+    pub runs: str = ""
+}
+
+pub fn slash_commands(t: Status, human: bool) -> Vec<SlashCommand> {
+    let all = [SlashCommand { name: "keys", title: "Keyboard shortcuts", aliases: ["help", "shortcuts", "bindings"] }]
+    if human { all.push(SlashCommand { name: "settings", title: "Settings", aliases: ["preferences", "config", "options"] }) }
+    if t.state != "archived" {
+        let title = if t.mode == "attached" { "Focus native TUI" } else { "Attach native TUI" }
+        all.push(SlashCommand { name: "attach", title, aliases: ["open", "tui", "focus", "terminal"] })
+    }
+    all
+}
+
+/// Follow every change of the draft. Text typed again is not chosen again.
+pub fn Slash.track(mut s: Slash, text: str) {
+    if !text.starts_with("/") { s.dismissed = false }
+    if text != s.text { s.picked = "" }
+    s.text = text.clone()
+}
+
+/// Names that start with the query, then those another word for which does.
+priv fn Slash.list(s: Slash, text: str, commands: [SlashCommand]) -> SlashView {
+    let v = SlashView {}
+    if !text.starts_with("/") { return v }
+    let query = text[1..]
+    for by_name in [true, false] {
+        for c in commands {
+            let named = c.name.starts_with(query)
+            if named == by_name && (named || (c.aliases.any { a => a.starts_with(query) })) { v.items.push(c.clone()) }
+        }
+    }
+    for i in 0..v.items.len() {
+        let name = v.items[i].name.clone()
+        if name == s.picked && text == s.text { v.index = i; v.runs = name; break }
+        if name == query { v.runs = name }
+    }
+    v
+}
+
+pub fn Slash.view(s: Slash, text: str, commands: [SlashCommand]) -> SlashView {
+    let v = s.list(text, commands)
+    if s.dismissed { v.items = []; v.index = 0 }
+    v
+}
+
+pub fn Slash.key(mut s: Slash, text: str, commands: [SlashCommand], code: u32, mods: u8, repeat: bool) -> SlashAct {
+    s.track(text)
+    let v = s.list(text, commands)
+    if v.items.is_empty() { return SlashAct {} }
+    if code == terminal.KEY_ENTER {
+        if mods != 0 || repeat || v.runs.is_empty() { return SlashAct {} }
+        s = Slash {}
+        return SlashAct { used: true, run: v.runs.clone() }
+    }
+    if s.dismissed { return SlashAct {} }
+    if code == terminal.KEY_ESCAPE {
+        s.dismissed = true
+        s.picked = ""
+        return SlashAct { used: true }
+    }
+    if mods != 0 { return SlashAct {} }
+    let n = v.items.len()
+    if code == terminal.KEY_UP || code == terminal.KEY_DOWN {
+        let step = if code == terminal.KEY_UP { n-1 } else { 1u64 }
+        s.picked = v.items[(v.index+step)%n].name.clone()
+        return SlashAct { used: true }
+    }
+    if code != terminal.KEY_TAB { return SlashAct {} }
+    let full = "/${v.items[v.index].name}"
+    // A name that is already whole must not add an undo step.
+    if repeat || full == text { return SlashAct { used: true } }
+    s.track(full)
+    SlashAct { used: true, text: .Some(full) }
+}

@@ -2,20 +2,136 @@ namespace regent
 
 /// The mailbox of whoever types at a shell. It is an agent with no harness: nothing runs for it.
 pub const HUMAN: str = "human"
+pub const UNKNOWN: str = "unidentified agent"
 
 /// How many times a turn is restarted after its runner died, before its message fails.
 pub const MAX_ATTEMPTS: u64 = 3
 
+/// A host repeats pending events until acknowledged. It deduplicates commands by sequence.
+@derive(std.Json)
+pub struct Action {
+    pub skills: SkillInput = SkillInput {}
+    pub seq: u64 = 0
+    pub op: str = ""
+    pub id: str = ""
+    pub text: str = ""
+    pub data: str = ""
+}
+
+@derive(std.Json)
+pub struct Approval {
+    pub id: str
+    pub key: str
+    pub tool: str
+    pub detail: str
+    pub at: u64
+}
+
+/// Identity of the current launches. An older build can keep hosting a
+/// turn or terminal after a daemon has upgraded.
+@derive(std.Json)
+pub struct Runtime {
+    pub host_build: str = ""
+    pub viewer_build: str = ""
+    pub hook_prompt: str = ""
+    pub clearing: bool = false
+    /// The person pressed Esc in a TUI on a shared server. Nothing wakes the Thread until they speak.
+    pub user_stop: bool = false
+    /// Regent asked to stop a turn that the person typed, not only to withdraw its own input.
+    pub stopping_typed: bool = false
+    /// Native keys of the approvals that a subagent asked for. They outlive the root turn.
+    pub side_calls: Vec<str> = []
+    /// Claude's own word that it listens to the channel. Until then a hook's waiter stands by.
+    pub channel_on: bool = false
+    pub standby: u64 = 0
+    pub preview: str = ""
+    pub database: str = ""
+}
+
 /// A named inbox, and what runs when something is in it.
 @derive(std.Json)
 pub struct Agent {
+    pub id: str = ""
     pub name: str
+    pub parent: str = ""
+    pub project: str = ""
+    pub role: str = ""
+    pub custom_instructions: bool = false
+    pub isolation: str = "shared"
+    pub branch: str = ""
+    pub reviews: Reviews = Reviews {}
+    pub checkout: Workspace = Workspace {}
+    pub barrier: str = ""
+    pub auto_attach: bool = false
+    pub layout_job: str = ""
+    pub pane_job: str = ""
+    pub pane_block: str = ""
+    pub layout_failure: str = ""
+    pub hurry: bool = false
+    pub watch_block: bool = false
+    pub blocked: str = ""
+    pub layout: Vec<str> = []
+    pub permission: str = "auto"
+    pub archived: bool = false
+    pub stopped: bool = false
+    pub order: u64 = 0
+    pub stop_reason: str = ""
+    pub briefing: str = ""
+    pub context_due: str = ""
+    pub launch_instructions: str = ""
+    pub backup: Option<Driver> = Option.None
+    pub target: Option<Driver> = Option.None
+    pub brief_id: str = ""
+    /// The role's environment when it could last be read. It can hold secrets, so nothing shows it.
+    pub launch_env: Vec<str> = []
+    pub archived_at: u64 = 0
+    pub restart: bool = false
+    /// Wakes since the user last spoke. Their limit is the config's unless this Thread has its own.
+    pub spent: u64 = 0
+    pub wake_limit: Option<u64> = Option.None
+    pub last: u64 = 0
+    pub pending: Vec<Action> = []
+    pub received: u64 = 0
+    pub issued: u64 = 0
+    pub approvals: Vec<Approval> = []
+    pub grants: Vec<str> = []
+    pub holding: Vec<str> = []
+    pub background: bool = false
+    pub scheduled: u64 = 0
+    pub turn_origin: str = ""
+    pub host: u64 = 0
+    pub runtime: Runtime = Runtime {}
+    pub started: u64 = 0
+    pub activity: str = ""
+    pub using_tool: bool = false
+    pub tools: Vec<str> = []
+    pub trouble: str = ""
+    pub diagnostic: str = ""
+    pub origin_block: str = ""
+    pub detached_by: str = ""
+    pub detached_cause: Principal = Principal {}
+    pub attached_cause: Principal = Principal {}
+    pub attached_by: str = ""
+    pub idle_wake: str = "channel"
+    pub waiter: u64 = 0
+    pub lease: str = ""
+    pub endpoint: str = ""
+    pub credential: str = ""
+    pub viewer: u64 = 0
+    pub viewer_at: u64 = 0
+    pub closing_tui: bool = false
+    pub user_at: u64 = 0
+    pub block: str = ""
+    pub exit: bool = false
+    pub account: str = ""
+    pub failed_resumes: u64 = 0
     /// `claude`, `pi`, `codex`, `opencode`, or `exec`, which runs `command`.
     pub harness: str
     pub dir: str
     pub command: Vec<str> = []
     pub model: str = ""
     pub effort: str = ""
+    pub effort_cleared: bool = false
     /// Extra arguments for the harness's own command line.
     pub args: Vec<str> = []
     pub instructions: str = ""
@@ -23,19 +139,31 @@ pub struct Agent {
     /// The harness's session id, and whether the harness has made that session yet.
     pub session: str = ""
     pub born: bool = false
+    pub transcript: str = ""
+    pub tip: FileTip = FileTip {}
+    pub superseded: Vec<str> = []
+    pub lost: bool = false
+    pub reclaim: Vec<str> = []
+    pub reclaiming: bool = false
+    pub reclaim_failures: u64 = 0
+    pub conflict: bool = false
+    pub consumed: bool = false
     /// Archive the agent when its inbox is empty: a one-off command from `regent run`.
     pub once: bool = false
+    pub deadline: u64 = 0
     /// The messages the current turn answers. Empty between turns, and in a turn the user typed.
     pub turn: Vec<str> = []
     /// An attached TUI is mid-turn.
     pub busy: bool = false
+    /// The last turn was stopped, interrupted or lost before it could end.
+    pub cut: bool = false
     pub attached: bool = false
     /// The attached TUI's turn is about `turn`: a message handed to it can wait behind one the user typed.
     pub begun: bool = false
     /// Asks the runner to stop the harness and put the turn's messages back in the inbox.
     pub interrupt: bool = false
-    /// Agents that this one's turn gave work to, for its runner to start.
-    pub wake: Vec<str> = []
+    pub interrupt_sent: bool = false
+    pub close_sent: bool = false
     /// Until this time (ms) no runner starts, so that an attach can take over.
     pub yield_until: u64 = 0
     /// Names one run of the harness: a turn, or an attached TUI. What that process reports carries
@@ -85,10 +213,42 @@ pub fn State.label(s: State) -> str {
 
 @derive(std.Json)
 pub struct Message {
+    pub mentions: Vec<Mention> = []
     pub id: str
     /// Send order.
     pub n: u64
     pub kind: Kind
+    pub recipients: Vec<str> = []
+    pub batch: str = ""
+    pub summary: str = ""
+    pub due: u64 = 0
+    pub held: bool = false
+    pub steer: bool = false
+    pub question: bool = false
+    pub category: str = "request"
+    pub log: str = ""
+    pub command: Vec<str> = []
+    pub status: str = ""
+    pub charged: bool = false
+    pub initial: str = ""
+    pub delivery: str = ""
+    /// A native input carries the same receipt for all Messages in one prompt.
+    /// A retry always has a new one, including a retry within the same host.
+    pub receipt: str = ""
+    pub deliveries: u64 = 0
+    pub verdict: str = ""
+    pub uncertain: bool = false
+    pub continuation: bool = false
+    pub checkpoint: FileTip = FileTip {}
+    pub prompt_hash: str = ""
+    pub skill_hash: str = ""
+    pub reminder: str = ""
+    pub native_id: str = ""
+    pub answered_by: str = ""
+    pub ended_by: str = ""
+    pub usage: str = ""
+    pub read_at: u64 = 0
+    pub exempt: bool = false
     pub to: str
     pub from: str
     pub body: str
@@ -107,6 +267,8 @@ pub struct Message {
     pub reply: str = ""
     /// Its turn was cut off, so the next one continues it.
     pub resumed: bool = false
+    /// A person spoke after its turn lost an approval. Whatever else waits goes first.
+    pub yields: bool = false
     pub attempts: u64 = 0
     pub created: u64 = 0
     pub ended: u64 = 0
@@ -131,3 +293,5 @@ pub fn is_message_id(name: str) -> bool {
     let n = name.replace(".r", "")
     n.len() > 1 && n.starts_with("m") && (try { std.num.parse_u64(n[1..])?; true } catch { std.Malformed { .. } => false, std.Overflow { .. } => true })
 }
+
+pub fn Agent.shared(a: Agent) -> bool { a.harness == "codex" || a.harness == "opencode" }

@@ -6,16 +6,6 @@ priv fn read(harness: str, lines: [str]) -> Turn {
     t
 }
 
-test "claude: the result is the answer" {
-    let t = read("claude", [
-        "{\"type\":\"system\",\"subtype\":\"init\"}"
-        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"looking\"}]}}"
-        "{\"type\":\"result\",\"is_error\":false,\"result\":\"it is 4\"}"
-    ])
-    assert t.began && t.ended && t.text == "it is 4" && t.error.is_empty()
-    assert read("claude", ["{\"type\":\"result\",\"is_error\":true,\"result\":\"limit reached\"}"]).error == "limit reached"
-}
-
 test "pi: the last message is the answer, and its error is the one that counts" {
     let t = read("pi", [
         "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"overloaded\",\"content\":[]}}"
@@ -26,41 +16,18 @@ test "pi: the last message is the answer, and its error is the one that counts" 
     assert t.ended && t.text == "4" && t.error.is_empty()
 }
 
-test "codex: it names its own session" {
-    let t = read("codex", [
-        "{\"type\":\"thread.started\",\"thread_id\":\"abc\"}"
-        "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"4\"}}"
-        "{\"type\":\"turn.completed\"}"
-    ])
-    assert t.session == "abc" && t.began && t.ended && t.text == "4"
-    assert read("codex", ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"no\"}}"]).error == "no"
-}
-
-test "opencode: the last step's text is the answer" {
-    let t = read("opencode", [
-        "{\"type\":\"step_start\"}", "{\"type\":\"text\",\"part\":{\"text\":\"let me look\"}}"
-        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"tool-calls\"}}"
-        "{\"type\":\"step_start\"}", "{\"type\":\"text\",\"part\":{\"text\":\"4\"}}"
-        "{\"type\":\"step_finish\",\"part\":{\"reason\":\"stop\"}}"
-    ])
-    assert t.ended && t.text == "4"
-}
-
 test "a line that is not JSON is shown and changes nothing" {
     let t = Turn {}
-    assert read_line("claude", "warning: old version", mut t) == "warning: old version"
-    assert !t.began && t.text.is_empty()
+    assert read_line("pi", "warning: old version", mut t) == "warning: old version"
+    assert !t.ended && t.text.is_empty()
 }
 
-test "each harness starts a session once and resumes it after" {
-    let a = Agent { name: "a", harness: "claude", dir: "/", session: "s1", model: "m", args: ["--extra"] }
-    let first = turn_launch(a, "GUIDE").args
-    assert first.contains("--session-id") && !first.contains("--resume") && first.contains("GUIDE") && first.contains("--extra")
-    a.born = true
-    assert turn_launch(a, "GUIDE").args.contains("--resume")
-    a.harness = "codex"
-    let args = turn_launch(a, "GUIDE").args
-    assert args[0] == "exec" && args[1] == "resume" && args[args.len() - 2] == "s1" && args[args.len() - 1] == "-"
+test "a role's own system prompt joins Claude's guide" {
+    let a = Agent { name: "a", harness: "claude", dir: "/", session: "s", args: ["--append-system-prompt", "one", "--chrome", "--append-system-prompt=two"] }
+    let args = tui_launch(a, "GUIDE").args
+    assert args.contains("GUIDE\n\none\n\ntwo") && args.contains("--chrome") && [x.clone() for x in args if x.starts_with("--append")].len() == 1
+    a.harness = "pi"
+    assert tui_launch(a, "GUIDE").args.contains("one")
 }
 
 test "clip cuts between characters" {
@@ -72,4 +39,33 @@ test "ps's elapsed times" {
     assert parse_etime("00:05")? == 5
     assert parse_etime("01:02:03")? == 3723
     assert parse_etime("2-01:00:00")? == 176400
+}
+
+test "Codex and OpenCode native TUIs only join their own server" {
+    let a = Agent { name: "one", harness: "codex", dir: "/ws", session: "t", endpoint: "unix:///tmp/test", args: ["--headless-flag"] }
+    let args = tui_launch(a, "guide").args
+    assert args.contains("--remote") && args.contains(a.endpoint) && !args.contains("--headless-flag")
+    a.harness = "opencode"
+    a.endpoint = "http://127.0.0.1:7777"
+    let client = tui_launch(a, "guide")
+    assert client.args.contains("--server") && client.args.contains(a.endpoint) && client.args.contains(a.session)
+    assert !client.args.contains("--headless-flag")
+}
+
+test "permissions stay native to each server" {
+    assert codex_policy("plan").contains("read-only")
+    assert !codex_policy("manual").contains("auto_review")
+    assert codex_policy("auto").contains("workspace-write")
+    assert open_rules("plan").contains("\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"deny\"")
+    assert (try open_model("missing-provider", "")).is_err()
+    assert open_model("local/small", "low")? == "{\"providerID\":\"local\",\"id\":\"small\",\"variant\":\"low\"}"
+}
+
+test "an attached Claude opens in its Thread's permission mode" {
+    let a = Agent { name: "one", harness: "claude", dir: "/ws", session: "s", permission: "plan" }
+    for (mode, native) in [("plan", "plan"), ("manual", "manual"), ("default", "manual")] {
+        a.permission = mode.clone()
+        let args = tui_launch(a, "guide").args
+        assert std.text.join(args, " ").contains("--permission-mode $native ")
+    }
 }

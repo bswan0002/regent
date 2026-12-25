@@ -1,0 +1,240 @@
+namespace regent
+
+priv fn picking() -> Chat {
+    Chat { id: "t", human: true, drafts: Drafts { active: Composer { purpose: "message", thread: "t" } } }
+}
+
+priv fn Chat.type_text(mut c: Chat, text: str) {
+    for ch in text.chars() {
+        c.drafts.active.box.edit(ch,0,true)
+        c.track("typing")
+    }
+}
+
+priv fn Chat.answer(mut c: Chat, names: [str]) {
+    let w = c.search_want()
+    let items: Vec<(Mention,str)> = []
+    for n in names { items.push((Mention { kind: if n.ends_with("/") { "directory" } else { "file" }, target: n.clone() },"")) }
+    c.paths_found(SearchFound { thread: w.thread, query: w.query, round: w.round, items })
+}
+
+priv fn Chat.skills(mut c: Chat, names: [str]) {
+    let w = c.search_want()
+    let items: Vec<(Mention,str)> = []
+    for n in names {
+        let part = n.split("=")
+        items.push((Mention { kind: "skill", target: part[0].clone(), path: if part.len() > 1 { part[1].clone() } else { "" }, harness: "pi" },"about"))
+    }
+    c.skills_found(SearchFound { thread: w.thread, query: w.query, round: w.round, items })
+}
+
+priv fn Chat.chosen(c: Chat) -> str {
+    let v = c.picker.rows(c.search_want().query)
+    if v.items.is_empty() { "" } else { v.items[v.index].0.target.clone() }
+}
+
+priv fn Chat.draft(c: Chat) -> str { c.drafts.active.box.current.text.clone() }
+
+priv fn Chat.marks(c: Chat) -> Vec<str> {
+    ["${m.kind} ${m.target} ${m.start} ${m.end}" for m in c.drafts.active.box.current.mentions]
+}
+
+test "picker accepts one undo step with its exact span" {
+    let c = picking()
+    c.type_text("Fix 界 @chat")
+    assert c.search_want().query == "chat" && c.search_want().round == 1
+    c.answer(["src/tui/Chat.ts"])
+    assert c.pick_key(terminal.KEY_ENTER,0,false)
+    assert c.draft() == "Fix 界 @src/tui/Chat.ts "
+    assert c.marks() == ["file src/tui/Chat.ts 8 24"]
+    check_mentions(c.draft(),c.drafts.active.box.current.mentions)?
+    assert c.search_want().thread.is_empty()
+    // Enter is now the Chat's own.
+    assert !c.pick_key(terminal.KEY_ENTER,0,false)
+    c.drafts.active.box.edit('z',terminal.MOD_CTRL,true)
+    assert c.draft() == "Fix 界 @chat" && c.marks().is_empty()
+    c.drafts.active.box.edit('y',terminal.MOD_CTRL,true)
+    assert c.marks() == ["file src/tui/Chat.ts 8 24"]
+}
+
+test "picker wraps, opens a directory with spaces and goes on inside it" {
+    let c = picking()
+    c.type_text("@")
+    c.answer(["src/","README.md","my docs/"])
+    assert c.pick_key(terminal.KEY_UP,0,false) && c.chosen() == "my docs/"
+    assert c.pick_key(terminal.KEY_DOWN,0,true) && c.chosen() == "src/"
+    let _ = c.pick_key(terminal.KEY_UP,0,false)
+    assert c.pick_key(terminal.KEY_TAB,0,false)
+    assert c.draft() == "@my docs/" && c.marks().is_empty()
+    assert c.search_want().query == "my docs/" && c.search_want().round == 1
+    c.type_text("read")
+    assert c.search_want().query == "my docs/read"
+    c.answer(["my docs/read me.md"])
+    let _ = c.pick_key(terminal.KEY_ENTER,0,false)
+    assert c.marks() == ["file my docs/read me.md 0 19"]
+    c.type_text("in @my")
+    c.answer(["my docs/"])
+    let _ = c.pick_key(terminal.KEY_ENTER,0,false)
+    assert c.marks()[1] == "directory my docs/ 23 32"
+    c.type_text("no more")
+    assert c.search_want().thread.is_empty()
+}
+
+test "picker ignores late, foreign and superseded answers" {
+    let c = picking()
+    c.type_text("@a")
+    let old = c.search_want()
+    // Nothing to accept yet, and an Enter meant for the list never sends.
+    assert c.pick_key(terminal.KEY_ENTER,0,false) && c.search_want().query == "a"
+    c.answer(["a.ts"])
+    c.type_text("b")
+    // The earlier rows stay in sight, but can't be accepted.
+    assert c.chosen() == "a.ts" && c.pick_key(terminal.KEY_ENTER,0,false) && c.draft() == "@ab"
+    c.answer(["ab.ts"])
+    let row: Vec<(Mention,str)> = [(Mention { kind: "file", target: "a.ts" },"")]
+    c.paths_found(SearchFound { thread: "t", query: "a", round: old.round, items: row.clone() })
+    c.paths_found(SearchFound { thread: "other", query: "ab", items: row.clone() })
+    assert c.chosen() == "ab.ts"
+    let _ = c.pick_key(terminal.KEY_ENTER,0,false)
+    assert c.draft() == "@ab.ts "
+    c.type_text("@")
+    assert c.search_want().round == 2
+    let skill: Vec<(Mention,str)> = [(Mention { kind: "skill", target: "gone" },"")]
+    c.skills_found(SearchFound { thread: "t", round: old.round, items: skill })
+    assert c.picker.skills.is_none()
+}
+
+test "picker closes for one mark only, and opens for typing alone" {
+    let c = picking()
+    c.type_text("@read")
+    assert c.pick_key(terminal.KEY_ESCAPE,0,false)
+    c.type_text("me")
+    assert c.search_want().thread.is_empty()
+    c.type_text(" @chat")
+    assert c.search_want().query == "chat"
+    c.drafts.active.box.goto(3,false)
+    c.track("other")
+    assert c.search_want().thread.is_empty()
+    c = picking()
+    c.drafts.active.box.insert("See @src/a.ts")
+    c.track("paste")
+    c.type_text("x")
+    assert c.search_want().thread.is_empty()
+    c.type_text(" a@b")
+    assert c.search_want().thread.is_empty()
+    // A paste into an open list searches for it.
+    c.type_text(" @s")
+    c.drafts.active.box.insert("rc")
+    c.track("paste")
+    assert c.search_want().query == "src"
+    // Agents, answers and cards can't select.
+    c.drafts.active.purpose = "answer"
+    assert c.search_want().thread.is_empty()
+    c.drafts.active.purpose = "message"
+    c.human = false
+    assert c.search_want().thread.is_empty()
+}
+
+test "picker says what failed and lets Enter close an empty list" {
+    let c = picking()
+    c.type_text("ask @x")
+    assert c.picker.status().0 == "Searching…"
+    c.paths_found(SearchFound { thread: "t", query: "x", round: 1, error: "gone" })
+    c.skills([])
+    assert c.picker.status().0.starts_with("Could not search files.")
+    c.skills_found(SearchFound { thread: "t", round: 1, error: "gone" })
+    assert c.picker.status().0.starts_with("Could not search files or skills")
+    c.answer([])
+    assert c.picker.status().1 == "Skills unavailable"
+    assert c.pick_key(terminal.KEY_ENTER,0,true) && !c.search_want().thread.is_empty()
+    assert c.pick_key(terminal.KEY_ENTER,0,false) && c.search_want().thread.is_empty()
+    assert c.draft() == "ask @x" && !c.pick_key(terminal.KEY_ENTER,0,false)
+}
+
+test "picker lists skills first and keeps a chosen file when they come late" {
+    let c = picking()
+    c.type_text("@chat")
+    c.answer(["src/tui/Chat.ts"])
+    let many: Vec<str> = []
+    for i in 0..12 { many.push("chat-$i") }
+    c.skills(many)
+    let v = c.picker.rows("chat")
+    assert v.items.len() == 10 && v.index == 9 && c.chosen() == "src/tui/Chat.ts"
+    let _ = c.pick_key(terminal.KEY_ENTER,0,false)
+    assert c.marks() == ["file src/tui/Chat.ts 0 16"]
+    // Skills can be accepted, and moved around, while files are searched.
+    c = picking()
+    c.type_text("@")
+    c.answer(["src/"])
+    c.skills(["tdd","diagnosing-bugs"])
+    assert c.chosen() == "tdd"
+    c.type_text("d")
+    assert c.pick_key(terminal.KEY_UP,0,false) && c.chosen() == "tdd"
+    assert c.pick_key(terminal.KEY_DOWN,0,false) && c.chosen() == "diagnosing-bugs"
+    let _ = c.pick_key(terminal.KEY_ENTER,0,false)
+    assert c.marks() == ["skill diagnosing-bugs 0 16"]
+}
+
+test "picker tells two skills of one name apart" {
+    let c = picking()
+    c.type_text("@tdd")
+    c.answer([])
+    c.skills(["tdd=/a/SKILL.md","tdd=/b/SKILL.md","one=/c/SKILL.md"])
+    let shared = c.picker.rows("tdd").items[0].0.clone()
+    assert c.picker.shares_name(shared) && !c.picker.shares_name(Mention { kind: "skill", target: "one", path: "/c/SKILL.md" })
+    let _ = c.pick_key(terminal.KEY_DOWN,0,false)
+    let _ = c.pick_key(terminal.KEY_ENTER,0,false)
+    assert c.drafts.active.box.current.mentions[0].path == "/b/SKILL.md"
+    // A drawn row is only good for the text it was drawn for.
+    c.type_text("@td")
+    c.answer([])
+    c.skills(["tdd"])
+    c.pick_row("t",Mention { kind: "skill", target: "tdd" })
+    assert c.marks().len() == 1
+    c.pick_row("td",Mention { kind: "skill", target: "tdd" })
+    assert c.marks().len() == 2
+}
+
+test "picker matches names where words begin" {
+    let names: Vec<(Mention,str)> = [(Mention { kind: "skill", target: n.clone() },"") for n in ["create-handoff-artifact","my-chat","plugin:chat","chatter","unchatty","diagnosing-bugs","déjà-vu"]]
+    assert [s.0.target.clone() for s in matching_skills(names,"Chat")] == ["chatter","my-chat","plugin:chat","unchatty"]
+    assert [s.0.target.clone() for s in matching_skills(names,"db")] == ["diagnosing-bugs"]
+    assert [s.0.target.clone() for s in matching_skills(names,"crha")] == ["create-handoff-artifact"]
+    assert matching_skills(names,"src/tui").is_empty() && matching_skills(names,"").len() == 7
+    assert matching_skills(names,"jà").len() == 1
+}
+
+test "a selection run into other text is text again" {
+    for (kind,tail,kept) in [("file","s",false),("file",".bak",false),("file","-x",false),("file",":12",true),("skill",":x",false),("file",". Then",true),("file","界",true),("file","é",false),("file","\u{301}",false),("file","9",false),("file",")",true)] {
+        let box = TextBox {}
+        box.insert("(@ab ")
+        box.current.mentions = [Mention { kind: kind.clone(), target: "ab", start: 1, end: 4 }]
+        box.replace(4,5,tail)
+        assert box.current.mentions.is_empty() != kept
+        box.edit('z',terminal.MOD_CTRL,true)
+        assert box.current.mentions.len() == 1
+    }
+    let box = TextBox { current: TextPoint { text: " @ab ", mentions: [Mention { kind: "file", target: "ab", start: 1, end: 4 }] } }
+    box.replace(0,1,"me")
+    assert box.current.mentions.is_empty()
+}
+
+test "a call can be allowed only once every row of it was shown" {
+    let s = CardSeen {}
+    s.show("a",80,3,0,3)
+    assert s.ready
+    s.show("b",80,10,6,4)
+    assert !s.ready && s.from == 6
+    // Rows skipped by a jump were never read.
+    s.show("b",80,10,0,4)
+    assert s.from == 6
+    s.show("b",80,10,3,4)
+    s.show("b",80,10,0,4)
+    assert s.from == 0 && !s.ready
+    s.show("b",80,10,6,4)
+    assert s.ready
+    s.show("b",40,20,16,4)
+    assert !s.ready
+    s.show("c",40,0,0,0)
+    assert !s.ready
+}

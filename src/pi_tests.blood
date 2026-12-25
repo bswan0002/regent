@@ -1,0 +1,74 @@
+namespace regent
+
+priv fn holding(items: [PiInput]) -> Pi { Pi { agent: Agent { name: "a", harness: "pi", dir: "/" }, waiting: items.to_vec() } }
+
+test "pi echoes match by text and time, and an unknown echo leaves its candidates unresolved" {
+    let pi = holding([
+        PiInput { receipt: "one", text: "/skill:map there", written: 10 }
+        PiInput { receipt: "two", text: "/skill:map here", steer: true, written: 20 }
+    ])
+    assert pi.echoed("<skill name=\"map\" location=\"/x\">\nbody\n\n</skill>\n\nthere\n</skill>\n\nhere", 21) == "two"
+    assert pi.waiting.len() == 1 && !pi.waiting[0].unsure
+    // Older than the input, so it cannot be a rewritten form of it.
+    assert pi.echoed("an extension's own message", 9) == "" && !pi.waiting[0].unsure
+    assert pi.echoed("rewritten", 30) == "" && pi.waiting[0].unsure
+    let twins = holding([PiInput { receipt: "a", text: "same", written: 1 }, PiInput { receipt: "b", text: "same", written: 5 }, PiInput { receipt: "c", text: "other", written: 5 }])
+    assert twins.echoed("same", 3) == "a"
+    twins.waiting.push(PiInput { receipt: "d", text: "same", written: 6 })
+    assert twins.echoed("same", 7) == "" && twins.waiting.len() == 3
+    assert twins.waiting[0].unsure && !twins.waiting[1].unsure && twins.waiting[2].unsure
+}
+
+test "pi gets a skill command only for one listed skill from the selected file" {
+    let pick = Mention { kind: "skill", target: "map", path: "/s/map/SKILL.md", harness: "pi" }
+    let skill = r#"{"name":"skill:map","source":"skill","sourceInfo":{"path":"/s/map/SKILL.md"}}"#
+    assert pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill]}"), pick)?
+    assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[]}"), pick)?
+    assert !pi_has_skill(std.json.Cursor.new("{}"), pick)?
+    for source in ["extension", "prompt"] {
+        let other = "{\"name\":\"skill:map\",\"source\":\"$source\"}"
+        assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$other]}"), pick)?
+        assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$other,$skill]}"), pick)?
+        assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill,$other]}"), pick)?
+    }
+    pick.path = "/elsewhere/SKILL.md"
+    assert !pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill]}"), pick)?
+    pick.path = ""
+    assert pi_has_skill(std.json.Cursor.new("{\"commands\":[$skill]}"), pick)?
+}
+
+test "pi's receipts are looked for in the file it moved to" {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: "pi", dir: "/", run: "r", session: "/s/old.jsonl", transcript: "/s/old.jsonl" })
+    f.pulse("a", Pulse { number: 1, op: "session", text: "/s/new.jsonl" })?
+    assert f.agent("a")?.session == "/s/new.jsonl" && f.agent("a")?.transcript == "/s/new.jsonl"
+    f.pulse("a", Pulse { number: 2, op: "session" })?
+    assert f.agent("a")?.transcript == "/s/new.jsonl"
+}
+
+test "only what pi says after it reads a prompt answers it" {
+    let pi = holding([PiInput { receipt: "p", text: "ask", written: 10 }, PiInput { receipt: "s", text: "more", steer: true, written: 20 }])
+    pi.turn.text = "an extension's run"
+    assert pi.echoed("ask", 11) == "p" && pi.turn.text.is_empty()
+    pi.turn.text = "the answer"
+    assert pi.echoed("more", 21) == "s" && pi.turn.text == "the answer"
+    // An extension rewrote the prompt.
+    let other = holding([PiInput { receipt: "p", text: "ask", written: 10 }])
+    other.turn.text = "an extension's run"
+    assert other.echoed("ask nicely", 11) == "" && other.turn.text.is_empty()
+    other.turn.text = "the answer"
+    assert other.echoed("one more", 12) == "" && other.turn.text == "the answer"
+}
+
+test "a run of pi's own that also took a prompt ends that turn with what the driver kept" {
+    for said in ["", "the answer"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: "pi", dir: "/" })
+        let m = f.post(Draft { from: HUMAN, to: "a", body: "work", kind: .Request })?
+        f.advance("a")?
+        f.pulse("a", Pulse { number: 1, op: "autonomous" })?
+        f.pulse("a", Pulse { ack: 1, number: 2, op: "read", id: f.message(m)?.receipt })?
+        f.pulse("a", Pulse { ack: 1, number: 3, op: "final", text: said.clone() })?
+        if said.is_empty() { assert f.message(m)?.state is .Waiting } else { assert f.message(m)?.reply == "the answer" }
+    }
+}

@@ -1,0 +1,338 @@
+namespace regent
+
+/// A view of the daemon. Keep the last frame during a restart. The only
+/// writable targets are stable ids from the frame the user actually saw.
+pub struct App {
+    pub home: str
+    pub call: Call
+    pub frame: FleetFrame = FleetFrame {}
+    pub explicit: str = ""
+    pub all: bool = false
+    pub ascii: bool = false
+    pub archived: bool = false
+    pub read: bool = false
+    pub inbox: bool = false
+    pub rows: Vec<ViewRow> = []
+    pub scroll: Scroll = Scroll {}
+    pub previous: Scroll = Scroll {}
+    pub folded: Vec<str> = []
+    pub height: u64 = 1
+    pub width: u64 = 80
+    pub lines: u64 = 24
+    pub notice: str = ""
+    pub detail_id: str = ""
+    pub detail: str = ""
+    pub offline: bool = false
+    pub retry: bool = false
+    pub quit: bool = false
+    pub pending: Vec<Call> = []
+    pub moving: Moving = Moving {}
+    pub follow: str = ""
+    pub clipboard: str = ""
+    pub compose: Composer = Composer {}
+    pub edit: EditFile = EditFile {}
+    pub editors: Vec<i32> = []
+    pub files: Vec<(i32, EditFile)> = []
+    pub prefs: Preferences = Preferences {}
+    pub visits: Visits = Visits {}
+    pub chat: Chat = Chat {}
+    pub search: Search = Search {}
+    pub shelf: Vec<Drafts> = []
+    pub palette: Palette = Palette {}
+    pub recent: Vec<str> = []
+    pub menu: Panel = Panel {}
+    pub view: Preview = Preview {}
+    pub rest: Rest = Rest {}
+    pub reported: u64 = 0
+    pub hover: Option<(u64, u64)> = Option.None
+}
+
+pub fn App.scope(app: App) -> str {
+    if app.all { "" } else if !app.explicit.is_empty() { app.explicit.clone() } else { app.frame.scope.clone() }
+}
+
+pub fn App.current(app: App) -> Option<ViewRow> { app.scroll.visible(app.rows, app.height) }
+
+pub fn App.rebuild(mut app: App) {
+    let scope = app.scope()
+    app.rows = if app.inbox { inbox_rows(app.frame, scope) } else { tree_rows(app.frame, scope, app.folded) }
+    app.scroll.tick(app.rows, app.height)
+}
+
+pub fn App.focus(mut app: App, key: str) {
+    for i in 0..app.rows.len() {
+        if app.rows[i].key == key { app.scroll.select(app.rows, i, app.height); return }
+    }
+}
+
+pub fn App.command(mut app: App, words: [str]) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    let call = app.call.clone()
+    call.id = new_session("claude")?
+    call.words = words.to_vec()
+    app.submit(call)?
+}
+
+pub fn App.submit(mut app: App, c: Call) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    let r = exchange(app.home, c, 1200) catch {
+        std.sys.IoError { .. } => {
+            app.offline = true
+            app.notice = "Connection lost. Check the result after reconnecting."
+            return false
+        }
+    }
+    if r.code != 0 { app.notice = r.error; return false }
+    if !r.work.is_empty() || r.again {
+        let next = c.clone()
+        if r.again { next.repeat(r)? }
+        app.pending.push(next)
+        app.notice = "Working on ${c.words[0]}…"
+    } else if c.words[0] != "seen" && c.words[0] != "read" { app.notice = clip(r.output, 256) }
+    true
+}
+
+pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let call = app.call.clone()
+    call.words = ["_fleet"]
+    if app.archived { call.words.push("--archived") }
+    if app.read { call.words.push("--read") }
+    let r = if app.retry { rpc(app.home, call) catch {
+        Fault { text } => problem(text)
+        std.sys.IoError { .. } => problem("Lost connection")
+    } } else { exchange(app.home, call, 1200) catch {
+        std.sys.IoError { .. } => { app.offline = true; return }
+    } }
+    app.retry = false
+    if r.code != 0 { app.offline = true; app.notice = r.error; return }
+    app.frame = std.json.decode<FleetFrame>(r.output) catch {
+        std.json.Bad { .. } => { app.offline = true; app.notice = "Unreadable fleet"; return }
+    }
+    app.offline = false
+    app.rebuild()
+    if !app.follow.is_empty() { app.open_tree(app.follow.clone()); app.follow = "" }
+    app.drag_tick()
+    app.palette_tick()
+    if !app.pending.is_empty() {
+        let pending = app.pending.clone()
+        app.pending = []
+        for job in pending { let _ = app.submit(job)? }
+    }
+    if !app.chat.id.is_empty() { app.refresh_chat(); return }
+    if app.inbox && app.current() is .Some(row) && app.frame.item(row.key) is .Some(item) {
+        if app.detail_id != item.id {
+            app.detail_id = ""
+            app.detail = ""
+            if item.kind == "question" || item.kind == "message" {
+                call.words = ["show", item.action.clone(), "--json"]
+                let reply = exchange(app.home, call, 1200) catch { std.sys.IoError { .. } => return }
+                if reply.code == 0 && (try std.json.decode<Message>(reply.output)) is .Ok(msg) && msg.id == item.action {
+                    app.detail_id = item.id.clone()
+                    app.detail = msg.body.clone()
+                }
+            }
+        }
+    }
+}
+
+priv fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline || !app.menu.kind.is_empty() || app.call.actor != HUMAN { app.rest = Rest {}; return }
+    if !app.chat.id.is_empty() { app.present_chat()?; return }
+    app.rest_on(now)?
+}
+
+pub fn App.toggle_fold(mut app: App, row: ViewRow, collapse: bool) {
+    if row.children == 0 { return }
+    app.folded = [k.clone() for k in app.folded if k != row.key]
+    if collapse { app.folded.push(row.key.clone()) }
+    app.rebuild()
+    app.focus(row.key)
+}
+
+pub fn App.open_tree(mut app: App, id: str) {
+    let .Some(thread) = app.frame.thread(id) else { app.notice = "Thread is no longer visible"; return }
+    if !app.scope().is_empty() && app.scope() != thread.project { app.all = true }
+    if app.inbox { app.previous = app.scroll.clone(); app.inbox = false; app.scroll = Scroll {} }
+    let path: Vec<str> = ["project/${thread.project}"]
+    let node = thread.clone()
+    while !node.parent.is_empty() && path.len() <= app.frame.rows.len() {
+        path.push(node.parent.clone())
+        let .Some(p) = app.frame.thread(node.parent) else { break }
+        node = p
+    }
+    app.folded = [k.clone() for k in app.folded if !path.contains(k)]
+    app.rebuild()
+    app.focus(id)
+}
+
+/// The other view. From a Thread in the tree, the Inbox opens at what has waited there longest.
+pub fn App.switch_view(mut app: App) {
+    let about = if !app.inbox && app.current() is .Some(r) && !r.thread.is_empty() { app.frame.oldest(app.scope(), r.thread) } else { "" }
+    app.change_view()
+    if !about.is_empty() { app.focus(about) }
+}
+
+pub fn App.change_view(mut app: App) {
+    let saved = app.previous.clone()
+    app.previous = app.scroll.clone()
+    app.scroll = saved
+    app.inbox = !app.inbox
+    app.rebuild()
+    app.scroll.arrived = false
+}
+
+pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    app.hover = .None
+    if !app.compose.purpose.is_empty() { app.inbox_edit(code, mods, repeat)?; return }
+    if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_key(code, mods, repeat)?; return }
+    if ctrl && code == 'c' { app.quit = true; return }
+    if mods & (terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return }
+    if repeat && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != 'j' && code != 'k' { return }
+    if !app.moving.mode.is_empty() { if !ctrl { app.move_key(code)? }; return }
+    if app.menu.kind == "palette" { app.palette_key(code, mods)?; return }
+    if ctrl && code == 'p' && app.menu.kind != "archive" { app.palette_start(false); return }
+    if !app.menu.kind.is_empty() { app.menu_key(code, mods)?; return }
+    if ctrl { return }
+    if code == 'q' || code == terminal.KEY_ESCAPE { app.quit = true; return }
+    if code == '?' { app.menu = help_panel(); return }
+    if app.offline { if code == 'r' { app.retry = true }; return }
+    app.notice = ""
+    if code == 'p' {
+        app.all = !app.all
+        app.scroll = Scroll {}
+        app.rebuild()
+        app.scroll.arrived = false
+        return
+    }
+    if code == 'i' || code == terminal.KEY_TAB { app.switch_view(); return }
+    if code == 'a' {
+        if app.inbox { app.read = !app.read } else { app.archived = !app.archived }
+        return
+    }
+    if code == 'R' { app.refresh_pulls()?; return }
+    if !app.inbox && (code == 'n' || code == 'N') {
+        let all = tree_rows(app.frame, app.scope(), [])
+        let cursor = app.scroll.clone()
+        let _ = cursor.step(all, code, app.height)
+        if cursor.visible(all, app.height) is .Some(next) && next.attention > 0 && !next.thread.is_empty() {
+            app.open_tree(next.thread)
+        } else { app.notice = "No Thread needs you" }
+        return
+    }
+    if app.scroll.step(app.rows, code, app.height) { return }
+    let .Some(row) = app.current() else { app.notice = "Select a visible row first"; return }
+    if !app.inbox {
+        if code == ' ' || (row.thread.is_empty() && code == terminal.KEY_ENTER) {
+            app.toggle_fold(row, !row.collapsed)
+            return
+        }
+        if code == 'h' || code == terminal.KEY_LEFT {
+            if !row.collapsed && row.children > 0 { app.toggle_fold(row, true) }
+            else if app.frame.thread(row.thread) is .Some(t) {
+                app.focus(if t.parent.is_empty() { "project/${t.project}" } else { t.parent.clone() })
+            }
+            return
+        }
+        if code == 'l' || code == terminal.KEY_RIGHT {
+            if row.collapsed { app.toggle_fold(row, false) }
+            else if row.children > 0 { let _ = app.scroll.step(app.rows, 'j', app.height) }
+            return
+        }
+    }
+    app.row_key(row, code)?
+}
+
+pub fn fleet_tui(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys, std.sys.Signals } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let opts = parse_args(words[1..], ["--json", "--ascii", "--project=", "--all", "--archived"])?
+    if !opts.rest.is_empty() || !opts.after.is_empty() || (opts.has("--all") && opts.has("--project")) { fail Fault { text: "use tui [--project NAME | --all] [--ascii] [--archived]" } }
+    let call = request(words)?
+    call.words = [word.clone() for word in words if word != "--ascii"]
+    call.words[0] = "list"
+    call.id = ""
+    if opts.has("--json") { return report(rpc(home, call)?, true)? }
+    call.words = ["_fleet"]
+    let first = rpc(home, call)?
+    if first.code != 0 { return report(first, false)? }
+    let app = App { home: home.clone(), call, explicit: opts.get("--project") ?? "", all: opts.has("--all"), archived: opts.has("--archived"), ascii: opts.has("--ascii") }
+    app.load_prefs()
+    let jobs = Vec.new_linear<ScriptChild>()
+    defer app.finish_visits(move jobs)
+    defer app.clear_status()
+    let find = Finders.new()
+    defer Finders.close(move find)
+    app.drive(mut jobs, mut find)?
+    0
+}
+
+priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.sys.ProcSys, std.sys.Signals } fails { std.sys.IoError, std.os.Errno, Fault } {
+    while !app.quit {
+        if !app.edit.path.is_empty() { find.cancel(); app.flush_visits(mut jobs,true); app.edit_now() }
+        let h = terminal.Host.open_options(terminal.HostOptions { probes: false })
+        defer terminal.Host.close(move h)
+        if !h.is_tty() { fail Fault { text: "tui needs a terminal" } }
+        let exits = std.sys.Signals.open([.Term,.Hup,.Int,.Quit])?
+        defer std.sys.SignalWatcher.close(move exits) catch { std.sys.IoError { .. } => () }
+        let size = h.size()
+        let screen = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, size.ws_col, size.ws_row)
+        let mouse = true
+        let rev: u64 = 0
+        let buf: [u8; 4096] = [0; 4096]
+        while !app.quit && app.edit.path.is_empty() {
+            if std.sys.Signals.try_recv(exits)? is .Some(_) { app.quit = true; break }
+            if !app.editors.is_empty() {
+                reap(mut app.editors)?
+                let done = [item.1.clone() for item in app.files if !app.editors.contains(item.0)]
+                app.files = [item.clone() for item in app.files if app.editors.contains(item.0)]
+                for item in done { app.validate_edit(item) }
+            }
+            app.flush_visits(mut jobs,false)
+            app.width = screen.cols.to_u64()
+            app.lines = screen.rows.to_u64()
+            // A key read with the resize may have moved the selection by the old height.
+            let before = app.height
+            app.height = std.num.max(1u64, offset(app.lines, 3 + app.strip()))
+            app.scroll.fit(app.rows, before, app.height)
+            if !app.clipboard.is_empty() {
+                let _ = h.write(terminal.clip_seq(app.clipboard))
+                app.clipboard = ""
+            }
+            if mouse != app.chat.mouse {
+                mouse = app.chat.mouse
+                let _ = h.write(if mouse { "\u{1b}[?1003h\u{1b}[?1006h" } else { "\u{1b}[?1000l\u{1b}[?1002l\u{1b}[?1003l\u{1b}[?1006l" })
+            }
+            app.refresh()?
+            app.search_tick(mut find)
+            let status = app.status_report()
+            if !status.is_empty() { let _ = h.write(status) }
+            app.draw(mut screen)
+            app.prefs.theme(mut screen.grid)
+            rev += 1
+            let bytes = screen.present(rev)
+            if !h.show(mut screen, bytes) { app.quit = true; break }
+            app.presented(h.now())?
+            let delay = if jobs.is_empty() && find.idle() { 250_000_000u64 } else { 30_000_000u64 }
+            let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)
+            if n < 0 { app.quit = true; break }
+            screen.keys_from_host(h)
+            // Keys typed after a resize were not aimed at the frame above.
+            let sized = h.size()
+            if sized.ws_col != screen.cols || sized.ws_row != screen.rows { app.view = Preview {} }
+            loop {
+                let event = screen.read_event(buf[0..n.to_u64()])
+                if event is .None { break }
+                if app.menu.kind == "settings" { app.handle_settings(event); continue }
+                if event is .Key { code, mods, kind, .. } && kind != terminal.KEY_RELEASE {
+                    // The library maps CR and LF to Enter. A literal LF is
+                    // Ctrl+J on legacy terminals and must never submit text.
+                    if code == terminal.KEY_ENTER && screen.keys.at > 0 && screen.rx.view_of()[screen.keys.at-1] == '\n' {
+                        app.key('j', terminal.MOD_CTRL, kind == terminal.KEY_REPEAT)?
+                    } else { app.key(code, mods, kind == terminal.KEY_REPEAT)? }
+                }
+                if event is .Paste { span } { app.paste(std.sys.decode_utf8_lossy(screen.rx.view_span(span).to_vec())) }
+                if event is .Mouse { kind, button, col, row, mods, .. } {
+                    app.mouse(kind, button, col.to_u64(), row.to_u64(), mods)?
+                }
+                if app.quit || !app.edit.path.is_empty() { break }
+            }
+        }
+    }
+}

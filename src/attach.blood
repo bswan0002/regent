@@ -1,198 +1,643 @@
 namespace regent
 
-// An attached agent is its harness's own TUI, run by `regent attach` holding the agent's lock. An
-// adapter in the TUI hands it messages when it is idle and reports each turn, through `_deliver` and
-// `_hook`. Claude Code's adapter is its hooks and a channel; pi's is an extension. The other
-// harnesses have none, so their messages wait until the TUI closes.
+@derive(std.Json)
+pub struct Delivery {
+    pub id: str
+    pub prompt: str
+    /// `steer` joins the running turn, and `interrupt` aborts it. Neither starts one.
+    pub mode: str = ""
+}
 
-pub fn cmd_attach(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
-    let args = parse_args(words, ["--now"])?
-    if args.rest.len() != 1 { fail Fault { text: "expected one agent" } }
-    let name = args.rest[0].clone()
-    let a = load_agent(home, name)?
-    if a.harness == "exec" || a.harness == "none" { fail Fault { text: "$name has no TUI" } }
-    if a.harness == "codex" && !a.born { fail Fault { text: "codex makes its session in its first turn: send $name something first" } }
-    let lock = seize(home, name, args.has("--now"))?
-    defer std.sys.Fs.close_quiet(move lock)
-    recover(home, name)?
-    {
-        let tx = begin(home)?
-        defer Tx.end(move tx)
-        a = load_agent(home, name)?
-        a.attached = true
-        a.run = "${next_n(home)?}"
-        a.yield_until = 0
-        save_agent(home, a)?
+@derive(std.Json)
+priv struct Ticket { agent: Agent, env: Vec<str>, keys: Vec<str>, rex: str, endpoint: str }
+
+/// The wrapper owns the TUI process and only ever signals the pid returned by its own spawn.
+pub fn attach_here(home: str, c: Call) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let call = c.clone()
+    call.words[0] = "_seize"
+    call.input = std.sys.Process.self_path()?
+    let response = rpc(home, call)?
+    let deadline = now_ms() + 60_000
+    while response.again {
+        if now_ms() > deadline { fail Fault { text: "attach timed out behind pre-start" } }
+        std.sys.Clock.sleep(std.time.millis(100))
+        call.id = new_session("claude")?
+        response = rpc(home, call)?
     }
-    // It waits for the lock, so it cleans up and runs the inbox however this ends, even by a kill.
-    start(home, ["_run", name.clone(), "--after"])?
+    if response.code != 0 { return report(response, false)? }
+    let ticket = std.json.decode<Agent>(response.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid attach ticket" } }
+    call.actor = ticket.id.clone()
+    call.run = ticket.lease.clone()
+    call.id = ""
+    call.words = ["_opening"]
+    let leave = call.clone()
+    leave.words = ["_leave"]
+    defer exchange(home, leave) catch { std.sys.IoError { .. } => Response {} }
+    if !ticket.shared() && ticket.using_tool && !ticket.hurry {
+        if !wait_tool(home, call, ticket)? { return 1 }
+    }
+    for _ in 0..450 {
+        let status = rpc(home, call)?
+        if status.code != 0 { return report(status, false)? }
+        if !status.output.is_empty() {
+            let details = std.json.decode<Ticket>(status.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid launch record" } }
+            return open_tui(home, details, call)?
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    fail Fault { text: "attach timed out" }
+}
 
+/// Keep the terminal in raw mode only while a headless tool is finishing.
+priv fn wait_tool(home: str, c: Call, a: Agent) -> bool needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, Fault } {
+    let h = terminal.Host.open_options(terminal.HostOptions { mouse: false, probes: false, kitty: false, inline: 1 })
+    defer terminal.Host.close(move h)
+    if !h.is_tty() { return true }
+    let line = terminal.sanitize(a.activity.replace("\n", " "))
+    std.sys.Stdio.eprintln("Waiting for $line\r\nCtrl-C stops the tool now. Esc cancels attach.\r")
+    let buf: [u8; 64] = [0; 64]
+    for _ in 0..300 {
+        let n = h.read(h.now() + 100_000_000, mut buf)
+        if n < 0 { return false }
+        // A terminal's own reports, such as its size, also start with Esc.
+        if n == 1 && buf[0] == 27 { return false }
+        for key in buf[0..n.to_u64()] {
+            if key == 3 {
+                let hurry = c.clone()
+                hurry.words = ["_hurry"]
+                return rpc(home, hurry)?.code == 0
+            }
+        }
+        let r = rpc(home, c)?
+        if r.code != 0 { return false }
+        if !r.output.is_empty() { break }
+    }
+    true
+}
+
+priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let cli = std.sys.Process.self_path()?
+    let a = details.agent.clone()
     let l = tui_launch(a, guide(a, cli))
-    if a.harness == "claude" { claude_adapter(cli, mut l.args) }
+    if a.harness == "claude" { claude_adapter(a.idle_wake == "hook", mut l.args)? }
     if a.harness == "pi" {
-        let path = "$home/pi-adapter.ts"
-        std.sys.Fs.write_atomic(path, PI_ADAPTER)?
+        let path = "${assets()?}/adapters/pi.ts"
         l.args.push("--extension")
         l.args.push(path)
     }
     let cmd = recorded(cli, l)
     std.sys.in_dir(mut cmd, a.dir)
-    let env = child_env(home, a)
+    let env: Vec<str> = []
+    for pair in details.env {
+        let key = pair.split("=")[0].clone()
+        if !pane_key(key) || details.keys.contains(key) { env.push(pair.clone()) }
+    }
+    for v in std.sys.Env.vars() {
+        if details.keys.contains(v.0) { continue }
+        if pane_key(v.0) {
+            env = [pair.clone() for pair in env if !pair.starts_with("${v.0}=")]
+            env.push("${v.0}=${v.1}")
+        }
+    }
     env.push("REGENT_CLI=$cli")
+    env.push("REGENT_ATTACHED=1")
+    if a.harness == "claude" { env.push("REGENT_CLAUDE_WAKE=${a.idle_wake}") }
+    if a.harness == "opencode" { env.push("OPENCODE_PASSWORD=${a.credential}") }
     cmd.env = .Some(move env)
+    let call = ticket.clone()
+    call.words = ["_watch_tui"]
     let child = std.sys.spawn_io(cmd, here())?
+    let pid = child.pid().to_u64()
+    let since = 0u64
+    let check = now_ms() + 3000
+    let heard = now_ms()
     while open_still(mut child) {
-        // Whatever goes wrong here, the TUI is the user's: it stays open.
-        try { if !load_agent(home, name)?.wake.is_empty() { rouse_now(home, name)? } } catch {
-            std.sys.IoError { .. } | Fault { .. } => ()
+        if a.watch_block && !ticket.origin.is_empty() && now_ms() > check {
+            check = now_ms() + 3000
+            if closed_block(ticket.origin, a.dir, details.rex, details.endpoint) { call.words = ["_closed_block"] }
+        }
+        let status = exchange(home, call) catch {
+            std.sys.IoError { .. } => {
+                // The TUI outlives a daemon that crashed, and its hooks wait only seconds for the
+                // next one. A planned restart is back before this.
+                if now_ms() > heard + 2000 {
+                    heard = now_ms()
+                    let _ = autostart(home) catch { std.sys.IoError { .. } => false }
+                }
+                continue
+            }
+        }
+        heard = now_ms()
+        if status.output == "detach" {
+            if since == 0 { since = now_ms() }
+            std.sys.Process.kill(pid, if now_ms() > since + 5000 { 9 } else { 15 }) catch { std.os.Errno { .. } => () }
         }
     }
     match std.sys.IoChild.wait(move child)? {
         .Code(c) => c
-        _ => 1
+        _ => if since > 0 { 0 } else { 1 }
     }
 }
 
-/// Waits a moment, and tells whether the TUI is still there.
 priv fn open_still(mut child: std.sys.IoChild) -> bool {
-    try { std.sys.IoChild.wait_within(mut child, 250_000_000)? is .None } catch { std.sys.IoError { .. } => false }
+    try { std.sys.IoChild.wait_within(mut child, 200_000_000)? is .None } catch { std.sys.IoError { .. } => false }
 }
 
-/// Takes `name`'s lock for an attach. With `now`, its runner is asked to stop and gives it up.
-priv fn seize(home: str, name: str, now: bool) -> std.os.Fd needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    for _ in 0..100 {
-        {
-            let tx = begin(home)?
-            defer Tx.end(move tx)
-            match move take_lock(home, name, false)? {
-                .Some(fd) => return move fd
-                .None => ()
+pub fn attach_event(home: str, mut f: Fleet, c: Call, actor: str, scope: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let cmd = c.words[0].clone()
+    if cmd == "_seize" || cmd == "detach" {
+        let args = parse_args(c.words[1..], ATTACH_OPTIONS)?
+        if args.has("--layout") { fail Fault { text: "--here and --layout cannot be combined" } }
+        let a = f.find_thread(scope, one(args, "thread")?)?
+        if cmd == "detach" {
+            if a.closing_tui { return result("detaching") }
+            let opening = !a.attached && (a.yield_until > f.now || !a.layout_job.is_empty())
+            if (a.attached || opening) && actor != HUMAN && !args.has("--force") && (a.attached_by == HUMAN || (a.attached && a.user_at >= a.viewer_at)) {
+                return declined("left the human's TUI open")
             }
-            let a = load_agent(home, name)?
-            if a.attached { fail Fault { text: "$name is attached somewhere else" } }
-            if !now { fail Fault { text: "$name is in a turn: `regent log $name -f` watches it, and --now interrupts it" } }
-            a.interrupt = true
-            // Its runner waits this long for us, then goes on.
-            a.yield_until = now_ms() + 2_000
-            save_agent(home, a)?
+            if !a.attached {
+                if opening {
+                    a.layout_job = ""
+                    f.put_agent(a)
+                    f.detach(a.id)?
+                }
+                return result("headless")
+            }
+            a.closing_tui = true
+            a.detached_by = actor.clone()
+            a.detached_cause = f.cause.clone()
+            f.put_agent(a)
+            return result("detaching")
         }
-        std.sys.Clock.sleep(std.time.millis(200))
+        if a.target is .Some(_) { fail Fault { text: "still writing the brief" } }
+        let via = args.get("--via") ?? ""
+        if via != a.layout_job { fail Fault { text: "layout expired or already attaching" } }
+        let source = if via.is_empty() { f.cause.clone() } else { a.attached_cause.clone() }
+        let own_hook = source.by.starts_with("hook:") && source.owner == a.id && source.event == "pre-start"
+        if !a.barrier.is_empty() || (f.preparing(a.id) && !own_hook) { return Response { again: true } }
+        if a.harness == "exec" || a.harness == "none" || a.archived { fail Fault { text: "${a.name} has no TUI" } }
+        if a.attached || (a.yield_until > f.now && !a.lease.is_empty()) { fail Fault { text: "already attaching or attached" } }
+        a.idle_wake = args.get("--idle-wake") ?? (if a.harness == "claude" { "auto" } else { "channel" })
+        if a.idle_wake == "auto" {
+            let env = refresh_role(home, mut a)?
+            a.idle_wake = claude_wake(config_value(env, "CLAUDE_CONFIG_DIR", claude_config()))
+        }
+        if a.idle_wake != "hook" && a.idle_wake != "channel" { fail Fault { text: "use --idle-wake channel or hook" } }
+        a.runtime.viewer_build = c.input.clone()
+        a.lease = new_session("claude")?
+        if via.is_empty() {
+            a.attached_by = actor.clone()
+            a.origin_block = c.origin.clone()
+            a.watch_block = false
+        } else {
+            a.pane_job = via
+            a.pane_block = c.origin.clone()
+        }
+        a.detached_by = ""
+        a.detached_cause = Principal {}
+        a.attached_cause = source
+        a.layout_failure = ""
+        a.viewer = c.pid
+        a.viewer_at = f.now
+        a.hurry = args.has("--now")
+        a.yield_until = f.now + 45_000
+        a.make_way()
+        f.put_agent(a)
+        return result(std.json.encode(a))
     }
-    fail Fault { text: "$name did not stop" }
-}
-
-/// Takes the next turn's messages for a TUI's adapter, as `{"id", "prompt"}`.
-@derive(std.Json)
-pub struct Delivery { pub id: str, pub prompt: str }
-
-pub fn next_delivery(home: str, name: str, begun: bool) -> Option<Delivery> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let tx = begin(home)?
-    defer Tx.end(move tx)
-    if !begun && !is_attached(load_agent(home, name)?) { return .None }
-    let turn = claim(home, name)?
-    if turn.is_empty() { return .None }
-    let a = load_agent(home, name)?
-    a.begun = begun
-    save_agent(home, a)?
-    .Some(Delivery { id: turn[0].id.clone(), prompt: opening(home, a, turn)? })
-}
-
-pub fn cmd_next(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let args = parse_args(words, [])?
-    if args.rest.len() != 1 { fail Fault { text: "expected one agent" } }
-    if load_agent(home, args.rest[0])?.harness != "none" { fail Fault { text: "regent runs ${args.rest[0]} itself: `next` is for an agent made with -H none" } }
-    if next_delivery(home, args.rest[0], true)? is .Some(d) { say(std.json.encode(d))? }
-}
-
-/// `next` for an attached TUI: it waits for a message while the TUI is open, and `_hook` says when
-/// the message's turn begins.
-pub fn cmd_deliver(home: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    while is_attached(load_agent(home, caller())?) {
-        if next_delivery(home, caller(), false)? is .Some(d) { return say(std.json.encode(d))? }
-        std.sys.Clock.sleep(std.time.millis(300))
+    let a = f.agent(actor)?
+    if c.run.is_empty() || c.run != a.lease { fail Fault { text: "stale attach" } }
+    if cmd == "_hurry" {
+        if a.attached || a.yield_until < f.now { fail Fault { text: "expired attach" } }
+        a.hurry = true
+        f.put_agent(a)
+        return result("")
     }
-}
-
-/// Whether the caller belongs to the TUI that `a` is attached in, and not to an earlier one.
-priv fn is_attached(a: Agent) -> bool needs { std.sys.Env } { a.attached && is_run(a) }
-
-pub fn cmd_settle(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let args = parse_args(words, ["--failed"])?
-    if args.rest.len() != 1 { fail Fault { text: "expected one agent" } }
-    let text = read_stdin()?
-    let tx = begin(home)?
-    defer Tx.end(move tx)
-    let a = load_agent(home, args.rest[0])?
-    if a.harness != "none" || a.turn.is_empty() { fail Fault { text: "${args.rest[0]} is not in a turn" } }
-    wake(home, settle(home, args.rest[0], !args.has("--failed"), text)?)?
-}
-
-/// A TUI reports a turn. The events and the fields of stdin's JSON are those of Claude Code's hooks.
-pub fn cmd_hook(home: str, words: [str]) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    if words.len() != 1 { fail Fault { text: "expected an event" } }
-    let name = caller()
-    let event = words[0].clone()
-    let text = read_stdin()?
+    if cmd == "_opening" {
+        if a.yield_until < f.now || a.closing_tui || a.attached { fail Fault { text: "expired attach" } }
+        f.heartbeat.insert("opening/${a.id}", f.now)
+        if a.shared() {
+            if a.endpoint.is_empty() || a.exit { return result("") }
+        } else if !a.run.is_empty() { return result("") }
+        if !f.native_ready(home, a.id)? { fail Fault { text: "session changed. Verify the other writer has stopped and send a message to resume" } }
+        a = f.agent(a.id)?
+        let extra = refresh_role(home, mut a)?
+        if !a.shared() {
+            a.account = account_key(a, extra)
+            a.launch_instructions = a.instructions.clone()
+            a.transcript = transcript(a, extra)
+            f.put_agent(a)
+        }
+        let launch = a.clone()
+        launch.run = a.lease.clone()
+        let env = launch_env(home, launch, extra)
+        return result(std.json.encode(Ticket { agent: a, env, rex: rex_program(), endpoint: std.sys.Env.var("REX_SERVER") ?? "", keys: [v.split("=")[0].clone() for v in extra] }))
+    }
+    if cmd == "_leave" {
+        f.detach(a.id)?
+        return result("")
+    }
+    if cmd == "_closed_block" {
+        a.detached_by = "daemon"
+        a.closing_tui = true
+        f.put_agent(a)
+        return result("detach")
+    }
+    if cmd == "_watch_tui" {
+        f.heartbeat.insert("viewer/${a.id}", f.now)
+        if !a.shared() { f.heartbeat.insert(a.id.clone(), f.now) }
+        return result(if a.closing_tui || a.exit { "detach" } else { "" })
+    }
+    if !a.attached { fail Fault { text: "not attached" } }
+    if cmd == "_noted" {
+        for id in c.words[1..] {
+            let m = f.message(id)?
+            if m.category == "notice" && m.to == a.id { f.collect(id, a.id)? }
+        }
+        return result("")
+    }
+    if cmd == "_waiter" {
+        if a.harness != "claude" || (!c.input.is_empty() && c.input != a.session) { fail Fault { text: "not this hook session" } }
+        if a.idle_wake == "hook" { a.waiter = c.pid }
+        else {
+            if a.runtime.channel_on { fail Fault { text: "the channel works" } }
+            a.runtime.standby = c.pid
+        }
+        f.put_agent(a)
+        return result("")
+    }
+    if cmd == "_listens" {
+        if a.harness != "claude" || a.idle_wake == "hook" { return result("hook") }
+        if c.words.len() == 2 && c.words[1] == "on" { a.runtime.channel_on = true }
+        if a.runtime.channel_on { f.put_agent(a); return result("on") }
+        // What the channel already took may have been read, whatever Claude says
+        // now. It is never sent again by itself: a detach settles it.
+        if !a.turn.is_empty() { return result("") }
+        a.idle_wake = "hook"
+        a.waiter = a.runtime.standby
+        f.record(Entry { thread: a.id.clone(), event: "wake", status: "hook", text: "Claude turned its channel down" })
+        f.put_agent(a)
+        return result("hook")
+    }
+    if cmd == "_deliver" {
+        if a.idle_wake != "hook" && c.words.len() == 2 {
+            if a.runtime.channel_on || c.pid != a.runtime.standby { fail Fault { text: "the channel works, or a newer waiter took over" } }
+            return result("")
+        }
+        if a.idle_wake == "hook" && a.harness == "claude" && c.pid != a.waiter {
+            fail Fault { text: "a newer waiter took over" }
+        }
+        if a.idle_wake != "hook" && a.harness == "claude" && c.pid != a.waiter {
+            // Claude started its channel server again, and can still read what the last
+            // one pushed. A trace, also in Claude's own queue, says that it was read.
+            // No trace says nothing, so the push is not sent again: a detach settles it.
+            let again = a.waiter != 0 && !a.turn.is_empty() && !a.begun
+            a.waiter = c.pid
+            f.put_agent(a)
+            if again {
+                let receipt = f.message(a.turn[0])?.receipt.clone()
+                f.recover_file(a.id, true)?
+                f.evidence(f.agent(a.id)?, receipt, "unknown", "")?
+            }
+        }
+        let turn = f.claim(a.id)?
+        if turn.is_empty() {
+            if a.harness != "pi" { return result("") }
+            let .Some(m) = f.join_tui(a.id)? else { return result("") }
+            if m.now { return result(std.json.encode(Delivery { id: "", prompt: "", mode: "interrupt" })) }
+            let joined = Delivery { id: m.receipt.clone(), prompt: f.prompt(a, [m.clone()])?, mode: "steer" }
+            f.checkpoint(a.id, joined.id, joined.prompt)?
+            return result(std.json.encode(joined))
+        }
+        let d = Delivery { id: turn[0].receipt.clone(), prompt: f.prompt(a, turn)? }
+        f.checkpoint(a.id, d.id, d.prompt)?
+        return result(std.json.encode(d))
+    }
+    if c.words.len() != 2 { fail Fault { text: "expected an event" } }
     let (session, prompt, said, error) = try {
-        let c = std.json.Cursor.new(text)
-        (c.str_or("session_id", "")?, c.str_or("prompt", "")?, c.str_or("last_assistant_message", "")?, c.str_or("error", "")?)
-    } catch { std.json.Bad { .. } => fail Fault { text: "stdin is not a hook's JSON" } }
-    let tx = begin(home)?
-    defer Tx.end(move tx)
-    let a = load_agent(home, name)?
-    if !is_attached(a) { return }
-    if !session.is_empty() {
-        // The TUI can start another session: /clear does.
-        a.session = session
-        a.born = true
+        let j = std.json.Cursor.new(c.input)
+        (j.str_or("session_id", "")?, j.str_or("prompt", "")?, j.str_or("last_assistant_message", "")?, j.str_or("error", "")?)
+    } catch { std.json.Bad { .. } => fail Fault { text: "invalid hook input" } }
+    if a.harness == "claude" {
+        let event = c.words[1].clone()
+        let fields = std.json.Cursor.new(c.input)
+        let prompt_id = fields.str_or("prompt_id", "") catch { std.json.Bad { .. } => "" }
+        let source = fields.str_or("source", "") catch { std.json.Bad { .. } => "" }
+        let reason = fields.str_or("reason", "") catch { std.json.Bad { .. } => "" }
+        // A nested Claude inherits the launch environment. Only /clear moves
+        // the lease to another session, after the old session ends for it.
+        if session != a.session {
+            if !a.runtime.clearing || event != "SessionStart" || source != "clear" || !claude_id(session) { return result("") }
+            // The MCP server outlives /clear and still names the old session.
+            a.superseded.push(a.session.clone())
+            a.session = session.clone()
+            a.tip = FileTip {}
+        }
+        if event == "SessionStart" { a.runtime.clearing = false; a.runtime.hook_prompt = "" }
+        if event == "UserPromptSubmit" {
+            if !prompt_id.is_empty() && prompt_id == a.runtime.hook_prompt { return result("") }
+            if a.busy {
+                f.confirm_typed(a.id)?
+                f.recover_file(a.id)?
+                f.absorb(a.id)?
+                f.end_attached_turn(a.id)?
+                a = f.agent(actor)?
+            }
+            a.runtime.hook_prompt = prompt_id.clone()
+        }
+        if event == "SessionEnd" { f.confirm_typed(actor)?; a = f.agent(actor)? }
+        if event == "Stop" || event == "StopFailure" || event == "Interrupt" {
+            if !prompt_id.is_empty() && !a.runtime.hook_prompt.is_empty() && prompt_id != a.runtime.hook_prompt { return result("") }
+            f.confirm_typed(actor)?
+            f.recover_file(actor)?
+            f.absorb(actor)?
+            a = f.agent(actor)?
+        }
+        // Any other SessionEnd is the TUI closing. Detach continues its open turn.
+        if event == "SessionEnd" && reason != "clear" { return result("") }
+        if event == "SessionEnd" || event == "Interrupt" {
+            a.runtime.clearing = event == "SessionEnd"
+            f.put_agent(a)
+            f.end_attached_turn(actor)?
+            return result("")
+        }
     }
-    match event {
+    if a.harness == "pi" && (["Stop", "StopFailure", "Interrupt"].any { e => e == c.words[1] }) {
+        let steers = f.steered(a)?
+        if !steers.is_empty() {
+            f.recover_file(a.id)?
+            f.land_steers(a.id, steers)?
+            a = f.agent(actor)?
+        }
+    }
+    if !session.is_empty() { a.born = true }
+    match c.words[1] {
+        "SessionStart" => {
+            let why = std.json.Cursor.new(c.input).str_or("source", "") catch { std.json.Bad { .. } => "" }
+            if why == "compact" || why == "clear" || why == "new" {
+                a.instructions = current_instructions(home, a)
+                if a.harness == "claude" {
+                    let env = refresh_role(home, mut a)?
+                    a.transcript = transcript(a, env)
+                }
+                f.record(Entry { thread: a.id.clone(), event: why.clone() })
+                f.put_agent(a)
+                let context = f.reminder(a, why, "")
+                if !context.is_empty() {
+                    return result("{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":${j(context)}}}")
+                }
+                return result("")
+            }
+        }
+        "SubagentStart" | "SubagentStop" => {
+            let key = std.json.Cursor.new(c.input).str_or("agent_id", "") catch { std.json.Bad { .. } => "" }
+            a.background_event(if c.words[1] == "SubagentStart" { "subagent-start" } else { "subagent-end" }, key, "")?
+        }
         "UserPromptSubmit" => {
             a.busy = true
-            // A prompt typed just before ours is not about our message. Ours is, and so is whatever
-            // the user types after interrupting it.
-            let ours = prompt.starts_with("<channel ") || prompt.starts_with("[regent")
-            if ours && !a.turn.is_empty() && prompt.contains(heading(find_message(home, a.turn[0])?)) { a.begun = true }
-        }
-        "Interrupt" => a.busy = false
-        "Stop" | "StopFailure" => {
-            if !a.turn.is_empty() && a.begun {
-                let ok = event == "Stop"
-                save_agent(home, a)?
-                return wake(home, settle(home, name, ok, if ok || !said.is_empty() { said } else { error })?)?
+            let automatic = prompt.trim().starts_with("<task-notification")
+            let envelope = automatic || prompt.starts_with("<channel ") || prompt.starts_with("[regent")
+            a.begun = false
+            if envelope && a.turn.is_empty() { f.take_up(mut a, prompt) }
+            if envelope && !a.turn.is_empty() {
+                let m = f.message(a.turn[0])?
+                m.from = f.sender(m.from, a.project)
+                // Claude can change a hook's text, or come to a copy sent before this one.
+                if delivers(prompt, m) || headed(prompt, heading(m)) {
+                    a.begun = true
+                    a.runtime.channel_on = a.idle_wake == "channel"
+                    a.turn_origin = "regent"
+                    f.evidence(a, m.receipt, "read", "")?
+                }
             }
+            if a.begun { f.put_agent(a); return result("") }
+            if prompt.trim().starts_with("<agent-message") || automatic {
+                a.turn_origin = if automatic { "harness" } else { "subagent" }
+                f.record_turn(mut a, "started", "")
+            } else {
+                a.turn_origin = "human"
+                // A Claude wakeup fires this hook with a typed prompt's fields.
+                // Only the transcript tells them apart, once the turn has ended.
+                if a.harness != "claude" { f.typed(mut a)? }
+                a.user_at = f.now
+                f.record(Entry { event: "user", thread: a.id.clone(), text: prompt.clone(), source: HUMAN.clone() })
+                f.put_agent(a)
+                let notices = [m.clone() for m in f.open_messages() if m.to == a.id && m.category == "notice" && m.state is .Queued]
+                if !notices.is_empty() {
+                    let extra = j(f.prompt(a, notices)?)
+                    let ids = std.text.join([m.id.clone() for m in notices], " ")
+                    return Response { format: "notices $ids", output: "{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":$extra}}" }
+                }
+            }
+        }
+        // Typed into a running turn, which pi keeps.
+        "Input" => {
+            f.spoken_to(a.id)?
+            a = f.agent(actor)?
+            a.user_at = f.now
+        }
+        "Interrupt" => {
+            if a.interrupt {
+                f.interrupted_tui(actor)?
+                return result("")
+            }
+            f.end_attached_turn(actor)?
+            // What waits for pi stays put until the person speaks again.
+            a = f.agent(actor)?
+            a.stopped = true
+            a.stop_reason = "you stopped its turn"
+            f.put_agent(a)
+            return result("")
+        }
+        "PermissionRequest" => {
+            let tool = std.json.Cursor.new(c.input).str_or("tool_name", "") catch { std.json.Bad { .. } => "" }
+            a.activity = "Waiting for permission in Claude $tool"
+        }
+        "Stop" | "StopFailure" => {
+            let ok = c.words[1] == "Stop"
+            a.activity = ""
+            if a.harness == "claude" {
+                let tasks = try {
+                    let root = std.json.Cursor.new(c.input)
+                    if root.opt_field("background_tasks")? is .Some(rows) { raw_json(rows)? } else { "null" }
+                } catch { std.json.Bad { .. } => "null" }
+                a.background_event("holds", "", tasks)?
+            }
+            if ok { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
+            else { f.turn_failure(a, error, said) }
+            if !ok && (error == "rate_limit" || (a.harness == "pi" && pi_limit(error))) && (a.begun || a.turn.is_empty()) {
+                f.put_agent(a)
+                f.limited(actor, error, 0)?
+                return result("")
+            }
+            if !a.turn.is_empty() && a.begun {
+                f.put_agent(a)
+                f.settle(actor, ok, if ok || !said.is_empty() { said } else { error })?
+                return result("")
+            }
+            if ok && a.busy && a.turn.is_empty() && a.turn_origin != "human" { f.hand_back(a, said)? }
+            f.record_turn(mut a, if ok { "done" } else { "failed" }, said)
             a.busy = false
+            a.interrupt = false
+            a.turn_origin = ""
         }
         _ => ()
     }
-    save_agent(home, a)?
+    f.put_agent(a)
+    result("")
 }
 
-/// Claude Code options that load the adapter for one session and touch no settings of the user's.
-priv fn claude_adapter(cli: str, mut args: Vec<str>) {
-    let hooks: Vec<str> = []
-    for event in ["UserPromptSubmit", "Stop", "StopFailure", "Interrupt"] {
-        let run = std.json.encode("'${cli.replace("'", "'\\''")}' _hook $event")
-        hooks.push("\"$event\":[{\"hooks\":[{\"type\":\"command\",\"command\":$run,\"timeout\":10}]}]")
+/// The transcript says who started a Claude turn that read as a person's.
+priv fn Fleet.confirm_typed(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } {
+    let a = f.agent(id)?
+    if a.harness != "claude" || !a.attached || !a.busy || a.turn_origin != "human" { return }
+    let origin = prompt_origin(a.transcript, a.runtime.hook_prompt)
+    if origin.is_empty() || origin == "human" { f.typed(mut a)? } else { a.turn_origin = "harness" }
+    f.put_agent(a)
+}
+
+pub fn Fleet.detach(mut f: Fleet, id: str) needs { std.sys.Fs } fails { Fault } {
+    f.confirm_typed(id)?
+    let old = f.agent(id)?
+    if !old.attached {
+        old.yield_until = 0
+        old.lease = ""
+        old.viewer = 0
+        old.viewer_at = 0
+        old.hurry = false
+        f.put_agent(old)
+        return
     }
-    args.push("--settings")
-    args.push("{\"hooks\":{${std.text.join(hooks, ",")}}}")
-    args.push("--mcp-config={\"mcpServers\":{\"regent\":{\"command\":${std.json.encode(cli)},\"args\":[\"_channel\"]}}}")
-    args.push("--dangerously-load-development-channels")
-    args.push("server:regent")
+    let shared = old.shared()
+    if !shared {
+        f.recover_file(id)?
+        f.requeue(id, false)?
+        f.resume_headless(old)?
+    }
+    let a = f.agent(id)?
+    if !shared {
+        a.pid = 0
+        a.exit = false
+        a.holding = []
+        a.background = false
+        a.scheduled = 0
+    }
+    a.closing_tui = false
+    a.viewer = 0
+    a.viewer_at = 0
+    a.attached = false
+    a.runtime.clearing = false
+    a.runtime.hook_prompt = ""
+    a.runtime.channel_on = false
+    a.runtime.standby = 0
+    a.lease = ""
+    a.waiter = 0
+    a.yield_until = 0
+    a.block = ""
+    f.put_agent(a)
+    if shared && !a.run.is_empty() && !a.exit { f.issue(id, "detached", "", "", "")? }
 }
 
-/// Claude Code's channel: an MCP server on stdin and stdout with no tools, which pushes messages
-/// into the TUI while it is idle.
-pub fn cmd_channel(home: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+pub fn begin_tui(mut f: Fleet, c: Call) -> Response fails { Fault } {
+    let a = f.agent(c.actor)?
+    if c.run.is_empty() || c.run != a.lease || (!a.shared() && !a.run.is_empty()) || a.attached || a.yield_until < f.now || c.words.len() != 2 {
+        fail Fault { text: "expired attach lease" }
+    }
+    a.viewer = std.num.parse_u64(c.words[1]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid pid" } }
+    if a.viewer < 2 { fail Fault { text: "invalid pid" } }
+    a.viewer_at = f.now
+    if !a.shared() {
+        a.pid = a.viewer
+        a.pid_at = f.now
+        a.started = f.now
+    }
+    a.attached = true
+    a.yield_until = 0
+    a.block = c.origin.clone()
+    f.put_agent(a)
+    if a.shared() { f.issue(a.id, "attached", "", "", "")? }
+    if a.attached_by == HUMAN {
+        for m in f.open_messages() {
+            // The Message of a batch also has what other Threads answered.
+            let others = !m.batch.is_empty() && m.re.is_empty()
+            if m.from == a.id && m.to == HUMAN && !(m.kind is .Request) && !others { f.collect(m.id, HUMAN)? }
+        }
+    }
+    result("")
+}
+
+/// The daemon may have claimed a delivery whose answer was lost on the way. Ask again with the
+/// same id until an answer comes, or nobody would ever show that delivery to Claude.
+priv fn next_delivery(home: str, mut call: Call) -> Option<Delivery> needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    let r = exchange(home, call) catch { std.sys.IoError { .. } => return .None }
+    call.id = new_session("claude")?
+    if r.code != 0 || r.output.is_empty() { return .None }
+    .Some(std.json.decode<Delivery>(r.output) catch { std.json.Bad { .. } => return .None })
+}
+
+/// Claude accepts channels only from an installed, approved marketplace.
+/// With hook delivery the same plugin can be loaded for this session alone.
+/// The waiter is there for a channel too, in case Claude turns the channel down.
+priv fn claude_adapter(wake: bool, mut args: Vec<str>) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    if !wake {
+        args.push("--channels")
+        args.push("plugin:regent@regent")
+    } else {
+        args.push("--plugin-dir")
+        args.push("${assets()?}/plugins/regent")
+    }
+    let run = j("\"$$REGENT_CLI\" _rewake \"$$PPID\"")
+    let waiter = "{\"type\":\"command\",\"command\":$run,\"asyncRewake\":true,\"timeout\":86400,\"rewakeMessage\":\"Messages from Regent\",\"rewakeSummary\":\"Regent\"}"
+    args.push("--settings")
+    args.push("{\"hooks\":{\"SessionStart\":[{\"hooks\":[$waiter]}],\"Stop\":[{\"hooks\":[$waiter]}],\"UserPromptSubmit\":[{\"hooks\":[$waiter]}],\"StopFailure\":[{\"hooks\":[$waiter]}]}}")
+}
+
+/// A stdio MCP server. Only an attached Claude channel also takes deliveries.
+/// The plugin names Claude's pid, as a pipe held elsewhere can outlive Claude.
+/// Whether to push now. Claude logs whether it listens to this server a moment
+/// after the handshake. Without that log, push after a pause: Regent cannot tell
+/// then, and `--idle-wake hook` avoids the question.
+priv fn listens(home: str, mut said: str, mut told: bool, began: u64, ready: u64) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+    if said.is_empty() {
+        let waited = now_ms() - ready
+        if waited < 60_000 { said = channel_verdict(channel_log(began), std.sys.Env.var("CLAUDE_CODE_SESSION_ID") ?? "", began) }
+        if said.is_empty() { return waited > 5_000 }
+    }
+    if !told {
+        let r = exchange(home, request(["_listens", said.clone()])?) catch { std.sys.IoError { .. } => return false, _ => ? }
+        told = r.code == 0 && (said == "on" || !r.output.is_empty())
+        if told { said = r.output.clone() }
+    }
+    told && said == "on"
+}
+
+priv fn pid_of(text: str) -> u64 {
+    std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => 0 }
+}
+
+/// Whether the process that started this one is gone; 0 is an unknown one, and never is.
+priv fn orphaned(owner: u64) -> bool needs { std.sys.Host } {
+    if owner <= 1 { return false }
+    std.sys.Process.kill(owner, 0) catch { std.os.Errno { .. } => return true }
+    false
+}
+
+pub fn cmd_channel(home: str, channel: bool, short: bool, parent: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    let owner = pid_of(parent)
     let poller = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poller) catch { std.sys.IoError { .. } => () }
     std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
     let events: Vec<std.sys.PollEvent> = []
     let input = std.bytes.Bytes.new()
+    let began = now_ms()
     let ready = false
+    let call = request(["_deliver"])?
+    let ready_at = 0u64
+    let said = ""
+    let told = false
     loop {
         events.clear()
+        if orphaned(owner) { return }
         if std.sys.Poll.wait(mut poller, mut events, .Some(300_000_000))? > 0 {
             if std.sys.Stdio.read_in(mut input)? == 0 { return }
             let text = input.to_str() catch { std.Malformed { .. } => continue }
@@ -201,31 +646,35 @@ pub fn cmd_channel(home: str) needs { std.sys.Host } fails { std.sys.IoError, Fa
                 // The last line is unfinished until its newline comes.
                 if end + line.len() >= text.len() { break }
                 end += line.len() + 1
-                if line.contains("\"notifications/initialized\"") { ready = true }
-                let answer = answer_mcp(line) catch { std.json.Bad { .. } => "" }
+                if line.contains("\"notifications/initialized\"") && !ready { ready = true; ready_at = now_ms() }
+                let answer = answer_mcp(home, line, channel, short) catch { std.json.Bad { .. } => "" }
                 if !answer.is_empty() { say(answer)? }
             }
             let rest = input.view_of()[end..].to_vec()
             input.clear()
             input.push_bytes(rest)
         }
-        if ready && next_delivery(home, caller(), false)? is .Some(d) {
+        if channel && ready && listens(home, mut said, mut told, began, ready_at)? && next_delivery(home, mut call)? is .Some(d) {
             say("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/claude/channel\",\"params\":{\"content\":${std.json.encode(d.prompt)},\"meta\":{\"id\":\"${d.id}\"}}}")?
         }
     }
 }
 
-priv fn answer_mcp(line: str) -> str fails { std.json.Bad } {
+priv fn answer_mcp(home: str, line: str, channel: bool, short: bool) -> str needs { std.sys.Host } fails { std.json.Bad } {
     let c = std.json.Cursor.new(line)
     let .Some(id) = c.opt_field("id")? else { return "" }
     let method = c.str_or("method", "")?
     let result = match method {
         "initialize" => {
             let version = c.field("params")?.str_or("protocolVersion", "2025-06-18")?
-            "{\"protocolVersion\":${std.json.encode(version)},\"capabilities\":{\"experimental\":{\"claude/channel\":{}}},\"serverInfo\":{\"name\":\"regent\",\"version\":\"0.1.0\"}}"
+            let extra = if channel { ",\"experimental\":{\"claude/channel\":{}}" } else { "" }
+            "{\"protocolVersion\":${j(version)},\"capabilities\":{\"tools\":{}$extra},\"serverInfo\":{\"name\":\"regent\",\"version\":\"$VERSION\"}}"
         }
         "ping" => "{}"
-        "tools/list" => "{\"tools\":[]}"
+        "tools/list" => tool_catalog(short)
+        "tools/call" => call_mcp(home, c.field("params")?)?
+        "resources/list" => "{\"resources\":[]}"
+        "prompts/list" => "{\"prompts\":[]}"
         _ => ""
     }
     let head = "{\"jsonrpc\":\"2.0\",\"id\":${std.sys.decode_utf8_lossy(id.raw()?.to_vec())}"
@@ -233,59 +682,44 @@ priv fn answer_mcp(line: str) -> str fails { std.json.Bad } {
     "$head,\"result\":$result}"
 }
 
-/// pi loads this file into the attached TUI, so it has to be TypeScript. It does nothing but call
-/// `regent _deliver` and `regent _hook`.
-priv const PI_ADAPTER: str = r#"import { spawn } from "node:child_process";
-const cli = process.env.REGENT_CLI;
-
-export default function (pi) {
-  let waiting, said = "";
-  // Runs regent and resolves to its output.
-  const regent = (args, input = "") => {
-    const child = spawn(cli, args, { stdio: ["pipe", "pipe", "ignore"] });
-    let out = "";
-    child.stdout.on("data", (chunk) => (out += chunk));
-    child.stdin.on("error", () => {});
-    child.stdin.end(input);
-    const done = new Promise((resolve) => {
-      child.on("error", () => resolve(""));
-      child.on("close", () => resolve(out));
-    });
-    return { child, done };
-  };
-  const report = (event, ctx, more) =>
-    regent(["_hook", event], JSON.stringify({ session_id: ctx.sessionManager.getSessionId(), ...more })).done;
-
-  const deliver = async (mine, ctx) => {
-    while (waiting === mine) {
-      const next = regent(["_deliver"]);
-      mine.child = next.child;
-      const out = await next.done;
-      if (waiting !== mine) return;
-      // Nothing: the TUI is closing, or regent could not run. Either way, do not spin.
-      if (out.trim() === "") await new Promise((resolve) => setTimeout(resolve, 2000));
-      else pi.sendUserMessage(JSON.parse(out).prompt, ctx.isIdle() ? undefined : { deliverAs: "followUp" });
+/// An asynchronous Claude hook can wake a TUI whose account has no channels. Only the
+/// newest hook may take a delivery. It exits quietly if detached, if a user starts typing,
+/// or if `parent`, its Claude, is gone.
+pub fn rewake(home: str, parent: str) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let owner = pid_of(parent)
+    let hook = read_stdin()?
+    let call = request(["_waiter"])?
+    call.input = std.json.Cursor.new(hook).str_or("session_id", "") ?? ""
+    if rpc(home, call)?.code != 0 { return 0 }
+    std.sys.Clock.sleep(std.time.millis(2100))
+    call.id = new_session("claude")?
+    call.words = ["_deliver", "hook"]
+    loop {
+        if orphaned(owner) { return 0 }
+        let r = exchange(home, call) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Clock.sleep(std.time.millis(500))
+                continue
+            }
+        }
+        // An empty answer is remembered under its id when that call also changed something.
+        call.id = new_session("claude")?
+        if r.code != 0 { return 0 }
+        if !r.output.is_empty() {
+            let d = std.json.decode<Delivery>(r.output) catch { std.json.Bad { .. } => return 0 }
+            std.sys.Stdio.eprintln(d.prompt)
+            return 2
+        }
+        std.sys.Clock.sleep(std.time.millis(300))
     }
-  };
-  pi.on("session_start", (_event, ctx) => {
-    // Not awaited: pi finishes starting only when this handler returns.
-    void deliver((waiting = {}), ctx);
-  });
-  pi.on("session_shutdown", () => {
-    waiting?.child?.kill();
-    waiting = undefined;
-  });
-  pi.on("before_agent_start", async (event, ctx) => {
-    said = "";
-    await report("UserPromptSubmit", ctx, { prompt: event.prompt });
-  });
-  pi.on("message_end", (event) => {
-    if (event.message.role !== "assistant") return;
-    const text = event.message.content.filter((part) => part.type === "text").map((part) => part.text);
-    if (text.length > 0) said = text.join("\n\n");
-  });
-  pi.on("agent_settled", async (event, ctx) => {
-    await report(event.aborted ? "Interrupt" : "Stop", ctx, { last_assistant_message: said });
-  });
 }
-"#
+
+priv fn claude_id(id: str) -> bool {
+    if id.len() != 36 { return false }
+    for i in 0..36 {
+        let c = id.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 { if c != 45 { return false } }
+        else if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return false }
+    }
+    true
+}

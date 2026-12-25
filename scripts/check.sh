@@ -5,9 +5,10 @@ set -eu
 cd "$(dirname "$0")/.."
 blood=$(scripts/blood.sh)
 mkdir -p build
+scripts/dependencies.sh
 "$blood" check
 "$blood" lint
-"$blood" build -o build/regent
+scripts/build.sh
 "$blood" test & unit=$!
 tests/e2e.sh build/regent & e2e=$!
 status=0

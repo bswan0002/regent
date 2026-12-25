@@ -1,0 +1,130 @@
+namespace regent
+
+/// Only the driver and its native session change hands. The Thread, tree position,
+/// workspace, mail, permission history and outstanding Requests retain their ids.
+@derive(std.Json)
+pub struct Driver {
+    pub harness: str
+    pub session: str
+    pub born: bool
+    pub transcript: str = ""
+    pub tip: FileTip = FileTip {}
+    pub consumed: bool = false
+    pub model: str
+    pub effort: str
+    pub effort_cleared: bool = false
+    pub permission: str
+    pub account: str
+    pub args: Vec<str>
+    pub command: Vec<str>
+    pub grants: Vec<str>
+}
+
+pub fn Agent.native(a: Agent) -> bool { a.harness != "exec" && a.harness != "none" }
+
+pub fn Agent.driver(a: Agent) -> Driver {
+    Driver {
+        harness: a.harness.clone(), session: a.session.clone(), born: a.born,
+        tip: a.tip.clone(), transcript: a.transcript.clone(), consumed: a.consumed,
+        model: a.model.clone(), effort: a.effort.clone(), effort_cleared: a.effort_cleared, permission: a.permission.clone(),
+        account: a.account.clone(), args: a.args.clone(), command: a.command.clone(), grants: a.grants.clone()
+    }
+}
+
+pub fn Agent.switch_to(mut a: Agent, d: Driver) {
+    a.harness = d.harness.clone()
+    a.session = d.session.clone()
+    a.born = d.born
+    a.tip = d.tip.clone()
+    a.transcript = d.transcript.clone()
+    a.consumed = d.consumed
+    a.lost = false
+    a.conflict = false
+    a.model = d.model.clone()
+    a.effort = d.effort.clone()
+    a.effort_cleared = d.effort_cleared
+    a.permission = d.permission.clone()
+    a.account = d.account.clone()
+    a.args = d.args.clone()
+    a.command = d.command.clone()
+    a.grants = d.grants.clone()
+    a.diagnostic = ""
+    a.trouble = ""
+    a.restart = false
+    a.exit = !a.run.is_empty()
+    a.failed_resumes = 0
+}
+
+pub fn Fleet.swap(mut f: Fleet, mut a: Agent, old: Agent, brief: bool) fails { Fault } {
+    if !old.turn.is_empty() || !old.reclaim.is_empty() || old.busy || old.attached || old.once || !old.lease.is_empty() ||
+        !old.layout_job.is_empty() || !old.barrier.is_empty() || !old.holding.is_empty() || old.yield_until > f.now {
+        fail Fault { text: "wait until the thread is idle and headless" }
+    }
+    let target = a.driver()
+    if brief {
+        if !old.native() || !a.native() || old.stopped || f.paused(old.account) || old.backup is .Some(_) {
+            fail Fault { text: "the current harness cannot write a brief now" }
+        }
+        let request = ask_brief(old, a.harness)
+        a.switch_to(old.driver())
+        a.exit = old.exit
+        a.target = .Some(target.clone())
+        a.brief_id = f.post(Draft { kind: .Note, from: "regent", to: a.id.clone(), body: request, category: "brief", parent: .Some("") })?
+    } else {
+        if a.native() && old.native() && a.backup is .None { a.backup = .Some(old.driver()) }
+        if !a.native() { a.backup = .None }
+        a.switch_to(target)
+    }
+    f.resolve_notice("swap/${a.id}")
+    f.record(Entry { thread: a.id.clone(), event: "harness", source: old.harness.clone(), text: target.harness.clone(),
+        status: if brief { "brief" } else { "changed" } })
+}
+
+pub fn Fleet.swap_failure(mut f: Fleet, a: Agent, target: str, reason: str) {
+    let summary = "${a.name} stayed on ${a.harness}. Could not switch to $target. ${clip(reason, 360)}"
+    f.notice(Alert { key: "swap/${a.id}", thread: a.id.clone(), kind: "swap-failed", summary: summary.clone(), sticky: true,
+        how: "check the harness with doctor, then set ${a.id} --harness $target" })
+    f.record(Entry { thread: a.id.clone(), event: "harness", source: target.clone(), text: summary, status: "failed" })
+}
+
+/// A fresh driver that cannot accept its first input must not consume the Request.
+/// Return the claim intact to the previous session, without a second wake charge.
+pub fn Fleet.rollback(mut f: Fleet, id: str, reason: str) -> bool fails { Fault } {
+    let a = f.agent(id)?
+    let .Some(old) = a.backup else { return false }
+    if a.attached || a.stopped || a.archived { return false }
+    let failed = a.harness.clone()
+    a.backup = .None
+    a.switch_to(old)
+    a.briefing = ""
+    f.put_agent(a)
+    f.requeue(id, false)?
+    let back = f.agent(id)?
+    back.cut = a.cut
+    f.put_agent(back)
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if !(m.state is .Queued) { continue }
+        m.resumed = false
+        m.attempts = 0
+        m.read_at = 0
+        m.delivery = "queued"
+        f.put_message(m)
+    }
+    f.swap_failure(a, failed, reason)
+    true
+}
+
+pub fn Fleet.finish_brief(mut f: Fleet, mut a: Agent, ok: bool, text: str) {
+    let .Some(target) = a.target.clone() else { return }
+    a.target = .None
+    a.brief_id = ""
+    if !ok || text.trim().is_empty() {
+        f.swap_failure(a, target.harness, if text.trim().is_empty() { "No brief was returned." } else { text.clone() })
+        return
+    }
+    f.record(Entry { thread: a.id.clone(), event: "harness", source: a.harness.clone(), text: target.harness.clone(), status: "changed" })
+    a.backup = .Some(a.driver())
+    a.switch_to(target)
+    a.briefing = brief_context(text)
+}

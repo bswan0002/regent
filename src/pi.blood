@@ -1,0 +1,397 @@
+namespace regent
+
+// pi's RPC is a JSON line stream. Keep the input queue and the partial output line
+// separate so a large prompt cannot starve tool results or interruption.
+/// An input handed to pi. Its RPC names no input when it reads one, so the text and the time
+/// pi created the message say which it was.
+pub struct PiInput {
+    pub receipt: str
+    pub text: str
+    pub steer: bool = false
+    pub written: u64 = 0
+    /// pi accepted it. Until then an idle pi may still be about to start on it.
+    pub answered: bool = false
+    /// An echo that fits no input may be this one, rewritten by an extension.
+    pub unsure: bool = false
+}
+
+pub struct Pi {
+    pub turn: Turn = Turn {}
+    agent: Agent
+    model: str = ""
+    session: str = ""
+    ready: bool = false
+    pub waiting: Vec<PiInput> = []
+    /// Inputs that wait for pi's list of skills, in order.
+    held: Vec<Action> = []
+    list_until: u64 = 0
+    running: bool = false
+    /// The run answers a delivery. An extension can start one by itself.
+    own: bool = false
+    begun: bool = false
+    settled: bool = false
+    interrupted: bool = false
+    probe: bool = false
+    probe_at: u64 = 0
+    probes: u64 = 0
+    queue: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+}
+
+priv fn Pi.write(mut pi: Pi, line: str) {
+    pi.queue.push_str(line)
+    pi.queue.push_byte('\n')
+}
+
+/// Take what a user message echoes off the list. Two that fit leave both unresolved.
+pub fn Pi.echoed(mut pi: Pi, text: str, created: u64) -> str {
+    let fits = [i.receipt.clone() for i in pi.waiting if (created == 0 || created >= i.written) && pi_echo(i.text, text)]
+    if fits.len() == 1 {
+        pi.taken(fits[0])
+        return fits[0].clone()
+    }
+    for i in mut pi.waiting {
+        if (created == 0 || created >= i.written) && (fits.is_empty() || fits.contains(i.receipt)) {
+            if !i.steer && !i.unsure { pi.turn = Turn {} }
+            i.unsure = true
+        }
+    }
+    ""
+}
+
+/// pi read this input. What an extension's run said before it is no answer to it.
+priv fn Pi.taken(mut pi: Pi, receipt: str) {
+    if (pi.waiting.any { i => i.receipt == receipt && !i.steer }) { pi.turn = Turn {} }
+    pi.forget(receipt)
+}
+
+priv fn Pi.forget(mut pi: Pi, receipt: str) {
+    pi.waiting = [i.clone() for i in pi.waiting if i.receipt != receipt]
+}
+
+/// pi runs /skill:name itself, but passes a name it lacks to the model as bare text. An extension
+/// command or a prompt template can have that name too.
+pub fn pi_has_skill(list: std.json.Cursor, pick: Mention) -> bool fails { std.json.Bad } {
+    let .Some(items) = list.opt_field("commands")? else { return false }
+    let found = 0u64
+    let same = false
+    while items.next_elem()? is .Some(item) {
+        if item.str_or("name", "")? != "skill:${pick.target}" { continue }
+        found += 1
+        let path = if item.opt_field("sourceInfo")? is .Some(info) { info.str_or("path", "")? } else { "" }
+        same = item.str_or("source", "")? == "skill" && (pick.path.is_empty() || pick.path == path)
+    }
+    found == 1 && same
+}
+
+priv fn Pi.submit(mut pi: Pi, action: Action, native: bool) needs { std.sys.Clock } {
+    let steer = action.op == "steer"
+    let text = if native { action.skills.native.clone() } else { action.text.clone() }
+    pi.write("{\"id\":${j(action.data)},\"type\":\"prompt\",\"message\":${j(text)},\"streamingBehavior\":\"${if steer { "steer" } else { "followUp" }}\"}")
+    pi.waiting.push(PiInput { receipt: action.data.clone(), text, steer, written: now_ms() })
+}
+
+/// Send what waited for the list. Without one every skill goes as ordinary text.
+priv fn Pi.release(mut pi: Pi, list: Option<std.json.Cursor>) needs { std.sys.Clock } {
+    pi.list_until = 0
+    for action in std.mem.take(mut pi.held) {
+        let native = if list is .Some(data) && action.skills.selected.len() == 1 && !action.skills.native.is_empty() {
+            pi_has_skill(data, action.skills.selected[0]) catch { std.json.Bad { .. } => false }
+        } else { false }
+        pi.submit(action, native)
+    }
+}
+
+priv fn Pi.abort(mut pi: Pi) {
+    pi.write("{\"id\":\"clear\",\"type\":\"clear_queue\"}")
+    pi.write("{\"id\":\"abort\",\"type\":\"abort\"}")
+}
+
+priv fn Pi.action(mut pi: Pi, mut link: Link, action: Action) -> bool needs { std.sys.Host } fails { Fault } {
+    match action.op {
+        "close" => return false
+        "prompt" | "steer" => {
+            if !pi.running {
+                pi.start(true)
+            }
+            if action.skills.native.is_empty() && pi.held.is_empty() { pi.submit(action, false) }
+            else {
+                pi.held.push(action.clone())
+                if pi.list_until == 0 {
+                    pi.list_until = now_ms() + 10_000
+                    pi.write("{\"id\":\"skills\",\"type\":\"get_commands\"}")
+                }
+            }
+        }
+        "interrupt" => {
+            pi.interrupted = true
+            for held in std.mem.take(mut pi.held) { link.send("dropped", held.data, "", "")? }
+            pi.list_until = 0
+            pi.abort()
+        }
+        "settings" => {
+            let level = if action.text.is_empty() { pi.default_thinking() } else { action.text.clone() }
+            pi.write("{\"id\":\"effort\",\"type\":\"set_thinking_level\",\"level\":${j(level)}}")
+        }
+        "" => ()
+        _ => fail Fault { text: "pi: unknown action ${action.op}" }
+    }
+    true
+}
+
+priv fn Pi.start(mut pi: Pi, own: bool) {
+    pi.turn = Turn {}
+    pi.running = true
+    pi.own = own
+    pi.begun = false
+    pi.settled = false
+    pi.interrupted = false
+}
+
+/// pi's answer to a prompt. A refusal has read nothing, and an input an extension handled starts no run.
+priv fn Pi.answered(mut pi: Pi, mut link: Link, receipt: str, how: str, error: str) needs { std.sys.Host } fails { Fault } {
+    let steer = false
+    for i in mut pi.waiting {
+        if i.receipt == receipt { i.answered = true; steer = i.steer }
+    }
+    if how == "refused" || how == "handled" {
+        if how == "handled" { pi.taken(receipt) } else { pi.forget(receipt) }
+        pi.probes = 0
+        pi.probe = true
+        if how == "handled" { link.send("read", receipt, "", "")?; return }
+        link.send("activity", "", "pi refused an input: $error", "")?
+        if steer || pi.begun || !pi.waiting.is_empty() || !pi.held.is_empty() { link.send("dropped", receipt, "", "")? }
+        else {
+            link.send("unread", receipt, "", "")?
+            pi.turn.error = error.clone()
+        }
+        return
+    }
+    // The abort came while pi still prepared this input, so it found nothing to stop.
+    if pi.interrupted { pi.abort() }
+    if pi.settled && how == "queued" { pi.probes = 0; pi.probe = true }
+}
+
+/// Idle in a get_state answer ends the turn, unless pi still owes an answer to an input.
+priv fn Pi.settle(mut pi: Pi, mut link: Link, state: std.json.Cursor) needs { std.sys.Host } fails { std.json.Bad, Fault } {
+    if state.bool_or("isStreaming", false)? || state.bool_or("isCompacting", false)? || state.u64_or("pendingMessageCount", 0)? > 0 {
+        if pi.probes < 3 { pi.probe_at = now_ms() + 100; pi.probes += 1 }
+        return
+    }
+    if !pi.held.is_empty() || (pi.waiting.any { i => !i.answered }) { return }
+    let file = state.str_or("sessionFile", "")?
+    if !file.is_empty() && file != pi.session {
+        link.send("session", "", file, "")?
+        pi.session = file
+    }
+    if !pi.own {
+        // A delivery sent while the extension's run ended belongs to the next run, not this one.
+        let next = link.poll()?
+        if next.op == "prompt" { pi.probes = 0; pi.probe_at = now_ms() + 100; return }
+    }
+    for i in pi.waiting {
+        if i.steer { link.send(if i.unsure { "unknown" } else { "dropped" }, i.receipt, "", "")? }
+    }
+    let failed = !pi.turn.error.is_empty()
+    let op = if pi.interrupted { "interrupted" } else if failed && pi_limit(pi.turn.error) { "limit" } else if failed { "failed" } else { "final" }
+    link.send(op, "", if failed { pi.turn.error.clone() } else { pi.turn.text.clone() }, "")?
+    pi.probe_at = 0
+    pi.waiting = []
+    pi.running = false
+    pi.interrupted = false
+    pi.probe = false
+}
+
+priv fn Pi.handle(mut pi: Pi, mut link: Link, line: str) needs { std.sys.Host } fails { std.json.Bad, Fault, std.sys.IoError } {
+    let c = std.json.Cursor.new(line)
+    let event = c.str_or("type", "")?
+    if event == "response" {
+        let cmd = c.str_or("command", "")?
+        let ok = c.bool_or("success", false)?
+        if cmd == "prompt" {
+            let how = if !ok { "refused" } else if c.opt_field("data")? is .Some(d) && d.kind()? is .Object { d.str_or("disposition", "started")? } else { "started" }
+            return pi.answered(mut link, c.str_or("id", "")?, how, c.str_or("error", "no reason given")?)?
+        }
+        if cmd == "get_commands" {
+            pi.release(if ok { c.opt_field("data")? } else { .None })
+            return
+        }
+        if !ok {
+            if cmd == "clear_queue" { return }
+            let error = c.str_or("error", "pi rejected $cmd")?
+            if cmd == "set_thinking_level" { link.send("deferred", "", error, "")?; return }
+            fail Fault { text: error }
+        }
+        if cmd == "abort" && pi.interrupted { pi.probes = 0; pi.probe = true }
+        if cmd != "get_state" { return }
+        let data = c.field("data")?
+        if data.opt_field("model")? is .Some(current) && current.kind()? is .Object {
+            let provider = current.str_or("provider", "")?
+            let id = current.str_or("id", "")?
+            if !provider.is_empty() && !id.is_empty() { pi.model = "$provider/$id" }
+        }
+        if pi.ready {
+            if pi.running { pi.settle(mut link, data)? }
+            return
+        }
+        pi.session = data.str_or("sessionFile", "")?
+        if pi.session.is_empty() { fail Fault { text: "pi reported no session file. Regent cannot run pi with --no-session." } }
+        if pi.agent.effort_cleared {
+            let level = pi.default_thinking()
+            pi.write("{\"id\":\"effort\",\"type\":\"set_thinking_level\",\"level\":${j(level)}}")
+        }
+        link.send("session", "", pi.session, "")?
+        if !pi.model.is_empty() { link.send("model", "", pi.model, "")? }
+        pi.ready = true
+        return
+    }
+    match event {
+        "agent_start" => {
+            pi.settled = false
+            if !pi.running { pi.start(false) }
+            if !pi.begun { link.send(if pi.own { "begun" } else { "autonomous" }, "", "", "")? }
+            pi.begun = true
+        }
+        "agent_settled" | "compaction_end" => {
+            if event == "compaction_end" && c.opt_field("result")? is .Some(r) && r.kind()? is .Object { link.send("compacted", "", "", "")? }
+            if event == "agent_settled" { pi.settled = true }
+            pi.interrupted = pi.interrupted || c.bool_or("aborted", false)?
+            pi.probes = 0
+            pi.probe = pi.running
+        }
+        "message_start" => {
+            let message = c.field("message")?
+            if message.str_or("role", "")? != "user" { return }
+            let uid = if message.opt_field("timestamp")? is .Some(t) { "pi:${raw_json(t)?}" } else { "" }
+            let found = pi.echoed(native_text(message)?, message.u64_or("timestamp", 0)?)
+            if !found.is_empty() { let _ = link.send("read", found, uid, "")? }
+        }
+        "message_update" => {
+            if c.opt_field("assistantMessageEvent")? is .Some(e) && e.str_or("type", "")? == "text_delta" {
+                link.stream("pi", e.str_or("delta", "")?)?
+            }
+        }
+        "message_end" => {
+            let message = c.field("message")?
+            if message.str_or("role", "")? != "assistant" { return }
+            let before = pi.turn.text.clone()
+            let shown = read_line("pi", line, mut pi.turn)
+            if !shown.is_empty() { say(shown)? }
+            if message.str_or("stopReason", "")? == "aborted" { pi.interrupted = true }
+            // The answer is the last text of the run. A closing message can have none. Tool calls
+            // have events of their own.
+            if pi.turn.text.is_empty() { pi.turn.text = before }
+            else { let _ = link.send("text", "", pi.turn.text, "")? }
+        }
+        "tool_execution_start" => {
+            let detail = if c.opt_field("args")? is .Some(v) { std.sys.decode_utf8_lossy(v.raw()?.to_vec()) } else { "" }
+            let _ = link.send("tool", c.str_or("toolCallId", "")?, c.str_or("toolName", "tool")?, detail)?
+        }
+        "tool_execution_end" => { let _ = link.send("tool-end", c.str_or("toolCallId", "")?, "tool complete", "")? }
+        "extension_ui_request" => {
+            let id = c.str_or("id", "")?
+            let method = c.str_or("method", "")?
+            if !id.is_empty() && (["select", "confirm", "input", "editor"].any { k => k == method }) {
+                pi.write("{\"type\":\"extension_ui_response\",\"id\":${std.json.encode(id)},\"cancelled\":true}")
+                let _ = link.send("dialog", "", method, c.str_or("title", "")?)?
+            }
+        }
+        _ => ()
+    }
+}
+
+pub fn drive_pi(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let a = info.agent.clone()
+    if a.born && (!std.sys.Fs.exists(a.session)? || std.sys.Fs.stat(a.session)?.len == 0) {
+        fail Fault { text: "pi session is missing: ${a.session}" }
+    }
+    let args: Vec<str> = ["--mode", "rpc", "--session", a.session.clone()]
+    settings(a, info.instructions, mut args)
+    args.push("--extension")
+    args.push("${assets()?}/adapters/pi.ts")
+    let cli = std.sys.Process.self_path()?
+    let cmd = watched(cli, guard_path(link.home, a.run), Launch { program: "pi", args })
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = child_env(link.home, a)
+    env.push("REGENT_CLI=$cli")
+    cmd.env = .Some(move env)
+    let errors = "${link.home}/logs/${a.id}.err"
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .File { path: errors.clone() }, own_group: true, reset_sigpipe: true
+    })?
+    defer std.sys.IoChild.abort(move child)
+    let pi = Pi { agent: a.clone(), model: a.model.clone() }
+    pi.write("{\"type\":\"get_state\",\"id\":\"ready\"}")
+    let buf = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let deadline = now_ms() + 30_000
+    let poll_at = 0u64
+    loop {
+        if !pi.ready && now_ms() > deadline { fail Fault { text: "pi did not answer get_state: ${tail(errors)?}" } }
+        if pi.list_until != 0 && now_ms() > pi.list_until { pi.release(.None) }
+        if pi.probe || (pi.probe_at != 0 && now_ms() >= pi.probe_at) {
+            pi.probe_at = 0
+            pi.write("{\"type\":\"get_state\",\"id\":\"settle\"}")
+            pi.probe = false
+        }
+        if pi.sent < pi.queue.len() {
+            pi.sent += child.write_some(pi.queue.view_of()[pi.sent..]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => 0
+                _ => ?
+            }
+            if pi.sent == pi.queue.len() {
+                pi.queue.clear()
+                pi.sent = 0
+            }
+        }
+        buf.clear()
+        let n = child.read_stdout_within(mut buf, if pi.queue.is_empty() { 40_000_000 } else { 1_000_000 }) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => 1u64
+            _ => ?
+        }
+        if n == 0 { fail Fault { text: "pi RPC ended: ${tail(errors)?}" } }
+        for b in buf.view_of() {
+            if b != '\n' {
+                if line.len() >= FRAME_LIMIT { fail Fault { text: "pi exceeded the event size limit" } }
+                line.push_byte(b)
+                continue
+            }
+            let text = std.sys.decode_utf8_lossy(line.view_of().to_vec())
+            line.clear()
+            pi.handle(mut link, text) catch {
+                std.json.Bad { .. } => say(clip(text, 256))?
+                _ => ?
+            }
+        }
+        if pi.ready && now_ms() >= poll_at {
+            let action = link.poll()?
+            if !pi.action(mut link, action)? { return }
+            if action.seq > 0 { link.ack = action.seq }
+            poll_at = now_ms() + (if pi.running { 40 } else { 160 })
+        }
+    }
+}
+
+priv fn thinking_setting(path: str, model: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 1_048_576) catch { std.sys.IoError { .. } => return "" }
+    let text = bytes.to_str() catch { std.Malformed { .. } => return "" }
+    try {
+        let data = std.json.Cursor.new(text)
+        if model.is_empty() { data.str_or("defaultThinkingLevel", "")? }
+        else if data.opt_field("modelThinkingLevels")? is .Some(levels) { levels.str_or(model, "")? }
+        else { "" }
+    } catch { std.json.Bad { .. } => "" }
+}
+
+priv fn Pi.default_thinking(pi: Pi) -> str needs { std.sys.Fs, std.sys.Env } {
+    let a = pi.agent.clone()
+    let profile = profile_dir(a, [])
+    for key in [pi.model.clone(), ""] {
+        for path in ["${a.dir}/.pi/settings.json", "$profile/settings.json"] {
+            if profile.is_empty() && path == "/settings.json" { continue }
+            let level = thinking_setting(path, key)
+            if !level.is_empty() { return level }
+        }
+    }
+    "medium"
+}

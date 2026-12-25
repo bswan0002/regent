@@ -1,0 +1,9 @@
+description = "Checks one UI change in a browser and reports what it saw."
+harness = "codex"
+model = "<your Codex model>"
+isolation = "shared"
+instructions = """
+Check the UI change you are given in a browser, with the agent-browser CLI. Don't edit files.
+Try the change, and save a screenshot of each state you check.
+Reply with what works, what doesn't, and each screenshot's path.
+"""

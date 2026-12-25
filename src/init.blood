@@ -1,0 +1,100 @@
+namespace regent
+
+/// Canonical input keeps echo, backspace and Ctrl-D in the terminal driver.
+pub fn ask_line(label: str, fallback: str = "") -> str needs { std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    let hint = if fallback.is_empty() { "" } else { " [$fallback]" }
+    std.sys.Stdio.write_out(std.bytes.of_str("${terminal.sanitize(label)}$hint "))?
+    let b = std.bytes.Bytes.new()
+    while b.len() < 8192 {
+        if std.sys.Stdio.read_in_max(mut b, 1)? == 0 { fail Fault { text: "setup cancelled" } }
+        if b.view_of()[b.len()-1] == 10 {
+            let s = b.to_str() catch { std.Malformed { .. } => fail Fault { text: "invalid UTF-8" } }
+            return if s.trim().is_empty() { fallback.clone() } else { s.trim() }
+        }
+    }
+    fail Fault { text: "answer too long" }
+}
+
+priv fn confirm(label: str) -> bool needs { std.sys.Stdio } fails { Fault, std.sys.IoError } {
+    loop {
+        let answer = std.text.lower(ask_line(label, "Y/n")?)
+        if answer == "y" || answer == "yes" || answer == "y/n" { return true }
+        if answer == "n" || answer == "no" { return false }
+        say("Choose y or n.")?
+    }
+}
+
+priv fn setup_plugin(home: str, interactive: bool) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if !installed_plugin(claude_config()).is_empty() { return "present" }
+    let path = std.sys.Env.var("PATH") ?? ""
+    let claude = executable("claude", path)
+    if claude.is_empty() { return "absent" }
+    if interactive && !confirm("Install the Regent plugin in Claude Code?")? { return "skipped" }
+    let root = marketplace_root()?
+    let env = clean_env()
+    for args in [[claude.clone(), "plugin", "marketplace", "add", root.clone()].to_vec(),
+                 [claude.clone(), "plugin", "install", "regent@regent"].to_vec()] {
+        let _ = run_script(Script { args: args.clone(), cwd: home.clone(), env: env.clone(), timeout_ms: 60000 })?
+    }
+    "installed"
+}
+
+priv fn project_choice(home: str, cwd: str, args: Args, interactive: bool) -> (str, str) needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let path = if args.rest.is_empty() { default_root(cwd) } else { args.rest[0].clone() }
+    if interactive && args.rest.is_empty() && !confirm("Use $path as the project root?")? { path = ask_line("Project directory")? }
+    path = expand_path(path)?
+    let root = project_root(if path.starts_with("/") { path.clone() } else { std.path.join(cwd, path) })?
+    for d in declarations(home)? {
+        if d.root == root {
+            if !d.error.is_empty() { fail Fault { text: d.error.clone() } }
+            return ("kept", std.json.encode(d))
+        }
+    }
+    let parts = root.split("/")
+    let name = parts[parts.len()-1].clone()
+    let cmd: Vec<str> = ["project", "add", "--json", root.clone()]
+    for (flag, label) in [("--name", "Project name"), ("--harness", "Default harness (claude, pi, codex or opencode)"),
+                          ("--model", "Default model"), ("--permission-mode", "Permission mode")] {
+        let value = args.get(flag) ?? ""
+        if interactive && !args.has(flag) {
+            loop {
+                value = ask_line(label, if flag == "--name" { name.clone() } else { "" })?
+                if flag == "--name" && !valid_name(value) { say("Use lowercase letters, digits, dots, dashes or underscores.")?; continue }
+                if flag == "--harness" && !value.is_empty() && !DRIVERS.split(" ").contains(value) { say(DRIVERS)?; continue }
+                if flag == "--permission-mode" && !value.is_empty() && !MODES.split(" ").contains(value) { say(MODES)?; continue }
+                break
+            }
+        }
+        if !value.is_empty() || args.has(flag) { cmd.push(flag.clone()); cmd.push(value.clone()) }
+    }
+    let response = rpc(home, request(cmd)?)?
+    if response.code != 0 { fail Fault { text: response.error.clone() } }
+    ("added", response.output)
+}
+
+pub fn initialize(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let args = parse_args(words[1..], ["--json", "-y|--yes", "--no-plugin", "--name=", "--harness=", "--model=", "--permission-mode="])?
+    let call = request(words)?
+    if call.actor.starts_with("hook:") { fail Fault { text: "a hook cannot set up Regent" } }
+    if args.rest.len() > 1 || !args.after.is_empty() { fail Fault { text: "choose one project directory" } }
+    let json = args.has("--json")
+    let interactive = !json && !args.has("--yes") && std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    let (outcome, project) = project_choice(home, call.cwd, args, interactive)?
+    let error = ""
+    let plugin = if args.has("--no-plugin") { "skipped" } else {
+        setup_plugin(home, interactive) catch {
+            Fault { text } => { error = text; "failed" }
+            std.sys.IoError { kind, .. } => { error = "Could not install plugin ($kind)"; "failed" }
+        }
+    }
+    let report = health(home, false)?
+    if !error.is_empty() { report.add("plugin-setup", "fail", error, "Check the Claude plugin command and retry regent init.") }
+    if json {
+        say("{\"project\":{\"outcome\":${j(outcome)},\"declaration\":$project},\"plugin\":{\"outcome\":${j(plugin)}},\"doctor\":${std.json.encode(report)}}")?
+    } else {
+        let file = std.json.Cursor.new(project).str_or("file", "") ?? ""
+        say("Project $outcome  $file\nClaude plugin $plugin")?
+        print_health(report)?
+    }
+    if report.ok { 0 } else { 1 }
+}

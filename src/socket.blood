@@ -1,0 +1,254 @@
+namespace regent
+
+// A connection carries one request and one response. No shell quoting or terminal state crosses
+// this boundary. Reuse a call id when reconnecting after an ambiguous write.
+pub const PROTOCOL: u64 = 1
+pub const VERSION: str = "0.2.0"
+
+@derive(std.Json)
+pub struct Call {
+    pub mentions: Vec<Mention> = []
+    pub protocol: u64 = 1
+    pub id: str = ""
+    pub words: Vec<str> = []
+    pub cwd: str = ""
+    pub actor: str = "human"
+    pub run: str = ""
+    pub shell: str = ""
+    pub proof: str = ""
+    pub message: str = ""
+    pub input: str = ""
+    pub origin: str = ""
+    pub pid: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Response {
+    pub again: bool = false
+    pub work: Vec<str> = []
+    pub format: str = ""
+    pub code: u8 = 0
+    pub output: str = ""
+    pub error: str = ""
+}
+
+pub fn result(text: str) -> Response { Response { output: text.clone() } }
+pub fn problem(text: str) -> Response { Response { code: 1, error: text.clone() } }
+
+/// Nothing went wrong and nothing was done: a TUI in use, a Thread with work, a wait that ran out.
+/// Hooks run `regent detach X || [ $? -eq 2 ]`, so no failure may end with this code.
+pub fn declined(text: str) -> Response { Response { code: 2, error: text.clone() } }
+
+/// The same call once more, in the words the daemon gave if it gave any.
+pub fn Call.repeat(mut c: Call, r: Response) needs { std.sys.Random } fails { std.os.Errno } {
+    c.id = new_session("claude")?
+    if !r.output.is_empty() { c.words = std.json.decode<Vec<str>>(r.output) catch { std.json.Bad { .. } => c.words.clone() } }
+}
+
+/// Small enough for Darwin's sockaddr_un even with a long TMPDIR or a deep worktree.
+/// The locator lives in the private store. Only the daemon under the ownership lock replaces it.
+pub const SOCKET_LIMIT: u64 = 80
+
+pub fn socket_path(home: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if home.len() < SOCKET_LIMIT { return "$home/api.sock" }
+    let path = std.sys.Fs.read_text("$home/endpoint") catch {
+        std.Malformed { .. } => fail std.sys.io(.Invalid, "$home/endpoint")
+        _ => ?
+    }
+    let dir = std.path.parent(path) ?? ""
+    if dir.len() != 48 || !dir.starts_with("/tmp/regent-") || path != "$dir/api.sock" {
+        fail std.sys.io(.Invalid, "$home/endpoint")
+    }
+    for i in 12..48 {
+        let c = dir.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-') { fail std.sys.io(.Invalid, "$home/endpoint") }
+    }
+    path
+}
+
+pub fn bind_api(home: str) -> std.os.Fd needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    if home.len() >= SOCKET_LIMIT && !std.sys.Fs.exists("$home/endpoint")? {
+        let dir = "/tmp/regent-${new_session("claude")?}"
+        std.sys.Fs.create_dir_mode(dir, 0o700)?
+        std.sys.Fs.write_durable("$home/endpoint", "$dir/api.sock", .Ordered)?
+    }
+    let path = socket_path(home)?
+    if home.len() >= SOCKET_LIMIT {
+        let dir = std.path.parent(path) ?? ""
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700)? }
+        let st = std.sys.Fs.lstat(dir)?
+        if !(st.kind is .Dir) || (st.mode & 0o077) != 0 { fail std.sys.io(.Denied, dir) }
+    }
+    if std.sys.Fs.exists(path)? {
+        let st = std.sys.Fs.lstat(path)?
+        if (st.mode & 0xf000) != 0xc000 { fail std.sys.io(.Invalid, "refusing to replace a non-socket at $path") }
+        std.sys.Fs.remove(path)?
+    }
+    std.sys.Unix.listen(path, 128)?
+}
+
+pub fn wait_fd(fd: std.os.Fd, write: bool, ms: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let p = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut p) catch { std.sys.IoError { .. } => () }
+    let interest = if write { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable) }
+    std.sys.Poll.register_fd(mut p, fd.borrow(), std.sys.Token { raw: 1 }, interest)?
+    let ready: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.wait(mut p, mut ready, .Some(ms * 1_000_000))? > 0
+}
+
+const FRAME_LIMIT: u64 = 32 * 1024 * 1024
+
+pub fn get_frame(fd: std.os.Fd, timeout: u64) -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    let deadline = now_ms() + timeout
+    loop {
+        let n = std.sys.Net.recv(fd, mut b) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                let now = now_ms()
+                if now >= deadline || !wait_fd(fd, false, deadline - now)? { fail std.sys.io(.TimedOut, "reading frame") }
+                continue
+            }
+            _ => ?
+        }
+        if n == 0 { fail std.sys.io(.BrokenPipe, "peer closed") }
+        if b.len() > FRAME_LIMIT { fail std.sys.io(.Invalid, "frame too large") }
+        if b.view_of()[b.len() - 1] == '\n' { break }
+    }
+    b.to_str() catch { _ => fail std.sys.io(.Invalid, "bad frame") }
+}
+
+pub fn send_frame(fd: std.os.Fd, data: str, timeout: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+    let b = bytes_of(data)
+    b.push_byte('\n')
+    send_bytes(fd, b, timeout)?
+}
+
+pub fn send_bytes(fd: std.os.Fd, b: std.bytes.Bytes, timeout: u64) needs { std.sys.Host } fails { std.sys.IoError } {
+    if b.len() > FRAME_LIMIT { fail std.sys.io(.Invalid, "frame too large") }
+    let sent = 0u64
+    let deadline = now_ms() + timeout
+    while sent < b.len() {
+        let n = std.sys.Net.send_from(fd, b, sent) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                let now = now_ms()
+                if now >= deadline || !wait_fd(fd, true, deadline - now)? { fail std.sys.io(.TimedOut, "sending frame") }
+                continue
+            }
+            _ => ?
+        }
+        if n == 0 { fail std.sys.io(.BrokenPipe, "peer closed") }
+        sent += n
+    }
+}
+
+pub fn exchange(home: str, call: Call, timeout: u64 = 65_000) -> Response needs { std.sys.Host } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.connect(socket_path(home)?)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Net.set_nonblocking(fd, true)?
+    send_frame(fd, std.json.encode(call), 5_000)?
+    let data = get_frame(fd, timeout)?
+    std.json.decode<Response>(data) catch { std.json.Bad { .. } => fail std.sys.io(.Invalid, "unexpected daemon reply") }
+}
+
+pub fn rpc(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let deadline = now_ms() + 620_000
+    loop {
+        let r = contact(home, call)?
+        if r.work.is_empty() { return r }
+        if now_ms() > deadline { return problem("work still pending, check show") }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+}
+
+pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
+    let gate = std.sys.Fs.open("$home/start.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move gate)
+    std.sys.Fs.lock(gate, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return false
+        _ => ?
+    }
+    start(home, ["_daemon"])?
+    true
+}
+
+priv fn contact(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    for i in 0..150 {
+        let response = exchange(home, call) catch {
+            std.sys.IoError { kind: .Denied, .. } => fail Fault { text: "access denied to the daemon socket under $home" }
+            std.sys.IoError { kind, path } => {
+                if kind is .Invalid || kind is .TimedOut { fail Fault { text: "$kind: $path" } }
+                if i >= 14 && call.run.is_empty() {
+                    let detail = std.sys.Fs.read_text("$home/daemon.error") ?? ""
+                    if !detail.is_empty() { return problem("daemon startup failed: $detail") }
+                }
+                // One that is closing holds the lock after its socket is gone, and a daemon started
+                // then leaves at once. Ask again now and then: a start that is not needed does the same.
+                if i % 20 == 0 && call.run.is_empty() { let _ = autostart(home)? }
+                std.sys.Clock.sleep(std.time.millis(if i < 10 { 10 } else { 50 }))
+                continue
+            }
+        }
+        return response
+    }
+    fail Fault { text: "daemon did not answer, see $home/logs/regent.log" }
+}
+
+pub fn report(r: Response, json: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if !r.error.is_empty() {
+        if json { say("{\"error\":${std.json.encode(r.error)}}")? }
+        else { std.sys.Stdio.eprintln("regent: ${r.error}") }
+    }
+    if json && r.error.is_empty() {
+        if r.output.is_empty() { say("{\"ok\":true}")? }
+        else if (try raw_json(std.json.Cursor.new(r.output))) is .Err(_) {
+            say("{\"output\":${j(r.output)}}")?
+        } else { say(r.output)? }
+    } else if !r.output.is_empty() { say(r.output)? }
+    r.code
+}
+
+pub fn request(words: [str]) -> Call needs { std.sys.Host } fails { std.os.Errno, std.sys.IoError } {
+    let credential = std.sys.Env.var_non_empty("REGENT_HOOK_CREDENTIAL") ?? ""
+    let hook = credential.split(":")
+    let thread = std.sys.Env.var_non_empty("REGENT_THREAD_ID") ?? ""
+    let agent = std.sys.Env.var_non_empty("REGENT_AGENT") ?? ""
+    let run = std.sys.Env.var_non_empty("REGENT_RUN") ?? ""
+    if !credential.is_empty() && (!thread.is_empty() || !run.is_empty() || !agent.is_empty()) { fail std.sys.io(.Denied, "mixed hook and Thread credentials") }
+    if !credential.is_empty() && (hook.len() != 2 || hook[0].is_empty() || hook[1].is_empty()) { fail std.sys.io(.Denied, "invalid hook credential") }
+    let internal = words[0].starts_with("_") || words[0] == "tools"
+    let shell = ""
+    let proof = ""
+    if !internal && (!thread.is_empty() || !run.is_empty()) {
+        for (driver, key, mark) in [
+            ("pi", "PI_SESSION_FILE", "PI_SESSION_ID")
+            ("codex", "CODEX_THREAD_ID", "CODEX_SESSION_ID")
+            ("claude", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID")
+            ("opencode", "REGENT_OPENCODE_SESSION", "OPENCODE_TERMINAL")
+        ] {
+            let value = std.sys.Env.var_non_empty(key) ?? ""
+            if value.is_empty() && std.sys.Env.var_non_empty(mark) is .None { continue }
+            if !shell.is_empty() { shell = UNKNOWN; proof = ""; break }
+            shell = driver.clone()
+            proof = value
+        }
+        if shell.is_empty() { shell = "shell" }
+    }
+    // Claude names its session to the MCP servers it starts. A claude that an
+    // agent's shell started inherits the launch, but not the Thread's session.
+    if (words[0] == "tools" || words[0] == "_deliver" || words[0] == "_listens") && std.sys.Env.var_non_empty("CLAUDE_CODE_SESSION_ID") is .Some(session) {
+        shell = "claude"
+        proof = session
+    }
+    let partial = !internal && (thread.is_empty() != run.is_empty())
+    Call {
+        words: words.to_vec()
+        shell, proof
+        id: new_session("claude")?
+        cwd: std.sys.Fs.resolve(".")?
+        actor: if hook.len() == 2 { "hook:${hook[0]}" } else if partial { UNKNOWN } else if !thread.is_empty() { thread } else if !agent.is_empty() { agent } else { HUMAN }
+        run: if hook.len() == 2 { hook[1].clone() } else if partial { "" } else { run }
+        message: if partial { "" } else { std.sys.Env.var_non_empty("REGENT_MESSAGE") ?? "" }
+        origin: std.sys.Env.var_non_empty("REX_BLOCK") ?? ""
+        pid: std.sys.Process.pid().to_u64()
+    }
+}

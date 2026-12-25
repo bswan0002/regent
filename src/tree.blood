@@ -1,0 +1,246 @@
+namespace regent
+
+/// Names may be reused. Edges and promised deliveries always refer to immutable ids.
+pub fn Fleet.subtree(f: Fleet, root: str) -> Vec<str> {
+    let ids: Vec<str> = [root.clone()]
+    let at = 0u64
+    while at < ids.len() {
+        for key in f.agents.keys_view() {
+            let .Some(a) = f.agents.get_view(key) else { continue }
+            if !a.archived && a.parent == ids[at] && !ids.contains(key) { ids.push(key.clone()) }
+        }
+        at += 1
+    }
+    ids
+}
+
+pub fn Fleet.siblings(f: Fleet, project: str, parent: str) -> Vec<str> {
+    let rows: Vec<(u64, str)> = []
+    for key in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(key) else { continue }
+        if !a.archived && a.project == project && a.parent == parent { rows.push((a.order, key.clone())) }
+    }
+    rows.sort_by_key { row => row.0 }
+    [row.1.clone() for row in rows]
+}
+
+pub fn Fleet.validate_parent(f: Fleet, a: Agent, parent: str) fails { Fault } {
+    if parent.is_empty() { return }
+    let p = f.agent(parent)?
+    if p.archived || p.project != a.project { fail Fault { text: "the parent must be live in the same project" } }
+    if f.subtree(a.id).contains(parent) { fail Fault { text: "a thread cannot move under itself or its descendants" } }
+}
+
+@derive(Copy)
+pub struct Limits {
+    pub children: u64
+    pub depth: u64
+}
+
+/// Read at each use, so an edit reaches Threads that already exist.
+pub fn child_limits(home: str, a: Agent) -> Limits needs { std.sys.Env, std.sys.Fs } fails { Fault, std.sys.IoError } {
+    let cfg = read_settings(home)?
+    let p = project_for(home, a.project, a.dir)?
+    Limits { children: p.file.positive("max_live_children", cfg.children)?, depth: p.file.positive("max_child_depth", cfg.depth)? }
+}
+
+/// None for the user, who has no limits, and for a change that names no parent.
+pub fn move_limits(home: str, a: Agent, args: Args, actor: str) -> Option<Limits> needs { std.sys.Env, std.sys.Fs } fails { Fault, std.sys.IoError } {
+    if actor == HUMAN || !args.has("--parent") { return .None }
+    .Some(child_limits(home, a)?)
+}
+
+/// Whether `a` and the Threads below it fit under `owner`: its parent, or the agent that
+/// created it when it has none.
+pub fn Fleet.fits(f: Fleet, a: Agent, owner: str, limits: Limits, act: str) fails { Fault } {
+    if a.once { return }
+    let depth = 0u64
+    for key in f.subtree(a.id) {
+        let cursor = key.clone()
+        let level = 0u64
+        while cursor != a.id {
+            cursor = f.agent(cursor)?.parent
+            level += 1
+        }
+        if level > depth { depth = level }
+    }
+    let ancestor = owner.clone()
+    while !ancestor.is_empty() {
+        ancestor = f.agent(ancestor)?.parent
+        depth += 1
+    }
+    if depth > limits.depth {
+        fail Fault { text: "max_child_depth (${limits.depth}) refuses this $act: ${a.name} would reach $depth levels below a Thread with no parent" }
+    }
+    let live: Vec<str> = []
+    for key in f.agents.keys_view() {
+        let .Some(c) = f.agents.get_view(key) else { continue }
+        let counted = c.parent == owner || (c.parent.is_empty() && c.creator == owner)
+        if counted && !c.archived && !c.once && c.id != a.id { live.push(c.name.clone()) }
+    }
+    if live.len() >= limits.children {
+        live.push(a.name.clone())
+        fail Fault { text: "max_live_children (${limits.children}) refuses this $act: ${f.agent(owner)?.name} would have ${live.len()} live children (${std.text.join(live, ", ")}). Archive finished children to make room." }
+    }
+}
+
+pub fn Fleet.place(mut f: Fleet, mut a: Agent, args: Args, limits: Option<Limits>) fails { Fault } {
+    if args.has("--parent") && args.has("--no-parent") { fail Fault { text: "choose --parent or --no-parent" } }
+    if args.has("--before") && args.has("--after") { fail Fault { text: "choose --before or --after" } }
+    let parent = if args.has("--no-parent") { "" }
+        else if args.get("--parent") is .Some(p) { f.find_thread(a.project, p)?.id } else { a.parent.clone() }
+    f.validate_parent(a, parent)?
+    if !parent.is_empty() && parent != a.parent && limits is .Some(l) { f.fits(a, parent, l, "move")? }
+    let neighbor = args.get("--before") ?? (args.get("--after") ?? "")
+    if neighbor.is_empty() && a.parent == parent && !a.archived { return }
+    let side = if neighbor.is_empty() { "" } else { f.find_thread(a.project, neighbor)?.id }
+    let siblings = [id.clone() for id in f.siblings(a.project, parent) if id != a.id]
+    if !side.is_empty() && !siblings.contains(side) { fail Fault { text: "place it beside a live sibling" } }
+    a.parent = parent
+    let index = 0u64
+    for id in siblings {
+        if side == id && args.has("--before") { a.order = index; index += 1 }
+        let other = f.agent(id)?
+        if other.order != index { other.order = index; f.put_agent(other) }
+        index += 1
+        if side == id && args.has("--after") { a.order = index; index += 1 }
+    }
+    if side.is_empty() { a.order = index }
+}
+
+/// A Thread can have its branch's name, so `feat/x` and `ABC-12` are names. These are git's rules,
+/// without the characters that could confuse an address, a terminal or a message's heading.
+priv fn branch_like(name: str) -> bool {
+    if name.len() > 128 || name == "HEAD" || name.ends_with(".") || name.contains("..") { return false }
+    for part in name.split("/") {
+        if part.is_empty() || part.starts_with(".") || part.starts_with("-") || part.ends_with(".lock") { return false }
+        for c in std.bytes.of_str(part) {
+            let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+test "a thread can be named after a branch" {
+    for good in ["fix-12.b_c", "feat/x", "CLDYFE-4739-send", "a/b/c"] { validate_name(good)? }
+    for bad in ["", ".x", "-x", "/x", "x/", "a//b", "a/../b", "../x", "a/.b", "a/-b", "x.lock", "x.", "a:b", "a b", "a\"]", "é", "HEAD", "human", "Human", "m12", "thread-1"] {
+        assert (try validate_name(bad)).is_err()
+    }
+}
+
+pub fn validate_name(name: str) fails { Fault } {
+    let reserved = std.text.lower(name) == HUMAN || is_message_id(name) || name.starts_with("thread-") || name.starts_with("batch-")
+    if !branch_like(name) || reserved { fail Fault { text: "invalid thread name $name" } }
+}
+
+pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w: [str]) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let args = match cmd {
+        "budget" => parse_args(w, ["--json", "--reset"])?
+        "unarchive" => parse_args(w, ["--json", "--parent=", "--no-parent"])?
+        "stop" => parse_args(w, ["--json", "--reason="])?
+        "rename" => parse_args(w, ["--json"])?
+        // --retry is what the daemon tells a client to add once it has asked TUIs to close.
+        _ => parse_args(w, ["--json", "--force", "--if-idle", "--retry"])?
+    }
+    if !args.after.is_empty() { fail Fault { text: "unexpected arguments after --" } }
+    if args.rest.len() != (if cmd == "rename" { 2 } else { 1 }) { fail Fault { text: "expected a thread${if cmd == "rename" { " and new name" } else { "" }}" } }
+    let a = f.find_thread(scope, args.rest[0])?
+    let json = args.has("--json")
+    if cmd == "stop" && actor == a.id { fail Fault { text: "a Thread cannot stop itself" } }
+    if cmd == "budget" {
+        let released = if args.has("--reset") { f.refill(a.id, false)? } else { 0u64 }
+        let left = f.wakes_left(f.agent(a.id)?)
+        let limit = f.wakes(a)
+        let held = [m.id.clone() for m in f.open_messages() if m.to == a.id && m.held].len()
+        return result(if json { "{\"left\":$left,\"held\":$held,\"released\":$released,\"limit\":$limit}" }
+            else { "${a.name}: $left/$limit wakes, $held held, $released released" })
+    }
+    let work: Vec<str> = []
+    let force = args.has("--force")
+    let archiving = cmd == "archive" || cmd == "rm"
+    let idle = args.has("--if-idle") || (cmd == "rm" && !force)
+    let restoring = f.jobs.get_view(a.barrier) is .Some(job) && job.op == "restore"
+    if archiving && a.archived && !restoring {
+        // A hook's archive may run twice, and one may archive a Thread whose TUI this archive closed.
+        if !idle && !args.has("--retry") { fail Fault { text: "${a.name} (${a.id}) is already archived" } }
+    } else if !a.barrier.is_empty() && cmd != "stop" { return if args.has("--if-idle") { declined("waiting for ${a.barrier}") } else { problem("waiting for ${a.barrier}") } }
+    if cmd == "unarchive" {
+        if a.archived {
+            if (try f.find_thread(a.project, a.name)).is_ok() { fail Fault { text: "${a.name} is taken" } }
+            if !a.run.is_empty() { fail Fault { text: "wait for the host to finish closing" } }
+            let _ = project_for(home, a.project, a.dir)?
+            f.place(mut a, args, move_limits(home, a, args, actor)?)?
+            if !a.checkout.state.is_empty() {
+                if a.checkout.state == "failed" { fail Fault { text: "this workspace failed to start" } }
+                if f.using_workspace(a) && a.checkout.state != "kept" { fail Fault { text: "workspace still in use" } }
+                a.barrier = f.workspace_job(a, "restore", false, "")
+                work.push(a.barrier.clone())
+            } else {
+                a.archived = false
+                a.archived_at = 0
+                a.stopped = false
+                a.stop_reason = ""
+            }
+            f.put_agent(a)
+        }
+    } else if cmd == "rename" {
+        let name = args.rest[1].clone()
+        validate_name(name)?
+        if a.archived { fail Fault { text: "unarchive it before renaming it" } }
+        if (try f.find_thread(a.project, name)).is_ok() { fail Fault { text: "$name is taken" } }
+        if !a.branch.is_empty() && a.name == a.branch && !a.checkout.explicit {
+            a.barrier = f.workspace_job(a, "rename", false, name)
+            work.push(a.barrier.clone())
+        }
+        a.name = name
+        f.put_agent(a)
+    } else if !a.archived {
+        let tree = f.subtree(a.id)
+        let close: Vec<str> = []
+        for key in tree {
+            let t = f.agent(key)?
+            if !t.barrier.is_empty() && archiving { return if idle { declined("waiting for ${t.barrier}") } else { problem("waiting for ${t.barrier}") } }
+            if idle {
+                if t.busy || !t.turn.is_empty() || !t.approvals.is_empty() { return declined("${t.name} is busy") }
+                for m in f.open_messages() {
+                    if m.to == key || (m.kind is .Request && m.from == key) { return declined("${t.name} has outstanding ${m.id}") }
+                }
+            }
+            if archiving && t.attached {
+                if !force && (actor != HUMAN || (idle && t.user_at != 0 && f.now < t.user_at + 1_800_000)) {
+                    let why = "${t.name} is attached, use --force to close its TUI"
+                    return if idle { declined(why) } else { problem(why) }
+                }
+                close.push(key.clone())
+            }
+            if archiving && (t.yield_until > f.now || !t.layout_job.is_empty()) && !force { return if idle { declined("${t.name} is attaching") } else { problem("${t.name} is attaching") } }
+        }
+        if !close.is_empty() {
+            for key in close {
+                let t = f.agent(key)?
+                t.closing_tui = true
+                t.detached_by = actor.clone()
+                t.detached_cause = f.cause.clone()
+                f.put_agent(t)
+            }
+            // By id, as the name is free once a hook has archived the Thread.
+            let words: Vec<str> = [cmd.clone(), a.id.clone(), "--retry"]
+            for flag in ["--json", "--force", "--if-idle"] { if args.has(flag) { words.push(flag.clone()) } }
+            return Response { again: true, output: std.json.encode(words) }
+        }
+        tree.reverse()
+        for id in tree {
+            f.halt(id, actor, args.get("--reason") ?? cmd, archiving)?
+            let done = f.agent(id)?
+            if archiving && done.checkout.state == "ready" {
+                done.barrier = f.workspace_job(done, "archive", false, "")
+                work.push(done.barrier.clone())
+                f.put_agent(done)
+            }
+        }
+    }
+    let r = result(if json { std.json.encode(public_agent(f.agent(a.id)?, actor)) } else { "${a.name} (${a.id})" })
+    if !work.is_empty() { r.work = work; r.format = if json { "json" } else { "tree" } }
+    r
+}

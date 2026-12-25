@@ -1,0 +1,244 @@
+namespace regent
+
+// The launch token belongs to the transaction before spawn. A child that turns up late
+// after a crash cannot acquire another generation's session, even if the pid was reused.
+pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children: Vec<i32>) needs { std.sys.Host, std.sys.ProcSys } fails { bsqlite.Error, std.sys.IoError, std.os.Errno, Fault } {
+    f.release_limits()
+    f.release_due()?
+    f.poll_reviews()
+    let launches: Vec<(str, Vec<str>)> = []
+    for id in f.agents.keys_view().to_vec() {
+        let .Some(old) = f.agents.get_view(id) else { continue }
+        if !old.attached && old.yield_until != 0 {
+            let last = std.num.max(f.heartbeat.lookup("opening/$id") ?? 0, old.viewer_at)
+            let expired = old.yield_until <= f.now
+            let abandoned = old.viewer > 1 && f.now > last + 2000 && !(started_at(old.viewer)? is .Some(at) && at <= old.viewer_at + 2000)
+            if expired || abandoned {
+                f.detach(id)?
+                if expired {
+                    let lost = f.agent(id)?
+                    lost.layout_failure = "timed out opening the TUI"
+                    f.put_agent(lost)
+                }
+                continue
+            }
+        }
+        if f.preparing(id) && old.lease.is_empty() && !old.attached { continue }
+        if (!old.barrier.is_empty() && old.run.is_empty()) || old.harness == "none" || (old.run.is_empty() && old.archived) { continue }
+        let heard = f.heartbeat.lookup(id) ?? old.started
+        let viewer = f.heartbeat.lookup("viewer/$id") ?? old.viewer_at
+        if old.attached && f.now > viewer + 5_000 {
+            let alive = old.viewer > 1 && started_at(old.viewer)? is .Some(at) && at <= old.viewer_at + 2000
+            if !alive { f.detach(id)?; continue }
+        }
+        if !old.run.is_empty() && f.now > heard + 5_000 {
+            let lost = if old.host == 0 { true } else {
+                match started_at(old.host)? {
+                    .Some(at) => at > old.started + 2000
+                    .None => true
+                }
+            }
+            if lost {
+                if end_orphan(home, mut f, f.agent(id)?)? { continue }
+                f.recover_file(id)?
+                f.requeue(id, true)?
+                f.retire(id)?
+            }
+        }
+        if f.draining {
+            let a = f.agent(id)?
+            if a.attached {
+                if !a.closing_tui {
+                    a.closing_tui = true
+                    a.detached_by = "daemon"
+                    f.put_agent(a)
+                }
+                continue
+            }
+            if !a.run.is_empty() && !a.close_sent {
+                a.exit = true
+                f.put_agent(a)
+                f.issue(id, "close", "", "", "")?
+            }
+            continue
+        }
+        let .Some(current) = f.agents.get_view(id) else { continue }
+        if current.run.is_empty() && !current.attached && !current.stopped {
+            // A missing checkout may be on a temporarily unmounted volume.
+            // Do not create a replacement or spend an attempt on a launch.
+            let queued = f.pending.any { mid => f.messages.get_view(mid) is .Some(m) && m.to == id }
+            if queued || !current.blocked.is_empty() {
+                let problem = try { let _ = directory(current.dir)?; "" } catch { Fault { text } => text }
+                let pause = !problem.is_empty() && !(current.once && current.deadline <= f.now)
+                let known_account = !current.account.is_empty()
+                if problem != current.blocked {
+                    let held = f.agent(id)?
+                    held.blocked = problem.clone()
+                    f.put_agent(held)
+                }
+                if pause { continue }
+                if queued && known_account && !f.pauses.is_empty() {
+                    // Launch settings can move a cold Thread on or off a paused login.
+                    let ready = f.agent(id)?
+                    let env = refresh_role(home, mut ready) catch { Fault { .. } | std.sys.IoError { .. } => [] }
+                    let key = account_key(ready, env)
+                    if key != ready.account {
+                        ready.account = key
+                        f.put_agent(ready)
+                    }
+                }
+            }
+        }
+        let .Some(ready) = f.agents.get_view(id) else { continue }
+        if ready.run.is_empty() && !ready.attached && (!ready.lease.is_empty() || (f.pending.any { mid => f.messages.get_view(mid) is .Some(m) && m.to == id && m.due <= f.now })) {
+            if !f.native_ready(home, id)? { continue }
+        }
+        let .Some(warm) = f.agents.get_view(id) else { continue }
+        if !warm.run.is_empty() && !warm.exit && !warm.role.is_empty() &&
+           (!warm.context_due.is_empty() || (warm.harness == "opencode" && f.now > (f.heartbeat.lookup("role/$id") ?? 0) + 1000)) {
+            let a = f.agent(id)?
+            f.heartbeat.insert("role/$id", f.now)
+            let current = current_instructions(home, a)
+            if current != a.instructions {
+                a.instructions = current
+                f.put_agent(a)
+                if a.harness == "opencode" { f.issue(id, "instructions", "", guide(a, std.sys.Process.self_path()?), "")? }
+            }
+        }
+        f.advance(id)?
+        let a = f.agent(id)?
+        if a.run.is_empty() && !a.pending.is_empty() && !a.attached {
+            let extra = refresh_role(home, mut a) catch {
+                Fault { text } => {
+                    f.settle(id, false, text)?
+                    f.retire(id)?
+                    continue
+                }
+                std.sys.IoError { kind, path } => {
+                    f.settle(id, false, "$kind: $path")?
+                    f.retire(id)?
+                    continue
+                }
+            }
+            a.account = account_key(a, extra)
+            a.launch_instructions = a.instructions.clone()
+            a.transcript = transcript(a, extra)
+            a.runtime.database = native_database(a, extra)
+            a.run = new_session("claude")?
+            a.runtime.host_build = std.sys.Process.self_path()?
+            a.started = f.now
+            f.put_agent(a)
+            launches.push((id.clone(), extra))
+        }
+    }
+    reconcile(home, mut f)
+    commit(mut db, mut f, "", Response {})?
+    for (id, extra) in launches {
+        let a = f.agent(id)?
+        let spawned = try launch_host(home, a, extra)
+        match spawned {
+            .Ok(pid) => {
+                children.push(pid.to_i32())
+                a.host = pid
+                f.put_agent(a)
+            }
+            .Err(std.sys.IoError { kind, path }) => {
+                a.diagnostic = "adapter"
+                f.put_agent(a)
+                f.settle(id, false, "could not start host: $kind $path")?
+                f.retire(id)?
+            }
+        }
+        reconcile(home, mut f)
+        commit(mut db, mut f, "", Response {})?
+    }
+}
+
+/// A dead host cannot end its harness, and the next turn must not run beside this one. Its guard does
+/// that. A harness without one is asked to stop, then killed. True while either is there.
+priv fn end_orphan(home: str, mut f: Fleet, a: Agent) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.ProcSys, std.sys.Clock } fails { std.sys.IoError, Fault } {
+    let asked = "orphan-asked/${a.id}"
+    if guarded(home, a.run)? { return true }
+    if !harness_runs(a)? { let _ = f.heartbeat.remove(asked); return false }
+    // Claude runs in its host's group, and every other harness leads its own. The harness that
+    // was just checked is a member, so the id cannot be another group's.
+    let id = group_of(a.pid)?
+    if id != a.pid && id != a.host { return true }
+    if f.heartbeat.lookup(asked) is .Some(at) {
+        if f.now > at + 5000 { signal_group(id, 9) }
+    } else {
+        f.heartbeat.insert(asked, f.now)
+        signal_group(id, 15)
+    }
+    true
+}
+
+pub fn assets() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    if std.sys.Env.var_non_empty("REGENT_ASSETS") is .Some(root) { return root }
+    let dir = std.path.parent(std.sys.Process.self_path()?) ?? "."
+    if std.sys.Fs.exists("$dir/adapters")? { return dir }
+    std.path.parent(dir) ?? "."
+}
+
+priv fn launch_host(home: str, a: Agent, extra: [str]) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
+    let cli = std.sys.Process.self_path()?
+    let cmd = if a.harness == "claude" { captured(["node", "${assets()?}/adapters/claude.mjs"]) }
+        else { captured([cli.clone(), "_host"]) }
+    std.sys.in_dir(mut cmd, a.dir)
+    let env = launch_env(home, a, extra)
+    env.push("REGENT_CLI=$cli")
+    if std.sys.Env.var_non_empty("REGENT_CLAUDE_SDK") is .Some(path) { env.push("REGENT_CLAUDE_SDK=$path") }
+    cmd.env = .Some(move env)
+    let log = std.sys.Stream.File { path: "$home/logs/${a.id}.log", append: true }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: log, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true
+    })?
+    let pid = child.pid().to_u64()
+    leave(move child)?
+    pid
+}
+
+@derive(std.Json)
+pub struct HostConfig {
+    pub agent: Agent
+    pub instructions: str
+}
+
+pub fn from_host(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let a = f.agent(c.actor)?
+    if c.words[0] == "_begin" && !a.lease.is_empty() && c.run == a.lease { return begin_tui(mut f, c)? }
+    if c.run.is_empty() || c.run != a.run { fail Fault { text: "host lease expired" } }
+    if c.words[0] == "_begin" {
+        if c.words.len() != 2 { fail Fault { text: "expected pid" } }
+        let pid = std.num.parse_u64(c.words[1]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid pid" } }
+        if pid < 2 || (a.pid != 0 && pid != a.pid) || a.exit { fail Fault { text: "session is held" } }
+        a.pid = pid
+        a.pid_at = f.now
+        f.put_agent(a)
+        return result("")
+    }
+    if c.pid < 2 || (a.host != 0 && c.pid != a.host) { fail Fault { text: "different host holds session" } }
+    f.heartbeat.insert(a.id.clone(), f.now)
+    if a.host == 0 {
+        a.host = c.pid
+        f.put_agent(a)
+    }
+    if c.words[0] == "_context" {
+        if a.harness != "claude" || (c.input != "compact" && c.input != "clear") { fail Fault { text: "unexpected context event" } }
+        a.instructions = current_instructions(home, a)
+        f.record(Entry { thread: a.id.clone(), event: c.input.clone() })
+        return result(j(f.reminder(a, c.input, "")))
+    }
+    if c.words[0] == "_hello" {
+        a.pending = []
+        a.creator = f.label(a.creator)
+        let (args, instructions) = joined_guide(a, guide(a, std.sys.Process.self_path()?))
+        a.args = args
+        return result(std.json.encode(HostConfig { agent: a, instructions }))
+    }
+    let p = std.json.decode<Pulse>(c.input) catch { std.json.Bad { .. } => fail Fault { text: "bad host event" } }
+    if (p.op == "gone" || p.op == "interrupted") && p.number > a.received { f.recover_file(a.id, p.op == "interrupted")? }
+    let next = f.pulse(a.id, p)?
+    if next.op == "prompt" || next.op == "steer" { f.checkpoint(a.id, next.data, next.text, next.skills.native)? }
+    result(std.json.encode(next))
+}

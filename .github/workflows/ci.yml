@@ -15,8 +15,16 @@ concurrency:
 jobs:
   # Branch protection requires a check of this name.
   Check:
-    name: Check
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            job: Check
+          - os: macos-15
+            job: Check on macOS
+    name: ${{ matrix.job }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

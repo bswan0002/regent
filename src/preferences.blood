@@ -1,0 +1,258 @@
+namespace regent
+
+pub struct Preferences {
+    pub open: str = "chat"
+    pub click: str = ""
+    pub hints: bool = true
+    pub editor: Vec<str> = []
+    pub enter: Vec<str> = []
+    pub leave: Vec<str> = []
+    pub colors: Map<str, terminal.Color> = Map.new()
+}
+
+pub fn Preferences.value(p: Preferences, index: u64) -> str {
+    if index == 0 { p.open.clone() }
+    else if index == 1 { p.click.clone() }
+    else if p.hints { "true" } else { "false" }
+}
+
+pub fn Preferences.after(p: Preferences, index: u64, back: bool) -> str {
+    if index == 0 { return if p.open == "chat" { "attach" } else { "chat" } }
+    if index == 1 {
+        let options: Vec<str> = ["", "chat", "attach", "select"]
+        for i in 0..4 { if options[i] == p.click { return options[(i + if back { 3 } else { 1 }) % 4].clone() } }
+    }
+    if p.hints { "false" } else { "true" }
+}
+
+priv fn nibble(b: u8) -> u8 fails { Fault } {
+    if b >= '0' && b <= '9' { return b - '0' }
+    if b >= 'A' && b <= 'F' { return 10 + (b - 'A') }
+    if b >= 'a' && b <= 'f' { return 10 + (b - 'a') }
+    fail Fault { text: "expected hexadecimal digits" }
+}
+
+priv fn channel(s: str, i: u64) -> u8 fails { Fault } {
+    nibble(s.byte(i))? * 16 + nibble(s.byte(i+1))?
+}
+
+pub fn theme_color(s: str) -> terminal.Color fails { Fault } {
+    if s.len() != 7 || !s.starts_with("#") { fail Fault { text: "expected #RRGGBB" } }
+    .Rgb { r: channel(s, 1)?, g: channel(s, 3)?, b: channel(s, 5)? }
+}
+
+/// A command string is an argv convenience. There are no expansions,
+/// substitutions, pipes or redirections.
+pub fn split_editor(s: str) -> Vec<str> fails { Fault } {
+    let args: Vec<str> = []
+    let quote = 0u8
+    let token = std.bytes.Bytes.new()
+    let escaped = false
+    let started = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if escaped { token.push_byte(b); escaped = false; continue }
+        if b == '\\' && quote != 39 { started = true; escaped = true; continue }
+        if quote != 0 {
+            if b == quote { quote = 0 } else { token.push_byte(b) }
+        } else if b == '"' || b == 39 { started = true; quote = b }
+        else if b == ' ' || b == '\t' || b == '\n' {
+            if started { args.push(token.to_str() ?? ""); token = std.bytes.Bytes.new(); started = false }
+        } else { started = true; token.push_byte(b) }
+    }
+    if quote != 0 || escaped { fail Fault { text: "unfinished quote in editor command" } }
+    if started { args.push(token.to_str() ?? "") }
+    if args.is_empty() || args[0].is_empty() { fail Fault { text: "empty editor command" } }
+    args
+}
+
+pub fn preferences(t: Table) -> Preferences fails { Fault } {
+    let tui = t.sub("tui")?
+    let p = Preferences {
+        open: tui.choice("open", "chat attach", "chat")?,
+        click: tui.choice("click", "chat attach select", "")?,
+        hints: tui.flag("hints", true)?,
+        enter: tui.argv("chat_enter")?, leave: tui.argv("chat_leave")?
+    }
+    if tui.has("editor") {
+        p.editor = if tui.value.get_str("editor") is .Some(line) { split_editor(line)? } else { tui.argv("editor")? }
+    }
+    let colors = tui.sub("colors")?
+    for name in colors.keys() {
+        let s = colors.string(name, "")?
+        let color = theme_color(s) catch { Fault { text } => fail Fault { text: "${t.origin}.tui.colors.$name: $text" } }
+        p.colors.insert(name.clone(), color)
+    }
+    if p.colors.lookup("speaker") is .Some(color) {
+        if !p.colors.contains("human") { p.colors.insert("human", color) }
+        if !p.colors.contains("agent") { p.colors.insert("agent", color) }
+    }
+    p
+}
+
+pub fn changed_toml(source: str, index: u64, from: str, to: str) -> str fails { Fault } {
+    let key = ["open", "click", "hints"][index]
+    let path = "tui.$key"
+    let current = preferences(parse_file("config.toml", source)?)?
+    if current.value(index) != from { fail Fault { text: "$path changed elsewhere. Reopen Settings." } }
+    let op: toml.EditOp = if to.is_empty() { .Del { path: path.clone(), if_exists: true } }
+        else { .Set { path: path.clone(), raw_value: to.clone(), as_string: index != 2 } }
+    let changed = toml.edit(source, [move op]) catch {
+        toml.EditError.Conflict { msg, .. } => fail Fault { text: "$path: $msg" }
+        toml.EditError.Parse { .. } | toml.EditError.NotFound { .. } => fail Fault { text: "could not edit $path" }
+    }
+    // Deleting an entire assignment also deletes its trailing comment
+    // in this version of toml.edit. Keep that comment on its own line.
+    if to.is_empty() && source.contains("#") {
+        let before = source.split("\n")
+        let after = changed.split("\n")
+        if before.len() == after.len()+1 {
+            let i = 0u64
+            while i < after.len() && before[i] == after[i] { i += 1 }
+            if (try before[i].find("#")) is .Ok(at) {
+                let kept: Vec<str> = []
+                for n in 0..before.len() {
+                    if n == i { kept.push(before[i][at..].clone()) } else { kept.push(before[n].clone()) }
+                }
+                changed = std.text.join(kept, "\n")
+            }
+        }
+    }
+    let saved = preferences(parse_file("config.toml", changed)?)?
+    if saved.value(index) != to { fail Fault { text: "could not set $path" } }
+    changed
+}
+
+priv fn unlock_config(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+}
+
+priv fn save_pref(home: str, index: u64, old: str, value: str) -> Preferences needs { std.sys.Host, std.os.Libc } fails { Fault, std.sys.IoError } {
+    let dir = config_dir(home)
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/config.toml"
+    let lock = std.sys.Fs.open("$path.lock", .CreateNew) catch {
+        std.sys.IoError { kind: .Exists, .. } => fail Fault { text: "Another save is in progress." }
+        _ => ?
+    }
+    defer unlock_config("$path.lock")
+    defer std.sys.Fs.close_quiet(move lock)
+    let present = try { let _ = std.sys.Fs.lstat(path)?; true } catch {
+        std.sys.IoError { kind: .NotFound, .. } => false
+        _ => ?
+    }
+    let target = if present { std.sys.Fs.resolve(path)? } else { path.clone() }
+    if present {
+        let file = std.sys.Fs.stat(target)?
+        if !(file.kind is .File) || file.mode & 0o222 == 0 { fail Fault { text: "cannot write $target" } }
+    }
+    let _ = read_settings(home)?
+    let source = if present {
+        std.sys.Fs.read_text(target) catch { std.Malformed { .. } => fail Fault { text: "$path is not UTF-8" }, _ => ? }
+    } else { "" }
+    let edited = changed_toml(source, index, old, value)?
+    if present {
+        if std.sys.Fs.resolve(path)? != target || (std.sys.Fs.read_text(target) ?? "") != source { fail Fault { text: "config.toml changed while saving" } }
+    } else if std.sys.Fs.exists(path)? { fail Fault { text: "config.toml appeared while saving" } }
+    std.os.save_atomic(target, edited) catch { std.os.Errno { code } => fail Fault { text: "$target: write error $code" } }
+    preferences(read_settings(home)?.source)?
+}
+
+pub fn App.load_prefs(mut app: App) needs { std.sys.Host } {
+    app.prefs = try {
+        let source = read_settings(app.home)?.source
+        let tui = source.sub("tui")?
+        let p = preferences(source)?
+        let dir = config_dir(app.home)
+        p.enter = command_path(dir, tui, "chat_enter")?
+        p.leave = command_path(dir, tui, "chat_leave")?
+        p
+    } catch { Fault { text } => { app.notice = text.replace("${config_dir(app.home)}/",""); Preferences {} } }
+}
+
+pub fn App.open_settings(mut app: App, index: u64) needs { std.sys.Host } {
+    app.notice = ""
+    app.load_prefs()
+    app.menu = Panel { kind: "settings", at: index }
+}
+
+pub fn App.settings_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host, std.os.Libc } {
+    if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) {
+        app.menu = if app.menu.target == "chat" { Panel {} } else { Panel { kind: "palette" } }
+        app.notice = ""
+        return
+    }
+    let i = app.menu.at
+    if code == terminal.KEY_UP || code == 'k' { app.menu.at = (i+2)%3; return }
+    if code == terminal.KEY_DOWN || code == 'j' { app.menu.at = (i+1)%3; return }
+    let back = code == terminal.KEY_LEFT || code == 'h'
+    if !back && code != terminal.KEY_ENTER && code != terminal.KEY_RIGHT && code != 'l' { return }
+    let old = app.prefs.value(i)
+    let value = app.prefs.after(i, back)
+    app.prefs = save_pref(app.home, i, old, value) catch {
+        Fault { text } => { app.notice = text; return }
+        std.sys.IoError { kind, path } => { app.notice = "$kind: $path"; return }
+    }
+    app.notice = "Saved"
+}
+
+pub fn App.draw_settings(app: App, mut u: terminal.Screen) {
+    terminal.clear(mut u.grid)
+    paint(mut u, 0, " Settings", 6, true)
+    let click = if app.prefs.click.is_empty() { "Follow Enter" } else { app.prefs.click.clone() }
+    let hints = if app.prefs.hints { "On" } else { "Off" }
+    let options = ["Enter opens     ${app.prefs.open}", "Click           $click", "Shortcut hints  $hints"]
+    for i in 0..3 { paint(mut u, 2+i, "   ${options[i]}", 255, i == app.menu.at) }
+    paint(mut u, offset(app.lines, 2), ui.tokens.fit(" ${app.notice}", app.width, .Middle), 3, false)
+    paint(mut u, offset(app.lines, 1), " arrows change     Enter next     Esc search", 6, false)
+}
+
+test "TOML preferences retain syntax and refuse conflicting writes" {
+    let src = "# custom\r\n[tui] # view\r\nopen  = 'chat' # now\r\n[tui.colors]\r\naccent = \"#00bb22\"\r\n"
+    let edited = changed_toml(src, 0, "chat", "attach")?
+    assert edited == src.replace("'chat'", "\"attach\"")
+    assert (try changed_toml(edited, 0, "chat", "attach")).is_err()
+    for before in ["", "tui.open = 'chat'\n", "tui = { click = 'chat' } # keep\n", "[\"tui\"]\n'hints'=true\n"] {
+        let out = changed_toml(before, 2, "true", "false")?
+        assert out.contains("false")
+    }
+    let removal = changed_toml("[tui]\nclick = \"select\" # by hand\nopen = \"chat\"", 1, "select", "")?
+    assert removal.contains("# by hand") && !removal.contains("click")
+    assert split_editor("'my editor' --foo \"a b\" $$HOME *")? == ["my editor", "--foo", "a b", "$$HOME", "*"]
+    assert (try split_editor("unterminated '")).is_err()
+}
+
+pub fn App.handle_settings(mut app: App, event: terminal.Event) needs { std.sys.Host, std.os.Libc } {
+    if event is .Key { code, mods, kind, .. } && kind == terminal.KEY_PRESS {
+        if code == 'c' && mods & terminal.MOD_CTRL != 0 { app.quit = true }
+        else { app.settings_key(code, mods) }
+    }
+    if event is .Mouse { kind, row, button, .. } && kind == terminal.MOUSE_PRESS && button == 0 && row >= 2 && row < 5 {
+        app.menu.at = row.to_u64()-2
+        app.settings_key(terminal.KEY_ENTER, 0)
+    }
+}
+
+pub fn Preferences.ink(p: Preferences, role: str, fallback: u8) -> terminal.Color {
+    if p.colors.lookup(role) is .Some(v) { return v }
+    if fallback == 255 { .Default } else { .Ansi { idx: fallback } }
+}
+
+pub fn Preferences.theme(p: Preferences, mut g: terminal.Grid) {
+    if p.colors.is_empty() { return }
+    let accent = p.ink("accent", 6)
+    let muted = p.ink("muted", 8)
+    let link = p.ink("link", 4)
+    let info = p.ink("info", 5)
+    let selected = p.colors.lookup("selection")
+    for i in 0..g.cols*g.rows {
+        let b = g.next_b.get(i)
+        let fg = terminal.unpack_fg(b)
+        let bg = terminal.unpack_bg(b)
+        if fg is .Ansi { idx } {
+            if idx == 6 { fg = accent } else if idx == 8 { fg = muted } else if idx == 4 { fg = link } else if idx == 5 { fg = info }
+        }
+        if selected is .Some(c) && terminal.unpack_attr(g.next_a.get(i)).bits & terminal.ATTR_REVERSE.bits != 0 { fg = c }
+        g.next_b.set(i, terminal.pack_cell_b(fg, bg))
+    }
+}

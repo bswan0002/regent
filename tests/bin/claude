@@ -2,6 +2,7 @@
 # Stands in for Claude Code. It speaks the parts regent uses, and has no model: each line of the
 # prompt that starts with "sh: " is run, and what it prints is the answer.
 headless= name= session= flag=
+export CLAUDE_PLUGIN_ROOT="$(cd "$(dirname "$0")/../.." && pwd)/plugins/regent"
 while [ $# -gt 0 ]; do
   case $1 in
     -p) headless=1 ;;
@@ -12,6 +13,10 @@ while [ $# -gt 0 ]; do
   shift
 done
 seen=$REGENT_HOME/fake-$session
+if [ -e "$REGENT_HOME/launch-check" ]; then
+  printf '%s\n' "$(command -v launch-probe)" "$TERM" "${NO_COLOR:-missing}" "${REX_BLOCK:-missing}" "${TMUX_PANE:-missing}" "${__MISE_DIFF:-missing}" > "$REGENT_HOME/launch-result"
+  exit
+fi
 # Like the real one: a new id must be new, and a resumed one must exist.
 if [ "$flag" = --resume ] && [ ! -e "$seen" ]; then echo "No conversation found" >&2; exit 1; fi
 if [ "$flag" = --session-id ] && [ -e "$seen" ]; then echo "Session ID already in use" >&2; exit 1; fi
@@ -35,21 +40,44 @@ if [ -n "$headless" ]; then
   exit 0
 fi
 
+if [ -e "$REGENT_HOME/plugin-probe" ]; then
+  exec python3 "$(dirname "$0")/../$(cat "$REGENT_HOME/plugin-probe")" "$session"
+fi
+if [ -e "$REGENT_HOME/test-archive" ]; then
+  : > "$seen"
+  if [ -e "$REGENT_HOME/typed" ]; then
+    printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" UserPromptSubmit
+    printf '{"session_id":"%s","last_assistant_message":"done"}' "$session" | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" Stop
+  fi
+  : > "$REGENT_HOME/ready-$REGENT_AGENT"
+  exec sleep 30
+fi
+if [ -e "$REGENT_HOME/test-block-watcher" ]; then
+  : > "$seen"
+  printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" UserPromptSubmit
+  exec sleep 30
+fi
 # The TUI: load the channel, answer one message, and exit.
 : > "$seen"
+if [ "$REGENT_CLAUDE_WAKE" = hook ]; then
+  printf '{"session_id":"%s"}' "$session" | "$REGENT_CLI" _rewake "$$" 2> "$REGENT_HOME/tui-push"
+  [ "$?" = 2 ] || exit 1
+  content=$(json "$(cat "$REGENT_HOME/tui-push")")
+else
 fifo=$REGENT_HOME/fifo; mkfifo "$fifo"
 { echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}'
   echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-  while [ ! -e "$REGENT_HOME/tui-done" ]; do sleep 0.1; done; } | "$REGENT_CLI" _channel > "$fifo" &
+  while [ ! -e "$REGENT_HOME/tui-done" ]; do sleep 0.1; done; } | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" channel > "$fifo" &
 {
   read -r hello; echo "$hello" > "$REGENT_HOME/tui-hello"
   read -r push; echo "$push" > "$REGENT_HOME/tui-push"
 } < "$fifo"
 content=$(printf %s "$push" | sed 's/.*"content":\(".*"\),"meta".*/\1/')
-printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | "$REGENT_CLI" _hook UserPromptSubmit
-printf '{"session_id":"%s","last_assistant_message":"to the person"}' "$session" | "$REGENT_CLI" _hook Stop
-printf '{"session_id":"%s","prompt":%s}' "$session" "$content" | "$REGENT_CLI" _hook UserPromptSubmit
-printf '{"session_id":"%s","last_assistant_message":"from the TUI"}' "$session" | "$REGENT_CLI" _hook Stop
+fi
+printf '{"session_id":"%s","prompt":"typed by a person"}' "$session" | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" UserPromptSubmit
+printf '{"session_id":"%s","last_assistant_message":"to the person"}' "$session" | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" Stop
+printf '{"session_id":"%s","prompt":%s}' "$session" "$content" | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" UserPromptSubmit
+printf '{"session_id":"%s","last_assistant_message":"from the TUI"}' "$session" | sh "$CLAUDE_PLUGIN_ROOT/hooks/launch.sh" Stop
 : > "$REGENT_HOME/tui-done"
 wait
-rm "$fifo"
+if [ -n "${fifo:-}" ]; then rm "$fifo"; fi

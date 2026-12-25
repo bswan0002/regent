@@ -1,0 +1,68 @@
+namespace regent
+
+priv fn skill(name: str, path: str, enabled: bool) -> str {
+    "{\"name\":\"$name\",\"path\":\"$path\",\"description\":\"$name at $path\",\"scope\":\"repo\",\"enabled\":$enabled,\"pluginId\":null}"
+}
+
+priv fn offered(result: str) -> Vec<str> fails { Fault, std.json.Bad } {
+    [ "${m.0.kind} ${m.0.harness} ${m.0.target} [${m.0.path}] ${m.1}" for m in codex_mentions(codex_skills(std.json.Cursor.new(result))?) ]
+}
+
+test "codex: its enabled skills, with paths only where a name repeats" {
+    let listed = std.text.join([
+        skill("tdd", "/repo/tdd", true), skill("pdf:pdf", "/plugin/pdf", true), skill("off", "/repo/off", false)
+        skill("tdd", "/user/tdd", true), skill("pdf:pdf", "/old/pdf", false)
+    ], ",")
+    assert offered("{\"data\":[{\"cwd\":\"/w\",\"errors\":[],\"skills\":[$listed]}]}")? == [
+        "skill codex tdd [/repo/tdd] tdd at /repo/tdd"
+        "skill codex pdf:pdf [] pdf:pdf at /plugin/pdf"
+        "skill codex tdd [/user/tdd] tdd at /user/tdd"
+    ]
+}
+
+test "codex: an empty skill list is not a missing one" {
+    assert offered("{\"data\":[]}")?.is_empty()
+    assert offered("{\"data\":[{\"cwd\":\"/w\",\"skills\":[]}]}")?.is_empty()
+    for bad in ["{}", "{\"data\":null}", "{\"data\":{}}"] {
+        let refused = try { offered(bad)?; false } catch { Fault { text } => text == "Codex sent no skill list", std.json.Bad { .. } => false }
+        assert refused
+    }
+}
+
+/// Runs a codex that is found only on the PATH it is given. `answer` is what it does on
+/// `skills/list`, in shell.
+priv fn scripted(answer: str) -> str needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    let dir = std.test.TempDir.with_prefix("regent-skills-")?
+    defer std.test.TempDir.close(move dir) catch { std.sys.IoError { .. } => () }
+    let root = dir.path()
+    let lines = [
+        "#!/bin/sh"
+        "echo \"$$@\" > \"$$ROOT/args\""
+        "echo a banner"
+        "read -r line"
+        "echo '{\"id\":1,\"result\":{}}'"
+        "echo '{\"method\":\"remoteControl/status/changed\",\"params\":{}}'"
+        "read -r line; read -r line; echo \"$$line\" > \"$$ROOT/in\""
+        answer.clone()
+    ]
+    std.sys.write_text("$root/codex", std.text.join(lines.to_vec(), "\n"))?
+    let _ = std.sys.Process.run(captured(["/bin/chmod", "+x", "$root/codex"]))?
+    let said = try {
+        std.text.join(["${m.0.target} [${m.0.path}]" for m in discover_codex(root, ["-c", "a=b"], ["PATH=$root:/usr/bin:/bin", "ROOT=$root"])?], ",")
+    } catch { Fault { text } => "fault: $text", _ => ? }
+    let args = std.sys.Fs.read_text("$root/args")?
+    let sent = std.sys.Fs.read_text("$root/in")?
+    if args.trim() != "app-server --listen stdio:// -c a=b -c check_for_update_on_startup=false" { return "args: $args" }
+    if sent.trim() != "{\"id\":2,\"method\":\"skills/list\",\"params\":{\"cwds\":[${j(root)}]}}" { return "sent: $sent" }
+    said
+}
+
+test "codex: discovery asks its own app-server about the workspace" {
+    provide { std.sys.Host } {
+        assert scripted("echo '{\"id\":2,\"result\":{\"data\":[{\"skills\":[{\"name\":\"tdd\",\"path\":\"/a\",\"enabled\":true}]}]}}'; exec sleep 61.9")? == "tdd []"
+        assert scripted("echo '{\"id\":2,\"error\":{\"code\":-32601,\"message\":\"no such method\"}}'; exec sleep 61.9")? == "fault: Codex cannot list its skills: no such method"
+        assert scripted("echo '{\"id\":2,\"result\":{}}'; exec sleep 61.9")? == "fault: Codex sent no skill list"
+        assert scripted("echo '{\"id\":2,\"result\":{\"data\":[7]}}'; exec sleep 61.9")? == "fault: Codex sent a malformed skill list"
+        assert scripted("echo private >&2; exit 3")? == "fault: Codex ended before it listed its skills"
+    }
+}

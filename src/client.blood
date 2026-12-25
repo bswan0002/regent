@@ -1,0 +1,141 @@
+namespace regent
+
+/// A client never holds a socket while waiting for user input or for another turn.
+pub fn client(home: str, words: [str]) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let call = request(words)?
+    let name = words[0].clone()
+    let here = (name == "create" || name == "new") && parse_args(words[1..], THREAD_OPTIONS)?.has("--here")
+    if here { check_here(words)? }
+    if here && !option_given(call.words, "--json") {
+        call.words = [name.clone(), "--json"]
+        for arg in words[1..] { call.words.push(arg.clone()) }
+    }
+    if name == "history" && option_given(call.words, "--native") { return native_cli(home, call)? }
+    if name == "peek" { return peek(home, call)? }
+    if name == "wait" { return wait_for(home, call, false)? }
+    if name == "create" {
+        let args = parse_args(words[1..], THREAD_OPTIONS)?
+        if args.get("--targets") is .Some(path) {
+            call.input = if path == "-" { read_stdin()? } else {
+                std.sys.Fs.read_text(path) catch {
+                    std.Malformed { .. } => fail Fault { text: "expected UTF-8 targets file" }
+                    _ => ?
+                }
+            }
+        } else if args.rest.len() == 1 && args.rest[0] == "-" { call.input = read_stdin()? }
+    } else if name == "settle" || name == "_hook" {
+        call.input = read_stdin()?
+    } else if call.words.contains("-") {
+        let args = match name {
+            "send" | "ask" => parse_args(words[1..], SEND_OPTIONS)?
+            "fail" | "answer" | "reply" | "summarize" => parse_args(words[1..], ["--json"])?
+            _ => Args {}
+        }
+        let parts = text_words(args, name == "fail" || name == "ask")
+        if parts.len() == 1 && parts[0] == "-" { call.input = read_stdin()? }
+    }
+    let json = option_given(call.words, "--json")
+    let watch = (name == "log" && call.words.contains("-f")) || ((name == "list" || name == "ls") && call.words.contains("--watch"))
+    let deadline = now_ms() + 15_000
+    let previous: Option<str> = .None
+    loop {
+        let r = rpc(home, call)?
+        if r.code != 0 { return report(r, json)? }
+        if r.again {
+            if now_ms() > deadline { fail Fault { text: "still waiting for attached TUI to close" } }
+            std.sys.Clock.sleep(std.time.millis(100))
+            call.repeat(r)?
+            continue
+        }
+        if here {
+            let id = try { std.json.Cursor.new(r.output).field("id")?.as_str()? } catch { std.json.Bad { .. } => fail Fault { text: "missing Thread id" } }
+            return attach_here(home, request(["attach", id, "--here"])?)?
+        }
+        if (name == "send" || name == "ask") && option_given(call.words, "--wait") {
+            call.words = ["wait", r.output.clone()]
+            if json { call.words.push("--json") }
+            return wait_for(home, call, true)?
+        }
+        if name == "_hook" && r.format.starts_with("notices ") {
+            // Only collect quiet notices after the hook has its context. If this
+            // call or its output pipe is lost they are still in the inbox.
+            say(r.output)?
+            call.words = r.format.split(" ")
+            call.words[0] = "_noted"
+            call.input = ""
+            call.id = new_session("claude")?
+            let _ = rpc(home, call)?
+            return 0
+        }
+        if !watch {
+            let code = report(r, json)?
+            // Said beside the output, which a script keeps.
+            if r.format.starts_with("aside ") && r.format.len() > 6 { std.sys.Stdio.eprintln("regent: ${r.format[6..]}") }
+            return code
+        }
+        if previous is .None || (previous ?? "") != r.output {
+            say(r.output)?
+            previous = .Some(r.output.clone())
+        }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+pub fn duration(text: str) -> u64 fails { Fault } {
+    let value = 0u64
+    let start = 0u64
+    for i in 0..=text.len() {
+        if i == text.len() && i == start { break }
+        let c = if i == text.len() { 's' } else { text.byte(i) }
+        if c >= '0' && c <= '9' { continue }
+        let unit: u64 = match c {
+            's' => 1000
+            'm' => 60_000
+            'h' => 3_600_000
+            'd' => 86_400_000
+            _ => fail Fault { text: "bad duration $text" }
+        }
+        let n = std.num.parse_u64(text[start..i]) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "bad duration $text" } }
+        if n > 315_360_000 / (unit / 1000) || value > 315_360_000_000 { fail Fault { text: "duration too large: $text" } }
+        value += n * unit
+        start = i + 1
+    }
+    if value == 0 { fail Fault { text: "expected a positive duration" } }
+    value
+}
+
+priv fn wait_for(home: str, c: Call, implicit: bool) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(c.words[1..], ["--any", "--timeout=", "--json"])?
+    if args.rest.is_empty() { fail Fault { text: "wait needs a request id" } }
+    let deadline = if args.get("--timeout") is .Some(t) { now_ms() + duration(t)? } else { 0u64 }
+    let call = c.clone()
+    call.id = ""
+    let done: Vec<str> = []
+    let several = args.rest.len() > 1
+    loop {
+        let remaining: Vec<str> = []
+        for id in args.rest {
+            call.words = ["_wait", id.clone()]
+            let r = rpc(home, call)?
+            if r.code != 0 { return report(r, args.has("--json"))? }
+            let items = std.json.decode<Vec<Waited>>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid wait response" } }
+            if items.len() > 1 { several = true }
+            for item in items {
+                let m = item.message
+                if m.state.is_open() { remaining.push(m.id.clone()); continue }
+                if done.contains(m.id) { continue }
+                done.push(m.id.clone())
+                if args.has("--json") { say(std.json.encode(m))? } else if several || !(m.state is .Done) { say(item.ending)? }
+                // One answer alone is all that a script asked for.
+                else { say(m.reply)? }
+                if implicit && !(m.state is .Done) { return 1 }
+                if args.has("--any") { return 0 }
+            }
+        }
+        if remaining.is_empty() { return 0 }
+        if deadline != 0 && now_ms() >= deadline {
+            return report(declined("still open: ${std.text.join(remaining, ", ")}"), args.has("--json"))?
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+}

@@ -16,17 +16,38 @@ test "what is not a flag is refused, not ignored" {
     }
 }
 
+test "a reason may start with dashes but never swallows a flag" {
+    let spec = ["--json", "--reason="]
+    for text in ["--because it broke", "--no-longer-needed", "--x=1", "---", "-", "- a list"] {
+        let a = parse_args(["m1", "--reason", text.clone(), "--json"], spec)?
+        assert a.get("--reason") == .Some(text.clone()) && a.has("--json") && a.rest == ["m1"]
+    }
+    for text in ["--json", "--", "--help", "--reason=x", ""] {
+        assert parse_args(["m1", "--reason=$text"], spec)?.get("--reason") == .Some(text.clone())
+    }
+    for next in ["", " --json", " --reason=x", " --", " --help", " -v", " --log-level=debug"] {
+        let text = try {
+            parse_args("--reason$next".split(" "), spec)?
+            ""
+        } catch { Fault { text } => text }
+        assert text == "--reason needs a value"
+    }
+}
+
 test "names are safe as file names" {
     assert valid_name("fix-12.b_c")
     for bad in ["", ".x", "-x", "a/b", "a b", "é", "Bot"] { assert !valid_name(bad) }
 }
 
 test "a role is settings and instructions" {
-    let r = parse_role("w", "---\nharness: pi\nmodel: a:b\nargs: --x  1\n# why\n---\nDo it.\n\nWell.\n")?
+    let r = Role { name: "w" }
+    overlay_markdown(mut r, "w.md", "---\nharness: pi\nmodel: a:b\nargs: --x  1\n# why\n---\nDo it.\n\nWell.\n")?
     assert r.harness == "pi" && r.model == "a:b" && r.args == ["--x", "1"] && r.instructions == "Do it.\n\nWell."
-    assert parse_role("w", "Only text.")?.instructions == "Only text."
+    let plain = Role { name: "w" }
+    overlay_markdown(mut plain, "w.md", "Only text.")?
+    assert plain.instructions == "Only text."
     let text = try {
-        parse_role("w", "---\nmodle: x\n---\n")?
+        overlay_markdown(mut r, "w.md", "---\nmodle: x\n---\n")?
         ""
     } catch { Fault { text } => text }
     assert text.contains("modle")
