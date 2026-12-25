@@ -14,6 +14,7 @@ fi
 here=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
+[ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
 if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
   root=$(cd "$root" && pwd -P)
@@ -686,13 +687,16 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   exit
 fi
 
-all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0")
 # The longest go first, so that none of them starts last. Each line of the output has its time.
 long='codex_driver plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
-[ $# -gt 0 ] || set -- $(printf '%s\n' $long $all | awk '!seen[$0]++')
+if [ $# -eq 0 ]; then
+  all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
+  all=$(printf '%s\n' $long $all | awk '!seen[$0]++') || exit 1
+  set -- $all
+fi
 for t in "$@"; do
-  echo "$all" | grep -qx -- "$t" || { echo "unknown e2e test: $t" >&2; exit 1; }
+  command -v "test_$t" > /dev/null || { echo "unknown e2e test: $t" >&2; exit 1; }
 done
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
