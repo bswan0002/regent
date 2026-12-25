@@ -317,7 +317,8 @@ export const query = ({{ prompt, options }}) => real({{ options, prompt: (async 
     until(lambda: any("Also update the notes." in p for p in prompts("fix")), 20)
     until(lambda: state(also) == "Waiting", 20)
     (home / "checks").touch()
-    until(lambda: any("checks passed" in p for p in prompts("fix")), 20)
+    # The command's own Reply, as the task names those words too.
+    until(lambda: any("from run-" in p and "checks passed" in p for p in prompts("fix")), 20)
     until(lambda: not read("show", fix)["turn"])
     assert state(made["request"]) == state(also) == "Waiting", "the open review holds each Reply"
     # The same event again, as after a daemon that died: no second reviewer.
