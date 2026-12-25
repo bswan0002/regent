@@ -1,0 +1,76 @@
+# Builds the site in docs/user, and deploys it to GitHub Pages from main.
+# - Every push to main deploys, and so does a manual dispatch on main. A pull request that
+#   changes the site only builds it.
+# - The site is an npm project of its own, so nothing here installs or builds Regent.
+# - Concurrency is per job. Builds have a group for each event and ref. Deploys share one group
+#   and never cancel: a cancelled deploy can leave Pages half-updated.
+# The custom domain comes from docs/user/public/CNAME, which the build copies to the site root.
+name: Docs
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    paths:
+      - docs/user/**
+      - docs/commands.md
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    concurrency:
+      group: pages-build-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: docs/user
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/user/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the site and check its links
+        run: npm run build
+
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        with:
+          path: docs/user/.vitepress/dist
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        id: deploy
