@@ -340,9 +340,10 @@ def cancelled():
 
 
 if __name__ == "__main__":
-    # The last one leaves its steer in the inbox, as a stop does.
-    cases = [globals()[name] for name in sys.argv[1:]] or [stopped, daemon_stopped, interrupted, approval, closed_tui, read_once, begun_first, cancelled_alone,
-        ended, failed, taken_back, refused, refused_behind, cancelled]
+    # Each group has a store of its own. The last one leaves its steer in the inbox, as a stop does.
+    groups = dict(closed=[stopped, daemon_stopped, closed_tui, cancelled_alone], queued=[interrupted, approval, read_once, begun_first],
+                  early=[ended, failed, taken_back], late=[refused, refused_behind, cancelled])
+    cases = groups.get(sys.argv[1]) or [globals()[name] for name in sys.argv[1:]]
     run("new", "pilot", "-H", "codex", "--permission-mode", "manual")
     try:
         for case in cases:

@@ -57,15 +57,20 @@ def done(name):
     (home / "tui-done").unlink(missing_ok=True)
 
 
-def layouts():
+def demo():
     roles = config / "roles"
     roles.mkdir()
     (roles / "viewer.toml").write_text('layout="fixture"\nattach=true\n')
     project = home / "project name"
     project.mkdir()
     run("project", "add", "--name", "demo", str(project))
-    p = config / "projects/demo.toml"
-    p.write_text('layout="tab"\nrex_session="Session"\n' + p.read_text())
+    file = config / "projects/demo.toml"
+    file.write_text('layout="tab"\nrex_session="Session"\n' + file.read_text())
+    return project, file
+
+
+def layouts():
+    project, _ = demo()
     run("new", "parent", "-H", "none", cwd=project)
     run("new", "bot", "--role", "viewer", "--parent", "demo:parent", "--no-attach")
     bot = "demo:bot"
@@ -131,12 +136,11 @@ def layouts():
     run("create", "--name", "local", "--here", "task", cwd=project)
     assert read("show", "demo:local")["user_at"]
     assert not read("show", "demo:local")["attached"]
-    project_paths(project, p)
-    old_rex()
 
 
-def project_paths(project, file):
+def project_paths():
     """A project's or role's relative path starts at the project root, wherever the Thread works."""
+    project, file = demo()
     script = project / "layouts/place.sh"
     script.parent.mkdir()
     script.write_text(layout.read_text())
@@ -184,7 +188,6 @@ esac
 
     run("new", "guarded")
     observed = home / "observed"
-    observed.unlink()
     good = "echo '{\"rex_version\":\"1.0.1\"}'"
     old = "echo '{\"rex_version\":\"0.1.0-preview.22\"}'"
     for client, server, why in (("0.1.0-preview.24", good, "the rex CLI is 0.1.0-preview.24"),
