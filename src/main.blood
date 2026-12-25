@@ -37,7 +37,10 @@ priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termina
     let json = option_given(words, "--json")
     if cli.version {
         let build = current_build()
-        say(if json { "{\"version\":${j(VERSION)},\"build\":${j(build)}}" } else { "regent $VERSION ($build)" })?
+        // A release is known by its tag. Any other build says what it was made from.
+        let release = release_version(build)
+        let version = if release { build.clone() } else { VERSION.clone() }
+        say(if json { "{\"version\":${j(version)},\"build\":${j(build)}}" } else if release { "regent $version" } else { "regent $version ($build)" })?
         return 0
     }
     if !cli.shell.is_empty() { say(completions(cli.shell))?; return 0 }

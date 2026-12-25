@@ -24,11 +24,31 @@ Workflows are yours to build from shell commands, roles, hooks, and Markdown ski
 
 You need:
 
-- macOS 15 or later on Apple silicon, or Linux on x86-64-v3 or arm64.
-- Clang 16 or later, Git, curl, npm, and Node 20 or later. The build uses npm to fetch the Claude Agent SDK, and Claude Threads run on Node.
+- macOS 15 or later on Apple silicon, or Linux with glibc 2.31 or later on x86-64-v3 or arm64 (Armv8.2, such as Graviton2 or Raspberry Pi 5).
+- npm, to install and upgrade. Claude Threads also run on Node, version 20 or later.
 - The harnesses that you want to use, on your `PATH` and signed in.
 
-From a clone of this branch, choose a directory for the command:
+Install Regent from its latest release:
+
+```sh
+npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
+regent --version
+```
+
+The package holds a ready program for each of these systems, so nothing is compiled.
+
+> [!IMPORTANT]
+> The rewrite has no release yet. Until its first stable one, that address installs the Node Regent. Take a prerelease by its version, or [build from source](#build-from-source). Either Regent replaces the other's `regent` command when npm installs it, and the rewrite does not read the Node Regent's Threads or settings.
+
+To install one version, such as a prerelease, put it in the address twice. The [releases page](https://github.com/bswan0002/regent/releases) has the command for each:
+
+```sh
+npm i -g https://github.com/bswan0002/regent/releases/download/vX.Y.Z/regent-X.Y.Z.tgz
+```
+
+### Build from source
+
+To run a commit that has no release, you also need Clang 16 or later, Git, and curl. From a clone of this branch, choose a directory for the command:
 
 ```sh
 scripts/install.sh ~/regent-blood
@@ -208,7 +228,13 @@ State lives in `~/.regent-blood`, in a directory that only you can open. `REGENT
 
 ## Upgrade or remove
 
-`regent upgrade` builds a branch, tag, or commit, switches to it, and restarts the daemon:
+If you installed Regent with npm, run the install command again. The next `regent` command moves the daemon to the new version. If a Thread is busy, it leaves the daemon alone and tells you.
+
+```sh
+regent daemon stop && npm uninstall -g regent      # remove it
+```
+
+If you built Regent from source, `regent upgrade` builds a branch, tag, or commit, switches to it, and restarts the daemon:
 
 ```sh
 regent upgrade REF
@@ -216,9 +242,9 @@ regent upgrade COMMIT      # an installed commit switches back without a build
 regent uninstall --yes     # remove the builds
 ```
 
-Until the rewrite lands, always name a branch or commit of this version. Without a name, `regent upgrade` tries `main`, which is still the Node Regent, and fails without changing anything.
+Until the rewrite lands, always name a branch or commit of this version. Without a name, `regent upgrade` tries `main`, which is still the Node Regent, and fails without changing anything. It does not change what npm installed.
 
-`uninstall` keeps your state and configuration. Delete `~/.regent-blood` and `~/.config/regent-blood` yourself if you do not want them.
+Both ways of removing Regent keep your state and configuration. Delete `~/.regent-blood` and `~/.config/regent-blood` yourself if you do not want them. If you use Claude Code, also run `claude plugin uninstall regent@regent` and `claude plugin marketplace remove regent`.
 
 ## Develop
 
@@ -228,6 +254,19 @@ scripts/check.sh                 # everything that CI runs, which is on Linux on
 ```
 
 Set `REGENT_HOME` to a scratch directory before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
+
+### Cut a release
+
+A `v*` tag makes a GitHub Release with `.github/workflows/release.yml`. One Linux job builds the tarball for every platform, and it is tried on Linux x86-64 and arm64. Nothing in CI runs the macOS program, so rehearse the commit and try its tarball on a Mac before you tag it:
+
+```sh
+gh workflow run release.yml --ref BRANCH -f version=X.Y.Z    # builds and tries it, and stops
+gh run download RUN --name regent --dir DIR
+scripts/smoke-npm-package.sh DIR/regent-X.Y.Z.tgz            # on a Mac
+git tag vX.Y.Z COMMIT && git push origin vX.Y.Z              # makes the Release
+```
+
+`scripts/npm-package.sh X.Y.Z DIR` builds the same tarball on a Mac. A version with a prerelease part, such as `1.2.3-rc.1`, makes a prerelease, which `releases/latest` skips. A tag that is not a version fails the build and makes no Release.
 
 ## License
 

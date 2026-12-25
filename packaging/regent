@@ -1,0 +1,15 @@
+#!/bin/sh
+# npm links this one file as `regent`. It becomes the program for this machine.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=${self%/*}/$link ;; esac
+done
+root=$(cd "${self%/*}/.." && pwd -P) || exit 1
+case $(uname -sm) in
+  "Darwin arm64") host=darwin-arm64 ;;
+  "Linux x86_64") host=linux-x64 ;;
+  "Linux aarch64") host=linux-arm64 ;;
+  *) echo "regent: no build for $(uname -sm). It needs macOS on Apple silicon, or Linux on x86-64 or arm64." >&2; exit 1 ;;
+esac
+exec "$root/$host/regent" "$@"
