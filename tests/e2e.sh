@@ -254,6 +254,7 @@ test_gates() { python3 "$here/mail.py" gates || fail gates; }
 test_responder() { python3 "$here/mail.py" responder || fail responder; }
 test_archive_guard() { python3 "$here/mail.py" archive_guard || fail archive_guard; }
 test_moves() { python3 "$here/mail.py" moves || fail moves; }
+test_command_or_task() { python3 "$here/mail.py" commands || fail "a command where a harness is named"; }
 test_history() { python3 "$here/history.py" history || fail history; }
 test_summaries() { python3 "$here/history.py" summaries || fail summaries; }
 test_streaming() { python3 "$here/history.py" streaming || fail streaming; }
@@ -522,6 +523,9 @@ test_doctor_stuck() {
   python3 "$here/doctor.py" --stuck || fail "attached delivery fix"
 }
 test_plugin() { python3 "$here/plugin.py" || fail "Claude plugin"; }
+test_plugin_fix() {
+  [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/plugin_fix.py" || fail "doctor --fix after a channel restart"
+}
 
 test_attach() {
   $R new bot > /dev/null

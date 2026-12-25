@@ -88,7 +88,7 @@ priv fn left_behind(harness: str, told: bool, closing: bool, ok: bool) -> Fleet 
     let n = 2u64
     if told { f.pulse("a", Pulse { ack: 2, number: n, op: "dropped", id: f.message(note)?.receipt })?; n += 1 }
     f.pulse("a", Pulse { ack: 2, number: n, op: if ok { "final" } else { "failed" }, id: prompt, text: "done" })?
-    assert f.message(first)?.state.label() == (if ok { "Done" } else { "Failed" }) && f.agent("a")?.turn.is_empty()
+    assert f.message(first)?.state.label() == (if ok { "done" } else { "failed" }) && f.agent("a")?.turn.is_empty()
     f
 }
 
