@@ -178,8 +178,10 @@ def pull(draft=False, merged=None):
     data = dict(number=8, title="Fix it", state="closed" if merged else "open", draft=draft, merged_at=merged,
                 closed_at=merged, updated_at="2026-01-01T00:00:00Z", base=dict(ref="main"),
                 head=dict(ref="fix", repo=dict(full_name="acme/demo", owner=dict(login="acme"))))
-    (home / "branch").write_text(json.dumps([data]))
-    (home / "direct").write_text(json.dumps(data))
+    # Regent reads these at any time, and waits 20s after a read that failed.
+    for name, value in dict(branch=[data], direct=data).items():
+        (home / "new").write_text(json.dumps(value))
+        (home / "new").replace(home / name)
 
 
 URL = "https://github.com/acme/demo/pull/8"

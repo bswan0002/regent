@@ -38,9 +38,6 @@ jobs:
           path: ~/.cache/blood
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
           restore-keys: ${{ steps.key.outputs.key }}
-      # Spotlight would index every file that a test writes, on all three processors.
-      - if: runner.os == 'macOS'
-        run: sudo mdutil -a -i off > /dev/null 2>&1 &
       - run: scripts/check.sh ${{ matrix.part }}
         env:
           E2E_JOBS: 24
