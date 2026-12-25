@@ -31,7 +31,8 @@ def exercise(r, ask, show, until, harness):
         until(done, seconds=35)
         assert plan["seen"] and expected in plan["seen"][0], (name, str(plan["seen"])[:280])
         answer = r("wait", outer, "--timeout", "4")
-        assert answer == ("catalog failure" if name == "fail" else "ack CATALOG"), (name, answer[:160])
+        told = answer.endswith(" failed: catalog failure") if name == "fail" else answer == "ack CATALOG"
+        assert told, (name, answer[:160])
         names.add(name)
         print(harness, "tool", name, flush=True)
 

@@ -173,9 +173,9 @@ A Thread that a sandboxed agent creates does not inherit the sandbox. The daemon
 | Something done on an event | [a hook](docs/configuration.md#hooks) |
 | A reminder | `regent send NAME "Check the deploy" --after 2h` |
 | A script as an agent | `regent new triage -- ./triage.sh` |
+| Your own subcommand | a program called `regent-NAME` on your `PATH` |
 
 [docs/user/examples](docs/user/examples/README.md) has whole workflows to copy, such as a worker whose pull request starts its reviewer. If you know the Node Regent's guides, [docs/guides.md](docs/guides.md) lists what differs here.
-| Your own subcommand | a program called `regent-NAME` on your `PATH` |
 
 Commands take `--json` for scripts. `regent COMMAND --help` lists the options of a command, [docs/commands.md](docs/commands.md) explains them all, and [docs/glossary.md](docs/glossary.md) defines the terms.
 
