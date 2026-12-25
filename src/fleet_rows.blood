@@ -163,6 +163,16 @@ pub fn Scroll.visible(s: Scroll, rows: [ViewRow], height: u64) -> Option<ViewRow
     .Some(rows[i].clone())
 }
 
+/// A new height keeps a selection in sight that was in sight. Nobody chose anything by it,
+/// so an item that arrived stays one that arrived.
+pub fn Scroll.fit(mut s: Scroll, rows: [ViewRow], before: u64, height: u64) {
+    if s.visible(rows, before) is .None || s.visible(rows, height) is .Some(_) { return }
+    let .Some(i) = s.index(rows) else { return }
+    let arrived = s.arrived
+    s.select(rows, i, height)
+    s.arrived = arrived
+}
+
 pub fn Scroll.tick(mut s: Scroll, rows: [ViewRow], height: u64) {
     s.top = std.num.min(s.top, offset(rows.len(), height))
     if s.key.is_empty() && !rows.is_empty() {

@@ -106,3 +106,23 @@ test "the Inbox groups what the user can answer, oldest first, under titles noth
     // With room for one row, the item has it.
     assert s.step(rows, 'j', 1) && s.visible(rows, 1) is .Some(r) && r.key == "ask"
 }
+
+test "a shorter list keeps the selection in sight, and chooses nothing for the user" {
+    let f = FleetFrame { rows: [thread_row("a", "", "idle")], alerts: [
+        an_item("one", "message", "a", 1, 0), an_item("two", "message", "a", 2, 0), an_item("three", "message", "a", 3, 0)
+    ] }
+    let rows = inbox_rows(f, "")
+    let s = Scroll {}
+    assert s.step(rows, 'G', 4) && s.key == "three" && s.top == 0
+    s.fit(rows, 4, 2)
+    assert s.top == 2 && s.visible(rows, 2) is .Some(r) && r.key == "three"
+    // What the user scrolled away from stays away.
+    s.top = 0
+    s.fit(rows, 2, 1)
+    assert s.top == 0 && s.visible(rows, 1) is .None
+    // An item that arrived is still one that nobody chose.
+    let new = Scroll {}
+    new.tick(rows, 4)
+    new.fit(rows, 4, 1)
+    assert new.arrived && new.key == "one" && new.visible(rows, 1) is .Some(_)
+}

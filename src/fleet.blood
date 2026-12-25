@@ -287,7 +287,10 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             app.flush_visits(mut jobs,false)
             app.width = screen.cols.to_u64()
             app.lines = screen.rows.to_u64()
+            // A key read with the resize may have moved the selection by the old height.
+            let before = app.height
             app.height = std.num.max(1u64, offset(app.lines, 3 + app.strip()))
+            app.scroll.fit(app.rows, before, app.height)
             if !app.clipboard.is_empty() {
                 let _ = h.write(terminal.clip_seq(app.clipboard))
                 app.clipboard = ""

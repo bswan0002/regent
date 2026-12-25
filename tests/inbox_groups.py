@@ -110,8 +110,10 @@ with Tui(cols=130, rows=24, cwd=home) as t:
     # A narrow list keeps the names, and a short one shows a title with its first item.
     t.resize(24, 12)
     t.check(lambda s: any(line.startswith("▌ ?") and "lead" in line for line in s.lines))
-    t.resize(80, 7)
+    # The app reads G at the old height. The selection stays in sight when the height shrinks.
     t.send("G")
+    t.check(lambda s: any(line.startswith("▌ »") for line in s.lines))
+    t.resize(80, 7)
     t.check(lambda s: on(s, "the oldest from lead"))
     t.send("g")
     t.check(lambda s: on(s, "which way?") and s.lines[1].startswith(" For you · 2"))
