@@ -5,7 +5,7 @@ import signal
 import subprocess
 import sys
 import time
-from codex_double import ask, begin, child, codex, end, event, heard, pilot, read_by, rows, said, sent, state, tell
+from codex_double import ask, begin, child, codex, end, event, heard, pilot, read_by, rows, said, sent, state, tell, told
 from scratch import cli, home, read, run, until
 
 run("new", "pilot", "-H", "codex", "--permission-mode", "manual")
@@ -272,7 +272,7 @@ for status in ("completed", "failed"):
     try:
         read_by(typed, row["clientUserMessageId"])
         end(typed, "late, for the user", status)
-        time.sleep(.3)
+        told()
     finally:
         os.kill(driver, signal.SIGCONT)
     until(lambda: not pilot()["busy"] and not pilot()["turn"] and not pilot()["pending"])

@@ -3,7 +3,7 @@
 The test appends JSON lines to `$CODEX_HOME/say`: {"send": MESSAGE} goes to the
 client as it is, and {"answer": METHOD, ...} changes how that request is answered,
 where {"hold": true} leaves it unanswered and "then" is the answer to later ones. Every message from the client is a line
-in `$CODEX_HOME/heard`.
+in `$CODEX_HOME/heard`. `$CODEX_HOME/told` is how much of `say` it has carried out.
 """
 import base64
 import hashlib
@@ -88,6 +88,7 @@ def serve(path):
                     client.sendall(frame(json.dumps(order["send"])))
                 else:
                     answers[order.pop("answer")] = order
+                (folder / "told").write_text(str(said))
 
 
 if sys.argv[1] == "app-server":

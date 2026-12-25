@@ -215,6 +215,26 @@ test "a joined turn that ends before a now message stops it keeps its answer, an
     assert state_of(f, mid)? is .Queued
 }
 
+test "a joined turn that ends as its Thread is stopped has one end, with its answer" {
+    let (f, mid) = joined_turn()?
+    f.halt("bot", HUMAN, "", false)?
+    f.pulse("bot", Pulse { number: 4, op: "final", text: "theirs" })?
+    let ends = [e.clone() for e in f.changes if e.event == "turn" && e.source == HUMAN && e.message.is_empty()]
+    assert ends.len() == 1 && ends[0].status == "done" && ends[0].text == "theirs"
+    let a = f.agent("bot")?
+    assert !a.busy && a.turn.is_empty() && !a.interrupt && f.message(mid)?.state is .Cancelled
+}
+
+test "a usage limit in a typed shared turn still withdraws the prompt queued behind it" {
+    let (f, id) = queued_behind_typed()?
+    f.cancel_for(id, HUMAN, "")?
+    f.advance("bot")?
+    f.pulse("bot", Pulse { number: 3, ack: 1, op: "limit", text: "limit" })?
+    assert !f.agent("bot")?.busy && f.agent("bot")?.pending.any { p => p.op == "interrupt" }
+    f.pulse("bot", Pulse { number: 4, ack: 2, op: "interrupted" })?
+    assert f.agent("bot")?.turn.is_empty() && !f.agent("bot")?.interrupt
+}
+
 test "the end of a turn that Regent's input joined answers it and frees the Thread" {
     for end in ["final", "failed", "limit", "esc", "now"] {
         let (f, mid) = joined_turn()?
