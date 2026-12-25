@@ -48,13 +48,21 @@ rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 const write = (file, text) => writeFileSync(new URL(file, OUT), text);
 
+// A title becomes a file name, so only a new `regent <word>` is one.
+function command(title) {
+  const name = /^regent ([a-z]+)$/.exec(title)?.[1];
+  if (!name || name === "index") throw new Error(`docs/commands.md: "${title}" does not name a command`);
+  if (sidebar.some(({ text }) => text === name)) throw new Error(`docs/commands.md has "${title}" twice`);
+  return name;
+}
+
 const sidebar = [];
 let index = "";
 for (const [group, body] of setup) {
   const [intro, ...commands] = split(body, 3);
   index += `\n### ${group}\n\n${intro.trim() ? `${page(intro)}\n\n` : ""}`;
   for (const [title, text] of commands) {
-    const name = title.replace(/^regent /, "");
+    const name = command(title);
     write(`${name}.md`, `${NOTE}# ${title}\n\n${page(text)}\n\nEvery command also takes the [global options](./index.md#global-options).\n`);
     index += `- [\`${title}\`](./${name}.md): ${summary(text)}\n`;
     sidebar.push({ text: name, link: `/reference/cli/${name}` });

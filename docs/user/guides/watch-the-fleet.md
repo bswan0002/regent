@@ -218,7 +218,7 @@ regent requests
 
 ```text
 m1 lead → general-1 running 4m Add tests for the date parser in src/dates.ts.
-m2 lead → reviewer-1 running 62s Review the date parser tests
+m2 lead → reviewer-1 running 1m Review the date parser tests
 m6 general-1 → lead queued 30s Should the parser accept two-digit years?
 ```
 
@@ -248,7 +248,7 @@ Select an item to see its details beside the list or underneath it. Check the co
 | Key       | Action                                                                                                      |
 | --------- | ----------------------------------------------------------------------------------------------------------- |
 | y         | Allow the approval's call                                                                                   |
-| Y         | Allow it, and the same call for the rest of the [harness session](../reference/glossary.md#harness-session) |
+| Y         | Allow it, and [calls like it](./triage.md#_2-answer-approvals) for the rest of the [harness session](../reference/glossary.md#harness-session) |
 | d         | Deny it. Type a reason for the agent, or press Enter for none                                               |
 | r         | Answer the question, reply to the Message, or else message the Thread the item is about                     |
 | x         | Mark the selected Message read                                                                              |

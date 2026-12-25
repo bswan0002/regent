@@ -131,7 +131,7 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent-blood/role
 
 <<< @/examples/bin/regent-create-in{sh}
 
-A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](../reference/glossary.md#daemon), so a Codex implementor needs `bypassPermissions`, or your [approval](../reference/glossary.md#approval) when it asks to run the script outside the sandbox. An orchestrator the script creates gets its project's defaults, and a [permission mode](../reference/glossary.md#permission-mode) no broader than the agent's. To give it a role, add `--role` to the script's first `regent create`.
+A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](../reference/glossary.md#daemon), so a Codex implementor needs `bypassPermissions`, or your [approval](../reference/glossary.md#approval) when it asks to run the script outside the sandbox. An orchestrator the script creates gets its own project's defaults, so its [permission mode](../reference/glossary.md#permission-mode) can be broader than the agent's. To give it a role, add `--role` to the script's first `regent create`.
 
 The child's Reply wakes the orchestrator, which also gets a notice of who created the child. Any flag after the task goes to `regent create`, such as `--role`. To try it yourself, run `regent create-in <project> "<task>"`.
 

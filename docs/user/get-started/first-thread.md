@@ -1,6 +1,6 @@
 # Your first Thread
 
-This walkthrough starts a Claude Code Thread, [peeks](../reference/glossary.md#peek) at its work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, Claude Code and Rex are installed, and Rex is open.
+This walkthrough starts a Claude Code [Thread](../reference/glossary.md#thread), [peeks](../reference/glossary.md#peek) at its work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, Claude Code and Rex are installed, and Rex is open.
 
 ## 1. Set up a project
 
@@ -30,7 +30,7 @@ general-1 m1
   its Reply goes to your inbox
 ```
 
-The first line is the Thread's name and the id of your [Request](../reference/glossary.md#request). The Thread is already working, and no window opened. When it finishes, its final message comes to your inbox.
+The first line is the Thread's name and the id of your [Request](../reference/glossary.md#request). The Thread is already working, and no window opened. When it finishes, its final message comes to your [inbox](../reference/glossary.md#inbox).
 
 ## 3. See it in the list
 

@@ -44,6 +44,6 @@ pi never asks before it acts, so a pi Thread's permission mode has no effect.
 
 ## Why each harness works this way
 
-Regent talks to an attached TUI through the harness's own interfaces, never through typed keystrokes. Claude models run only in Claude Code, because Anthropic's terms allow a Claude subscription only there.
+Regent talks to an attached TUI through the harness's own interfaces, never through typed keystrokes. Use a Claude subscription only in Claude Code, because Anthropic's terms allow it only there.
 
 Choose a harness for a new Thread with `regent create --harness <claude|pi|codex|opencode>`. `regent doctor` checks that each one is installed and that its adapter works.

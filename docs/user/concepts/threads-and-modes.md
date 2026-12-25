@@ -35,7 +35,7 @@ If a Thread can't continue on its own, Regent raises an [attention item](../refe
 | ------------------------------------------ | ------------------------------------------ |
 | Create a Thread, optionally with a task    | `regent create [task]`                     |
 | Create one and open it straight in its TUI | `regent create --attach`                   |
-| See every live Thread                      | `regent list`                              |
+| See the project's live Threads, or all     | `regent list`, `regent list --all`         |
 | Read one Thread's record                   | `regent show <thread>`                     |
 | See what a Thread is doing                 | `regent peek <thread>`                     |
 | Take over in the native TUI                | `regent attach <thread>`                   |
@@ -51,4 +51,4 @@ A Thread that has replied stays in `regent list`, and a [Message](../reference/g
 
 An archived Thread is never deleted, and its name is free for a new Thread. `regent unarchive <id>` restores it, with `--no-parent` if its [parent](../reference/glossary.md#parent) stays archived.
 
-To see every Thread, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).
+To watch the project's Threads live, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).

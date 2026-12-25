@@ -24,7 +24,7 @@ A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook 
 
 A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, so an agent can't gain a mode through a hook. Your own events leave it uncapped.
 
-A hook never takes over your screen: its `regent attach` doesn't take focus.
+A hook's `regent attach` doesn't take focus unless it passes `--focus`.
 
 ## Make every hook safe to run twice
 

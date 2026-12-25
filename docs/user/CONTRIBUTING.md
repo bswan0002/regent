@@ -27,7 +27,7 @@ If a page needs more than its budget, cut mechanics instead of raising the budge
 
 ## Build and preview
 
-The site is its own npm project, apart from Regent's own dependencies. It needs Node 22 or later. In `docs/user`:
+The site is its own npm project, apart from Regent's own dependencies. It needs Node 22.12 or later. In `docs/user`:
 
 ```sh
 npm ci            # once

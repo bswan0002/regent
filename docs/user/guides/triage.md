@@ -34,7 +34,7 @@ regent approve approval-14
 regent deny approval-14 "Use the validator we already have in src/validate.ts"
 ```
 
-Add `--session` to `approve` to allow the same call for the rest of the Thread's session.
+Add `--session` to `approve` to also allow calls like it for the rest of the Thread's session. The harness decides which those are. Claude Code can allow every call of that tool.
 
 ## 3. Answer questions
 
