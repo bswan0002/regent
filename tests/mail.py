@@ -55,7 +55,7 @@ def creation():
 
     # A creator with no model or effort passes on none, not its project's. Another harness gets the project's.
     left = config / "projects/left.toml"
-    left.write_text(left.read_text().replace("[defaults]", '[defaults]\neffort = "high"'))
+    left.write_text("max_live_children = 30\n" + left.read_text().replace("[defaults]", '[defaults]\neffort = "high"'))
     def settings(name, **opts):
         t = read("show", read("create", "--name", name, *opts.pop("flags", []), **opts)["id"])
         return t["harness"], t["model"], t["effort"]
@@ -66,6 +66,26 @@ def creation():
     assert settings("named", flags=["-m", "mine", "-e", "low"], actor=creator) == ("none", "mine", "low")
     run("set", creator, "--model", "own", "--effort", "low")
     assert settings("same-as-me", actor=creator) == ("none", "own", "low")
+
+    # So does one with no parent in its creator's project, but not one elsewhere or under another Thread.
+    run("set", creator, "--permission-mode", "plan")
+    assert settings("free", flags=["--no-parent"], actor=creator) == ("none", "own", "low")
+    assert read("show", "left:free")["permission"] == "plan"
+    assert settings("free-here", flags=["--no-parent", "--project", "left"], actor=creator) == ("none", "own", "low")
+    assert settings("free-set", flags=["--no-parent", "-H", "none", "-m", "mine", "-e", "high"], actor=creator) == ("none", "mine", "high")
+    assert settings("free-other", flags=["--no-parent", "-H", "claude"], actor=creator) == ("claude", "model-left", "high")
+    (config / "roles").mkdir(exist_ok=True)
+    (config / "roles/apart.toml").write_text("parent='none'\nmodel='role'\n")
+    assert settings("free-role", flags=["-r", "apart"], actor=creator) == ("none", "role", "low")
+    assert read("show", "left:free-role")["parent"] == ""
+    run("create", "--targets", "-", actor=creator, data=json.dumps([dict(task="go", parent=None, name="free-target")]))
+    free = read("show", "left:free-target")
+    assert (free["parent"], free["model"]) == ("", "own")
+    assert settings("away", flags=["--no-parent", "--project", "right"], actor=creator)[:2] == ("claude", "model-right")
+    under = settings("under", flags=["--parent", "left:sibling"], actor=creator)
+    assert under == ("claude", "model-left", "high"), under
+    assert read("show", "left:under")["permission"] != "plan"
+    assert settings("by-human", flags=["--project", "left"]) == ("claude", "model-left", "high")
 
 
 def commands():

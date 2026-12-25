@@ -233,7 +233,7 @@ These options describe the Thread, and [`new`](#regent-new) takes them too:
 
 After `--`, a command takes the place of a harness. It runs once for each turn, with the message on stdin. A task goes before `--`: put a task that starts with a dash on stdin, with `-`. Regent refuses a command if `--harness` or the role names a harness other than `exec`. To run a command with such a role, add `--harness exec`.
 
-A Thread that an agent creates below itself takes the agent's harness, model, and effort, unless the role or an option sets them. If the agent has no model or effort of its own, the new Thread has none either: it uses the harness's default, not the project's. This applies only while both run on the same harness.
+A Thread that an agent creates in its own project takes the agent's harness, model, effort, and permission mode, unless the role or an option sets them. This includes one with no parent, but not one under another Thread, which starts from the project's defaults. If the agent has no model or effort of its own, the new Thread has none either: it uses the harness's default, not the project's. The model and effort pass on only while both run on the same harness.
 
 An object in `--targets` has a `task`, and any of `name`, `role`, `project`, `summary`, `branch`, `isolation`, `attach`, `parent`, `reply`, and `overrides`. `parent` may be `null` for none, and `reply` is an array. `overrides` holds `harness`, `model`, `effort`, `permission_mode`, and `layout`. The command's options are the defaults.
 

@@ -308,7 +308,8 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     validate_name(name)?
     if (try f.find_thread(project, name)).is_ok() { fail Fault { text: "$name already exists" } }
     let id = "thread-${f.agents.len() + 1}"
-    let inherit = actor != HUMAN && actor == parent && !wait
+    // An agent passes on its own settings within its project, but not to a Thread under another one.
+    let inherit = !wait && f.agents.contains(actor) && (parent.is_empty() || parent == actor) && f.agent(actor)?.project == project
     let harness = p.defaults.string("harness", "claude")?
     let permission = p.defaults.string("permission_mode", "auto")?
     if inherit {
