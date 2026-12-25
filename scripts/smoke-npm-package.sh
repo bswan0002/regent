@@ -44,7 +44,8 @@ machine node --input-type=module -e 'await import(process.argv[1])' "$package/no
 regent new shout -- tr a-z A-Z > /dev/null
 [ "$(regent send shout hello --wait)" = HELLO ] || fail "a command Thread did not answer"
 has "daemon build" "$(regent daemon status --json)" "\"build\":\"$version\""
-has "daemon program" "$(ps -A -o command=)" "$package/"
+pid=$(regent daemon status --json | sed 's/^{"pid":\([0-9]*\),.*/\1/')
+has "daemon program" "$(ps -o command= -p "$pid")" "$package/"
 doctor=$(regent doctor 2>&1) || : # It has no project or sign-in to pass with.
 for check in claude-host claude-sdk channel pi-extension; do has doctor "$doctor" "ok $check  $package/"; done
 
@@ -54,9 +55,13 @@ newer=999.0.0
 sed "s/^  \"version\": .*/  \"version\": \"$newer\",/" "$package/package.json" > "$scratch/next/package/package.json"
 for stamp in "$scratch"/next/package/*/regent.version; do echo $newer > "$stamp"; done
 tar -czf "$scratch/newer.tgz" -C "$scratch/next" package
-regent new slow -- sh -c 'sleep 5; tr a-z A-Z' > /dev/null
+regent new other -- tr a-z A-Z > /dev/null
+regent new slow -- sh -c 'sleep 8; tr a-z A-Z' > /dev/null
 busy=$(regent send slow during --ask)
 npm_ install "$scratch/newer.tgz"
+# The old daemon has the turn, so it must still find the program to start another Thread with.
+meanwhile=$(regent send other meanwhile --ask 2> /dev/null)
+[ "$(regent wait "$meanwhile" --timeout 20s 2> /dev/null)" = MEANWHILE ] || fail "a busy daemon could not start a Thread after the upgrade"
 [ "$(regent wait "$busy" --timeout 20s 2> "$scratch/busy")" = DURING ] || fail "the upgrade lost a running turn"
 has "a busy daemon" "$(cat "$scratch/busy")" "daemon is busy on $version"
 [ "$(regent send shout again --wait)" = AGAIN ] || fail "the Thread is gone after the upgrade"
