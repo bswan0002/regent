@@ -322,6 +322,7 @@ sys.exit(3)
         is_draft(t,"")
         # Nothing to attach to, and nothing to send it to either.
         (home/"attached").unlink()
+        until(lambda: read("show",reader)["layout_failure"])  # the capture's exit, after its file
         run("archive",reader)
         t.expect("Thread unavailable")
         t.send("/attach\r")

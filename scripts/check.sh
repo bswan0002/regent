@@ -1,18 +1,27 @@
 #!/bin/sh
 # Everything CI runs. The parts that do not depend on each other run side by side.
+#   scripts/check.sh              all of it
+#   scripts/check.sh code         types, lint, unit tests and the crash test
+#   scripts/check.sh e2e          an optimized build and the end-to-end tests
 #   SEEDS=3000 scripts/check.sh   for a longer crash test
 set -eu
 cd "$(dirname "$0")/.."
 blood=$(scripts/blood.sh)
-mkdir -p build
+
+code() {
+  "$blood" check && "$blood" lint && "$blood" test && "$blood" test --seeds "${SEEDS:-400}" -k "after a crash"
+}
+e2e() { scripts/build.sh && tests/e2e.sh build/regent; }
+
 scripts/dependencies.sh
-"$blood" check
-"$blood" lint
-scripts/build.sh
-"$blood" test & unit=$!
-tests/e2e.sh build/regent & e2e=$!
-status=0
-wait $unit || status=1
-wait $e2e || status=1
-"$blood" test --seeds "${SEEDS:-400}" -k "after a crash" || status=1
-exit $status
+case ${1:-all} in
+  code) code ;;
+  e2e) e2e ;;
+  all)
+    code & code=$!
+    status=0
+    e2e || status=1
+    wait $code || status=1
+    exit $status ;;
+  *) echo "usage: scripts/check.sh [code | e2e]" >&2; exit 2 ;;
+esac

@@ -3,7 +3,8 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    # blood-rewrite is here to give pull requests to it a cache. It goes when the branch does.
+    branches: [main, blood-rewrite]
 
 permissions:
   contents: read
@@ -12,20 +13,56 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Linux only. A Mac runs the same checks before a change lands: see the deliver skill.
 jobs:
-  # Branch protection requires a check of this name.
-  Check:
+  test:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            job: Check
-          - os: macos-15
-            job: Check on macOS
-    name: ${{ matrix.job }}
-    runs-on: ${{ matrix.os }}
+        part: [code, e2e]
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - run: scripts/check.sh
+      # What Blood fetched and compiled, which it stores by the hash of what went in. A branch saves it
+      # at each push. A pull request starts from its branch's, or saves its own, which no branch can read.
+      # The build also keeps its store, so that it checks only what changed. The unit tests must not:
+      # with a store, Blood repeats the result of a test instead of running it.
+      - id: key
+        run: |
+          clang=$(clang --version | cksum | cut -d ' ' -f 1)
+          echo "key=blood-${{ matrix.part }}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &blood |
+            ~/.cache/blood
+            ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
+          key: ${{ steps.key.outputs.key }}${{ github.sha }}
+          restore-keys: ${{ steps.key.outputs.key }}
+      # Start from nothing after a restore that broke off, as Blood refuses half a store. A branch also
+      # does at 800 MB: its cache starts at 480, and a large change adds 20 to 80.
+      - run: |
+          size=$(du -scm ~/.cache/blood .blood/store-main 2> /dev/null | tail -n 1 | cut -f 1)
+          if [ -z "${{ steps.cache.outputs.cache-matched-key }}" ] ||
+            { [ "${{ github.event_name }}" = push ] && [ "$size" -ge 800 ]; }; then
+            rm -rf ~/.cache/blood .blood/store-main
+          fi
+      - run: scripts/check.sh ${{ matrix.part }}
+        env:
+          E2E_JOBS: 24
+      - if: github.event_name == 'push' || steps.cache.outputs.cache-matched-key == ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *blood
+          key: ${{ steps.key.outputs.key }}${{ github.sha }}
+
+  # Branch protection requires a check of this name. It passes only when every part did.
+  Check:
+    needs: test
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: '[ "${{ needs.test.result }}" = success ]'

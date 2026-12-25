@@ -9,7 +9,8 @@ for name in ["first", "second", "third", "billing"]:
     run("new", name)
 run("new", "independent", "--role", "other")
 run("new", "manual", "-H", "none")
-first = run("send", "first", "--ask", "account fixture reported")
+# Long enough that a slow machine gets through the restart before the limit ends.
+first = run("send", "first", "--ask", "account fixture reported for 10s")
 p = until(lambda: read("show", "first")["paused"])
 assert p["basis"] == "reported" and "Usage limit" in run("inbox")
 assert p == read("show", "second")["paused"]
@@ -19,7 +20,7 @@ second = run("send", "second", "sibling", "--ask", actor="manual")
 assert not (home / "turns-second").exists()
 run("daemon", "restart")
 assert read("show", "first")["paused"] == p
-assert "Continue where you left off." in run("wait", first, "--timeout", "8")
+assert "Continue where you left off." in run("wait", first, "--timeout", "15", timeout=20)
 assert "sibling" in run("wait", second, "--timeout", "8")
 assert "Usage limit" not in run("inbox")
 assert len((home / "turns-first").read_text().splitlines()) == 2

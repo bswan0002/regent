@@ -18,6 +18,6 @@ description: "Take a finished change in this repository through review to its pu
 
 3. **Answer every finding**: fixed, or in the pull request with the reason it stays. Reproduce a finding before you fix it. Fix what takes minutes and file the rest.
 
-4. **Land.** Skip this when the task says not to land. Run `scripts/land.sh PR` as `regent run -- scripts/land.sh PR` and end your turn. It merges only the commit whose checks passed. When it fails, read why, fix, and run it again; after three failures, stop.
+4. **Land.** Skip this when the task says not to land. CI covers Linux only, so first run `scripts/check.sh` on a Mac at the commit that lands, and put its result in the pull request. Then run `scripts/land.sh PR` as `regent run -- scripts/land.sh PR` and end your turn. It merges only the commit whose checks passed. When it fails, read why, fix, and run it again; after three failures, stop.
 
 5. **Report** on the first line `merged SHA`, `open URL`, or `stuck: why`. Then what changed and what was left open.

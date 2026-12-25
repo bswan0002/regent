@@ -13,7 +13,7 @@ This Mac also runs its owner's agents, sessions and Regent.
 
 ## Work
 
-- `scripts/check.sh` is CI. `blood test -k TEXT` and `tests/e2e.sh build/regent NAME` run one test.
+- `scripts/check.sh` is CI, which runs it on Linux only. Run it on a Mac before a change lands. `blood test -k TEXT` and `tests/e2e.sh build/regent NAME` run one test.
 - Load the `blood` skill before you write Blood. It is Blood's own, copied for the version in `.blood-version`; update the two together. Paths it names outside its folder, such as `compiler/`, are in Blood's repository at that tag.
 - Code that decides what happens to a message goes in `src/inbox.blood`, which has no processes in it, and gets a test there. Code that starts or stops a process gets one in `tests/e2e.sh`.
 - `src/prompt.blood` holds every word that agents read. Try a change to it on a real harness.

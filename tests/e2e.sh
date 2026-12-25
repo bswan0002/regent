@@ -1,25 +1,31 @@
 #!/bin/sh
 # Drives a built regent through whole workflows, in a store of its own.
 #   tests/e2e.sh [PATH_TO_REGENT [TEST...]]
+#   E2E_JOBS=4 tests/e2e.sh                    runs fewer at once
 set -u
 # Regent gives its environment to every harness, and a failed test leaves its store behind.
 # So a test sees nothing of the caller's but this.
 if [ -z "${REGENT_E2E:-}" ]; then
   exec env -i REGENT_E2E=1 PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
     TERM="${TERM:-dumb}" TEST_SLOW="${TEST_SLOW:-}" TEST_REX="${TEST_REX:-}" TEST_WT="${TEST_WT:-}" \
+    ${E2E_JOBS:+"E2E_JOBS=$E2E_JOBS"} \
     ${REGENT_ASSETS:+"REGENT_ASSETS=$REGENT_ASSETS"} /bin/sh "$0" "$@"
 fi
 here=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
-root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX")
-root=$(cd "$root" && pwd -P)
-export REGENT_CLAUDE_SDK="$here/claude.mjs"
-# Resolve version-manager shims once, before changing HOME to each fixture.
-node=$(node -p process.execPath) || exit 1
-export R SHELL="$here/bin/login-shell" PATH="$here/bin:$(dirname "$node"):$PATH"
+[ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
+if [ -z "${REGENT_E2E_ROOT:-}" ]; then
+  root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
+  root=$(cd "$root" && pwd -P)
+  # Resolve version-manager shims once, before changing HOME to each fixture.
+  node=$(node -p process.execPath) || exit 1
+  export PATH="$here/bin:$(dirname "$node"):$PATH"
+else
+  root=$REGENT_E2E_ROOT
+fi
+export R SHELL="$here/bin/login-shell" REGENT_CLAUDE_SDK="$here/claude.mjs" REGENT_DAEMON_IDLE_SECONDS=5
 unset CLAUDE_CODE_SESSION_ID REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
-export REGENT_DAEMON_IDLE_SECONDS=5
 failures=0
 
 fail() { echo "  FAILED: $*"; failures=$((failures + 1)); }
@@ -195,6 +201,8 @@ test_pull_requests() { python3 "$here/pulls.py" || fail "pull request discovery"
 
 test_block_watcher() { python3 "$here/layouts.py" watcher || fail watcher; }
 test_layouts() { python3 "$here/layouts.py" layouts || fail layouts; }
+test_layout_paths() { python3 "$here/layouts.py" project_paths || fail "layouts of a project"; }
+test_layout_old_rex() { python3 "$here/layouts.py" old_rex || fail "layouts with an old Rex"; }
 test_pane_first() { python3 "$here/layouts.py" pane || fail pane; }
 test_layout_timeout() {
   [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/layouts.py" timeout || fail "layout timeout"
@@ -269,7 +277,12 @@ test_delegation_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
 test_codex_driver() { python3 "$here/codex_driver.py" || fail "Codex driver"; }
-test_codex_stall() { python3 "$here/codex_stall.py" || fail "a Codex that starts no turn"; }
+test_codex_closing() { python3 "$here/codex_driver.py" closing || fail "a daemon that stops as a Codex turn ends"; }
+test_codex_models() { python3 "$here/codex_driver.py" models || fail "models on Codex"; }
+test_codex_stall_closed() { python3 "$here/codex_stall.py" closed || fail "a Codex that starts no turn: closed"; }
+test_codex_stall_queued() { python3 "$here/codex_stall.py" queued || fail "a Codex that starts no turn: queued"; }
+test_codex_stall_early() { python3 "$here/codex_stall.py" early || fail "a Codex that starts no turn: early"; }
+test_codex_stall_late() { python3 "$here/codex_stall.py" late || fail "a Codex that starts no turn: late"; }
 test_opencode_driver() { python3 "$here/opencode_driver.py" || fail "OpenCode driver"; }
 test_expiry_killed() { python3 "$here/expiry.py" killed || fail "approval lost with its host"; }
 test_expiry_stopped() { python3 "$here/expiry.py" stopped || fail "approval lost with the daemon"; }
@@ -524,6 +537,13 @@ test_doctor_stuck() {
   python3 "$here/doctor.py" --stuck || fail "attached delivery fix"
 }
 test_plugin() { python3 "$here/plugin.py" || fail "Claude plugin"; }
+test_plugin_hooks() { python3 "$here/plugin.py" plugin_hooks || fail "Claude plugin: hooks"; }
+test_plugin_channel() { python3 "$here/plugin.py" plugin_channel || fail "Claude plugin: channel"; }
+test_plugin_declined() { python3 "$here/plugin.py" plugin_declined || fail "Claude plugin: declined"; }
+test_plugin_slow() { python3 "$here/plugin.py" plugin_slow || fail "Claude plugin: slow"; }
+test_plugin_unsaid() { python3 "$here/plugin.py" plugin_unsaid || fail "Claude plugin: unsaid"; }
+test_plugin_queued() { python3 "$here/plugin.py" plugin_queued || fail "Claude plugin: queued"; }
+test_plugin_lost() { python3 "$here/plugin.py" plugin_lost || fail "Claude plugin: lost"; }
 test_plugin_fix() {
   [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/plugin_fix.py" || fail "doctor --fix after a channel restart"
 }
@@ -649,37 +669,39 @@ test_refusals() {
   chmod 700 "$REGENT_HOME"
 }
 
-status=0
-count=0
-jobs=
-run_batch() {
-  for job in $jobs; do wait "$job" || status=1; done
-  jobs=
-  count=0
-}
-tests=${*:-$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0")}
-# Each has a store of its own, so they run side by side.
-for t in $tests; do
-  if ! command -v "test_$t" >/dev/null 2>&1; then
-    echo "unknown e2e test: $t" >&2
-    status=1
-    continue
-  fi
-  (
-    export REGENT_HOME="$root/$t" HOME="$root/profile-$t"
-    mkdir -m 700 "$HOME" || exit 1
-    export XDG_STATE_HOME="$HOME/state" XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
-    export REGENT_CONFIG_DIR="$REGENT_HOME/config"
-    export CLAUDE_CONFIG_DIR="$REGENT_HOME/.claude" CODEX_HOME="$REGENT_HOME/.codex"
-    export PI_CODING_AGENT_DIR="$REGENT_HOME/.pi" XDG_DATA_HOME="$REGENT_HOME/data"
-    trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
-    "test_$t" > "$root/$t.out" 2>&1
-    if [ $failures -eq 0 ]; then echo "ok $t"; else echo "not ok $t (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
-  ) &
-  jobs="$jobs $!"
-  count=$((count + 1))
-  if [ "$count" -ge 5 ]; then run_batch; fi
+# One test, as the pool below runs it.
+if [ -n "${REGENT_E2E_ROOT:-}" ]; then
+  t=$1
+  unset REGENT_E2E_ROOT E2E_JOBS
+  began=$(date +%s)
+  export REGENT_HOME="$root/$t" HOME="$root/profile-$t"
+  mkdir -m 700 "$HOME" || exit 1
+  export XDG_STATE_HOME="$HOME/state" XDG_CONFIG_HOME="$HOME/config" XDG_CACHE_HOME="$HOME/cache"
+  export REGENT_CONFIG_DIR="$REGENT_HOME/config"
+  export CLAUDE_CONFIG_DIR="$REGENT_HOME/.claude" CODEX_HOME="$REGENT_HOME/.codex"
+  export PI_CODING_AGENT_DIR="$REGENT_HOME/.pi" XDG_DATA_HOME="$REGENT_HOME/data"
+  trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
+  "test_$t" > "$root/$t.out" 2>&1
+  took=$(($(date +%s) - began))s
+  if [ $failures -eq 0 ]; then echo "ok $t $took"; else echo "not ok $t $took (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
+  exit
+fi
+
+# The longest go first, so that none of them starts last. Each line of the output has its time.
+long='codex_driver plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
+  plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
+all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
+if [ $# -eq 0 ]; then
+  first=$(printf '%s\n' $long $all | awk '!seen[$0]++') && [ -n "$first" ] || exit 1
+  set -- $first
+fi
+for t in "$@"; do
+  case $t in *[!a-z_]*) false ;; *) printf '%s\n' "$all" | grep -qxF -e "$t" ;; esac ||
+    { echo "unknown e2e test: $t" >&2; exit 1; }
 done
-run_batch
+# Each has a store of its own, so they run side by side. Most of them wait more than they work.
+export REGENT_E2E_ROOT="$root"
+printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
+status=$?
 [ $status -ne 0 ] || rm -rf "$root"
 exit $status
