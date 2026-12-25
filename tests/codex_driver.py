@@ -383,6 +383,79 @@ until(lambda: any("nine" in json.dumps(m) for m in heard("turn/start")))
 assert pilot()["model"] == "codex-default"
 end(begin(heard("turn/start")[-1]["params"]["clientUserMessageId"]), "nine is done")
 assert run("wait", ninth, "--timeout", "9") == "nine is done"
+def closing(number, how):
+    """The daemon stops just as a turn ends that never read its steer, and the host hears of both at once."""
+    text, starts = f"left-{number}", len(heard("turn/start"))
+    request = ask(f"work before the stop {number}")
+    turn = begin(sent("turn/start", starts + 1)["clientUserMessageId"])
+    until(lambda: pilot()["begun"])
+    viewer = None
+
+    def attach():
+        opened = subprocess.Popen([cli, "attach", "pilot", "--here"], cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        until(lambda: (codex / "tui").exists() and pilot()["attached"])
+        return opened
+
+    if how == "in an open TUI":
+        viewer = attach()
+    tell(answer="turn/steer", turnId=turn)
+    steers = len(heard("turn/steer"))
+    note = run("send", "pilot", "--mode", "steer", text)
+    sent("turn/steer", steers + 1)
+    until(lambda: not pilot()["pending"])
+    old = pilot()["host"]
+    os.kill(old, signal.SIGSTOP)
+    try:
+        end(turn, f"answer {number}")
+        if how == "after a stop":
+            run("stop", "pilot")
+        quit = subprocess.Popen([cli, "daemon", "stop"], cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1)
+    finally:
+        os.kill(old, signal.SIGCONT)
+    if viewer:
+        (codex / "tui").unlink(missing_ok=True)
+        viewer.wait(timeout=15)
+        viewer = None
+    assert quit.wait(timeout=20) == 0, how
+    if how == "after a stop":
+        last = ask("anything left?")
+        prompt = sent("turn/start", starts + 2)
+        assert "anything left?" in json.dumps(prompt) and text not in json.dumps(prompt)
+        end(begin(prompt["clientUserMessageId"]), "nothing")
+        assert run("wait", last, "--timeout", "9") == "nothing"
+        time.sleep(.5)
+        assert state(note) == state(request) == "Cancelled" and len(heard("turn/start")) == starts + 2
+        return
+    if how == "then an attach":
+        viewer = attach()
+    run("list")
+    # The host can also take the close first. Then the turn was cut, and goes on before the note's.
+    again = sent("turn/start", starts + 2)
+    cut = text not in json.dumps(again)
+    if cut:
+        end(begin(again["clientUserMessageId"]), f"answer {number}")
+        again = sent("turn/start", starts + 3)
+    assert text in json.dumps(again), (how, again)
+    end(begin(again["clientUserMessageId"]), "seen")
+    until(lambda: state(note) == "Done")
+    time.sleep(.5)
+    assert run("wait", request, "--timeout", "9") == f"answer {number}", how
+    assert sum(text in json.dumps(m) for m in heard("turn/start")) == 1, how
+    print("a steer left behind,", how, "the turn was cut" if cut else "the turn had ended", flush=True)
+    shown = read("show", note)
+    assert shown["verdict"] == "read" and shown["read_at"] and pilot()["host"] != old, (how, shown)
+    # A turn that goes on is offered the steer once more, and does not read it here either.
+    assert cut or shown["deliveries"] == 2, (how, shown)
+    if viewer:
+        (codex / "tui").unlink()
+        viewer.wait(timeout=15)
+        until(lambda: not pilot()["attached"])
+
+
+for number, how in enumerate(["headless", "then an attach", "in an open TUI", "after a stop"]):
+    closing(number, how)
+
 # A child on Codex starts with that model. One on another harness has none.
 later, other = child("later"), child("other", "-H", "claude")
 assert [read("show", c)["harness"] for c in (later, other)] == ["codex", "claude"]

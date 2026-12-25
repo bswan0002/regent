@@ -1,0 +1,137 @@
+namespace regent
+
+priv fn pick_below(mut s: u64, n: u64) -> u64 { s = (s * 1103515245 + 12345) % 2147483648; (s / 65536) % n }
+
+/// Random turns with stops, cancels and closing hosts. An ended Message stays ended, one that was
+/// read in a turn that ended well is not sent again, and an unread Note is never Done.
+test "an ended Message stays ended through steers, cancels, stops and closing hosts" (seed: u64) {
+    let s = (seed % 1000003) * 7919 + 29
+    let harness = ["claude", "codex", "pi", "opencode"][pick_below(mut s, 4)]
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/", run: "r", born: true })
+    f.put_agent(Agent { id: "b", name: "b", harness: "none", dir: "/" })
+    let n = 0u64
+    let ack = 0u64
+    let ended: Map<str, str> = Map.new()
+    let sent: Map<str, u64> = Map.new()
+    let trail = "$harness:"
+    for step in 0..60 {
+        f.now += 100
+        let a = f.agent("a")?
+        if a.run.is_empty() { a.run = "r"; n = 0; ack = 0; f.put_agent(a) }
+        f.advance("a")?
+        a = f.agent("a")?
+        let op = pick_below(mut s, 12)
+        if op == 0 { f.post(Draft { from: "b", to: "a", body: "work" })?; trail.push(" ask") }
+        else if op == 1 || op == 9 { f.post(Draft { from: "b", to: "a", kind: .Note, steer: true, body: "note" })?; trail.push(" steer") }
+        else if (op == 2 || op == 10) && !a.pending.is_empty() { ack = a.pending[0].seq; f.pulse("a", Pulse { ack, number: n })?; trail.push(" ack") }
+        else if op == 3 && !a.turn.is_empty() {
+            let m = f.message(a.turn[pick_below(mut s, a.turn.len())])?
+            if m.verdict.is_empty() && !(a.pending.any { p => p.id == m.id }) { n += 1; f.pulse("a", Pulse { ack, number: n, op: "read", id: m.receipt })?; trail.push(" read-${m.id}") }
+        } else if op == 4 && a.turn.len() > 1 {
+            let m = f.message(a.turn[a.turn.len() - 1])?
+            if m.verdict.is_empty() && !(a.pending.any { p => p.id == m.id }) { n += 1; f.pulse("a", Pulse { ack, number: n, op: "dropped", id: m.receipt })?; trail.push(" dropped-${m.id}") }
+        } else if op == 5 && !a.turn.is_empty() && f.message(a.turn[0])?.verdict == "read" {
+            let good = pick_below(mut s, 4) != 0
+            n += 1; f.pulse("a", Pulse { ack, number: n, op: if good { "final" } else { "failed" }, id: f.message(a.turn[0])?.receipt, text: "answer" })?; trail.push(if good { " final" } else { " failed" })
+        } else if op == 6 && pick_below(mut s, 5) == 0 && !a.exit { a.exit = true; f.put_agent(a); f.issue("a", "close", "", "", "")?; trail.push(" EXIT") }
+        else if op == 7 && a.exit { n += 1; f.pulse("a", Pulse { ack, number: n, op: "gone" })?; trail.push(" gone") }
+        else if op == 7 && a.interrupt_sent && !(a.pending.any { p => p.op == "interrupt" }) { n += 1; f.pulse("a", Pulse { ack, number: n, op: "interrupted" })?; trail.push(" interrupted") }
+        else if op == 8 && pick_below(mut s, 6) == 0 { f.requeue("a", true)?; f.retire("a")?; trail.push(" crash") }
+        else if op == 11 {
+            let open = [m.id.clone() for m in f.open_messages() if m.to == "a"]
+            let pick = pick_below(mut s, 8)
+            if pick < 4 && !open.is_empty() { let id = open[pick_below(mut s, open.len())].clone(); f.cancel_for(id, "b", "changed")?; trail.push(" cancel-$id") }
+            else if pick == 4 { f.halt("a", HUMAN, "stop", false)?; trail.push(" STOP") }
+            else if pick == 5 { f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "go on" })?; trail.push(" human") }
+        }
+        let bad = ""
+        for id in f.messages.keys_view() {
+            let .Some(m) = f.messages.get_view(id) else { continue }
+            if m.to != "a" { continue }
+            let state = m.state.label()
+            if ended.lookup(id) is .Some(was) {
+                if state != was { bad = "$id went from $was to $state" }
+                if m.deliveries != (sent.lookup(id) ?? 0) { bad = "$id was sent again after $was" }
+            } else if !m.state.is_open() { ended.insert(id.clone(), state.clone()); sent.insert(id.clone(), m.deliveries) }
+            // Nobody read it, so neither the turn's answer nor its failure is about it.
+            if m.kind is .Note && m.verdict == "unread" && (m.state is .Done || (m.state is .Failed && m.attempts < MAX_ATTEMPTS)) { bad = "$id is $state and unread" }
+        }
+        let held = f.agent("a")?
+        for i in 0..held.turn.len() {
+            if ended.contains(held.turn[i]) && !held.interrupt && !held.exit { bad = "${held.turn[i]} ended and is still in the turn" }
+            for k in 0..i { if held.turn[k] == held.turn[i] { bad = "${held.turn[i]} is twice in one turn" } }
+        }
+        if !bad.is_empty() { assert "$bad |$trail" == ""; return }
+    }
+}
+
+/// A turn ends beside an unread steer. `told`: the host says that it was dropped, or says nothing.
+priv fn left_behind(harness: str, told: bool, closing: bool, ok: bool) -> Fleet fails { Fault } {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/", run: "r", born: true })
+    f.put_agent(Agent { id: "b", name: "b", harness: "none", dir: "/" })
+    let first = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+    f.advance("a")?
+    let prompt = f.message(first)?.receipt.clone()
+    f.pulse("a", Pulse { ack: 1, number: 1, op: "read", id: prompt.clone() })?
+    let note = f.post(Draft { from: "b", to: "a", kind: .Note, steer: true, body: "late" })?
+    f.advance("a")?
+    f.pulse("a", Pulse { ack: 2 })?
+    if closing {
+        // The daemon stops, or a TUI is about to take over.
+        let a = f.agent("a")?
+        a.exit = true
+        f.put_agent(a)
+        f.issue("a", "close", "", "", "")?
+    }
+    let n = 2u64
+    if told { f.pulse("a", Pulse { ack: 2, number: n, op: "dropped", id: f.message(note)?.receipt })?; n += 1 }
+    f.pulse("a", Pulse { ack: 2, number: n, op: if ok { "final" } else { "failed" }, id: prompt, text: "done" })?
+    assert f.message(first)?.state.label() == (if ok { "Done" } else { "Failed" }) && f.agent("a")?.turn.is_empty()
+    f
+}
+
+test "a steer nobody read goes back once, also when its host is closing" {
+    for harness in ["claude", "codex", "pi", "opencode"] {
+        for told in [true, false] {
+            for closing in [true, false] {
+                for ok in [true, false] {
+                    let f = left_behind(harness, told, closing, ok)?
+                    let m = f.message("m2")?
+                    assert m.kind is .Note && m.state is .Queued && m.verdict == "unread" && m.read_at == 0 && !m.steer
+                    // A stopped daemon is no failure to deliver, however often it stops.
+                    assert m.attempts == (if closing { 0 } else { 1 })
+                    if closing { f.pulse("a", Pulse { ack: 3, number: if told { 4 } else { 3 }, op: "gone" })? }
+                    let turn = f.claim("a")?
+                    assert turn.len() == 1 && turn[0].id == "m2" && turn[0].deliveries == 2
+                    let a = f.agent("a")?
+                    f.evidence(a, turn[0].receipt, "read", "")?
+                    f.settle("a", true, "seen")?
+                    assert f.message("m2")?.state is .Done && f.claim("a")?.is_empty()
+                }
+            }
+        }
+    }
+}
+
+test "a steer that a stop cancelled stays cancelled while its host closes" {
+    for harness in ["claude", "codex", "pi", "opencode"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/", run: "r", born: true })
+        f.put_agent(Agent { id: "b", name: "b", harness: "none", dir: "/" })
+        let first = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+        f.advance("a")?
+        f.pulse("a", Pulse { ack: 1, number: 1, op: "read", id: f.message(first)?.receipt })?
+        let note = f.post(Draft { from: "b", to: "a", kind: .Note, steer: true, body: "late" })?
+        f.advance("a")?
+        f.pulse("a", Pulse { ack: 2 })?
+        f.halt("a", HUMAN, "enough", false)?
+        f.pulse("a", Pulse { ack: 2, number: 2, op: "dropped", id: f.message(note)?.receipt })?
+        f.pulse("a", Pulse { ack: 2, number: 3, op: "final", id: f.message(first)?.receipt, text: "done" })?
+        f.pulse("a", Pulse { ack: 2, number: 4, op: "gone" })?
+        assert f.message(note)?.state is .Cancelled && f.message(first)?.state is .Cancelled
+        f.typed(mut f.agent("a")?)?
+        assert f.claim("a")?.is_empty()
+    }
+}

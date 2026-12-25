@@ -1372,13 +1372,15 @@ pub fn Fleet.reclaimed(mut f: Fleet, agent: Agent, report: Receipts) fails { Fau
 
 pub fn Fleet.dropped(mut f: Fleet, agent: Agent, receipt: str) fails { Fault } {
     if receipt.is_empty() { return }
-    if agent.interrupt || agent.exit { return f.evidence(agent, receipt, "unread", "")? }
+    // Every way that an interrupt can end puts the whole turn back.
+    if agent.interrupt { return f.evidence(agent, receipt, "unread", "")? }
     let a = agent.clone()
     for mid in agent.turn {
         let m = f.message(mid)?
         if m.receipt != receipt || m.verdict == "read" || !(m.state is .Running) { continue }
         a.turn = [id.clone() for id in a.turn if id != mid]
-        m.attempts += 1
+        // A closing host can still end its turn, which must not take this along. Closing is no failure.
+        if !agent.exit { m.attempts += 1 }
         m.delivery = "queued"
         m.verdict = "unread"
         m.steer = false
