@@ -400,6 +400,7 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
         } else if op == "thread/queue/delete" && !sent.key.is_empty() {
             if c.field("result")?.bool_or("deleted", false)? {
                 x.starting = false
+                x.halt = .None
                 let _ = link.send("dropped", sent.key, "", "")?
                 let _ = link.send("interrupted", "", "", "")?
             }
@@ -549,6 +550,9 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
                 let _ = link.send(op, x.turn, x.answer, if op == "limit" { "${x.limits.reset()}" } else { signal })?
                 x.turn = ""
             }
+            // The inbox takes this end as the answer to an early interruption, which must not
+            // reach the next turn. After a refused prompt it still waits for that answer.
+            if x.own && !x.starting { x.halt = .None }
             x.own = false
             x.stopping = false
             x.files = Map.new()

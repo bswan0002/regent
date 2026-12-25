@@ -1,5 +1,8 @@
 """Codex took a prompt and starts no turn for it. Whatever waits for that must hold up nothing else."""
+from contextlib import contextmanager
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -182,6 +185,121 @@ def cancelled_alone():
     assert run("wait", later, "--timeout", "9") == "later answer" and state(request) == "Cancelled"
 
 
+@contextmanager
+def at_once():
+    """The host hears what happens in here all together, and not one by one."""
+    host = pilot()["host"]
+    os.kill(host, signal.SIGSTOP)
+    try:
+        yield
+        time.sleep(.3)
+    finally:
+        os.kill(host, signal.SIGCONT)
+
+
+def only_once(old, new, text, starts):
+    """The cancel of the old Request leaves the new one alone: one prompt, no interrupt, one answer."""
+    prompt = sent("turn/start", starts + 1)
+    assert text in json.dumps(prompt), prompt
+    turn = begin(prompt["clientUserMessageId"])
+    time.sleep(1)
+    assert not [m for m in heard("turn/interrupt") if m["params"]["turnId"] == turn], "the old interrupt hit the next turn"
+    end(turn, "new answer")
+    assert run("wait", new, "--timeout", "9") == "new answer"
+    time.sleep(.6)
+    handed = [m for m in heard("turn/start") + heard("turn/steer") + heard("thread/queue/add") if text in json.dumps(m)]
+    assert len(handed) == 1, f"the next Request came {len(handed)} times"
+    shown = read("show", new)
+    assert shown["deliveries"] == 1 and shown["state"] == "Done" and state(old) == "Cancelled", shown
+
+
+def cancelled_early(text, **answer):
+    """A Request that is cancelled before its turn, and the next one behind it."""
+    warm()
+    if answer:
+        tell(answer="turn/start", **answer)
+        time.sleep(.2)
+    old = ask("old " + text)
+    prompt = sent("turn/start", 2)
+    time.sleep(.3)
+    run("cancel", old)
+    quick(lambda: not pilot()["pending"])
+    new = ask("new " + text)
+    time.sleep(.3)
+    assert len(heard("turn/start")) == 2
+    return old, new, prompt["clientUserMessageId"]
+
+
+def ended():
+    """A cancelled turn that starts and ends before the host can interrupt it."""
+    old, new, client = cancelled_early("tenth job")
+    with at_once():
+        end(begin(client), "old answer")
+    only_once(old, new, "new tenth job", 2)
+
+
+def failed():
+    """The same, with a turn that fails."""
+    old, new, client = cancelled_early("eleventh job")
+    with at_once():
+        end(begin(client), status="failed", error=dict(message="model error"))
+    only_once(old, new, "new eleventh job", 2)
+
+
+def taken_back():
+    """A cancelled prompt that Codex takes out of its queue as the person's turn ends."""
+    warm()
+    typed = begin(None)
+    time.sleep(.3)
+    old = ask("old twelfth job")
+    sent("thread/queue/add")
+    read_by(typed, "tui-6")
+    until(lambda: pilot()["busy"] and pilot()["turn_origin"] == "human")
+    tell(answer="thread/queue/delete", hold=True)
+    time.sleep(.2)
+    run("cancel", old)
+    sent("thread/queue/delete")
+    new = ask("new twelfth job")
+    time.sleep(.3)
+    with at_once():
+        tell(send=dict(id=heard("thread/queue/delete")[-1]["id"], result=dict(deleted=True)))
+        end(typed, "for the person")
+    tell(answer="thread/queue/delete", deleted=True)
+    only_once(old, new, "new twelfth job", 1)
+
+
+def refused():
+    """A cancelled prompt that Codex refuses."""
+    old, new, _ = cancelled_early("thirteenth job", hold=True)
+    tell(answer="turn/start", turn=dict(id="u1"))
+    time.sleep(.2)
+    with at_once():
+        tell(send=dict(id=heard("turn/start")[-1]["id"], error=dict(code=-32600, message="not now")))
+    only_once(old, new, "new thirteenth job", 2)
+
+
+def refused_behind():
+    """A cancelled prompt that Codex refuses as the person's turn ends."""
+    warm()
+    typed = begin(None)
+    time.sleep(.3)
+    tell(answer="thread/queue/add", hold=True)
+    time.sleep(.2)
+    old = ask("old fourteenth job")
+    sent("thread/queue/add")
+    read_by(typed, "tui-7")
+    until(lambda: pilot()["busy"] and pilot()["turn_origin"] == "human")
+    run("cancel", old)
+    quick(lambda: not pilot()["pending"])
+    new = ask("new fourteenth job")
+    time.sleep(.3)
+    with at_once():
+        tell(send=dict(id=heard("thread/queue/add")[-1]["id"], error=dict(code=-32600, message="not now")))
+        end(typed, "for the person")
+    tell(answer="thread/queue/add", queuedSubmission=dict(id="q1"))
+    only_once(old, new, "new fourteenth job", 1)
+
+
 def begun_first():
     """An interrupt that finds the queued prompt already begun."""
     warm()
@@ -223,7 +341,8 @@ def cancelled():
 
 if __name__ == "__main__":
     # The last one leaves its steer in the inbox, as a stop does.
-    cases = [globals()[name] for name in sys.argv[1:]] or [stopped, daemon_stopped, interrupted, approval, closed_tui, read_once, begun_first, cancelled_alone, cancelled]
+    cases = [globals()[name] for name in sys.argv[1:]] or [stopped, daemon_stopped, interrupted, approval, closed_tui, read_once, begun_first, cancelled_alone,
+        ended, failed, taken_back, refused, refused_behind, cancelled]
     run("new", "pilot", "-H", "codex", "--permission-mode", "manual")
     try:
         for case in cases:
