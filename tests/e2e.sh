@@ -14,14 +14,17 @@ fi
 here=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
-root=${REGENT_E2E_ROOT:-$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX")}
-root=$(cd "$root" && pwd -P)
-export REGENT_CLAUDE_SDK="$here/claude.mjs"
-# Resolve version-manager shims once, before changing HOME to each fixture.
-node=$(node -p process.execPath) || exit 1
-export R SHELL="$here/bin/login-shell" PATH="$here/bin:$(dirname "$node"):$PATH"
+if [ -z "${REGENT_E2E_ROOT:-}" ]; then
+  root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
+  root=$(cd "$root" && pwd -P)
+  # Resolve version-manager shims once, before changing HOME to each fixture.
+  node=$(node -p process.execPath) || exit 1
+  export PATH="$here/bin:$(dirname "$node"):$PATH"
+else
+  root=$REGENT_E2E_ROOT
+fi
+export R SHELL="$here/bin/login-shell" REGENT_CLAUDE_SDK="$here/claude.mjs" REGENT_DAEMON_IDLE_SECONDS=5
 unset CLAUDE_CODE_SESSION_ID REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
-export REGENT_DAEMON_IDLE_SECONDS=5
 failures=0
 
 fail() { echo "  FAILED: $*"; failures=$((failures + 1)); }
@@ -693,7 +696,7 @@ for t in "$@"; do
 done
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
-printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-12}" /bin/sh "$0" "$R"
+printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
 status=$?
 [ $status -ne 0 ] || rm -rf "$root"
 exit $status
