@@ -1098,6 +1098,8 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
                 return
             }
             if !m.steer || !(m.kind is .Note) || a.harness == "exec" { continue }
+            // Codex steers only a turn that runs. Handed over before that, it would hold up what follows.
+            if a.harness == "codex" && !a.begun && f.unread_prompt(a) { return }
             let .Some(input) = f.steer(mut a, m) else { continue }
             f.issue(id, "steer", m.id, f.prompt(a, [input.clone()])?, input.receipt, f.skill_input(a,[input.clone()])?)?
             return
@@ -1112,6 +1114,11 @@ pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
         f.put_agent(a)
         f.issue(id, "close", "", "", "")?
     }
+}
+
+/// Whether a prompt of Regent's is out that its turn has not read. A turn can also hold steers alone.
+priv fn Fleet.unread_prompt(f: Fleet, a: Agent) -> bool {
+    a.turn.any { mid => f.messages.get_view(mid) is .Some(m) && m.delivery != "steered" && m.read_at == 0 }
 }
 
 /// A steer delivered into an existing turn is free. If it misses that turn, claim charges when it

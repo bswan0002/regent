@@ -269,6 +269,7 @@ test_delegation_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
 test_codex_driver() { python3 "$here/codex_driver.py" || fail "Codex driver"; }
+test_codex_stall() { python3 "$here/codex_stall.py" || fail "a Codex that starts no turn"; }
 test_opencode_driver() { python3 "$here/opencode_driver.py" || fail "OpenCode driver"; }
 test_expiry_killed() { python3 "$here/expiry.py" killed || fail "approval lost with its host"; }
 test_expiry_stopped() { python3 "$here/expiry.py" stopped || fail "approval lost with the daemon"; }

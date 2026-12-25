@@ -135,3 +135,31 @@ test "a steer that a stop cancelled stays cancelled while its host closes" {
         assert f.claim("a")?.is_empty()
     }
 }
+
+test "Codex is handed a steer only for a turn that runs" {
+    for harness in ["claude", "codex", "pi", "opencode"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/", run: "r", born: true })
+        let first = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+        f.advance("a")?
+        f.pulse("a", Pulse { ack: 1 })?
+        let note = f.post(Draft { from: HUMAN, to: "a", kind: .Note, steer: true, body: "early" })?
+        f.advance("a")?
+        assert f.message(note)?.state is .Queued == (harness == "codex")
+        // Whatever comes next is the first thing its host is given.
+        let a = f.agent("a")?
+        assert a.pending.len() == (if harness == "codex" { 0 } else { 1 })
+        f.pulse("a", Pulse { ack: a.issued, number: 1, op: "begun" })?
+        f.pulse("a", Pulse { ack: a.issued, number: 2, op: "read", id: f.message(first)?.receipt })?
+        f.advance("a")?
+        assert f.message(note)?.state is .Running && f.message(note)?.deliveries == 1
+        // A turn of steers alone, as in one that a person typed, takes more of them.
+        let typed = f.agent("a")?
+        typed.turn = [note.clone()]
+        typed.begun = false
+        f.put_agent(typed)
+        let more = f.post(Draft { from: HUMAN, to: "a", kind: .Note, steer: true, body: "more" })?
+        f.advance("a")?
+        assert f.message(more)?.state is .Running
+    }
+}

@@ -39,6 +39,8 @@ priv struct Codex {
     queue_id: str = ""
     /// The prompt that Codex has and has not begun, by its receipt.
     sent: str = ""
+    /// An interruption that came before that prompt's turn. It waits here and holds up nothing else.
+    halt: Option<Action> = .None
     /// Steers that the running turn has not read.
     steers: Vec<str> = []
     /// The error that Codex gave up on, from before the turn's end.
@@ -292,9 +294,13 @@ priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> 
                 let row = x.queue_id.clone()
                 x.queue_id = ""
                 x.request(fd, "thread/queue/delete", "{$thread,\"queuedSubmissionId\":${j(row)}}", x.sent.clone())?
+            }
+            // Codex may have begun it before the delete. Then its turn is still to be interrupted.
+            if x.starting {
+                x.halt = .Some(a.clone())
+                link.ack = std.num.max(link.ack, a.seq)
                 return true
             }
-            if x.starting { return true }
             if x.refresh_until > 0 { x.refresh_until = 0; x.turn = "" }
             // The user's own turn stops only for a Message that was sent to interrupt it. Regent's
             // input that joined it cannot be taken out, so from here the turn is only theirs.
@@ -340,7 +346,7 @@ priv fn Codex.action(mut x: Codex, fd: std.os.Fd, mut link: Link, a: Action) -> 
         }
         _ => fail Fault { text: "unknown Codex command ${a.op}" }
     }
-    link.ack = a.seq
+    link.ack = std.num.max(link.ack, a.seq)
     true
 }
 
@@ -630,6 +636,7 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
                 while now_ms() < until && wait_fd(fd, false, 40)? { x.hear(fd, mut link)? }
             }
             if !x.action(fd, mut link, a)? { return }
+            if (!x.starting || !x.queue_id.is_empty()) && std.mem.take(mut x.halt) is .Some(halt) { let _ = x.action(fd, mut link, halt)? }
             poll_at = now_ms() + (if x.turn.is_empty() && !x.starting { 120 } else { 40 })
         }
     }
