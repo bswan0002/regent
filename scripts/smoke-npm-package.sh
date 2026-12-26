@@ -13,7 +13,7 @@ mkdir "$scratch/home" "$scratch/work" "$scratch/tools" "$scratch/next"
 
 node=$(node -p process.execPath)
 ln -s "$node" "$scratch/tools/node"
-for tool in sh env cat grep sed tr uname readlink ps git; do ln -s "$(command -v $tool)" "$scratch/tools/$tool"; done
+for tool in sh env cat grep sed sleep tr uname readlink ps git; do ln -s "$(command -v $tool)" "$scratch/tools/$tool"; done
 # Doctor checks a harness's files only when the harness is there.
 for fake in "claude 2.1.358 (Claude Code)" "pi 1.11.0"; do
   printf '#!/bin/sh\necho "%s"\n' "${fake#* }" > "$scratch/tools/${fake%% *}"
