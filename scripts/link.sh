@@ -12,8 +12,8 @@ while [ "$n" -gt 0 ]; do
     --target=arm64-apple-macosx*) set -- "$@" -target aarch64-macos.15.0 ;;
     --target=x86_64-*-linux-gnu) set -- "$@" -target x86_64-linux-gnu.2.31 ;;
     --target=aarch64-*-linux-gnu) set -- "$@" -target aarch64-linux-gnu.2.31 ;;
-    # Zig does not know these. They only scope --as-needed, and turn off a relocation format it never uses.
-    -Wl,--push-state | -Wl,--pop-state | -Wl,-z,nopack-relative-relocs) ;;
+    # Zig does not know these. They only scope --as-needed, and choose a relocation format that needs a newer glibc.
+    -Wl,--push-state | -Wl,--pop-state | -Wl,-z,nopack-relative-relocs | -Wl,-z,pack-relative-relocs) ;;
     *) set -- "$@" "$a" ;;
   esac
 done
