@@ -97,7 +97,7 @@ pub fn codex_policy(mode: str) -> str {
 
 priv fn Codex.open_thread(mut x: Codex, fd: std.os.Fd, link: Link) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let a = x.info.agent.clone()
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let config = "\"shell_environment_policy.set.REGENT_THREAD_ID\":${j(a.id)},\"shell_environment_policy.set.REGENT_HOME\":${j(link.home)},\"shell_environment_policy.set.REGENT_RUN\":${j(a.run)},\"shell_environment_policy.set.REGENT_CLI\":${j(cli)}${member("model_reasoning_effort", a.effort)}"
     config.push(",\"mcp_servers.regent\":{\"command\":${j(cli)},\"args\":[\"_tools\"],\"env\":${adapter_env(a, link.home)}}")
     let params = "\"cwd\":${j(a.dir)},${codex_policy(a.permission)},\"developerInstructions\":${j(x.info.instructions)},\"config\":{$config}${member("model", a.model)}"
@@ -583,7 +583,7 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
 
 pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let a = info.agent.clone()
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let folder = std.path.parent(socket_path(link.home)?) ?? link.home
     let path = "$folder/${a.run[0..8]}.sock"
     let endpoint = "unix://$path"

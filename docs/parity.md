@@ -157,7 +157,7 @@ These limits on agents are **provisional**. The lead of this work set them, and 
 
 Main ships these, and this branch does not:
 
-- `.github/workflows/release.yml`. No release is built or published, so R1 stays open. `scripts/package.sh` makes the bundle by hand.
+- A release. `.github/workflows/release.yml` builds and tries the npm tarball, but no tag of the rewrite exists, so R1 stays open.
 - `.github/workflows/docs.yml` and the VitePress site in `docs/user/.vitepress`, with its concept, guide and reference pages. `README.md` and `docs/*.md` replace the text (R2). The examples in `docs/user/examples` are here (R3).
 
 Limits of the harnesses, which both versions have:

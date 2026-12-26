@@ -173,7 +173,7 @@ priv fn poll_find(mut jobs: Vec<ScriptChild>, home: str, job: SearchJob, timeout
             env.push("REGENT_HOME=$home")
         }
         poll_script(mut jobs, Script {
-            args: [std.sys.Process.self_path()?, "_find"], cwd: home.clone(), env, input: std.json.encode(job),
+            args: [program()?, "_find"], cwd: home.clone(), env, input: std.json.encode(job),
             limit: 4_194_304, timeout_ms, detached: true, wait_ns: 0
         })?
     } catch {

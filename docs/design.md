@@ -150,7 +150,9 @@ Anything else can be an agent that you run yourself: `regent new NAME -H none`, 
 
 ## Installed builds
 
-Each build has its own directory, named by commit, and a link says which is current. A running host keeps the build that it started with, so an upgrade does not change code under a turn. Regent keeps the newest builds and every build that a process still uses. Going back is a change of the link, and needs no network.
+A release is one npm tarball with a program for each platform, so that one address works everywhere and nothing compiles or runs at install. npm links a small shell script, which becomes the program for the machine. One Linux job builds them all: Blood compiles for any target, and Zig links, because it carries the system libraries of each.
+
+A build that `regent upgrade` or `scripts/install.sh` makes from source has its own directory, named by commit, and a link says which is current. A running host keeps the build that it started with, so an upgrade does not change code under a turn. Regent keeps the newest builds and every build that a process still uses. Going back is a change of the link, and needs no network.
 
 ## Tests
 

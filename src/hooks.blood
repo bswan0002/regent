@@ -238,7 +238,7 @@ priv struct HookInput { argv: Vec<str>, cwd: str, input: str }
 
 pub fn run_hook(home: str, job: Job) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     let spec = std.json.decode<HookInput>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid hook JSON" } }
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let bin = std.path.parent(cli) ?? "."
     let env = [pair.clone() for pair in clean_env() if !pair.starts_with("PATH=")]
     env.push("PATH=$bin:${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}")

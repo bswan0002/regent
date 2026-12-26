@@ -102,7 +102,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
             if current != a.instructions {
                 a.instructions = current
                 f.put_agent(a)
-                if a.harness == "opencode" { f.issue(id, "instructions", "", guide(a, std.sys.Process.self_path()?), "")? }
+                if a.harness == "opencode" { f.issue(id, "instructions", "", guide(a, program()?), "")? }
             }
         }
         f.advance(id)?
@@ -125,7 +125,7 @@ pub fn schedule(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children:
             a.transcript = transcript(a, extra)
             a.runtime.database = native_database(a, extra)
             a.run = new_session("claude")?
-            a.runtime.host_build = std.sys.Process.self_path()?
+            a.runtime.host_build = program()?
             a.started = f.now
             f.put_agent(a)
             launches.push((id.clone(), extra))
@@ -175,13 +175,13 @@ priv fn end_orphan(home: str, mut f: Fleet, a: Agent) -> bool needs { std.sys.Fs
 
 pub fn assets() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
     if std.sys.Env.var_non_empty("REGENT_ASSETS") is .Some(root) { return root }
-    let dir = std.path.parent(std.sys.Process.self_path()?) ?? "."
+    let dir = std.path.parent(program()?) ?? "."
     if std.sys.Fs.exists("$dir/adapters")? { return dir }
     std.path.parent(dir) ?? "."
 }
 
 priv fn launch_host(home: str, a: Agent, extra: [str]) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let cmd = if a.harness == "claude" { captured(["node", "${assets()?}/adapters/claude.mjs"]) }
         else { captured([cli.clone(), "_host"]) }
     std.sys.in_dir(mut cmd, a.dir)
@@ -232,7 +232,7 @@ pub fn from_host(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.H
     if c.words[0] == "_hello" {
         a.pending = []
         a.creator = f.label(a.creator)
-        let (args, instructions) = joined_guide(a, guide(a, std.sys.Process.self_path()?))
+        let (args, instructions) = joined_guide(a, guide(a, program()?))
         a.args = args
         return result(std.json.encode(HostConfig { agent: a, instructions }))
     }

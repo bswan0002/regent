@@ -66,7 +66,7 @@ pub fn completed(f: Fleet, response: Response) -> Response {
 }
 
 priv fn spawn_worker(home: str, job: Job) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
-    let cmd = captured([std.sys.Process.self_path()?, "_worker"])
+    let cmd = captured([program()?, "_worker"])
     let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !v.0.starts_with("REGENT_")]
     env.push("REGENT_HOME=$home")
     env.push("REGENT_CONFIG_DIR=${config_dir(home)}")

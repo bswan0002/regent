@@ -15,7 +15,7 @@ priv struct Ticket { agent: Agent, env: Vec<str>, keys: Vec<str>, rex: str, endp
 pub fn attach_here(home: str, c: Call) -> u8 needs { std.sys.Host, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
     let call = c.clone()
     call.words[0] = "_seize"
-    call.input = std.sys.Process.self_path()?
+    call.input = program()?
     let response = rpc(home, call)?
     let deadline = now_ms() + 60_000
     while response.again {
@@ -76,7 +76,7 @@ priv fn wait_tool(home: str, c: Call, a: Agent) -> bool needs { std.sys.Host, te
 }
 
 priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let a = details.agent.clone()
     let l = tui_launch(a, guide(a, cli))
     if a.harness == "claude" { claude_adapter(a.idle_wake == "hook", mut l.args)? }
