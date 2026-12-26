@@ -1,0 +1,276 @@
+namespace regent
+
+/// What the composer's @ picker lists: paths in the Thread's workspace and the
+/// skills of its harness. Both are found by a child `regent _find`, so a slow
+/// harness or a huge directory never holds a frame. Nothing here reads the
+/// draft. The picker says what it wants and drops an answer it no longer does.
+///
+/// Every path query lists the workspace again, where the Node daemon kept one
+/// listing for three seconds. With 40,000 files an answer took about 100 ms.
+@derive(std.Json)
+pub struct SearchJob {
+    pub kind: str = ""
+    pub thread: str = ""
+    pub harness: str = ""
+    pub dir: str = ""
+    pub query: str = ""
+    /// Which launch settings a list of skills is for.
+    pub launch: str = ""
+}
+
+@derive(std.Json)
+pub struct SearchHit {
+    pub item: Mention
+    pub about: str = ""
+}
+
+@derive(std.Json)
+pub struct SearchReply {
+    pub items: Vec<SearchHit> = []
+    pub error: str = ""
+}
+
+/// How to ask a Thread's harness for its skills, from the daemon: only it has
+/// the login shell's PATH. As for a launch, the arguments are the Thread's own
+/// and the environment is its role's as it is now.
+@derive(std.Json)
+pub struct SkillSource {
+    pub harness: str
+    pub dir: str
+    pub args: Vec<str> = []
+    pub env: Vec<str> = []
+}
+
+pub struct SkillList {
+    pub job: str
+    pub at: u64
+    pub items: Vec<(Mention, str)>
+}
+
+pub struct Search {
+    /// The jobs in flight, and the last want of each kind that has its answer.
+    pub path: str = ""
+    pub skill: str = ""
+    pub path_done: str = ""
+    pub skill_done: str = ""
+    /// A digest of the Thread's launch settings, and the @ it was read for.
+    pub launch: str = ""
+    pub launch_for: str = ""
+    pub lists: Vec<SkillList> = []
+}
+
+/// One slot for each kind. Neither waits for the other.
+pub linear struct Finders {
+    pub paths: Vec<ScriptChild>
+    pub skills: Vec<ScriptChild>
+}
+
+pub fn Finders.new() -> Finders {
+    Finders { paths: Vec.new_linear<ScriptChild>(), skills: Vec.new_linear<ScriptChild>() }
+}
+
+pub fn Finders.idle(f: Finders) -> bool { f.paths.is_empty() && f.skills.is_empty() }
+
+pub fn Finders.cancel(mut f: Finders) needs { std.sys.Process } {
+    cancel_find(mut f.paths)
+    cancel_find(mut f.skills)
+}
+
+pub fn Finders.close(move f: Finders) needs { std.sys.Process } {
+    let Finders { paths, skills } = move f
+    abort_scripts(move paths)
+    abort_scripts(move skills)
+}
+
+priv fn cancel_find(mut jobs: Vec<ScriptChild>) needs { std.sys.Process } {
+    let job = jobs.pop_linear() catch { std.NotFound { .. } => return }
+    std.sys.IoChild.abort(move job.child)
+}
+
+/// A skill added or disabled since shows once its list expires.
+priv const LIST_NS: u64 = 30_000_000_000
+
+pub fn Search.list(s: Search, job: str, now: u64) -> Option<Vec<(Mention, str)>> {
+    for l in s.lists { if l.job == job && now - l.at < LIST_NS { return .Some(l.items.clone()) } }
+    .None
+}
+
+pub fn Search.keep(mut s: Search, job: str, now: u64, items: Vec<(Mention, str)>) {
+    s.lists = [l.clone() for l in s.lists if l.job != job && now - l.at < LIST_NS]
+    if s.lists.len() >= 32 { s.lists = s.lists.slice(1, s.lists.len()) }
+    s.lists.push(SkillList { job: job.clone(), at: now, items: items.clone() })
+}
+
+/// As a composer can hold them: one of each, with a name it can write.
+pub fn skill_hits(harness: str, found: [(Mention, str)]) -> Vec<SearchHit> {
+    let out: Vec<SearchHit> = []
+    let seen: Set<str> = Set.new()
+    for pair in found {
+        let item = pair.0.clone()
+        if !writable_name(item.target) || (!item.path.is_empty() && !writable_name(item.path)) { continue }
+        if !seen.insert("${item.target}\n${item.path}") { continue }
+        item.kind = "skill"
+        item.harness = harness.clone()
+        item.start = 0
+        item.end = 0
+        let words = [w.clone() for w in clean_input(pair.1, false).split(" ") if !w.is_empty()]
+        let about = std.text.join(words, " ")
+        out.push(SearchHit { item, about: about[0..about.floor_char_boundary(std.num.min(300u64, about.len()))].clone() })
+    }
+    out
+}
+
+/// The daemon's part. Regent's own variables stay out, so that a plugin which
+/// a harness loads to list its skills cannot report for the Thread.
+pub fn skill_source(home: str, thread: Agent, speaker: str) -> Response needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
+    if speaker != HUMAN { fail Fault { text: "skill search is for the human" } }
+    let a = thread.clone()
+    let extra = refresh_role(home, mut a)?
+    let env = [pair.clone() for pair in launch_env(home, a, extra)
+        if !pair.starts_with("REGENT_") || pair.starts_with("REGENT_HOME=") || pair.starts_with("REGENT_CONFIG_DIR=")]
+    result(std.json.encode(SkillSource { harness: a.harness.clone(), dir: a.dir.clone(), args: a.args.clone(), env }))
+}
+
+priv fn list_skills(home: str, job: SearchJob) -> Vec<SearchHit> needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let call = request(["_skills", job.thread.clone()])?
+    call.id = ""
+    let r = exchange(home, call, 5000)?
+    if r.code != 0 { fail Fault { text: r.error } }
+    let s = std.json.decode<SkillSource>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "bad skill source" } }
+    // Its harness or workspace changed since the TUI asked. It asks again.
+    if s.harness != job.harness || s.dir != job.dir { fail Fault { text: "Thread changed" } }
+    let found = match s.harness {
+        "claude" => discover_claude(s.dir, s.args, s.env)?
+        "pi" => discover_pi(s.dir, s.args, s.env)?
+        "codex" => discover_codex(s.dir, s.args, s.env)?
+        "opencode" => discover_opencode(s.dir, s.args, s.env)?
+        _ => fail Fault { text: "${s.harness} gives no list of skills" }
+    }
+    skill_hits(s.harness, found)
+}
+
+/// `regent _find`: one search from stdin, one reply. A failure is a reply too.
+pub fn find(home: str) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let job = std.json.decode<SearchJob>(read_stdin()?) catch { std.json.Bad { .. } => fail Fault { text: "expected a search" }, _ => ? }
+    let reply = try {
+        let items = if job.kind == "paths" { [SearchHit { item: m.clone() } for m in discover_paths(job.dir, job.query)?] } else { list_skills(home, job)? }
+        SearchReply { items }
+    } catch {
+        Fault { text } => SearchReply { error: clip(text, 600) }
+        std.sys.IoError { kind, path } => SearchReply { error: "$kind: $path" }
+        std.os.Errno { code } => SearchReply { error: "system error $code" }
+    }
+    say(std.json.encode(reply))?
+}
+
+/// `.None` while it runs. A finder has a session of its own: no harness or git
+/// can prompt on this terminal, and an abort ends all that it started.
+priv fn poll_find(mut jobs: Vec<ScriptChild>, home: str, job: SearchJob, timeout_ms: u64) -> Option<SearchReply> needs { std.sys.Host } {
+    let output = try {
+        let env: Vec<str> = []
+        if jobs.is_empty() {
+            env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if v.0 != "REGENT_HOME"]
+            env.push("REGENT_HOME=$home")
+        }
+        poll_script(mut jobs, Script {
+            args: [program()?, "_find"], cwd: home.clone(), env, input: std.json.encode(job),
+            limit: 4_194_304, timeout_ms, detached: true, wait_ns: 0
+        })?
+    } catch {
+        Fault { text } => return .Some(SearchReply { error: text })
+        std.sys.IoError { kind, path } => return .Some(SearchReply { error: "$kind: $path" })
+    }
+    let .Some(text) = output else { return .None }
+    .Some(std.json.decode<SearchReply>(text) catch { std.json.Bad { .. } => SearchReply { error: "unreadable search result" } })
+}
+
+/// A role's environment edited since the last @ can give another list.
+priv fn App.launch_digest(app: App, thread: str) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let call = app.call.clone()
+    call.id = ""
+    call.words = ["_skills", thread.clone()]
+    let r = exchange(app.home, call, 1200)?
+    if r.code != 0 { fail Fault { text: r.error } }
+    std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(r.output)), .UrlNoPad)
+}
+
+/// Once per frame. It starts what the picker wants, ends what it no longer
+/// does, and hands over an answer only for the want it was started for.
+pub fn App.search_tick(mut app: App, mut find: Finders) needs { std.sys.Host } {
+    let want = app.chat.search_want()
+    let job = SearchJob {}
+    if app.frame.thread(app.chat.id) is .Some(t) {
+        job = SearchJob { kind: "skills", thread: t.id.clone(), harness: t.harness.clone(), dir: t.dir.clone() }
+    }
+    let open = !want.thread.is_empty() && want.thread == job.thread
+    let reader = "${want.round}\n${std.json.encode(job)}"
+    let trouble = ""
+    if open && app.search.launch_for != reader {
+        app.search.launch_for = reader
+        app.search.launch = app.launch_digest(job.thread) catch {
+            Fault { text } => { trouble = text; "" }
+            std.sys.IoError { kind, path } => { trouble = "$kind: $path"; "" }
+        }
+    }
+    job.launch = app.search.launch.clone()
+    // A list still coming when the picker closes is there for the next @.
+    let list = std.json.encode(job)
+    if !find.skills.is_empty() && app.search.skill != list { cancel_find(mut find.skills) }
+    let asked = "${want.round}\n$list"
+    let wanted = open && app.search.skill_done != asked
+    if !trouble.is_empty() {
+        app.search.skill_done = asked
+        app.chat.skills_found(SearchFound { thread: want.thread.clone(), query: want.query.clone(), round: want.round, error: trouble })
+    } else if wanted && find.skills.is_empty() && app.search.list(list, std.sys.Clock.now()) is .Some(items) {
+        app.search.skill_done = asked.clone()
+        app.chat.skills_found(SearchFound { thread: want.thread.clone(), query: want.query.clone(), round: want.round, items })
+    } else if wanted || !find.skills.is_empty() {
+        app.search.skill = list.clone()
+        if poll_find(mut find.skills, app.home, job, 35_000) is .Some(r) {
+            let items = [(h.item.clone(), h.about.clone()) for h in r.items]
+            if r.error.is_empty() { app.search.keep(list, std.sys.Clock.now(), items) }
+            if wanted {
+                app.search.skill_done = asked
+                app.chat.skills_found(SearchFound { thread: want.thread.clone(), query: want.query.clone(), round: want.round, items, error: r.error.clone() })
+            }
+        }
+    }
+
+    job.kind = "paths"
+    job.launch = ""
+    job.query = want.query.clone()
+    let typed = "${want.round}\n${std.json.encode(job)}"
+    if !find.paths.is_empty() && (!open || app.search.path != typed) { cancel_find(mut find.paths) }
+    if !open || app.search.path_done == typed { return }
+    app.search.path = typed.clone()
+    if poll_find(mut find.paths, app.home, job, 20_000) is .Some(r) {
+        app.search.path_done = typed
+        let items = [(h.item.clone(), h.about.clone()) for h in r.items]
+        app.chat.paths_found(SearchFound { thread: want.thread.clone(), query: want.query.clone(), round: want.round, items, error: r.error.clone() })
+    }
+}
+
+test "a skill list expires, and a failed or changed launch is asked again" {
+    let s = Search {}
+    let one = Mention { kind: "skill", target: "one" }
+    s.keep("a", 5, [(one, "about")])
+    assert (s.list("a", LIST_NS) ?? []).len() == 1
+    assert s.list("b", 6) is .None && s.list("a", LIST_NS + 5) is .None
+    for i in 0..40 { s.keep("k$i", 7, []) }
+    assert s.lists.len() == 32 && s.list("k39", 8) is .Some(_) && s.list("a", 8) is .None
+    s.keep("late", LIST_NS + 7, [])
+    assert s.lists.len() == 1
+}
+
+test "skills found have one writable name each and a short description" {
+    let item = Mention { kind: "command", target: "same", path: "/a", start: 3, end: 9 }
+    let other = item.clone()
+    other.path = "/b"
+    let bad = Mention { kind: "skill", target: "two\nlines" }
+    let got = skill_hits("pi", [(item.clone(), " first\n\u{1b}[31m  line "), (item, "again"), (other, ""), (bad, "")])
+    assert got.len() == 2 && got[0].about == "first line" && got[1].item.path == "/b"
+    assert got[0].item.kind == "skill" && got[0].item.harness == "pi" && got[0].item.end == 0
+    let long = ""
+    for _ in 0..200 { long.push("é1") }
+    assert skill_hits("pi", [(Mention { kind: "skill", target: "x" }, long)])[0].about.len() <= 300
+}

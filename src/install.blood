@@ -1,0 +1,327 @@
+namespace regent
+
+// A managed build keeps its executable, plugin and adapters together. Only
+// one symlink moves. No operation here installs into PATH or edits a profile.
+priv const INSTALL_MARK: str = "regent-blood/1"
+priv const DEFAULT_REPO: str = "https://github.com/bswan0002/regent.git"
+
+@derive(std.Json)
+priv struct Upgrade {
+    from: str = ""
+    to: str = ""
+    commit: str = ""
+    built: bool = false
+    pruned: Vec<str> = []
+    protected: Vec<str> = []
+    skipped: str = ""
+    reverted: bool = false
+    restart: str = ""
+    error: str = ""
+}
+
+priv fn hex_id(value: str) -> bool {
+    if value.len() < 12 || value.len() > 40 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+pub fn managed_root() -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if std.sys.Env.var_non_empty("REGENT_INSTALL_DIR") is .Some(dir) { return expand_path(dir)? }
+    let current = std.path.parent(program()?) ?? ""
+    if std.sys.Fs.exists("$current/.install-complete")? {
+        let versions = std.path.parent(current) ?? ""
+        if versions.ends_with("/versions") { return std.path.parent(versions) ?? "" }
+    }
+    let .Some(user) = std.sys.Env.var_non_empty("HOME") else { fail Fault { text: "set REGENT_INSTALL_DIR to a private directory" } }
+    let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "$user/.local/share"
+    "$data/regent-blood"
+}
+
+pub fn marketplace_root() -> str needs { std.sys.Host } fails { std.sys.IoError } {
+    let path = assets()?
+    let root = managed_root() catch { Fault { .. } | std.sys.IoError { .. } => return path }
+    if (try std.sys.Fs.resolve("$root/current")) is .Ok(real) && real == path { "$root/current" } else { path }
+}
+
+priv fn complete(dir: str, id: str) -> bool needs { std.sys.Fs } {
+    if !hex_id(id) || id.len() != 40 { return false }
+    let .Ok(st) = try std.sys.Fs.lstat(dir) else { return false }
+    if !(st.kind is .Dir) { return false }
+    for path in ["$dir/regent", "$dir/.install-complete", "$dir/regent.version"] {
+        if !((try std.sys.Fs.lstat(path)) is .Ok(file) && file.kind is .File) { return false }
+    }
+    small_file("$dir/.install-complete", 120).trim() == "$INSTALL_MARK $id"
+}
+
+priv fn owned_dir(dir: str, create: bool) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    if !dir.starts_with("/") || dir == "/" || dir.contains("/../") { fail Fault { text: "choose an absolute, private REGENT_INSTALL_DIR" } }
+    if !std.sys.Fs.exists(dir)? && create {
+        std.sys.Fs.make_dir_all(std.path.parent(dir) ?? "/")?
+        std.sys.Fs.create_dir_mode(dir, 0o700)?
+    }
+    let st = std.sys.Fs.lstat(dir)?
+    if !(st.kind is .Dir) || st.mode & 0o022 != 0 { fail Fault { text: "refusing an unsafe install directory $dir" } }
+    let mark = "$dir/.regent-blood"
+    if !std.sys.Fs.exists(mark)? && create && std.sys.Fs.list(dir)?.is_empty() {
+        let fd = std.sys.Fs.open(mark, .CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, INSTALL_MARK)?
+    }
+    if small_file(mark, 128) != INSTALL_MARK { fail Fault { text: "$dir does not belong to Regent Blood" } }
+    let versions = "$dir/versions"
+    if create && !std.sys.Fs.exists(versions)? { std.sys.Fs.create_dir_mode(versions, 0o700)? }
+    if !(std.sys.Fs.lstat(versions)?.kind is .Dir) { fail Fault { text: "expected a real directory at $versions" } }
+}
+
+priv fn current_id(dir: str) -> str needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    let path = "$dir/current"
+    if !std.sys.Fs.exists(path)? { return "" }
+    let target = std.sys.Fs.read_link(path) catch { std.sys.IoError { .. } => fail Fault { text: "refusing to replace $path" } }
+    if !target.starts_with("versions/") || !complete("$dir/$target", target[9..]) {
+        fail Fault { text: "unknown or incomplete current link at $path" }
+    }
+    target[9..].clone()
+}
+
+priv fn stage_current(dir: str, id: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let path = "$dir/versions/$id"
+    if !complete(path, id) { fail Fault { text: "incomplete build $id" } }
+    let temp = "$dir/.current-${new_session("claude")?}"
+    std.sys.Fs.symlink("versions/$id", temp)?
+    defer std.sys.Fs.remove(temp) catch { std.sys.IoError { .. } => () }
+    std.sys.Fs.write_atomic("$path/.last-used", "${now_ms()}")?
+    std.sys.Fs.rename(temp, "$dir/current")?
+}
+
+priv fn installed(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ids: Vec<str> = []
+    let recent: Map<str, u64> = Map.new()
+    for entry in std.sys.Fs.list("$dir/versions")? {
+        let id = entry.name.clone()
+        let path = "$dir/versions/$id"
+        if !complete(path, id) { continue }
+        recent.insert(id.clone(), std.num.parse_u64(small_file("$path/.last-used", 64).trim()) ?? 0)
+        ids.push(id)
+    }
+    ids.sort_by_key { id => recent.lookup(id) ?? 0 }
+    ids.reverse()
+    ids
+}
+
+priv fn remote_ref(s: str) -> bool {
+    if s.is_empty() || s.starts_with("-") || s.contains("..") || s.starts_with("/") { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') &&
+            c != '-' && c != '/' && c != '_' && c != '.' && c != '+' { return false }
+    }
+    true
+}
+
+priv fn build_version(tmp: str, dir: str, repo: str, ref: str, mut out: Upgrade) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    if !remote_ref(ref) || repo.is_empty() || repo.starts_with("-") || repo.contains("::") { fail Fault { text: "invalid repository or ref" } }
+    if hex_id(ref) {
+        let matches = [id.clone() for id in installed(dir)? if id.starts_with(ref)]
+        if matches.len() > 1 { fail Fault { text: "ambiguous installed commit $ref" } }
+        if !matches.is_empty() { out.commit = matches[0].clone(); out.to = out.commit.clone(); return }
+    }
+    let src = "$tmp/source"
+    let dest = "$tmp/output"
+    std.sys.Fs.create_dir_mode(src, 0o700)?
+    let _ = git_in(src, ["init", "--quiet"])?
+    // Only fetch into a new private checkout. Never set a remote or branch on
+    // the caller's repository, including when invoked inside a worktree.
+    let _ = git_in(src, ["fetch", "--quiet", "--no-recurse-submodules", "--tags", "--", repo.clone(), "+refs/heads/*:refs/remotes/origin/*"])?
+    let refs: Vec<str> = ["refs/remotes/origin/$ref", "refs/tags/$ref"]
+    if hex_id(ref) { refs.push(ref.clone()) }
+    for name in refs {
+        let result = git_probe(src, ["rev-parse", "--verify", "--quiet", "--end-of-options", "$name^{commit}"])?
+        if result.status is .Code(0) { out.commit = result.stdout.trim(); break }
+    }
+    if !hex_id(out.commit) || out.commit.len() != 40 { fail Fault { text: "no commit for $ref in $repo" } }
+    out.to = out.commit.clone()
+    let version = "$dir/versions/${out.to}"
+    if complete(version, out.to) { return }
+    if std.sys.Fs.exists(version)? { fail Fault { text: "refusing to replace incomplete $version" } }
+    let _ = git_in(src, ["checkout", "--detach", "--quiet", out.commit.clone()])?
+    if !std.sys.Fs.exists("$src/scripts/package.sh")? { fail Fault { text: "$ref is missing scripts/package.sh, use a Blood build" } }
+    let date = git_in(src, ["show", "-s", "--format=%ct", "HEAD"])?
+    let env = [v.clone() for v in clean_env() if !v.starts_with("BLOOD_DB=") && !v.starts_with("BLOOD_ROOT=")]
+    env.push("REGENT_BUILD_VERSION=${out.to[0..12]}@$date")
+    env.push("REGENT_HOME=$tmp/check")
+    let _ = run_script(Script { cwd: src, args: ["/bin/sh", "scripts/package.sh", dest.clone()], env, timeout_ms: 900000, limit: 4194304 })?
+    if !(std.sys.Fs.lstat(dest)?.kind is .Dir) { fail Fault { text: "missing build output" } }
+    for file in ["regent", "regent.version", "adapters/claude.mjs", "adapters/pi.ts", ".claude-plugin/marketplace.json", "plugins/regent/hooks/launch.sh"] {
+        if !(std.sys.Fs.lstat("$dest/$file")?.kind is .File) { fail Fault { text: "build did not produce $file" } }
+    }
+    std.sys.Fs.write_atomic("$dest/.install-complete", "$INSTALL_MARK ${out.to}")?
+    std.sys.Fs.rename(dest, version)?
+    out.built = true
+}
+
+priv fn restart_build(home: str, dir: str, mut change: Upgrade) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let root = "$dir/versions/${change.to}"
+    let cmd = captured(["$root/regent", "daemon", "restart", "--json", "--downgrade"])
+    let env = [s.clone() for s in clean_env() if !nested(s.split("=")[0])]
+    env.push("REGENT_HOME=$home")
+    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+    env.push("REGENT_INSTALL_DIR=$dir")
+    if std.sys.Env.var_non_empty("REGENT_DAEMON_IDLE_SECONDS") is .Some(v) { env.push("REGENT_DAEMON_IDLE_SECONDS=$v") }
+    cmd.env = .Some(env)
+    std.sys.in_dir(mut cmd, root)
+    let stdout = "$dir/restart.json"
+    let stderr = "$dir/restart.log"
+    std.sys.Fs.write_atomic(stdout, "")?
+    std.sys.Fs.write_atomic(stderr, "")?
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: stdout, append: false }, stderr: .File { path: stderr, append: false },
+        own_group: true, detached: true, reset_sigpipe: true
+    })?
+    let status = std.sys.IoChild.wait(move child)?
+    change.restart = small_file("$dir/restart.json").trim()
+    let current = try { std.json.Cursor.new(change.restart).field("current")?.decode<Service>()? } catch { std.json.Bad { .. } => Service {} }
+    if current.pid == 0 {
+        change.error = "restart failed [$status], see $dir/restart.log and $dir/restart.json"
+        return
+    }
+    if !(status is .Code(0)) || !current.stuck.is_empty() {
+        change.error = "restart reported stuck deliveries, run regent doctor"
+    }
+}
+
+priv fn leased(path: str, remove: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open("$path/.install-complete", .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.lock(file, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return true
+        _ => ?
+    }
+    if remove { std.sys.Fs.remove_tree(path)? }
+    false
+}
+
+/// An unavailable daemon cannot vouch for its reconnecting hosts. Keep all
+/// builds in that case. A clean, stopped store has no peers to ask.
+priv fn live_builds(home: str) -> Option<Vec<str>> needs { std.sys.Host } {
+    let query: Option<Call> = try request(["daemon", "status", "--json"])
+    let .Some(call) = query else { return .None }
+    let reply = exchange(home, call, 3000) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            if std.sys.Fs.exists("$home/generation") ?? true { return .None }
+            return .Some([])
+        }
+        std.sys.IoError { .. } => return .None
+    }
+    let .Ok(service) = try std.json.decode<Service>(reply.output) else { return .None }
+    if service.binaries.contains("") || (service.binaries.is_empty() && (!service.attached.is_empty() || !service.hosts.is_empty())) { return .None }
+    .Some(service.binaries)
+}
+
+priv fn prune(home: str, dir: str, keep: u64, mut out: Upgrade) needs { std.sys.Host } fails { std.sys.IoError } {
+    let .Some(active) = live_builds(home) else { out.skipped = "cannot verify active builds"; return }
+    let candidates: Vec<str> = []
+    let kept = 0u64
+    for id in installed(dir)? {
+        let path = "$dir/versions/$id"
+        if id == out.to || id == out.from { kept += 1; continue }
+        if active.contains("$path/regent") || leased(path, false)? {
+            out.protected.push(id.clone())
+            kept += 1
+        } else { candidates.push(id.clone()) }
+    }
+    for id in candidates {
+        if kept < keep { kept += 1; continue }
+        if leased("$dir/versions/$id", true)? { out.protected.push(id.clone()) }
+        else { out.pruned.push(id.clone()) }
+    }
+}
+
+priv fn uninstall(home: str, dir: str, current: str, json: bool) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let .Some(active) = live_builds(home) else { fail Fault { text: "cannot verify active builds" } }
+    let ids = installed(dir)?
+    for id in ids {
+        if active.contains("$dir/versions/$id/regent") || leased("$dir/versions/$id", false)? {
+            fail Fault { text: "build $id is in use. Stop its daemon and close its terminals first." }
+        }
+    }
+    if !current.is_empty() { std.sys.Fs.remove("$dir/current")? }
+    for id in ids {
+        if leased("$dir/versions/$id", true)? { fail Fault { text: "build $id came into use. Close it and retry." } }
+    }
+    if dir.ends_with("/.regent-builds") {
+        let link = "${std.path.parent(dir) ?? dir}/regent"
+        if (std.sys.Fs.read_link(link) ?? "") == ".regent-builds/current/regent" { std.sys.Fs.remove(link)? }
+    }
+    if json { say("{\"removed\":${std.json.encode(ids)},\"preserved\":${j(home)}}")? }
+    else { say("Removed ${ids.len()} builds. State and configuration retained.")? }
+    0
+}
+
+pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let remove = words[0] == "uninstall"
+    let args = if remove { parse_args(words[1..], ["--json", "-y|--yes"])? }
+        else { parse_args(words[1..], ["--json", "--repo=", "--keep=", "--no-restart"])? }
+    let json = args.has("--json")
+    if args.rest.len() > (if remove { 0 } else { 1 }) || !args.after.is_empty() { fail Fault { text: "unexpected arguments" } }
+    let call = request(words)?
+    if call.actor.starts_with("hook:") || call.actor == UNKNOWN { fail Fault { text: "a hook or unidentified agent cannot change the install" } }
+    if remove && (!args.has("--yes") || call.actor != HUMAN) { fail Fault { text: "the human can remove managed builds with regent uninstall --yes" } }
+    if call.actor != HUMAN {
+        call.words = ["_upgrade_access"]
+        let check = exchange(home, call)?
+        if check.code != 0 { return report(check, json)? }
+    }
+    let keep = std.num.parse_u64(args.get("--keep") ?? "3") ?? 0u64
+    if keep == 0 { fail Fault { text: "--keep must be a positive count" } }
+    let root = managed_root()?
+    owned_dir(root, !remove)?
+    let dir = std.sys.Fs.resolve(root)?
+    if std.sys.Fs.exists("$dir/upgrade.lock")? && !(std.sys.Fs.lstat("$dir/upgrade.lock")?.kind is .File) { fail Fault { text: "invalid upgrade.lock" } }
+    let lock = std.sys.Fs.open("$dir/upgrade.lock", .ReadWriteCreate)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => fail Fault { text: "another upgrade is running" }
+        _ => ?
+    }
+    let current = current_id(dir)?
+    if remove { return uninstall(home, dir, current, json)? }
+    let repo = args.get("--repo") ?? DEFAULT_REPO
+    if !repo.starts_with("/") && !repo.contains(":") { repo = std.path.join(call.cwd, repo) }
+    let ref = if args.rest.is_empty() { "main" } else { args.rest[0].clone() }
+    let out = Upgrade { from: current.clone() }
+    let tmp = "$dir/.stage-${new_session("claude")?}"
+    std.sys.Fs.create_dir_mode(tmp, 0o700)?
+    defer std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => () }
+    build_version(tmp, dir, repo, ref, mut out)?
+    if current_id(dir)? != current { fail Fault { text: "current moved during the build" } }
+    stage_current(dir, out.to)?
+    if !args.has("--no-restart") {
+        restart_build(home, dir, mut out) catch {
+            Fault { text } => out.error = text
+            std.sys.IoError { kind, .. } => out.error = "restart failed ($kind)"
+        }
+    }
+    if !out.error.is_empty() {
+        let changed = std.json.Cursor.new(out.restart)
+        if (try changed.field("current")) is .Err(_) && !current.is_empty() && current != out.to {
+            stage_current(dir, current)?
+            out.reverted = true
+        }
+    } else {
+        prune(home, dir, keep, mut out) catch { std.sys.IoError { kind, .. } => out.skipped = "could not prune ($kind)" }
+    }
+    if json { say(std.json.encode(out))? }
+    else {
+        let action = if out.built { "Built" } else { "Reused" }
+        say("$action ${out.to} in $dir")?
+        if !out.restart.is_empty() { say("Restart report $dir/restart.json")? }
+        if !out.skipped.is_empty() { say(out.skipped)? }
+        if !out.error.is_empty() { std.sys.Stdio.eprintln(out.error) }
+        if out.reverted { say("Restored $current")? }
+        else if !current.is_empty() && out.to != current { say("Rollback with regent upgrade $current")? }
+    }
+    if out.error.is_empty() { 0 } else { 1 }
+}

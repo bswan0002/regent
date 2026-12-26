@@ -1,0 +1,50 @@
+namespace regent
+
+/// Emit a bounded preview no more than ten times a second. Replacing a
+/// preview is cheap. Only the completed item becomes a history record.
+pub fn Link.stream(mut link: Link, id: str, delta: str) needs { std.sys.Host } fails { Fault } {
+    if delta.is_empty() { return }
+    if link.part != id {
+        link.part = id.clone()
+        link.preview = ""
+        link.previewed = 0
+    }
+    if link.preview.len() >= 32768 { return }
+    link.preview = clip("${link.preview}$delta", 32768)
+    let now = now_ms()
+    if link.previewed == 0 || now >= link.previewed + 100 {
+        link.previewed = now
+        let _ = link.send("preview", id, link.preview.clone(), "")?
+    }
+}
+
+/// Codex display instructions apply to the item rather than individual tokens.
+/// Unknown or malformed restrictions stay hidden on live and stored paths.
+pub fn display_codex(item: std.json.Cursor) -> bool {
+    codex_shows(item) catch { std.json.Bad { .. } => false }
+}
+
+priv fn codex_shows(item: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let .Some(m) = item.opt_field("moderation")? else { return true }
+    if m.kind()? is .Null { return true }
+    if m.field("moderated")?.as_bool()? { return false }
+    let .Some(d) = m.opt_field("display")? else { return true }
+    if d.kind()? is .Null { return true }
+    if d.field("mode")?.as_str()? != "show" || d.field("version")?.as_u64()? != 1 { return false }
+    let contacts = d.field("trustedContacts")?.as_str()?
+    if contacts != "check" && contacts != "skip" { return false }
+    let .Some(a) = d.opt_field("annotation")? else { return true }
+    if a.kind()? is .Null { return true }
+    let subject = a.field("subject")?.as_str()?
+    a.field("kind")?.as_str()? == "wellbeingHelpline" && (subject == "answer" || subject == "prompt")
+}
+
+test "unknown Codex display instructions never enter chat or command logs" {
+    for m in ["true", "{}", "{\"moderated\":true}", "{\"moderated\":false,\"display\":{\"mode\":\"show\"}}",
+            "{\"moderated\":false,\"display\":{\"mode\":\"hide\",\"trustedContacts\":\"skip\",\"version\":1}}"] {
+        assert !display_codex(std.json.Cursor.new("{\"moderation\":$m}"))
+    }
+    for m in ["null", "{\"moderated\":false}", "{\"moderated\":false,\"display\":{\"mode\":\"show\",\"trustedContacts\":\"check\",\"version\":1}}"] {
+        assert display_codex(std.json.Cursor.new("{\"moderation\":$m}"))
+    }
+}

@@ -1,0 +1,140 @@
+namespace regent
+
+/// The Fleet's first row. It is fitted in whole groups, never cut, and the tab
+/// a click finds is the text that is drawn for it.
+pub struct Part {
+    pub text: str
+    pub color: u8 = 255
+    pub bold: bool = false
+    pub tab: str = ""
+}
+
+pub struct Header {
+    /// The one project shown, or empty for all of them.
+    pub scope: str = ""
+    pub inbox: bool = false
+    pub more: str = ""
+    /// The open items in the Inbox, and how many of them the user has yet to see.
+    pub open: u64 = 0
+    pub fresh: u64 = 0
+    pub right: Vec<Vec<Part>> = []
+}
+
+priv fn cols(parts: [Part]) -> u64 {
+    let n = 0u64
+    for p in parts { n += text_cols(p.text) }
+    n
+}
+
+priv fn together(a: [Part], b: [Part]) -> Vec<Part> {
+    let out = a.to_vec()
+    for p in b { out.push(p.clone()) }
+    out
+}
+
+/// How many Threads are in each state, longest form first. An idle one is not counted.
+pub fn tallies(f: FleetFrame, scope: str, ascii: bool) -> Vec<Vec<Part>> {
+    let counts: Map<str, u64> = Map.new()
+    for t in f.rows {
+        if t.state == "archived" || (!scope.is_empty() && t.project != scope) { continue }
+        counts.insert(t.turn_state.clone(), 1 + (counts.lookup(t.turn_state) ?? 0))
+    }
+    let long: Vec<Part> = []
+    let short: Vec<Part> = []
+    for (state, word, color) in [("working", "working", 2u8), ("waiting", "waiting", 4u8), ("cut-off", "cut off", 3u8), ("approval", "approval", 1u8)] {
+        let n = counts.lookup(state) ?? 0
+        if n == 0 { continue }
+        let glyph = state_mark(state, ascii)
+        if !long.is_empty() { long.push(Part { text: "  " }); short.push(Part { text: " " }) }
+        long.push(Part { text: glyph.clone(), color })
+        long.push(Part { text: " $n $word" })
+        short.push(Part { text: glyph, color })
+        short.push(Part { text: "$n" })
+    }
+    if long.is_empty() { [] } else { [long, short] }
+}
+
+/// The Inbox's own right side: what is in it.
+pub fn inbox_summary(items: [Alert], ascii: bool) -> Vec<Vec<Part>> {
+    let messages = 0u64
+    let answers = 0u64
+    let problems = 0u64
+    for a in items {
+        match a.kind {
+            "message" => messages += 1
+            "approval" | "question" => answers += 1
+            _ => problems += 1
+        }
+    }
+    let out: Vec<str> = []
+    if messages > 0 { out.push("$messages Message${if messages == 1 { "" } else { "s" }}") }
+    if answers > 0 { out.push("$answers to answer") }
+    if problems > 0 { out.push("$problems problem${if problems == 1 { "" } else { "s" }}") }
+    if out.is_empty() { [] } else { [[Part { text: std.text.join(out, if ascii { ", " } else { " · " }), color: 8 }]] }
+}
+
+/// The count of new items gives way first, then the long tallies, all tallies,
+/// what else is listed, and the tabs. Only the scope is ever clipped.
+pub fn Header.fit(h: Header, width: u64, ascii: bool) -> Vec<Part> {
+    let dot = if ascii { " - " } else { " · " }
+    let brand: Vec<Part> = [Part { text: " " }, Part { text: "Regent", color: 6, bold: true }, Part { text: "$dot${if h.scope.is_empty() { "all projects" } else { h.scope.clone() }}" }]
+    let more: Vec<Part> = if h.more.is_empty() { [] } else { [Part { text: " ${h.more}", color: 8 }] }
+    let tabs: Vec<Part> = [
+        Part { text: "   " }, Part { text: "Fleet", color: if h.inbox { 8 } else { 6 }, bold: !h.inbox, tab: "fleet" },
+        Part { text: "  " }, Part { text: "Inbox", color: if h.inbox { 6 } else { 8 }, bold: h.inbox, tab: "inbox" }
+    ]
+    if h.open > 0 { tabs.push(Part { text: " ${h.open}", color: 3, bold: true, tab: "inbox" }) }
+    let news = tabs.clone()
+    if h.fresh > 0 { news.push(Part { text: "$dot${h.fresh} new", color: 6, bold: true, tab: "inbox" }) }
+    let full = together(brand, more)
+    let steps: Vec<Vec<Vec<Part>>> = [[together(full, news), together(full, tabs)], [together(brand, news), together(brand, tabs)], [full], [brand.clone()]]
+    for forms in steps {
+        for left in forms {
+            for right in h.right {
+                let used = cols(left) + cols(right) + 1
+                if used + 3 > width { continue }
+                return together(together(left, [Part { text: " ".repeat(width - used) }]), right)
+            }
+        }
+        for left in forms { if cols(left) <= width { return left.clone() } }
+    }
+    [Part { text: ui.tokens.fit("${brand[0].text}${brand[1].text}${brand[2].text}", width, .Right), color: 6 }]
+}
+
+/// The first and last-but-one columns of the tab at `x`, and its name.
+pub fn tab_at(parts: [Part], x: u64) -> Option<(str, u64, u64)> {
+    let at = 0u64
+    let (name, from) = ("", 0u64)
+    for p in parts {
+        if p.tab != name {
+            if !name.is_empty() && x >= from && x < at { return .Some((name, from, at)) }
+            name = p.tab.clone()
+            from = at
+        }
+        at += text_cols(p.text)
+    }
+    if !name.is_empty() && x >= from && x < at { .Some((name, from, at)) } else { .None }
+}
+
+pub fn App.header(app: App) -> Vec<Part> {
+    let scope = app.scope()
+    let items = app.frame.open_items(scope)
+    let fresh = 0u64
+    for a in items { if a.is_new() { fresh += 1 } }
+    Header {
+        scope: scope.clone(), inbox: app.inbox, open: items.len(), fresh,
+        more: if app.inbox && app.read { "+read" } else if !app.inbox && app.archived { "+archived" } else { "" },
+        right: if app.inbox { inbox_summary(items, app.ascii) } else { tallies(app.frame, scope, app.ascii) }
+    }.fit(app.width, app.ascii)
+}
+
+pub fn App.draw_header(app: App, mut u: terminal.Screen) {
+    let x = 0u64
+    for p in app.header() {
+        let attr = if p.bold { terminal.ATTR_BOLD } else { terminal.ATTR_NONE }
+        if p.bold && (p.tab == "fleet" || (p.tab == "inbox" && p.color == 6 && p.text == "Inbox")) { attr = terminal.attr_with(attr, terminal.ATTR_UNDERLINE) }
+        let color = if app.offline { 8 } else { p.color }
+        let style = terminal.Style { fg: if color == 255 { .Default } else { .Ansi { idx: color } }, bg: .Default, attr }
+        x = terminal.put_str_clipped(mut u.grid, x, 0, offset(app.width, x), terminal.sanitize(p.text), style)
+    }
+}

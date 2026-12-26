@@ -1,0 +1,373 @@
+namespace regent
+
+// A tool call that waited for a person is gone once its turn or its process is.
+// Nothing may run it again, or continue the turn that asked, until a person speaks.
+
+priv fn asked(harness: str = "claude") -> (Fleet, str) fails { Fault } {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/", run: "r", born: true })
+    f.put_agent(Agent { id: "b", name: "b", harness: "none", dir: "/" })
+    let id = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+    f.advance("a")?
+    // The daemon hashes what it hands to a host, which tells a cut turn from an unsent one.
+    let sent = f.message(id)?
+    sent.prompt_hash = "sent"
+    f.put_message(sent)
+    f.pulse("a", Pulse { ack: 1, number: 1, op: "read", id: f.message(id)?.receipt })?
+    f.pulse("a", Pulse { ack: 1, number: 2, op: "begun" })?
+    f.pulse("a", Pulse { ack: 1, number: 3, op: "approval", id: "tool", text: "Bash", data: "pwd" })?
+    (f, id)
+}
+
+priv fn look(mut f: Fleet) -> str {
+    f.inspect(Settings { source: Table { origin: "scratch" } })
+    std.text.join([item.kind.clone() for item in f.attention(false)], " ")
+}
+
+priv fn prompts(f: Fleet) -> u64 fails { Fault } {
+    [p.seq for p in f.agent("a")?.pending if p.op == "prompt"].len()
+}
+
+test "a host that dies with an approval waiting is not continued until a person speaks" {
+    for restarted in [false, true] {
+        let (f, id) = asked()?
+        assert look(mut f) == "approval"
+        let key = f.agent("a")?.approvals[0].id.clone()
+        if restarted { f.requeue("a", true)?; f.retire("a")? }
+        else { f.pulse("a", Pulse { ack: 1, number: 4, op: "gone", text: "exit 1" })? }
+        assert look(mut f).contains("approval-expired")
+        assert !look(mut f).split(" ").contains("approval")
+        assert (try f.decide(key, "allow", "", HUMAN)).is_err()
+        f.now += 4_000_000
+        f.advance("a")?
+        assert prompts(f)? == 0 && f.message(id)?.state is .Queued
+        // Neither a budget reset nor another agent is the person this waits for.
+        let _ = f.refill("a", false)?
+        let other = f.post(Draft { from: "b", to: "a", kind: .Note, body: "fyi" })?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [other]
+        f.settle("a", true, "noted")?
+        f.advance("a")?
+        assert f.agent("a")?.turn.is_empty() && f.message(id)?.state is .Queued
+        assert look(mut f) == "approval-expired"
+        let next = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "use another path" })?
+        assert !look(mut f).contains("approval-expired")
+        // What the person said comes before the work it is about.
+        f.advance("a")?
+        assert f.agent("a")?.turn == [next]
+        f.settle("a", true, "ok")?
+        f.advance("a")?
+        assert f.message(id)?.resumed && f.agent("a")?.turn == [id.clone()]
+    }
+}
+
+test "a delayed Message does not answer for an expired approval" {
+    let (f, id) = asked()?
+    let later = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "later", due: 2000 })?
+    f.pulse("a", Pulse { ack: 1, number: 4, op: "gone" })?
+    f.now = 2001
+    f.release_due()?
+    f.advance("a")?
+    assert f.agent("a")?.turn == [later] && f.message(id)?.state is .Queued
+    assert look(mut f) == "approval-expired"
+}
+
+test "an answer that never reached its process expires, and one that did does not" {
+    for reached in [false, true] {
+        for op in ["allow", "session", "deny"] {
+            let (f, id) = asked()?
+            f.decide(f.agent("a")?.approvals[0].id, op, "", HUMAN)?
+            f.pulse("a", Pulse { ack: if reached { 2 } else { 1 }, number: 4, op: "gone" })?
+            f.advance("a")?
+            assert look(mut f).contains("approval-expired") != reached
+            assert f.agent("a")?.turn == (if reached { [id] } else { [] })
+        }
+    }
+}
+
+test "an approval expires at its turn's end, and the answer still arrives" {
+    for op in ["final", "failed"] {
+        let (f, id) = asked("codex")?
+        f.pulse("a", Pulse { ack: 1, number: 4, op: op.clone(), text: "gave up" })?
+        assert f.message("$id.r")?.body == "gave up"
+        assert look(mut f).contains("approval-expired")
+    }
+}
+
+test "a withdrawn approval expires and its interrupted turn waits" {
+    let (f, id) = asked("codex")?
+    f.pulse("a", Pulse { ack: 1, number: 4, op: "withdraw", id: "tool" })?
+    assert look(mut f) == "approval-expired"
+    f.pulse("a", Pulse { ack: 1, number: 5, op: "interrupted" })?
+    f.pulse("a", Pulse { ack: 1, number: 6, op: "reclaimed", data: "{}" })?
+    f.advance("a")?
+    assert f.agent("a")?.turn.is_empty() && f.message(id)?.state is .Queued
+}
+
+test "stopping, archiving, interrupting or attaching drops an approval quietly" {
+    for how in ["stop", "archive", "interrupt", "attach"] {
+        let (f, _) = asked()?
+        if how == "stop" || how == "archive" { f.halt("a", HUMAN, "", how == "archive")? }
+        else if how == "interrupt" { f.post(Draft { from: "b", to: "a", body: "stop", now: true })? }
+        else { let a = f.agent("a")?; a.yield_until = 9000; a.exit = true; f.put_agent(a) }
+        f.pulse("a", Pulse { ack: 1, number: 4, op: "withdraw", id: "tool" })?
+        f.pulse("a", Pulse { ack: 1, number: 5, op: "gone" })?
+        assert !look(mut f).contains("approval")
+    }
+}
+
+test "archiving a Thread clears its expired approval" {
+    let (f, _) = asked()?
+    f.pulse("a", Pulse { ack: 1, number: 4, op: "gone" })?
+    f.halt("a", HUMAN, "", true)?
+    assert look(mut f).is_empty()
+}
+
+// The harness starts some turns itself, such as when a subagent hands back its result.
+priv fn alone() -> (Fleet, str) fails { Fault } {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: "claude", dir: "/", run: "r" })
+    let id = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+    f.advance("a")?
+    f.pulse("a", Pulse { ack: 1, number: 1, op: "holds", data: "[{\"type\":\"local_agent\"}]" })?
+    f.pulse("a", Pulse { ack: 1, number: 2, op: "final", text: "started" })?
+    f.pulse("a", Pulse { ack: 1, number: 3, op: "autonomous" })?
+    f.pulse("a", Pulse { ack: 1, number: 4, op: "approval", id: "tool", text: "Bash", data: "ls" })?
+    (f, id)
+}
+
+test "a turn without mail can ask for approval" {
+    let (f, id) = alone()?
+    assert f.message(id)?.state is .Waiting
+    assert f.agent("a")?.approvals.len() == 1 && f.agent("a")?.pending.is_empty()
+    assert look(mut f) == "approval"
+    f.decide(f.agent("a")?.approvals[0].id, "allow", "", HUMAN)?
+    assert f.agent("a")?.pending[0].op == "allow" && f.agent("a")?.pending[0].id == "tool"
+}
+
+test "a background approval keeps an idle host and defers its restart until answered" {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: "claude", dir: "/", run: "r" })
+    f.pulse("a", Pulse { number: 1, op: "approval", id: "tool", text: "Bash", data: "ls" })?
+    assert f.agent("a")?.approvals.len() == 1
+    f.pulse("a", Pulse { number: 2, op: "deferred" })?
+    f.now += 20_000_000
+    f.advance("a")?
+    assert !f.agent("a")?.exit && f.agent("a")?.pending.is_empty()
+    f.decide(f.agent("a")?.approvals[0].id, "allow", "", HUMAN)?
+    f.pulse("a", Pulse { ack: 1 })?
+    f.advance("a")?
+    assert f.agent("a")?.pending[0].op == "close"
+}
+
+test "a turn without mail that loses its host leaves its approval expired" {
+    let (f, id) = alone()?
+    f.pulse("a", Pulse { ack: 1, number: 5, op: "gone", text: "exit 1" })?
+    assert look(mut f).contains("approval-expired")
+    f.advance("a")?
+    assert prompts(f)? == 0 && f.message(id)?.state is .Waiting
+}
+
+test "what a person says during another turn still goes before the turn that was cut" {
+    for restarted in [false, true] {
+        let (f, id) = asked()?
+        f.pulse("a", Pulse { ack: 1, number: 4, op: "gone" })?
+        let other = f.post(Draft { from: "b", to: "a", kind: .Note, body: "fyi" })?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [other.clone()]
+        let said: Vec<str> = []
+        for part in 0..2 {
+            if restarted && part == 1 { f.requeue("a", true)?; f.advance("a")? }
+            said.push(f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "use another path" })?)
+        }
+        // It waits for the running turn, and does not cut that one off too.
+        f.advance("a")?
+        assert !f.agent("a")?.interrupt
+        while f.agent("a")?.turn.contains(other) { f.settle("a", true, "noted")?; f.advance("a")? }
+        assert f.agent("a")?.turn == said
+        f.settle("a", true, "ok")?
+        f.advance("a")?
+        assert f.message(id)?.resumed && f.agent("a")?.turn == [id.clone()]
+    }
+}
+
+test "an answer to an earlier call never approves a later one" {
+    for lost in ["host", "withdraw", "final"] {
+        for op in ["allow", "session"] {
+            // Claude's own calls outlast a final, so there an answer still reaches the same call.
+            let (f, _) = asked(if lost == "final" { "codex" } else { "claude" })?
+            let old = f.agent("a")?.approvals[0].id.clone()
+            f.decide(old, op, "", HUMAN)?
+            // The host never took the answer, so nothing was allowed, for this call or the session.
+            f.pulse("a", Pulse { ack: 1, number: 4, op: if lost == "host" { "gone" } else { lost.clone() }, id: if lost == "withdraw" { "tool" } else { "" } })?
+            let fresh = lost == "host"
+            f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "go on" })?
+            f.advance("a")?
+            // The same call again, even with the id that the harness used before.
+            f.pulse("a", Pulse { ack: if fresh { 0 } else { 1 }, number: if fresh { 1 } else { 5 }, op: "approval", id: "tool", text: "Bash", data: "pwd" })?
+            assert f.agent("a")?.approvals.len() == 1 && f.agent("a")?.approvals[0].id != old
+            assert !(f.agent("a")?.pending.any { p => p.op == "allow" || p.op == "session" })
+            assert (try f.decide(old, "allow", "", HUMAN)).is_err()
+            assert f.agent("a")?.approvals.len() == 1
+        }
+    }
+}
+
+test "a session answer that its host took allows the same call again" {
+    let (f, _) = asked()?
+    f.decide(f.agent("a")?.approvals[0].id, "session", "", HUMAN)?
+    f.pulse("a", Pulse { ack: 2, number: 4, op: "approval", id: "again", text: "Bash", data: "pwd" })?
+    assert f.agent("a")?.approvals.is_empty() && f.agent("a")?.pending[0].op == "allow"
+    f.pulse("a", Pulse { ack: 3, number: 5, op: "approval", id: "third", text: "Bash", data: "ls" })?
+    assert f.agent("a")?.approvals.len() == 1
+}
+
+test "an approval stays open while a TUI joins its shared server" {
+    for how in ["withdraw", "final", "gone"] {
+        let (f, id) = asked("codex")?
+        let a = f.agent("a")?
+        a.attached = true
+        f.put_agent(a)
+        let key = a.approvals[0].id.clone()
+        // The server's host tells Regent again after a detach, which is still the one call.
+        f.pulse("a", Pulse { ack: 1, number: 4, op: "approval", id: "tool", text: "Bash", data: "pwd" })?
+        assert f.agent("a")?.approvals.len() == 1 && f.agent("a")?.approvals[0].id == key
+        f.pulse("a", Pulse { ack: 1, number: 5, op: how.clone(), id: if how == "withdraw" { "tool" } else { "" } })?
+        // The TUI answers a call that is withdrawn. Nobody answered one whose turn or host ended.
+        assert look(mut f).contains("approval-expired") == (how != "withdraw")
+        assert f.agent("a")?.approvals.is_empty()
+        f.advance("a")?
+        assert how != "gone" || f.message(id)?.state is .Queued
+    }
+}
+
+// Each way out of a turn that a person typed in a TUI has to report the calls it leaves behind.
+// Nothing here names how the inbox ends such a turn, so a merge cannot quietly go round it.
+test "a typed turn never drops an approval without a word" {
+    for harness in ["codex", "opencode"] {
+        for ending in ["typed", "typed-failed", "esc", "gone"] {
+            for answer in ["", "allow", "session", "deny"] {
+                for attached in [true, false] {
+                    let f = Fleet { now: 1000 }
+                    f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/", run: "r", born: true, attached })
+                    f.pulse("a", Pulse { number: 1, op: "user" })?
+                    f.pulse("a", Pulse { number: 2, op: "approval", id: "7", text: "Bash", data: "pwd" })?
+                    let key = f.agent("a")?.approvals[0].id.clone()
+                    assert look(mut f) == "approval"
+                    // An answer that the host has not taken allowed nothing either.
+                    if !answer.is_empty() { f.decide(key, answer, "", HUMAN)? }
+                    let op = if ending == "esc" { "typed-failed" } else { ending.clone() }
+                    f.pulse("a", Pulse { number: 3, op, data: if ending == "esc" { "interrupted" } else { "" } })?
+                    assert f.agent("a")?.approvals.is_empty()
+                    assert look(mut f).split(" ").contains("approval-expired")
+                    assert f.attention(false).any { item => item.kind == "approval-expired" && item.summary.contains("pwd") }
+                    assert (try f.decide(key, "allow", "", HUMAN)).is_err()
+                }
+            }
+        }
+    }
+}
+
+test "a typed turn whose approvals were all settled ends without an item" {
+    for how in ["taken", "withdraw", "stop"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: "codex", dir: "/", run: "r", born: true, attached: true })
+        f.pulse("a", Pulse { number: 1, op: "user" })?
+        f.pulse("a", Pulse { number: 2, op: "approval", id: "7", text: "Bash", data: "pwd" })?
+        if how == "taken" { f.decide(f.agent("a")?.approvals[0].id, "allow", "", HUMAN)? }
+        // The person answered in the TUI a call that Regent had shown before they attached.
+        else if how == "withdraw" { f.pulse("a", Pulse { number: 3, op: "withdraw", id: "7" })? }
+        else { f.halt("a", HUMAN, "", false)? }
+        let next = f.agent("a")?.received + 1
+        f.pulse("a", Pulse { ack: if how == "taken" { 1 } else { 0 }, number: next, op: "typed", text: "ok" })?
+        assert f.agent("a")?.approvals.is_empty()
+        assert !look(mut f).contains("approval")
+    }
+}
+
+// OpenCode answers some calls itself. Allowing one for the session allows every waiting call that
+// the new rule covers, and declining one declines the others of its message.
+test "a call that was answered elsewhere has not expired" {
+    for reply in ["once", "always", "reject", "", "unheard of"] {
+        for asked_too in [false, true] {
+            let answered = reply == "once" || reply == "always" || reply == "reject"
+            let (f, id) = asked("opencode")?
+            f.pulse("a", Pulse { ack: 1, number: 4, op: "approval", id: "twin", text: "Bash", data: "pwd -P" })?
+            // The person's own answer to it can still be on its way.
+            if asked_too { f.decide(f.agent("a")?.approvals[1].id, "allow", "", HUMAN)? }
+            f.pulse("a", Pulse { ack: 1, number: 5, op: "withdraw", id: "twin", data: reply.clone() })?
+            assert look(mut f).contains("approval-expired") != answered
+            let left = f.agent("a")?.approvals
+            assert left.len() == 1 && left[0].key == "tool"
+            assert !(f.agent("a")?.pending.any { p => p.id == "twin" })
+            f.pulse("a", Pulse { ack: 1, number: 6, op: "withdraw", id: "tool", data: "once" })?
+            // Nothing is left to expire with the host, and an answered call holds no turn back.
+            f.pulse("a", Pulse { ack: 1, number: 7, op: "gone" })?
+            f.pulse("a", Pulse { number: 1, op: "reclaimed", data: "{}" })?
+            f.advance("a")?
+            assert look(mut f).contains("approval-expired") != answered
+            assert f.agent("a")?.turn == (if answered { [id.clone()] } else { [] })
+        }
+    }
+}
+
+test "a background agent of Claude's still waits for its answer after the turn" {
+    for op in ["final", "failed", "limit"] {
+        let (f, id) = asked()?
+        let key = f.agent("a")?.approvals[0].id.clone()
+        f.pulse("a", Pulse { ack: 1, number: 4, op: op.clone(), text: "started" })?
+        assert look(mut f).split(" ").contains("approval") && !look(mut f).contains("approval-expired")
+        f.decide(key, "allow", "", HUMAN)?
+        assert f.agent("a")?.pending.any { p => p.op == "allow" && p.id == "tool" }
+        assert op != "final" || f.message(id)?.state is .Done
+    }
+    // An answer that crosses the end of the turn still goes out.
+    let (f, _) = asked()?
+    f.decide(f.agent("a")?.approvals[0].id, "allow", "", HUMAN)?
+    f.pulse("a", Pulse { ack: 1, number: 4, op: "final", text: "started" })?
+    assert f.pulse("a", Pulse { ack: 1 })?.op == "allow" && !look(mut f).contains("approval-expired")
+    // Claude gives the call up, or its process ends.
+    for op in ["withdraw", "gone"] {
+        let (g, _) = asked()?
+        g.pulse("a", Pulse { ack: 1, number: 4, op: "final", text: "started" })?
+        g.pulse("a", Pulse { ack: 1, number: 5, op: op.clone(), id: "tool" })?
+        assert g.agent("a")?.approvals.is_empty() && look(mut g).contains("approval-expired")
+    }
+}
+
+test "a call answered just before the TUI closed is quiet until the host hears of the detach" {
+    for heard in [false, true] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: "codex", dir: "/", run: "r", born: true, attached: true })
+        f.pulse("a", Pulse { number: 1, op: "approval", id: "7", text: "Bash", data: "pwd" })?
+        provide { std.sys.MemFs } { f.detach("a")? }
+        assert f.agent("a")?.pending[0].op == "detached"
+        f.pulse("a", Pulse { ack: if heard { 1 } else { 0 }, number: 2, op: "withdraw", id: "7" })?
+        assert f.agent("a")?.approvals.is_empty()
+        assert look(mut f).contains("approval-expired") == heard
+    }
+}
+
+test "a background call that outlives its turn still holds the next turn when the host dies" {
+    for op in ["allow", "session", ""] {
+        let (f, _) = asked()?
+        let key = f.agent("a")?.approvals[0].id.clone()
+        f.pulse("a", Pulse { ack: 1, number: 4, op: "final", text: "started" })?
+        let id = f.post(Draft { from: "b", to: "a", body: "more" })?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [id.clone()] && f.agent("a")?.approvals[0].id == key
+        // An answer that the host never took allows nothing.
+        if !op.is_empty() { f.decide(key, op, "", HUMAN)? }
+        f.pulse("a", Pulse { ack: 1, number: 5, op: "gone" })?
+        assert f.agent("a")?.approvals.is_empty() && f.agent("a")?.grants.is_empty()
+        assert look(mut f).contains("approval-expired")
+        f.advance("a")?
+        assert prompts(f)? == 0 && f.message(id)?.state is .Queued
+        let said = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "use another path" })?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [said]
+        f.settle("a", true, "ok")?
+        f.advance("a")?
+        assert f.agent("a")?.turn == [id.clone()]
+    }
+}

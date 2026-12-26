@@ -1,0 +1,400 @@
+namespace regent
+
+/// Remote reads are delegated to gh. Only public repository metadata crosses
+/// back to the daemon. A URL in a linked review never owns a workspace hook.
+@derive(std.Json)
+pub struct Pull {
+    pub repo: str = ""
+    pub host: str = ""
+    pub number: u64 = 0
+    pub title: str = ""
+    pub url: str = ""
+    pub state: str = ""
+    pub headBranch: str = ""
+    pub baseBranch: str = ""
+    pub updated: u64 = 0
+    pub closed: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Reviews {
+    pub linked: Pull = Pull {}
+    pub pulls: Vec<Pull> = []
+    pub known: Vec<Pull> = []
+    pub latest: str = ""
+    pub job: str = ""
+    pub next: u64 = 0
+    pub retry: u64 = 0
+    pub error: str = ""
+    pub missing: u64 = 0
+    pub stale: bool = false
+}
+
+@derive(std.Json)
+priv struct Query {
+    linked: Pull
+    paths: Vec<str>
+    branch: str
+    created: u64
+    now: u64
+}
+
+@derive(std.Json)
+priv struct Lookup {
+    linked: Pull = Pull {}
+    found: Vec<Pull> = []
+    retry: u64 = 0
+    error: str = ""
+}
+
+priv struct Remote { host: str, repo: str }
+
+priv fn plain(value: str) -> bool {
+    if value.is_empty() || value == "." || value.contains("..") || value.starts_with("-") { return false }
+    for b in std.bytes.of_str(value) {
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '.' || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+priv fn plain_host(host: str) -> bool {
+    plain(host) && host.contains(".") && !host.contains("_") && !host.ends_with(".") && !host.starts_with(".")
+}
+
+pub fn link_url(url: str) -> Pull fails { Fault } {
+    let bad = Fault { text: "expected https://HOST/OWNER/REPO/pull/NUMBER" }
+    if !url.starts_with("https://") { fail bad }
+    let parts = url[8..].clone().split("/")
+    if parts.len() < 5 || parts[3] != "pull" || !plain_host(parts[0]) || !plain(parts[1]) || !plain(parts[2]) { fail bad }
+    let num = std.num.parse_u64(parts[4]) catch { std.Malformed { .. } | std.Overflow { .. } => fail bad }
+    if num == 0 || "$num" != parts[4] { fail bad }
+    for v in parts[5..] { if !v.is_empty() && !plain(v) { fail bad } }
+    let host = std.text.lower(parts[0])
+    let repo = "${parts[1]}/${parts[2]}"
+    Pull { host: host.clone(), repo: repo.clone(), number: num, url: "https://$host/$repo/pull/$num", state: "pending" }
+}
+
+priv fn remote_url(url: str) -> Option<Remote> {
+    let ssh = url.starts_with("ssh://") || !url.contains("://")
+    let bare = if url.starts_with("ssh://") { url[6..].clone() } else if url.starts_with("https://") { url[8..].clone() }
+        else if url.starts_with("http://") { url[7..].clone() } else if url.contains("://") { return .None } else { url.replace(":", "/") }
+    let parts = bare.split("/")
+    if parts.len() != 3 { return .None }
+    let auth = parts[0].split("@")
+    let host = std.text.lower(auth[auth.len() - 1].split(":")[0])
+    if ssh && (host.starts_with("github.com-") || host.ends_with("-github.com") || host == "ssh.github.com") { host = "github.com" }
+    let name = parts[2].clone()
+    if name.ends_with(".git") { name = name[0..name.len() - 4].clone() }
+    if !plain_host(host) || !plain(parts[1]) || !plain(name) { return .None }
+    .Some(Remote { host, repo: "${parts[1]}/$name" })
+}
+
+priv fn repository(path: str) -> Option<Remote> needs { std.sys.Host } fails { Fault } {
+    let names = git_in(path, ["remote"])?.lines()
+    let best: Option<Remote> = .None
+    let score = 0u64
+    for name in names {
+        if !plain(name) { continue }
+        let url = git_in(path, ["remote", "get-url", name.clone()])?
+        let .Some(repo) = remote_url(url) else { continue }
+        let marked = git_probe(path, ["config", "--get", "remote.$name.gh-resolved"])?.stdout.trim()
+        let priority = if marked == "base" { 5u64 } else {
+            match std.text.lower(name) {
+                "upstream" => 4u64
+                "github" => 3u64
+                "origin" => 2u64
+                _ => 1u64
+            }
+        }
+        if priority == score { best = .None }
+        if priority > score { score = priority; best = .Some(repo) }
+    }
+    best
+}
+
+pub fn stamp(value: str) -> u64 {
+    let t = std.time.parse_rfc3339(value) catch { std.Malformed { .. } => return 0 }
+    if t.ns > 0 { (t.ns / 1_000_000).to_u64() } else { 0 }
+}
+
+priv fn github_item(item: std.json.Cursor, remote: Remote, branch: str, after: u64) -> Option<Pull> fails { std.json.Bad } {
+    let number = item.field("number")?.as_u64()?
+    let head = item.field("head")?
+    let name = head.str_or("ref", "")?
+    if !branch.is_empty() {
+        if name != branch { return .None }
+        let .Some(source) = head.opt_field("repo")? else { return .None }
+        if source.kind()? is .Null { return .None }
+        let expected = std.text.lower(remote.repo)
+        if std.text.lower(source.str_or("full_name", "")?) != expected { return .None }
+        let owner = source.field("owner")?.str_or("login", "")?
+        if std.text.lower(owner) != expected.split("/")[0] { return .None }
+    }
+    let merged = stamp(item.opt_str("merged_at")? ?? "")
+    let closed = if merged > 0 { merged } else { stamp(item.opt_str("closed_at")? ?? "") }
+    let state = if merged > 0 { "merged" } else if item.str_or("state", "")? == "closed" { "closed" }
+        else if item.bool_or("draft", false)? { "draft" } else { "open" }
+    if closed != 0 && closed < after && (state == "closed" || state == "merged") { return .None }
+    .Some(Pull {
+        repo: remote.repo.clone(), host: remote.host.clone(), number, headBranch: name,
+        url: "https://${remote.host}/${remote.repo}/pull/$number",
+        title: item.str_or("title", "")?, state, baseBranch: item.field("base")?.str_or("ref", "")?,
+        updated: stamp(item.opt_str("updated_at")? ?? ""), closed
+    })
+}
+
+priv fn newer(candidate: Pull, prior: Pull) -> bool {
+    let open = candidate.state == "open" || candidate.state == "draft"
+    let active = prior.state == "open" || prior.state == "draft"
+    if open != active { return open }
+    candidate.updated > prior.updated || (candidate.updated == prior.updated && candidate.number > prior.number)
+}
+
+priv fn choose_pull(raw: str, remote: Remote, branch: str, after: u64) -> Pull fails { std.json.Bad } {
+    let doc = std.json.Cursor.new(raw)
+    if branch.is_empty() { return github_item(doc, remote, "", 0)? ?? Pull {} }
+    let best = Pull {}
+    while doc.next_elem()? is .Some(item) {
+        if github_item(item, remote, branch, after)? is .Some(p) && newer(p, best) { best = p }
+    }
+    best
+}
+
+priv fn after_limit(headers: str, now: u64) -> u64 {
+    let reset = 0u64
+    for line in headers.lines() {
+        let fields = line.split(":")
+        if fields.len() != 2 { continue }
+        let value = std.num.parse_u64(fields[1].trim()) catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+        if value > 10_000_000_000 { continue }
+        match std.text.lower(fields[0]) {
+            "retry-after" => return now + value * 1000
+            "x-ratelimit-reset" => reset = value * 1000
+            _ => ()
+        }
+    }
+    if reset > now { reset } else { 0 }
+}
+
+priv fn github(remote: Remote, q: Query, direct: bool, mut report: Lookup) -> Pull needs { std.sys.Host } fails { Fault } {
+    let host = remote.host.clone()
+    let path = "/repos/${remote.repo}/pulls"
+    if direct { path.push("/${q.linked.number}") }
+    else {
+        path.push("?state=all&per_page=100&head=")
+        std.enc.push_percent(mut path, "${remote.repo.split("/")[0]}:${q.branch}", .Component)
+    }
+    let cmd = captured(["gh", "api", "--include", "--hostname", host.clone(), "--method", "GET", path])
+    let env = [v.clone() for v in clean_env() if !v.starts_with("GH_PROMPT_DISABLED=")]
+    env.push("GH_PROMPT_DISABLED=1")
+    cmd.env = .Some(move env)
+    cmd.timeout_ns = 20_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, .. } => fail Fault { text: "cannot run gh: $kind" } }
+    let raw = out.stdout.replace("\r\n", "\n")
+    let boundary = raw.find("\n\n") ?? 0u64
+    let headers = if raw.starts_with("HTTP/") && boundary > 0 { raw[0..boundary].clone() } else { "" }
+    if !(out.status is .Code(0)) || headers.contains(" 429 ") || headers.contains(" 403 ") {
+        report.retry = after_limit(headers, q.now)
+        report.error = "gh could not read ${remote.repo} on $host [${out.status}]"
+        return Pull {}
+    }
+    let body = if headers.is_empty() { raw.clone() } else { raw[boundary + 2..].clone() }
+    choose_pull(body, remote, if direct { "" } else { q.branch.clone() }, q.created) catch {
+        std.json.Bad { .. } => fail Fault { text: "invalid pull request from gh" }
+    }
+}
+
+pub fn read_pulls(job: Job) -> Response needs { std.sys.Host } fails { Fault } {
+    let query = std.json.decode<Query>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid pull request query" } }
+    let report = Lookup {}
+    if query.linked.number != 0 {
+        let origin = Remote { host: query.linked.host.clone(), repo: query.linked.repo.clone() }
+        report.linked = github(origin, query, true, mut report)?
+        if report.error.is_empty() && report.linked.number != query.linked.number { fail Fault { text: "unexpected linked pull request" } }
+    }
+    for path in query.paths {
+        if !report.error.is_empty() { break }
+        if git_in(path, ["branch", "--show-current"])? != query.branch { continue }
+        let .Some(remote) = repository(path)? else { continue }
+        let p = github(remote, query, false, mut report)?
+        if p.number != 0 { report.found.push(p) }
+    }
+    result(std.json.encode(report))
+}
+
+priv fn interval(p: Pull, now: u64) -> u64 {
+    if p.state == "merged" { return 4_102_444_800_000 }
+    if p.state == "closed" {
+        return if p.closed != 0 && now >= p.closed + 86_400_000 { 4_102_444_800_000 } else { 900_000 }
+    }
+    if p.state == "pending" { return 900_000 }
+    if p.updated != 0 && now > p.updated + 1_800_000 { 300_000 } else { 60_000 }
+}
+
+priv fn min_delay(a: u64, b: u64) -> u64 { if b < a { b } else { a } }
+
+pub fn Fleet.owner(f: Fleet, a: Agent) -> str {
+    if a.checkout.state == "ready" { return a.id.clone() }
+    if a.project.is_empty() { return "" }
+    for key in f.agents.keys_view() {
+        if f.agents.get_view(key) is .Some(t) && !t.archived && t.project == a.project && t.checkout.state == "ready" && t.dir == a.dir { return key.clone() }
+    }
+    ""
+}
+
+pub fn Fleet.badges(f: Fleet, a: Agent) -> Vec<Pull> {
+    if a.reviews.linked.number != 0 { return [a.reviews.linked.clone()] }
+    let id = f.owner(a)
+    if !id.is_empty() && f.agents.get_view(id) is .Some(owner) { return owner.reviews.pulls.clone() }
+    []
+}
+
+pub fn badge(p: Pull) -> str { "#${p.number} ${p.state}" }
+
+pub fn Fleet.refresh_after(mut f: Fleet, a: Agent) {
+    if a.once { return }
+    let owner = f.owner(a)
+    for key in [a.id.clone(), owner] {
+        if key.is_empty() { continue }
+        let .Some(t) = f.agents.get_view(key) else { continue }
+        if t.reviews.stale || (t.reviews.linked.number == 0 && t.checkout.state != "ready") { continue }
+        let next = t.to_owned()
+        next.reviews.stale = true
+        f.put_agent(next)
+    }
+}
+
+priv fn Fleet.queue_review(mut f: Fleet, mut a: Agent) {
+    if !a.reviews.job.is_empty() || !a.barrier.is_empty() {
+        a.reviews.stale = true
+    } else {
+        let q = Query {
+            paths: [c.path.clone() for c in a.checkout.repos if a.checkout.state == "ready"],
+            branch: a.branch.clone(), linked: a.reviews.linked.clone(), created: a.created, now: f.now
+        }
+        a.reviews.job = f.enqueue(a.id, "pr/${a.id}", "pr", std.json.encode(q))
+        a.reviews.stale = false
+    }
+    f.put_agent(a)
+}
+
+/// Four reads at a time. Explicit refreshes can bypass the cache but automatic
+/// work honors a failed read's backoff and the server's quota headers.
+pub fn Fleet.poll_reviews(mut f: Fleet) {
+    if f.draining { return }
+    let active = 0u64
+    let ready: Vec<(u64, str)> = []
+    for key in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(key) else { continue }
+        if !a.reviews.job.is_empty() { active += 1; continue }
+        if a.archived || a.once || !a.barrier.is_empty() || (a.reviews.linked.number == 0 && a.checkout.state != "ready") { continue }
+        if a.reviews.next > f.now && (!a.reviews.stale || !a.reviews.error.is_empty()) { continue }
+        ready.push((a.reviews.next, key.clone()))
+    }
+    ready.sort_by_key { item => item.0 }
+    for pair in ready {
+        if active >= 4 { break }
+        let a = f.agent(pair.1) catch { Fault { .. } => continue }
+        f.queue_review(mut a)
+        active += 1
+    }
+}
+
+pub fn Fleet.finish_review(mut f: Fleet, mut job: Job) fails { Fault } {
+    let a = f.agent(job.agent)?
+    if a.reviews.job != job.id { return }
+    let q = std.json.decode<Query>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid review query" } }
+    let found = if job.error.is_empty() {
+        std.json.decode<Lookup>(job.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid review result" } }
+    } else { Lookup { error: job.error.clone() } }
+    job.output = ""
+    a.reviews.job = ""
+    if a.archived || q.branch != a.branch || q.linked.url != a.reviews.linked.url {
+        f.put_agent(a)
+        return
+    }
+    if !found.error.is_empty() {
+        a.reviews.error = found.error.clone()
+        a.reviews.retry = if a.reviews.retry == 0 { 20000 } else { min_delay(a.reviews.retry * 2, 900000) }
+        a.reviews.next = f.now + a.reviews.retry
+        if found.retry > a.reviews.next { a.reviews.next = found.retry }
+        f.put_agent(a)
+        return
+    }
+    a.reviews.error = ""
+    a.reviews.retry = 0
+    a.reviews.linked = found.linked.clone()
+    a.reviews.pulls = found.found.clone()
+    let wait = if found.linked.number == 0 { 4_102_444_800_000u64 } else { interval(found.linked, f.now) }
+    if !q.paths.is_empty() && found.found.is_empty() {
+        a.reviews.missing = if a.reviews.missing == 0 { 1800000 } else { min_delay(a.reviews.missing * 2, 86400000) }
+        wait = min_delay(wait, a.reviews.missing)
+    } else { a.reviews.missing = 0 }
+    for p in found.found {
+        wait = min_delay(wait, interval(p, f.now))
+        let old = ""
+        for known in a.reviews.known { if known.url == p.url { old = known.state.clone() } }
+        if old == p.state { continue }
+        a.reviews.known = [k.clone() for k in a.reviews.known if k.url != p.url]
+        a.reviews.known.push(p.clone())
+        let text = std.json.encode(p)
+        let extra = "${text[0..text.len()-1]},\"previousState\":${or_null(old)}}"
+        a.reviews.latest = extra.clone()
+        f.events.push(Life { event: "post-pr-change", agent: a.id.clone(), cause: Principal {}, extra })
+    }
+    a.reviews.next = f.now + wait
+    f.put_agent(a)
+}
+
+pub fn review_command(mut f: Fleet, scope: str, words: [str]) -> Response fails { Fault } {
+    let args = parse_args(words, ["--json", "--project="])?
+    let verb = args.rest.get_cloned(0) ?? ""
+    let json = args.has("--json")
+    if args.has("--project") && (verb != "refresh" || args.rest.len() != 1) { fail Fault { text: "--project requires pr refresh without a Thread" } }
+    if verb == "refresh" && args.rest.len() <= 2 {
+        let ids: Vec<str> = []
+        if args.rest.len() == 2 {
+            let a = f.find_thread(scope, args.rest[1])?
+            let owner = f.owner(a)
+            if !owner.is_empty() { ids.push(owner) }
+            if a.reviews.linked.number != 0 && !ids.contains(a.id) { ids.push(a.id.clone()) }
+        } else {
+            for id in f.agents.keys_view() {
+                let .Some(a) = f.agents.get_view(id) else { continue }
+                if args.get("--project") is .Some(p) && a.project != p { continue }
+                if !a.archived && (a.reviews.linked.number != 0 || a.checkout.state == "ready") { ids.push(id.clone()) }
+            }
+        }
+        if ids.is_empty() { fail Fault { text: "no workspace or linked pull request" } }
+        for key in ids {
+            let a = f.agent(key)?
+            f.queue_review(mut a)
+        }
+        return result(if json { std.json.encode(ids) } else { "queued ${ids.len()}" })
+    }
+    if (verb == "link" && args.rest.len() == 3) || (verb == "unlink" && args.rest.len() == 2) {
+        let a = f.find_thread(scope, args.rest[1])?
+        if a.archived { fail Fault { text: "unarchive ${a.name} before changing its link" } }
+        a.reviews.linked = if verb == "link" { link_url(args.rest[2])? } else { Pull {} }
+        a.reviews.error = ""
+        if verb == "link" { f.queue_review(mut a) } else { f.put_agent(a) }
+        return result(if json { std.json.encode(f.badges(a)) } else { std.text.join([p.url.clone() for p in f.badges(a)], " ") })
+    }
+    fail Fault { text: "pr link THREAD URL, pr unlink THREAD or pr refresh [THREAD]" }
+}
+
+test "remote identities and linked pull requests stay unambiguous" {
+    for url in ["https://github.com/one/repo.git", "ssh://git@github.com/one/repo", "git@github.com-work:one/repo.git"] {
+        let .Some(r) = remote_url(url) else { assert false; return }
+        assert r.host == "github.com" && r.repo == "one/repo"
+    }
+    assert remote_url("/local/path") is .None
+    assert link_url("https://github.com/org/demo/pull/7/files")?.number == 7
+    for url in ["https://github.com/x/y/pull/5?x=1", "http://github.com/x/y/pull/5", "https://name@github.com/x/y/pull/4", "https://github.com/x/y/issues/1", "https://github.com/../x/pull/5"] {
+        assert (try link_url(url)).is_err()
+    }
+    assert after_limit("Retry-After: 70\nX-RateLimit-Reset: 601", 4000) == 74000
+    assert after_limit("x-ratelimit-reset: 100", 4000) == 100000
+    assert interval(Pull { state: "closed", closed: 1 }, 86400002) > 86400000
+    assert interval(Pull { state: "draft", updated: 42 }, 2000000) == 300000
+}

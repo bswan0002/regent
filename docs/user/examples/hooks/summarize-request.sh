@@ -16,7 +16,7 @@ schema='{"type":"object","properties":{"summary":{"type":"string"}},"required":[
 reply=$(
   get '"<task>\n" + .request.task[:8000] + "\n</task>"' | (
     cd /
-    env -u REGENT_HOOK_CREDENTIAL -u REGENT_STATE_DIR \
+    env -u REGENT_HOOK_CREDENTIAL -u REGENT_HOME -u REGENT_CLI -u REGENT_CONFIG_DIR \
       claude -p --model haiku --safe-mode --tools "" --strict-mcp-config \
       --no-session-persistence --system-prompt "$prompt" \
       --output-format json --json-schema "$schema"

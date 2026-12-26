@@ -1,29 +1,10 @@
-# Based on t3code's .github/workflows/ci.yml and .github/actions/setup-ci-deps
-# (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
-# Deviations from t3code, each with its reason:
-# - t3code's required aggregate `Check`, without its change detection or
-#   per-platform jobs: regent is one package, so every change runs everything.
-#   Branch protection requires `Check`, which passes only when every job passed.
-# - A Plugin job, which t3code has no counterpart for: the Claude Code plugin's
-#   tests run only under Claude Code's own test runner.
-# - The tests split into shards by vitest's default `--shard`, which places files
-#   by path hash, not by t3code's duration-weighted sequencer. That stays close
-#   enough while no file is much longer than the rest: test/cliDaemon.test.ts and
-#   its siblings were one 60-70 s file, more than a whole shard's share (#266).
-# - Setup is setup-vp with its own dependency cache, in place of setup-ci-deps.
-#   setup-ci-deps caches ~/.vite-plus to survive npm outages and keys pnpm stores
-#   per filtered install; regent has no filtered installs, and a rerun covers an
-#   npm outage.
-# - The lint job's steps run in sequence, not side by side: one package has
-#   little to overlap.
-# - GitHub's `ubuntu-24.04` runner in place of t3code's Blacksmith runners.
 name: CI
 
 on:
   pull_request:
   push:
-    branches:
-      - main
+    # blood-rewrite is here to give pull requests to it a cache. It goes when the branch does.
+    branches: [main, blood-rewrite]
 
 permissions:
   contents: read
@@ -32,150 +13,56 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Linux only. A Mac runs the same checks before a change lands: see the deliver skill.
 jobs:
-  lint:
-    name: Lint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      # Two commits deep, so the migration order check can read the parent.
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 2
-
-      # Vite+ from the pnpm-workspace.yaml catalog, Node.js from .node-version
-      # (the pin `vp` also gives local shells), and pnpm from `packageManager`.
-      # VP_DOWNLOAD_TIMEOUT: vp gives each Node.js download 10 minutes by
-      # default; it retries and resumes, so a stalled stream should cost a
-      # retry, not the job.
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        env:
-          VP_DOWNLOAD_TIMEOUT: "120"
-        with:
-          node-version-file: .node-version
-          cache: true
-          run-install: true
-
-      # Format and lint. `vp check` skips the typecheck here
-      # (`lint.options.typeCheck` is false), so it has its own step.
-      - name: Format and lint
-        run: vp check
-
-      - name: Typecheck
-        run: vp run typecheck
-
-      # Whole-repo, like the typecheck: two PRs can each pass and together leave
-      # an export unused.
-      - name: Check unused code
-        run: vp run knip:check
-
-      # The Migrator skips a migration numbered at or below one a database already ran (#455).
-      # On a pull request, HEAD^1 is main: the run is on its merge commit, whose first parent is
-      # main. Branch protection requires an up-to-date branch, so main is current at merge.
-      - name: Check migration order
-        run: vp run migrations:check HEAD^1
-
-      # Like fmt and knip: fails when the committed CLI reference differs from what
-      # the CLI's --help prints, and names the command that regenerates it.
-      - name: Check CLI reference
-        run: vp run docs:cli:check
-
-      # VitePress fails the build on a dead internal link.
-      - name: Build docs site
-        run: vp run docs:build
-
-  # One 4 vCPU runner keeps the suite CPU-bound: more workers on it only trade
-  # contention for parallelism (#266). Shards add runners instead. Past three,
-  # setup and the longest files outweigh the gain.
   test:
-    name: Test ${{ matrix.shard }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      # As in the Lint job.
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        env:
-          VP_DOWNLOAD_TIMEOUT: "120"
-        with:
-          node-version-file: .node-version
-          cache: true
-          run-install: true
-
-      # Live tests (`.live.test`) skip unless REGENT_LIVE=1.
-      - name: Test
-        run: vp run test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-
-  # The npm tarball (#397), installed into a scratch npm prefix and run there with no
-  # checkout on PATH: the CLI, doctor, a Daemon started from the installed copy, which an
-  # upgrade to a newer version restarts, and each Harness's Adapter launched from it (#398).
-  package:
-    name: Package
+        part: [code, e2e]
+    name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      # As in the Lint job.
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        env:
-          VP_DOWNLOAD_TIMEOUT: "120"
-        with:
-          node-version-file: .node-version
-          cache: true
-          run-install: true
-
-      # A local build, then the same code stamped with a release's version (#399), which the
-      # smoke test installs over the first: the next command must move the Daemon to it.
-      - name: Build the tarballs
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # What Blood fetched and compiled, which it stores by the hash of what went in. A branch saves it
+      # at each push. A pull request starts from its branch's, or saves its own, which no branch can read.
+      # The build also keeps its store, so that it checks only what changed. The unit tests must not:
+      # with a store, Blood repeats the result of a test instead of running it.
+      - id: key
         run: |
-          vp run build:package
-          mv dist/regent-*.tgz "$RUNNER_TEMP/"
-          vp run build:package --version 0.0.1
-
-      - name: Install, run, and upgrade it
-        run: vp run smoke:package "$RUNNER_TEMP"/regent-0.0.0-local*.tgz dist/regent-0.0.1.tgz
-
-  # The plugin's tests import `claude-code/testing`, which only Claude Code provides, so vitest
-  # cannot run them (#520). `claude plugin test` needs no login or secret. The npm package pulls
-  # a ~190 MB binary. Raise the pin when the band uses a mod API an older Claude Code lacks.
-  plugin:
-    name: Plugin
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - name: Install Claude Code
-        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.336
-
-      - name: Test the plugin
+          clang=$(clang --version | cksum | cut -d ' ' -f 1)
+          echo "key=blood-${{ matrix.part }}-$(cat .blood-version)-$clang-" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &blood |
+            ~/.cache/blood
+            ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
+          key: ${{ steps.key.outputs.key }}${{ github.sha }}
+          restore-keys: ${{ steps.key.outputs.key }}
+      # Start from nothing after a restore that broke off, as Blood refuses half a store. A branch also
+      # does at 800 MB: its cache starts at 480, and a large change adds 20 to 80.
+      - run: |
+          size=$(du -scm ~/.cache/blood .blood/store-main 2> /dev/null | tail -n 1 | cut -f 1)
+          if [ -z "${{ steps.cache.outputs.cache-matched-key }}" ] ||
+            { [ "${{ github.event_name }}" = push ] && [ "$size" -ge 800 ]; }; then
+            rm -rf ~/.cache/blood .blood/store-main
+          fi
+      - run: scripts/check.sh ${{ matrix.part }}
         env:
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-        run: claude plugin test plugins/regent
+          E2E_JOBS: 24
+      - if: github.event_name == 'push' || steps.cache.outputs.cache-matched-key == ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *blood
+          key: ${{ steps.key.outputs.key }}${{ github.sha }}
 
-  check:
-    name: Check
-    if: ${{ always() }}
-    needs: [lint, test, package, plugin]
+  # Branch protection requires a check of this name. It passes only when every part did.
+  Check:
+    needs: test
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Require every job to pass
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+      - run: '[ "${{ needs.test.result }}" = success ]'

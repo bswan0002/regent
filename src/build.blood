@@ -1,0 +1,95 @@
+namespace regent
+
+/// Where this program is. After npm replaces a running program, Linux names the deleted file instead,
+/// so main keeps the path that it started from.
+pub fn program() -> str needs { std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    std.sys.Env.var_non_empty("REGENT_PROGRAM") ?? std.sys.Process.self_path()?
+}
+
+/// A release is known by its tag.
+pub fn version_of_build(build: str) -> str { if release_version(build) { build.clone() } else { VERSION.clone() } }
+
+// Read a sibling written by scripts/build.sh. Never run git in a caller's directory to
+// identify the daemon. The daemon keeps its startup stamp when a CLI replaces the binary.
+pub fn current_build() -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let path = program() ?? ""
+    let value = (std.sys.Fs.read_text("$path.version") ?? "").trim()
+    if !value.is_empty() && value.len() < 128 && !value.contains("\n") {
+        if release_version(value) || value.starts_with("0.0.0-local") || value.contains("@") { return value }
+    }
+    "0.0.0-local"
+}
+
+priv fn number(s: str) -> Option<u64> {
+    if s.is_empty() || (s.len() > 1 && s.starts_with("0")) { return .None }
+    try std.num.parse_u64(s)
+}
+
+priv struct Version { core: Vec<u64> = [], extra: Vec<str> = [], local: bool = false }
+
+priv fn version_of(build: str) -> Option<Version> {
+    if build.is_empty() { return .None }
+    let plain = build.split("+")[0].clone()
+    let at = plain.find("-") ?? plain.len()
+    let v = Version {}
+    for word in plain[0..at].clone().split(".") {
+        let .Some(n) = number(word) else { return .None }
+        v.core.push(n)
+    }
+    if v.core.len() != 3 { return .None }
+    if at < plain.len() {
+        if at + 1 == plain.len() { return .None }
+        v.extra = plain[at+1..].clone().split(".")
+        for word in v.extra {
+            if word.is_empty() { return .None }
+            for i in 0..word.len() {
+                let c = word.byte(i)
+                if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-') { return .None }
+            }
+            let numeric: Option<u64> = try std.num.parse_u64(word)
+            if number(word) is .None && numeric is .Some(_) { return .None }
+        }
+        v.local = plain == "0.0.0-local" || plain.starts_with("0.0.0-local.")
+    }
+    .Some(v)
+}
+
+pub fn release_version(build: str) -> bool { version_of(build) is .Some(v) && !v.local }
+
+/// Unrelated or unstamped builds have no order. Equal rank doesn't require a downgrade.
+pub fn newer_build(running: str, candidate: str) -> bool {
+    let a = running.split("@")
+    let b = candidate.split("@")
+    if a.len() == 2 && b.len() == 2 { return (number(a[1]) ?? 0) > (number(b[1]) ?? 0) }
+    let .Some(x) = version_of(running) else { return false }
+    let .Some(y) = version_of(candidate) else { return false }
+    if x.local != y.local { return y.local }
+    for i in 0..3 {
+        if x.core[i] != y.core[i] { return x.core[i] > y.core[i] }
+    }
+    if x.extra.is_empty() || y.extra.is_empty() { return !y.extra.is_empty() }
+    for i in 0..std.num.min(x.extra.len(), y.extra.len()) {
+        let p = x.extra[i].clone()
+        let q = y.extra[i].clone()
+        if p == q { continue }
+        if number(p) is .Some(m) { return number(q) is .Some(n) && m > n }
+        if number(q) is .Some(_) { return true }
+        return p > q
+    }
+    x.extra.len() > y.extra.len()
+}
+
+test "downgrade checks understand stamped releases and local builds" {
+    assert newer_build("0.10.0", "0.9.0")
+    assert newer_build("1.2.3", "1.2.3-rc.9")
+    assert newer_build("1.2.3-rc.10", "1.2.3-rc.9")
+    assert newer_build("1.2.3-alpha", "1.2.3-7")
+    assert newer_build("1.2.3-alpha.1", "1.2.3-alpha")
+    assert newer_build("0.0.0-alpha", "0.0.0-local.2000+a")
+    assert newer_build("0.0.0-local.2001+b", "0.0.0-local.2000+a")
+    assert newer_build("abcd@2001", "aaaa@2000")
+    assert !newer_build("abcd@2001", "1.0.0") && !newer_build("0.3.1", "0.3.1")
+    assert version_of_build("1.2.3-rc.1") == "1.2.3-rc.1" && version_of_build("0.0.0-local") == VERSION
+    assert release_version("1.2.3-rc.1+abc") && !release_version("0.0.0-local")
+    for invalid in ["v2.3.4", "01.0.0", "1.2", "1.2.3-01", "1.2.3-"] { assert !release_version(invalid) }
+}

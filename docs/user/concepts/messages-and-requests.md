@@ -12,7 +12,7 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 - `steer` adds it to the running turn.
 - `interrupt` stops the running turn, then delivers it.
 
-`regent send` prints what happened first: woke, queued, held, or delayed.
+`regent send` prints the Message's id. If the Message has to wait, it says until when.
 
 ## A Message can wait for its time
 

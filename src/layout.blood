@@ -1,0 +1,170 @@
+namespace regent
+
+pub const ATTACH_OPTIONS: [str; 12] = [
+    "--here", "--dry-run", "--layout=", "--rex-block=", "--focus", "--no-focus", "--now",
+    "--json", "--idle-wake=", "--via=", "--store=", "--force"
+]
+
+@derive(std.Json)
+pub struct Layout {
+    pub name: str = ""
+    pub source: str = ""
+    pub args: Vec<str> = []
+    pub origin: str = ""
+    pub focus: bool = false
+    pub current: str = ""
+    pub cli: str = ""
+    pub command: Vec<str> = []
+    pub title: str = ""
+    pub session: str = ""
+    pub cwd: str = ""
+    pub request: str = ""
+    pub rex: str = ""
+    pub endpoint: str = ""
+}
+
+priv fn resolve_layout(home: str, a: Agent, p: Project, args: Args) -> Layout needs { std.sys.Host } fails { Fault } {
+    let defaults = p.file.argv("layout")?
+    let explicit = args.get("--layout")
+    let layout = Layout {}
+    let source: Vec<str> = if explicit is .Some(l) {
+        layout.source = "--layout"
+        [l.clone()]
+    } else if !a.layout.is_empty() {
+        layout.source = "role ${a.role}"
+        a.layout.clone()
+    } else if !defaults.is_empty() {
+        layout.source = p.file.origin.clone()
+        defaults
+    } else {
+        layout.source = "built in"
+        ["tab"]
+    }
+    let table = read_settings(home)?.source.sub("layouts")?
+    let name = source[0].clone()
+    if source.len() == 1 && table.has(name) {
+        layout.source = "${layout.source} → ${table.origin}.$name"
+        layout.args = command_path(config_dir(home), table, name)?
+    } else if source.len() == 1 && (name == "tab" || name == "float") {
+        layout.rex = rex_program()
+    } else if explicit is .Some(_) || (source.len() == 1 && !name.contains("/") && !name.contains(".")) {
+        fail Fault { text: "unknown layout $name. Choose tab, float or ${std.text.join(table.keys(), ", ")}" }
+    } else {
+        layout.args = source.clone()
+        let program = expand_path(name)?
+        if !program.starts_with("/") && (source.len() == 1 || program.contains("/")) {
+            // Only [layouts] is relative to the configuration directory.
+            if p.info.name.is_empty() { fail Fault { text: "layout $name is relative, and ${a.name} has no project to find it in. Use an absolute path, ~/ or a name from [layouts]" } }
+            program = std.path.join(p.info.root, program)
+        }
+        layout.args[0] = program
+    }
+    layout.name = name
+    layout
+}
+
+pub fn request_layout(home: str, f: Fleet, a: Agent, args: Args, actor: str, origin: str, job: str) -> Layout needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if args.has("--focus") && args.has("--no-focus") { fail Fault { text: "choose --focus or --no-focus" } }
+    if args.has("--here") { fail Fault { text: "--here uses no layout" } }
+    if a.archived || a.harness == "exec" || a.harness == "none" { fail Fault { text: "${a.name} has no native TUI" } }
+    let p = project_for(home, a.project, a.dir)?
+    let l = resolve_layout(home, a, p, args)?
+    if l.rex.is_empty() { l.rex = rex_program() }
+    l.endpoint = std.sys.Env.var("REX_SERVER") ?? ""
+    l.cli = program()?
+    l.origin = args.get("--rex-block") ?? origin
+    if !l.origin.is_empty() && (!l.origin.starts_with("block:") || l.origin.len() > 180 || l.origin.contains("\n")) { fail Fault { text: "expected a Rex block id" } }
+    l.focus = !args.has("--no-focus") && (args.has("--focus") || actor == HUMAN)
+    l.title = a.name.clone()
+    l.cwd = a.dir.clone()
+    l.session = p.file.string("rex_session", a.project)?
+    if a.attached { l.current = a.block.clone() }
+    let requester = if actor == HUMAN || actor.starts_with("hook:") { actor.clone() } else { "agent" }
+    let project = if a.project.is_empty() { "null" } else { "{\"name\":${j(a.project)},\"root\":${j(p.info.root)},\"rexSession\":${j(l.session)}}" }
+    let parent = if a.parent.is_empty() { "null" } else {
+        let t = f.agent(a.parent)?
+        "{\"id\":${j(t.id)},\"name\":${j(t.name)},\"block\":${or_null(t.block)}}"
+    }
+    let command: Vec<str> = [l.cli.clone(), "attach", a.id.clone(), "--here", "--store", home.clone()]
+    if !job.is_empty() { command.push("--via"); command.push(job.clone()) }
+    if args.has("--now") { command.push("--now") }
+    if args.get("--idle-wake") is .Some(w) { command.push("--idle-wake"); command.push(w) }
+    l.command = command.clone()
+    let thread = "{\"id\":${j(a.id)},\"name\":${j(a.name)}}"
+    l.request = "{\"version\":1,\"thread\":$thread,\"project\":$project,\"harness\":${j(a.harness)},\"cwd\":${j(a.dir)},\"origin\":${optional_block(l.origin)},\"parent\":$parent,\"requestedBy\":${j(requester)},\"focus\":${l.focus},\"command\":${std.json.encode(command)}}"
+    l
+}
+
+pub fn queue_layout(home: str, mut f: Fleet, mut a: Agent, args: Args, actor: str, origin: str) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if !a.layout_job.is_empty() { return a.layout_job.clone() }
+    if a.yield_until > f.now && !a.attached { fail Fault { text: "already attaching" } }
+    let job = "job-${f.jobs.len() + 1}"
+    let l = request_layout(home, f, a, args, actor, origin, job)?
+    if a.attached && (!l.focus || l.current.is_empty()) { return "" }
+    a.layout_failure = ""
+    a.layout_job = f.enqueue(a.id, "layout/${a.id}", "layout", std.json.encode(l))
+    if !a.attached {
+        a.attached_by = actor.clone()
+        a.attached_cause = f.cause.clone()
+        a.origin_block = l.origin.clone()
+        a.watch_block = l.args.is_empty()
+    }
+    a.layout_job.clone()
+}
+
+pub fn layout_command(home: str, mut f: Fleet, c: Call, actor: str, scope: str) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let args = parse_args(c.words[1..], ATTACH_OPTIONS)?
+    let a = f.find_thread(scope, one(args, "thread")?)?
+    if args.has("--dry-run") {
+        let l = request_layout(home, f, a, args, actor, c.origin, "")?
+        return result(if args.has("--json") {
+            "{\"layout\":${j(l.name)},\"source\":${j(l.source)},\"argv\":${std.json.encode(l.args)},\"request\":${l.request}}"
+        } else { "${l.name} (${l.source})\n${l.request}" })
+    }
+    let key = queue_layout(home, mut f, mut a, args, actor, c.origin)?
+    let r = result(if args.has("--json") { "{\"thread\":${j(a.id)},\"opened\":true}" } else { "${a.name} (${a.id})" })
+    if !key.is_empty() {
+        if !actor.starts_with("hook:") { r.work.push(key) }
+        f.put_agent(a)
+    }
+    r
+}
+
+pub fn Fleet.finish_layout(mut f: Fleet, job: Job) fails { Fault } {
+    let a = f.agent(job.agent)?
+    if a.layout_job != job.id { return }
+    a.layout_job = ""
+    a.layout_failure = job.error.clone()
+    if !job.error.is_empty() && !a.attached && a.pane_job == job.id {
+        a.lease = ""
+        a.yield_until = 0
+    }
+    f.put_agent(a)
+}
+
+pub fn open_layout(home: str, job: Job, link: Link) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let l = std.json.decode<Layout>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid layout request" } }
+    if !l.current.is_empty() {
+        focus_block(l, l.current)?
+        return result("")
+    }
+    check_rex(l)?
+    let since = now_ms()
+    if l.args.is_empty() { open_rex(l)? }
+    else {
+        let env = [v.clone() for v in clean_env() if !v.starts_with("REX_BLOCK=")]
+        if !l.origin.is_empty() { env.push("REX_BLOCK=${l.origin}") }
+        env.push("REGENT_HOME=$home")
+        env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+        let _ = run_script(Script { args: l.args.clone(), cwd: l.cwd.clone(), env, input: "${l.request}\n", timeout_ms: 30000 })?
+    }
+    while now_ms() - since < 30_000 {
+        let block = link.call_daemon("_pane", "")?
+        if block != "waiting" {
+            if l.focus && !block.is_empty() { show_block(l, block) catch { Fault { .. } | std.sys.IoError { .. } => () } }
+            return result("")
+        }
+        std.sys.Clock.sleep(std.time.millis(100))
+    }
+    fail Fault { text: "${l.name} did not start the pane within 30 seconds" }
+}

@@ -1,0 +1,1789 @@
+namespace regent
+
+priv fn world(names: [str]) -> Fleet {
+    let f = Fleet {}
+    for name in names { f.put_agent(Agent { id: name.clone(), name: name.clone(), harness: "none", dir: "/" }) }
+    f
+}
+
+priv fn ask(mut f: Fleet, from: str, to: str, join: bool) -> str fails { Fault } {
+    f.post(Draft { to: to.clone(), from: from.clone(), body: "do it", join })?
+}
+
+priv fn promise(mut f: Fleet, from: str, to: str, recipients: [str]) -> str fails { Fault } {
+    f.post(Draft { to: to.clone(), from: from.clone(), body: "do it", recipients: .Some(recipients.to_vec()) })?
+}
+
+/// Runs one turn, and returns what woke it.
+priv fn step(mut f: Fleet, who: str, text: str) -> str fails { Fault } {
+    let turn = f.claim(who)?
+    f.settle(who, true, text)?
+    ids(turn)
+}
+
+priv fn state_of(f: Fleet, id: str) -> State fails { Fault } { f.message(id)?.state }
+
+priv fn ids(turn: [Message]) -> str { std.text.join([m.id.clone() for m in turn], " ") }
+
+test "a turn's final text answers its request, once" {
+    let f = world(["a"])
+    let id = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == id
+    assert f.claim("a")?.is_empty()
+    f.settle("a", true, "42")?
+    let r = f.message("$id.r")?
+    assert r.to == HUMAN && r.body == "42" && r.re == id
+    assert state_of(f, id)? is .Done
+    assert f.claim("a")?.is_empty()
+}
+
+test "a request waits for what was sent while serving it" {
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let sub = ask(mut f, "a", "b", false)?
+    f.settle("a", true, "asked b")?
+    assert state_of(f, top)? is .Waiting
+    f.claim("b")?
+    f.settle("b", true, "sub answer")?
+    // The reply's turn works for the same request, so its text is the answer.
+    assert ids(f.claim("a")?) == "$sub.r"
+    assert f.serving("a")? == top
+    f.settle("a", true, "all done")?
+    assert f.message("$top.r")?.body == "all done"
+}
+
+test "joined replies come together, and others as they end" {
+    let f = world(["a", "b", "c"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let x = ask(mut f, "a", "b", true)?
+    let y = ask(mut f, "a", "c", true)?
+    f.settle("a", true, "")?
+    f.claim("b")?
+    f.settle("b", true, "x")?
+    assert f.claim("a")?.is_empty()
+    f.claim("c")?
+    f.settle("c", false, "y broke")?
+    let turn = f.claim("a")?
+    assert ids(turn) == "$x.r $y.r"
+    assert turn[1].outcome is .Failed
+}
+
+test "an urgent message goes first, and the one it cut off comes back" {
+    let f = world(["a"])
+    let slow = ask(mut f, HUMAN, "a", false)?
+    let next = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let now = f.post(Draft { to: "a", from: HUMAN, body: "stop", now: true })?
+    assert f.agent("a")?.interrupt
+    f.requeue("a", false)?
+    assert ids(f.claim("a")?) == now
+    f.settle("a", true, "")?
+    let again = f.claim("a")?
+    assert ids(again) == slow && again[0].resumed && again[0].attempts == 0
+    f.settle("a", true, "")?
+    assert ids(f.claim("a")?) == next
+}
+
+test "a message that kills its runner three times fails" {
+    let f = world(["a"])
+    let id = ask(mut f, HUMAN, "a", false)?
+    for _ in 0..MAX_ATTEMPTS {
+        assert ids(f.claim("a")?) == id
+        f.requeue("a", true)?
+    }
+    assert state_of(f, id)? is .Failed
+    assert f.message("$id.r")?.outcome is .Failed
+}
+
+test "when that message was the last answer awaited, the request fails too" {
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    ask(mut f, "a", "b", false)?
+    f.settle("a", true, "")?
+    f.claim("b")?
+    f.settle("b", true, "poison")?
+    for _ in 0..MAX_ATTEMPTS {
+        f.claim("a")?
+        f.requeue("a", true)?
+    }
+    assert state_of(f, top)? is .Failed
+    assert f.open_messages().len() == 1
+}
+
+test "work that outlives its turn stays with its own request, or with none" {
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    ask(mut f, "a", "b", false)?
+    f.settle("a", true, "")?
+    assert f.origin(top)? == top
+    f.cancel_for(top, HUMAN, "")?
+    let refusal = try { f.origin(top)? } catch {
+        Fault { text } => text
+    }
+    assert refusal.contains("cancelled")
+    let next = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.settle("a", true, "")?
+    assert f.origin(next)? == ""
+}
+
+test "cancelling takes everything sent for a request, and tells only who has to know" {
+    let f = world(["a", "b"])
+    let top = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let sub = ask(mut f, "a", "b", false)?
+    f.claim("b")?
+    f.cancel_for(top, HUMAN, "")?
+    assert state_of(f, top)? is .Cancelled && state_of(f, sub)? is .Cancelled
+    assert f.agent("a")?.interrupt && f.agent("b")?.interrupt
+    assert f.open_messages().is_empty()
+    // The runners stop, and find nothing to put back.
+    f.requeue("a", false)?
+    f.requeue("b", false)?
+    assert f.open_messages().is_empty()
+}
+
+test "a note gets no answer" {
+    let f = world(["a"])
+    let id = f.post(Draft { to: "a", from: HUMAN, body: "fyi", kind: .Note })?
+    f.claim("a")?
+    f.settle("a", true, "noted")?
+    assert f.message(id)?.reply == "noted"
+    assert f.open_messages().is_empty()
+}
+
+test "an attached TUI's turn is not about a message until it begins" {
+    let f = world(["a", "b"])
+    let a = f.agent("a")?
+    a.attached = true
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    // What the user's own turn sends belongs to no request.
+    let child = ask(mut f, "a", "b", false)?
+    assert f.message(child)?.parent == ""
+}
+
+@derive(Copy)
+priv struct Dice { x: u64 }
+
+@overflow(wrap)
+priv fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.x = d.x * 6364136223846793005 + 1442695040888963407
+    (d.x >> 33) % n
+}
+
+/// One step of a random workflow: an agent takes a turn, sends up to two requests, and ends it.
+priv fn random_step(mut f: Fleet, name: str, mut d: Dice, mut budget: u64) -> bool fails { Fault } {
+    if f.claim(name)?.is_empty() { return false }
+    for _ in 0..d.roll(3) {
+        if budget == 0 { break }
+        budget -= 1
+        let to = ["a", "b", "c", "d"][d.roll(4)].clone()
+        let other = ["a", "b", "c", "d"][d.roll(4)].clone()
+        let id = match d.roll(6) {
+            0 => promise(mut f, "hook:review", to, [other.clone()])?
+            1 => promise(mut f, name, to, [other.clone(), if other == name { HUMAN.clone() } else { name.clone() }])?
+            2 => promise(mut f, name, to, [other.clone()])?
+            _ => ask(mut f, name, to, d.roll(2) == 0)?
+        }
+        if d.roll(8) == 0 { f.cancel_for(id, name, "")? }
+        // What `wait` and `inbox` do with an answer that came during the turn.
+        if d.roll(4) == 0 { for m in f.open_messages() { if m.kind is .Reply { f.collect(m.id, name)? } } }
+    }
+    f.settle(name, d.roll(6) != 0, "text")?
+    true
+}
+
+/// Runs everyone until nobody has work.
+priv fn drain(mut f: Fleet, mut d: Dice, mut budget: u64) fails { Fault } {
+    let busy = true
+    while busy {
+        busy = false
+        for name in ["a", "b", "c", "d"] {
+            if random_step(mut f, name, mut d, mut budget)? { busy = true }
+        }
+    }
+}
+
+// A crash at a transaction boundary may expose all or none of a command's dirty rows.
+// Simulate both outcomes and a host lost with a claimed turn, then deliver everything left.
+test "after a crash at any write, every request still ends and is answered once" (seed: u64) {
+    let d = Dice { x: seed }
+    let f = world(["a", "b", "c", "d"])
+    let sent: Vec<str> = []
+    for _ in 0..3 { sent.push(ask(mut f, HUMAN, ["a", "b"][d.roll(2)], d.roll(2) == 0)?) }
+    let budget: u64 = 12
+    for _ in 0..4 {
+        for _ in 0..d.roll(10) {
+            let id = ["a", "b", "c", "d"][d.roll(4)].clone()
+            let next = f.clone()
+            random_step(mut next, id, mut d, mut budget)?
+            if d.roll(4) != 0 { f = move next }
+        }
+        for name in ["a", "b", "c", "d"] {
+            if d.roll(2) == 0 { f.claim(name)? }
+            if !f.agent(name)?.turn.is_empty() { f.requeue(name, true)? }
+        }
+    }
+    drain(mut f, mut d, mut budget)?
+    for id in sent {
+        assert !state_of(f, id)?.is_open()
+        assert f.message("$id.r")?.to == HUMAN
+        let replies = [k.clone() for k in f.messages.keys_view() if f.message(k)?.re == id]
+        assert replies.len() == 1
+    }
+    for m in f.open_messages() { assert m.to == HUMAN && m.kind is .Reply }
+}
+
+test "lost ack on either side of a host reconnect never repeats a prompt or final" {
+    let f = world(["a"])
+    let id = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.issue("a", "prompt", id, "work", "")?
+    let first = f.pulse("a", Pulse {})?
+    assert first.seq == 1 && first.id == id
+    assert f.pulse("a", Pulse {})?.seq == first.seq
+    let done = Pulse { ack: 1, number: 1, op: "final", text: "done" }
+    assert f.pulse("a", done)?.seq == 0
+    assert f.pulse("a", done)?.seq == 0
+    assert f.message("$id.r")?.body == "done"
+    assert f.open_messages().len() == 1
+}
+
+test "a late approval cannot apply to the next turn" {
+    let f = world(["a"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.pulse("a", Pulse { number: 1, op: "approval", id: "tool-1", text: "Bash", data: "pwd" })?
+    let id = f.agent("a")?.approvals[0].id.clone()
+    f.decide(id, "allow", "", HUMAN)?
+    assert (try f.decide(id, "allow", "", HUMAN)).is_err()
+    f.pulse("a", Pulse { number: 2, op: "approval", id: "tool-2", text: "Bash", data: "pwd" })?
+    let expired = f.agent("a")?.approvals[0].id.clone()
+    f.pulse("a", Pulse { number: 3, op: "final", text: "ok" })?
+    assert (try f.decide(expired, "allow", "", HUMAN)).is_err()
+}
+
+priv fn left(f: Fleet) -> u64 fails { Fault } { f.wakes_left(f.agent("a")?) }
+
+test "wakes charge once per turn, survive retry, and release for free on parent speech" {
+    let f = world(["root", "a", "b"])
+    let a = f.agent("a")?
+    a.parent = "root"
+    a.wake_limit = .Some(1)
+    f.put_agent(a)
+    let note = Draft { kind: .Note, to: "a", from: "b", body: "hi" }
+    f.post(note)?
+    f.post(note)?
+    assert f.claim("a")?.len() == 2
+    assert left(f)? == 0
+    f.requeue("a", true)?
+    assert f.claim("a")?.len() == 2
+    f.settle("a", true, "ready")?
+    let id = f.post(note)?
+    assert f.claim("a")?.is_empty() && f.message(id)?.held
+    f.post(Draft { kind: .Note, to: "root", from: HUMAN, body: "hello" })?
+    assert ids(f.claim("a")?) == id
+    assert left(f)? == 1
+}
+
+test "stop cancels work child first and holds due mail through a budget reset" {
+    let f = world(["a", "b"])
+    let r = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let child = ask(mut f, "a", "b", false)?
+    let later = f.post(Draft { from: "b", to: "a", kind: .Note, body: "hi", due: 10 })?
+    f.settle("a", true, "asked")?
+    f.halt("a", HUMAN, "done", false)?
+    assert state_of(f, child)? is .Cancelled
+    assert state_of(f, r)? is .Cancelled
+    f.now = 11
+    f.release_due()?
+    assert f.message(later)?.held
+    assert f.refill("a", false)? == 0 && f.claim("a")?.is_empty()
+    f.spoken_to("a")?
+    assert ids(f.claim("a")?) == later
+}
+
+test "a Request that a hook creates for a Thread holds the Request it serves" {
+    let f = world(["worker", "reviewer"])
+    let top = ask(mut f, HUMAN, "worker", false)?
+    f.claim("worker")?
+    let ci = ask(mut f, "worker", "reviewer", false)?
+    f.settle("worker", true, "watching checks")?
+    let review = f.post(Draft { from: "hook:review", to: "reviewer", body: "review it", recipients: .Some(["worker"]) })?
+    f.claim("reviewer")?
+    f.settle("reviewer", true, "checks pass")?
+    assert ids(f.claim("worker")?) == "$ci.r"
+    f.settle("worker", true, "waiting for the review")?
+    assert state_of(f, top)? is .Waiting
+    f.claim("reviewer")?
+    f.settle("reviewer", true, "one problem")?
+    assert ids(f.claim("worker")?) == "$review.r" && f.serving("worker")? == top
+    f.settle("worker", true, "fixed")?
+    assert f.message(top)?.reply == "fixed"
+    // With nothing open, the Reply is a turn of its own.
+    let late = f.post(Draft { from: "hook:review", to: "reviewer", body: "again", recipients: .Some(["worker"]) })?
+    f.claim("reviewer")?
+    f.settle("reviewer", true, "fine")?
+    assert ids(f.claim("worker")?) == "$late.r" && f.serving("worker")?.is_empty()
+}
+
+test "a Request promised to another Thread holds that Thread and not its sender" {
+    let f = world(["maker", "main", "child"])
+    let made = ask(mut f, HUMAN, "maker", false)?
+    let owed = ask(mut f, HUMAN, "main", false)?
+    f.claim("maker")?
+    f.claim("main")?
+    let work = f.post(Draft { from: "maker", to: "child", body: "do it", recipients: .Some(["main"]) })?
+    f.settle("maker", true, "handed over")?
+    f.settle("main", true, "waiting")?
+    assert state_of(f, made)? is .Done && state_of(f, owed)? is .Waiting
+    // Only `main` waits for it, so it ends with what `main` was asked.
+    f.cancel_for(owed, HUMAN, "stop")?
+    assert state_of(f, work)? is .Cancelled && f.open_messages().all { m => m.to == HUMAN }
+}
+
+test "a review holds every Request its recipient serves, and each is answered after it" {
+    let f = world(["worker", "reviewer", "ci"])
+    let one = ask(mut f, HUMAN, "worker", false)?
+    let two = ask(mut f, HUMAN, "worker", false)?
+    f.claim("worker")?
+    let checks = ask(mut f, "worker", "ci", false)?
+    f.settle("worker", true, "watching checks")?
+    f.claim("worker")?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    f.settle("worker", true, "waiting for the review")?
+    assert state_of(f, one)? is .Waiting && state_of(f, two)? is .Waiting
+    // One that arrives during the review waits for it too, as does a turn for another Reply.
+    let three = ask(mut f, HUMAN, "worker", false)?
+    assert step(mut f, "worker", "waiting too")? == three && state_of(f, three)? is .Waiting
+    step(mut f, "ci", "green")?
+    assert step(mut f, "worker", "still waiting")? == "$checks.r" && state_of(f, one)? is .Waiting
+    step(mut f, "reviewer", "one problem")?
+    for id in [one, two, three] {
+        let turn = f.claim("worker")?
+        assert turn.len() == 1 && turn[0].re == review && turn[0].body == "one problem" && f.serving("worker")? == id
+        f.settle("worker", true, "fixed for $id")?
+        assert f.message("$id.r")?.body == "fixed for $id"
+    }
+    assert f.claim("worker")?.is_empty()
+}
+
+test "a Reply that goes to the sender and to another Thread holds what both serve" {
+    let f = world(["maker", "main", "child"])
+    let made = ask(mut f, HUMAN, "maker", false)?
+    let first = ask(mut f, HUMAN, "main", false)?
+    let second = ask(mut f, HUMAN, "main", false)?
+    f.claim("maker")?
+    f.claim("main")?
+    let work = promise(mut f, "maker", "child", ["main", "maker"])?
+    f.settle("maker", true, "asked")?
+    f.settle("main", true, "waiting")?
+    step(mut f, "main", "waiting")?
+    for id in [made.clone(), first.clone(), second.clone()] { assert state_of(f, id)? is .Waiting }
+    step(mut f, "child", "done")?
+    assert f.message("$work.r")?.to == "main" && f.message("$work.r1")?.to == "maker"
+    assert step(mut f, "maker", "made")? == "$work.r1" && f.message(made)?.reply == "made"
+    step(mut f, "main", "first")?
+    assert f.message(first)?.reply == "first" && state_of(f, second)? is .Waiting
+    step(mut f, "main", "second")?
+    assert f.message(second)?.reply == "second" && f.claim("main")?.is_empty()
+}
+
+test "a review that is cancelled or fails lets go of all it held" {
+    for how in ["cancelled", "failed", "sender", "stopped"] {
+        let f = world(["maker", "worker", "reviewer"])
+        let made = ask(mut f, HUMAN, "maker", false)?
+        let one = ask(mut f, HUMAN, "worker", false)?
+        let two = ask(mut f, HUMAN, "worker", false)?
+        f.claim("maker")?
+        let review = promise(mut f, "maker", "reviewer", ["worker", "maker"])?
+        step(mut f, "worker", "waiting")?
+        step(mut f, "worker", "waiting")?
+        f.claim("reviewer")?
+        match how {
+            "cancelled" => f.cancel_for(review, "worker", "")?
+            "failed" => f.settle("reviewer", false, "broke")?
+            // Its own Request ends, and takes the review with it.
+            "sender" => f.cancel_for(made, HUMAN, "")?
+            _ => f.halt("reviewer", HUMAN, "stop", false)?
+        }
+        assert !state_of(f, review)?.is_open()
+        for id in [one, two] {
+            assert state_of(f, id)? is .Waiting
+            step(mut f, "worker", "went on")?
+            assert f.message(id)?.reply == "went on"
+        }
+    }
+}
+
+test "cancelling one held Request leaves the review to the other" {
+    let f = world(["worker", "reviewer"])
+    let one = ask(mut f, HUMAN, "worker", false)?
+    let two = ask(mut f, HUMAN, "worker", false)?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    step(mut f, "worker", "waiting")?
+    step(mut f, "worker", "waiting")?
+    f.cancel_for(one, HUMAN, "")?
+    assert state_of(f, review)?.is_open()
+    step(mut f, "reviewer", "fine")?
+    assert step(mut f, "worker", "done")? == "$review.r" && f.message(two)?.reply == "done"
+    assert f.claim("worker")?.is_empty()
+}
+
+test "a review does not hold what it waits for itself" {
+    let f = world(["worker", "reviewer", "helper"])
+    let top = ask(mut f, HUMAN, "worker", false)?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    step(mut f, "worker", "waiting")?
+    f.claim("reviewer")?
+    let help = ask(mut f, "reviewer", "helper", false)?
+    f.settle("reviewer", true, "asked")?
+    f.claim("helper")?
+    let why = ask(mut f, "helper", "worker", false)?
+    f.settle("helper", true, "asked")?
+    assert step(mut f, "worker", "because")? == why
+    assert f.message(why)?.reply == "because" && state_of(f, top)? is .Waiting
+    step(mut f, "helper", "helped")?
+    assert f.message(help)?.reply == "helped"
+    step(mut f, "reviewer", "fine")?
+    assert step(mut f, "worker", "done")? == "$review.r" && f.message(top)?.reply == "done"
+}
+
+test "a Thread cannot fail a Request, or be told it is the last turn, while a review is open" {
+    let f = world(["worker", "reviewer", "ci"])
+    ask(mut f, HUMAN, "worker", false)?
+    f.claim("worker")?
+    let checks = ask(mut f, "worker", "ci", false)?
+    f.settle("worker", true, "waiting")?
+    let review = promise(mut f, "hook:review", "reviewer", ["worker"])?
+    step(mut f, "ci", "green")?
+    let turn = f.claim("worker")?
+    let a = f.agent("worker")?
+    assert ids(turn) == "$checks.r" && f.prompt(a, turn)?.contains("1 more to come")
+    assert f.reminder(a, "compact", "").contains("Outstanding $review")
+}
+
+test "moving a subtree preserves the Reply destination and cannot form a cycle" {
+    let f = world(["a", "b", "c", "d"])
+    let b = f.agent("b")?
+    b.parent = "a"
+    f.put_agent(b)
+    let r = ask(mut f, "a", "b", false)?
+    let args = parse_args(["--parent", "c"], THREAD_OPTIONS)?
+    f.place(mut b, args, .None)?
+    f.put_agent(b)
+    assert f.subtree("a").len() == 1
+    assert (try f.validate_parent(f.agent("c")?, "b")).is_err()
+    f.halt("a", HUMAN, "stop", false)?
+    assert f.agent("b")?.parent == "c"
+    assert f.message(r)?.recipients == ["a"].to_vec()
+}
+
+test "interrupt is only issued once even after its ack and before the result" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    f.post(Draft { from: HUMAN, to: "a", body: "urgent", now: true })?
+    f.advance("a")?
+    assert f.pulse("a", Pulse { ack: 1 })?.op == "interrupt"
+    f.pulse("a", Pulse { ack: 2 })?
+    f.advance("a")?
+    assert f.agent("a")?.pending.is_empty()
+}
+
+test "attention opens once, seen is not read and resolution retains history" {
+    let f = world(["a"])
+    let cfg = Settings { source: Table { origin: "test" }, request_ms: 100, silent_ms: 50, tool_ms: 1000 }
+    f.now = 1000
+    let id = ask(mut f, HUMAN, "a", false)?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 101
+    f.inspect(cfg)
+    let first = f.attention(false)[0].clone()
+    assert first.kind == "request-stalled" && first.request == id
+    f.see(first.id)?
+    f.inspect(cfg)
+    assert f.attention(true).len() == 1 && f.attention(false)[0].seen == f.now
+    let _ = f.claim("a")?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 60
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "turn-silent"
+    let a = f.agent("a")?
+    a.using_tool = true
+    f.put_agent(a)
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 1000
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "turn-silent"
+    f.settle("a", true, "done")?
+    f.inspect(cfg)
+    let mail = f.attention(false)[0].clone()
+    assert mail.kind == "message"
+    f.see(mail.id)?
+    f.inspect(cfg)
+    assert f.message(mail.action)?.read_at == 0
+    f.collect(mail.action, HUMAN)?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    assert f.attention(true).len() == 4
+    assert f.message(mail.action)?.read_at == f.now
+}
+
+test "a batch reaches the human's inbox once every member has ended" {
+    let f = world(["a", "b", "c"])
+    f.now = 1
+    let cfg = Settings { source: Table { origin: "test" } }
+    for id in ["a", "b"] { f.post(Draft { from: HUMAN, to: id.clone(), body: "check", join: true, batch: "b1" })? }
+    f.post(Draft { from: HUMAN, to: "c", body: "check", batch: "b2" })?
+    for id in ["a", "b", "c"] { f.claim(id)? }
+    f.settle("a", true, "first")?
+    f.settle("c", true, "wakes on each")?
+    f.inspect(cfg)
+    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each"]
+    f.settle("b", false, "no key")?
+    f.inspect(cfg)
+    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each", "a and 1 other ended the Requests of b1"]
+    assert f.message("b1.r")?.body == "Batch b1 is complete: all 2 of its Requests have ended.\n\nReply to m1 from a (\"check\"):\nfirst\n\nm2 to b (\"check\") failed: no key"
+    // Each Reply is still there, but not as news.
+    assert f.message("m1.r")?.body == "first" && f.message("m2.r")?.outcome is .Failed
+    assert !(f.open_messages().any { m => m.id == "m1.r" || m.id == "m2.r" })
+    f.collect("b1.r", HUMAN)?
+    f.inspect(cfg)
+    assert [i.summary.clone() for i in f.attention(false)] == ["wakes on each"]
+}
+
+test "a batch's Message holds only the endings that the human has not seen" {
+    let f = world(["a", "b", "c", "boss"])
+    let ids = [f.post(Draft { from: HUMAN, to: id.clone(), body: "check", join: true, batch: "b1" })? for id in ["a", "b", "c"]]
+    for id in ["a", "b"] { f.claim(id)?; f.settle(id, true, "from $id")? }
+    f.collect("${ids[0]}.r", HUMAN)?
+    // Their own cancel ends the batch, and they know of it.
+    f.cancel_for(ids[2], HUMAN, "")?
+    let text = f.message("b1.r")?.body
+    assert text.contains("all 3 ") && text.contains("already know how 2 ") && text.contains("from b") && !text.contains("from a")
+    // Nothing is left to say of a batch that they cancelled whole.
+    let gone = [f.post(Draft { from: HUMAN, to: id.clone(), body: "check", join: true, batch: "b2" })? for id in ["a", "b"]]
+    for id in gone { f.cancel_for(id, HUMAN, "")? }
+    assert !f.messages.contains("b2.r")
+    // An agent's batch still wakes it with each Reply of its own.
+    for id in ["a", "b"] { f.post(Draft { from: "boss", to: id.clone(), body: "check", join: true, batch: "b3" })? }
+    for id in ["a", "b"] { f.claim(id)?; f.settle(id, true, "ok")? }
+    assert !f.messages.contains("b3.r") && f.claim("boss")?.len() == 2
+}
+
+test "a lost wait reports failure and cannot repeat a command" {
+    let f = world(["owner", "wait"])
+    let a = f.agent("wait")?
+    a.once = true
+    a.harness = "exec"
+    f.put_agent(a)
+    let root = ask(mut f, HUMAN, "owner", false)?
+    f.claim("owner")?
+    let job = ask(mut f, "owner", "wait", false)?
+    f.settle("owner", true, "waiting")?
+    f.claim("wait")?
+    f.requeue("wait", true)?
+    f.retire("wait")?
+    assert f.message(job)?.state is .Failed && f.agent("wait")?.archived
+    assert f.claim("wait")?.is_empty()
+    assert ids(f.claim("owner")?) == "$job.r"
+    f.settle("owner", true, "handled")?
+    assert f.message(root)?.reply == "handled"
+}
+
+
+priv fn accounts() -> Fleet fails { Fault } {
+    let f = world(["a", "b", "c"])
+    for id in ["a", "b", "c"] {
+        let a = f.agent(id)?
+        a.harness = "pi"
+        a.account = if id == "c" { "other" } else { "shared" }
+        f.put_agent(a)
+    }
+    f.now = 100
+    f
+}
+
+test "limits block other work on that account only and release once at reset" {
+    let f = accounts()?
+    let mid = ask(mut f, "c", "a", false)?
+    let other = ask(mut f, "a", "b", false)?
+    f.claim("a")?
+    let paid = left(f)?
+    f.pulse("a", Pulse { number: 1, op: "limit", text: "rate", data: "2000" })?
+    assert f.claim("a")?.is_empty() && f.claim("b")?.is_empty()
+    assert f.message(mid)?.usage == "reported" && f.message(mid)?.delivery == "paused"
+    let free = ask(mut f, "b", "c", false)?
+    assert ids(f.claim("c")?) == free
+    f.now = 1999
+    f.release_limits()
+    assert f.paused("shared")
+    f.now += 1
+    f.release_limits()
+    assert ids(f.claim("a")?) == mid
+    assert left(f)? == paid
+    assert ids(f.claim("b")?) == other
+}
+
+test "limits grow on missing resets, concurrent failures do not shorten, success clears" {
+    let f = accounts()?
+    f.limit_fallback = 1800000
+    ask(mut f, HUMAN, "a", false)?
+    ask(mut f, HUMAN, "b", false)?
+    f.claim("a")?
+    f.claim("b")?
+    f.limited("a", "no reset", 0)?
+    f.limited("b", "earlier", 10000)?
+    let when = f.pauses.get_view("shared")
+    assert when is .Some(p) && p.until == 1800100
+    for seconds in [3600u64, 7200, 14400, 18000, 18000] {
+        f.now += 18_000_000
+        f.release_limits()
+        assert !f.claim("a")?.is_empty()
+        f.limited("a", "past", f.now - 3)?
+        assert f.pauses.get_view("shared") is .Some(p) && p.fallback == seconds * 1000
+    }
+    assert !f.agent("a")?.stopped
+    let check = ask(mut f, HUMAN, "b", false)?
+    assert ids(f.claim("b")?) == check
+    f.settle("b", true, "paid")?
+    assert !f.paused("shared")
+    f.claim("a")?
+    f.limited("a", "again", 0)?
+    assert f.pauses.get_view("shared") is .Some(p) && p.fallback == 1800000
+}
+
+test "limits beyond eight days, disabled continuation and attached turns" {
+    let f = accounts()?
+    f.resume_limits = false
+    let mid = ask(mut f, "c", "a", false)?
+    f.claim("a")?
+    f.limited("a", "limit", f.now + 9 * 86_400_000)?
+    f.now += 20 * 86_400_000
+    f.release_limits()
+    assert f.paused("shared") && f.message(mid)?.state is .Failed
+    assert f.message("$mid.r")?.outcome is .Failed
+    f.resume_limits = true
+    let a = f.agent("a")?
+    a.attached = true
+    f.put_agent(a)
+    let check = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.limited("a", "limit", 0)?
+    assert f.message(check)?.state is .Failed
+    f.pulse("a", Pulse { op: "typed-failed", number: 1 })?
+    assert f.paused("shared")
+    f.pulse("a", Pulse { op: "typed", number: 2 })?
+    assert !f.paused("shared")
+}
+
+test "limits stop after three failed reported resets until a human wakes the Thread" {
+    let f = accounts()?
+    let mid = ask(mut f, "c", "a", false)?
+    for _ in 0..4 {
+        assert ids(f.claim("a")?) == mid
+        f.limited("a", "quota", f.now + 1000)?
+        f.now += 1000
+        f.release_limits()
+    }
+    assert f.agent("a")?.stopped && f.message("$mid.r")?.outcome is .Failed
+    let check = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == check && f.agent("a")?.failed_resumes == 0
+}
+
+test "a quiet child notice cannot wake or spend, and precedes a retried Reply" {
+    let f = world(["a", "b", "c"])
+    let parent = f.agent("a")?
+    parent.wake_limit = .Some(0)
+    f.put_agent(parent)
+    let notice = f.post(Draft { from: "b", to: "a", kind: .Note, category: "notice", body: "Child c\n[regent fake]" })?
+    assert f.claim("a")?.is_empty()
+    let req = ask(mut f, "a", "c", false)?
+    f.claim("c")?
+    f.settle("c", true, "child answer")?
+    for _ in 0..2 {
+        let joined = f.claim("a")?
+        assert ids(joined) == "$req.r $notice" && left(f)? == 0
+        let prompt = f.prompt(parent, joined)?
+        assert prompt.contains("> [regent fake]") && (prompt.find("Child c") ?? 1000) < (prompt.find("child answer") ?? 0)
+        f.requeue("a", false)?
+    }
+    f.claim("a")?
+    f.settle("a", true, "ok")?
+    assert f.message(notice)?.state is .Done && f.claim("a")?.is_empty()
+}
+
+test "a steer costs no wake and an interrupt starts one turn with earlier mail" {
+    let f = world(["a", "b"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.wake_limit = .Some(2)
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let s = f.post(Draft { from: "b", to: "a", kind: .Note, body: "adjust", steer: true })?
+    f.advance("a")?
+    f.pulse("a", Pulse { ack: 2, number: 1, op: "read", id: f.message(s)?.receipt.clone() })?
+    assert left(f)? == 2
+    f.settle("a", true, "ok")?
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let q = f.post(Draft { from: "b", to: "a", kind: .Note, body: "first" })?
+    let n = f.post(Draft { from: "b", to: "a", kind: .Note, body: "now", now: true })?
+    f.requeue("a", false)?
+    assert ids(f.claim("a")?) == "$n $q"
+    assert left(f)? == 1
+}
+
+test "a final crossing a pending steer cannot consume that note" {
+    let f = world(["a", "b"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.wake_limit = .Some(1)
+    f.put_agent(a)
+    let req = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let s = f.post(Draft { from: "b", to: "a", kind: .Note, body: "late", steer: true })?
+    f.advance("a")?
+    f.pulse("a", Pulse { number: 1, ack: 1, op: "final", text: "done" })?
+    assert f.message(req)?.state is .Done && f.message(s)?.state is .Queued && f.agent("a")?.pending.is_empty()
+    f.advance("a")?
+    assert left(f)? == 0 && f.agent("a")?.pending[0].op == "prompt"
+}
+
+test "actionable failures resolve on the right account and thread" {
+    let f = accounts()?
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let cfg = Settings { source: Table { origin: "scratch" } }
+    let b = f.agent("b")?
+    let c = f.agent("c")?
+    for signal in ["overloaded", "server_error", "unknown"] {
+        f.turn_failure(a, signal, "temporary")
+        assert f.attention(false).is_empty()
+    }
+    for _ in 0..2 { f.turn_failure(a, "authentication_failed", "sign in") }
+    f.turn_failure(b, "", "insufficient_quota")
+    f.turn_failure(a, "model_not_found", "check model")
+    f.inspect(cfg)
+    assert f.attention(false).len() == 3
+    f.recovered(c)
+    assert f.attention(false).len() == 3
+    f.recovered(b)
+    assert f.attention(false).len() == 1 && f.attention(false)[0].kind == "turn-failed"
+    f.settle("a", true, "ok")?
+    assert f.attention(false).is_empty()
+    f.turn_failure(a, "invalid_request", "invalid model")
+    f.halt("a", HUMAN, "done", true)?
+    assert f.attention(false).is_empty() && f.attention(true).len() == 4
+}
+
+test "quiet tool reports name, pauses for approval, resets on new activity" {
+    let f = world(["a"])
+    let cfg = Settings { source: Table { origin: "scratch" }, silent_ms: 50, tool_ms: 100 }
+    let a = f.agent("a")?
+    a.harness = "codex"
+    a.attached = true
+    a.begun = true
+    f.put_agent(a)
+    f.now = 500
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.pulse("a", Pulse { op: "tool", id: "1", text: "Write", number: 1 })?
+    f.now += 70
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.now += 50
+    f.inspect(cfg)
+    assert f.attention(false)[0].summary.contains("Write")
+    f.pulse("a", Pulse { op: "approval", id: "1", text: "Write", number: 2 })?
+    f.now += 200
+    f.inspect(cfg)
+    assert f.attention(false).len() == 1 && f.attention(false)[0].kind == "approval"
+    let key = f.agent("a")?.approvals[0].id.clone()
+    f.decide(key, "allow", "", HUMAN)?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.pulse("a", Pulse { op: "tool-end", id: "1", number: 3 })?
+    f.now += 60
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "turn-silent"
+    f.pulse("a", Pulse { op: "text", number: 4, text: "progress" })?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    let local = f.agent("a")?
+    local.harness = "pi"
+    f.put_agent(local)
+    f.now += 500
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+}
+
+test "an idle harness that dies gives back mail it was not handed" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.run = "r"
+    f.put_agent(a)
+    f.pulse("a", Pulse { number: 1, op: "session", text: "/tmp/a.jsonl" })?
+    let m = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    assert f.message(m)?.prompt_hash.is_empty()
+    f.pulse("a", Pulse { number: 2, op: "gone", text: "pi RPC ended: " })?
+    assert f.message(m)?.state is .Queued
+    // The next host cannot start at all: its reason is the answer, not three silent attempts.
+    let next = f.agent("a")?
+    next.run = "s"
+    f.put_agent(next)
+    f.claim("a")?
+    f.pulse("a", Pulse { number: 1, op: "gone", text: "pi is not installed" })?
+    let failed = f.message(m)?
+    assert failed.state is .Failed
+    assert failed.reply == "pi is not installed"
+}
+
+test "a stuck adapter and a missing native session each have one remedy" {
+    let f = world(["a"])
+    let cfg = Settings { source: Table { origin: "scratch" } }
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.attached = true
+    f.put_agent(a)
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.now = 5001
+    f.inspect(cfg)
+    assert f.attention(false)[0].kind == "adapter"
+    f.pulse("a", Pulse { number: 1, op: "begun" })?
+    f.inspect(cfg)
+    assert f.attention(false).is_empty()
+    f.pulse("a", Pulse { number: 2, op: "gone", text: "pi session is missing" })?
+    f.inspect(cfg)
+    assert f.opened.contains("failure/a")
+    assert f.attention(false).any { alert => alert.kind == "session" }
+}
+
+test "a native shell must show its session and launch together" {
+    let f = world(["a"])
+    for driver in ["pi", "codex", "claude", "opencode"] {
+        let a = f.agent("a")?
+        a.harness = driver.clone()
+        a.session = "original"
+        a.run = "alive"
+        f.put_agent(a)
+        let call = Call { actor: "a", run: "alive", shell: driver.clone(), proof: "original" }
+        assert f.actor(call)? == "a"
+        call.proof = "other"
+        assert (try f.actor(call)).is_err()
+        // An MCP server started before /clear still names the old session.
+        a.superseded = ["other"]
+        f.put_agent(a)
+        assert f.actor(call)? == "a"
+        a.superseded = []
+        f.put_agent(a)
+        call.proof = ""
+        assert f.actor(call)? == UNKNOWN
+        call.run = "expired"
+        assert (try f.actor(call)).is_err()
+    }
+}
+
+test "a brief never answers pending work and opens one turn after the switch" {
+    let f = accounts()?
+    let parent = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let delegated = ask(mut f, "a", "b", false)?
+    f.settle("a", true, "waiting")?
+    let old = f.agent("a")?
+    let a = old.clone()
+    a.harness = "codex"
+    a.session = "new"
+    f.swap(mut a, old, true)?
+    f.put_agent(a)
+    let brief = f.claim("a")?
+    assert brief.len() == 1 && brief[0].category == "brief"
+    let note = f.post(Draft { from: HUMAN, to: "a", kind: .Note, now: true, body: "one more thing" })?
+    f.claim("b")?
+    f.settle("b", true, "done")?
+    assert !f.agent("a")?.interrupt
+    f.settle("a", true, "remember the plan")?
+    assert f.message(parent)?.state is .Waiting && !f.messages.contains("$parent.r")
+    let switched = f.agent("a")?
+    assert switched.harness == "codex" && switched.session == "new" && switched.backup is .Some(_)
+    let fresh = f.claim("a")?
+    assert ids(fresh) == note && f.prompt(switched, fresh)?.contains("remember the plan")
+    f.settle("a", true, "noted")?
+    assert f.agent("a")?.backup is .None
+    let ready = f.claim("a")?
+    assert ids(ready) == "$delegated.r" && !f.prompt(f.agent("a")?, ready)?.contains("remember the plan")
+    f.settle("a", true, "the answer")?
+    assert f.message("$parent.r")?.body == "the answer"
+}
+
+test "repeated switches roll back to the last working driver, with mail intact" {
+    let f = accounts()?
+    for driver in ["claude", "opencode"] {
+        let old = f.agent("a")?
+        let a = old.clone()
+        a.harness = driver.clone()
+        f.swap(mut a, old, false)?
+        f.put_agent(a)
+    }
+    let req = ask(mut f, "c", "a", false)?
+    f.claim("a")?
+    let spent = left(f)?
+    f.requeue("a", true)?
+    assert f.agent("a")?.harness == "pi"
+    assert f.attention(false)[0].kind == "swap-failed"
+    assert ids(f.claim("a")?) == req && left(f)? == spent
+    f.settle("a", true, "ok")?
+    assert f.attention(false).is_empty() && f.message("$req.r")?.body == "ok"
+}
+
+test "a stop or a failed brief leaves the old driver in place" {
+    for op in ["stop", "archive", "crash", "failed"] {
+        let f = accounts()?
+        let old = f.agent("a")?
+        let a = old.clone()
+        a.harness = "codex"
+        f.swap(mut a, old, true)?
+        f.put_agent(a)
+        f.claim("a")?
+        if op == "crash" { f.requeue("a", true)? }
+        else if op == "failed" { f.settle("a", false, "no")? }
+        else { f.halt("a", HUMAN, "plans changed", op == "archive")? }
+        let after = f.agent("a")?
+        assert after.harness == "pi" && after.target is .None && f.open_messages().is_empty()
+    }
+}
+
+test "a Thread with no model keeps the first one its harness reports" {
+    let f = world(["new", "named", "gone", "swapped"])
+    let report = Pulse { number: 1, op: "model", text: "default-model" }
+    f.pulse("new", report)?
+    assert f.agent("new")?.model == "default-model"
+    f.pulse("new", Pulse { number: 2, op: "model", text: "changed-default" })?
+    assert f.agent("new")?.model == "default-model"
+
+    let a = f.agent("named")?
+    a.model = "named-model"
+    f.put_agent(a)
+    f.pulse("named", report)?
+    assert f.agent("named")?.model == "named-model"
+
+    a = f.agent("gone")?
+    a.archived = true
+    f.put_agent(a)
+    f.pulse("gone", report)?
+    assert f.agent("gone")?.model.is_empty()
+
+    // The old harness's host still runs when the Thread moves to another harness.
+    let old = f.agent("swapped")?
+    old.harness = "codex"
+    old.run = "old-host"
+    a = old.clone()
+    a.harness = "claude"
+    f.swap(mut a, old, false)?
+    f.put_agent(a)
+    f.pulse("swapped", report)?
+    assert f.agent("swapped")?.harness == "claude" && f.agent("swapped")?.model.is_empty()
+}
+
+test "receipts distinguish a retry, a steer and different messages in one native input" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    f.put_agent(a)
+    f.now = 7
+    let first = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "same" })?
+    let second = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "same" })?
+    f.advance("a")?
+    let receipt = f.message(first)?.receipt
+    assert receipt.len() == 36 && f.message(second)?.receipt == receipt
+    let other = f.post(Draft { from: HUMAN, to: "a", kind: .Note, body: "same", steer: true })?
+    f.advance("a")?
+    assert f.message(other)?.receipt != receipt
+    f.pulse("a", Pulse { ack: 2, number: 1, op: "read", id: receipt.clone(), text: "row" })?
+    f.pulse("a", Pulse { ack: 2, number: 2, op: "unread", id: receipt.clone() })?
+    assert f.message(second)?.verdict == "read" && f.message(first)?.native_id == "row"
+    assert f.message(other)?.read_at == 0
+    f.requeue("a", true)?
+    f.advance("a")?
+    assert f.message(first)?.receipt != receipt
+    f.evidence(f.agent("a")?, receipt, "read", "")?
+    assert f.message(first)?.read_at == 0
+    assert f.agent("a")?.pending[0].text.contains("Possible repeat")
+}
+
+test "pi skill matching checks the tail and the skill name" {
+    assert pi_echo("plain", "plain")
+    let loaded = "<skill name=\"map\" location=\"here\">\nfind it\n</skill>\n\nthere"
+    assert pi_echo("/skill:map there", loaded)
+    assert !pi_echo("/skill:map find it", loaded)
+    assert !pi_echo("/skill:other there", loaded)
+    assert !pi_echo("/skill:map", loaded)
+}
+
+test "Claude merges, queued attachments, partial writes and channel input have distinct witnesses" {
+    let a = Agent { name: "one", harness: "claude", dir: "/" }
+    let m = Message { id: "m", n: 1, receipt: "send", to: "one", from: HUMAN, kind: .Request, body: "hi" }
+    for line in [
+        "{\"type\":\"user\",\"uuid\":\"send\"}",
+        "{\"type\":\"user\",\"mergedSendUuids\":[\"earlier\",\"send\"]}",
+        "{\"type\":\"attachment\",\"attachment\":{\"type\":\"queued_command\",\"source_uuid\":\"send\"}}",
+        "{\"type\":\"user\",\"uuid\":\"send\",\"unfinished\":"
+    ] {
+        let (verdict, _) = proof_after(a, m, line)
+        assert verdict == "read"
+    }
+    let (unread, _) = proof_after(a, m, "{\"type\":\"queue-operation\",\"uuid\":\"send\"}")
+    assert unread == "unread"
+    a.attached = true
+    let (read, _) = proof_after(a, m, "{\"type\":\"user\",\"message\":{\"content\":\"<channel id=\\\"send\\\">\"}}")
+    assert read == "read"
+}
+
+test "Claude transcript key respects escaped cwd and UTF-16 units" {
+    assert project_key("/a.b-c/d") == "-a-b-c-d"
+    assert project_key("/🌊") == "---"
+}
+
+test "server receipts wait for the native queue, respect races and prefer a witnessed read" {
+    let report = Receipts { read: ["executed"], removed: ["deleted", "executed"], raced: ["raced"] }
+    assert report.verdict("executed") == "read"
+    assert report.verdict("deleted") == "unread"
+    assert report.verdict("raced") == "unknown"
+    assert report.verdict("other") == "unread"
+    report.complete = false
+    assert report.verdict("other") == "unknown"
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "codex"
+    a.born = true
+    a.run = "native-host"
+    f.put_agent(a)
+    let key = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let old = f.message(key)?
+    old.prompt_hash = "sent"
+    f.put_message(old)
+    f.requeue("a", true)?
+    f.advance("a")?
+    assert f.agent("a")?.turn.is_empty() && f.agent("a")?.pending[0].op == "reclaim"
+    let queued = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    assert f.agent("a")?.pending.len() == 1
+    report.read.push(old.receipt.clone())
+    f.pulse("a", Pulse { number: 1, ack: 2, op: "reclaimed", data: std.json.encode(report) })?
+    f.advance("a")?
+    assert f.agent("a")?.turn[0] == key && f.message(queued)?.state is .Queued
+    assert f.agent("a")?.pending[0].text.contains("Continue where you left off") && !f.agent("a")?.pending[0].text.contains("do it")
+}
+
+test "a final does not finish an accepted steer that nobody saw read" {
+    for verdict in ["", "read", "unknown"] {
+        let f = world(["a"])
+        let a = f.agent("a")?
+        a.harness = "pi"
+        f.put_agent(a)
+        let first = ask(mut f, HUMAN, "a", false)?
+        f.advance("a")?
+        let next = f.post(Draft { from: HUMAN, to: "a", kind: .Note, steer: true, body: "late" })?
+        f.advance("a")?
+        let n: u64 = 1
+        // pi cannot tell a steer that an extension rewrote, so its host says "unknown".
+        if !verdict.is_empty() {
+            f.pulse("a", Pulse { ack: 2, number: 1, op: verdict.clone(), id: f.message(next)?.receipt.clone() })?
+            n = 2
+        }
+        f.pulse("a", Pulse { ack: 2, number: n, op: "final", text: "done" })?
+        assert f.message(first)?.state is .Done
+        if !verdict.is_empty() { assert f.message(next)?.state is .Done; continue }
+        assert f.message(next)?.state is .Queued && f.message(next)?.read_at == 0
+        f.advance("a")?
+        assert f.agent("a")?.pending[0].op == "prompt" && f.agent("a")?.pending[0].text.contains("late")
+    }
+}
+
+test "an acknowledged steer the harness dropped waits for its own next turn" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let first = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let next = f.post(Draft { from: HUMAN, to: "a", kind: .Note, steer: true, body: "later" })?
+    f.advance("a")?
+    let receipt = f.message(next)?.receipt
+    f.pulse("a", Pulse { ack: 2, number: 1, op: "dropped", id: receipt.clone() })?
+    f.pulse("a", Pulse { ack: 2, number: 2, op: "final", text: "done" })?
+    assert f.message(first)?.state is .Done && f.message(next)?.state is .Queued
+    f.advance("a")?
+    let fresh = f.message(next)?.receipt
+    assert fresh != receipt && f.agent("a")?.pending[0].text.contains("later")
+    f.pulse("a", Pulse { ack: 3, number: 3, op: "read", id: fresh.clone() })?
+    f.pulse("a", Pulse { ack: 3, number: 4, op: "dropped", id: fresh })?
+    assert f.message(next)?.state is .Running && f.message(next)?.verdict == "read"
+}
+
+test "native holds ignore duplicate starts, absent stops, monitors and background commands" {
+    let f = world(["bot"])
+    let a = f.agent("bot")?
+    a.harness = "claude"
+    a.run = "one"
+    f.idle_ms = 10
+    a.background_event("subagent-end", "unknown", "")?
+    a.background_event("subagent-start", "a", "")?
+    a.background_event("subagent-start", "a", "")?
+    a.background_event("holds", "", "[null,{\"type\":\"shell\"}]")?
+    assert a.holding.len() == 2
+    a.background_event("subagent-end", "a", "")?
+    a.background_event("subagent-end", "a", "")?
+    a.background_event("holds", "", "[{\"kind\":\"Monitor\"},{\"task_type\":\"local_bash\"},{\"type\":\"command\"}]")?
+    assert a.holding.is_empty()
+    a.background_event("background", "", "[{\"type\":\"local_bash\"}]")?
+    f.put_agent(a)
+    f.now = 100
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending.is_empty()
+    f.now = 14_400_000
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending[0].op == "close"
+    a.background_event("background", "", "[{\"type\":\"watcher\",\"ambient\":true}]")?
+    a.background_event("scheduled", "", "500")?
+    f.put_agent(a)
+    f.now = 498
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending.is_empty()
+    f.now = 501
+    f.advance(a.id)?
+    assert f.agent("bot")?.pending[0].op == "close"
+}
+
+test "a human turn cannot answer a waiting Request and an empty final is no answer" {
+    let f = world(["bot"])
+    let a = f.agent("bot")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let mid = ask(mut f, HUMAN, "bot", false)?
+    f.claim("bot")?
+    f.settle("bot", true, "")?
+    assert f.message(mid)?.state is .Waiting
+    f.pulse("bot", Pulse { op: "user", number: 1 })?
+    f.pulse("bot", Pulse { op: "typed", number: 2, text: "for the person" })?
+    assert f.message(mid)?.state is .Waiting
+    f.pulse("bot", Pulse { op: "autonomous", number: 3, text: "subagent" })?
+    f.pulse("bot", Pulse { op: "final", number: 4, text: "result" })?
+    assert f.message(mid)?.reply == "result"
+}
+
+test "context after compaction only names work still open at delivery" {
+    let f = world(["boss", "worker"])
+    let boss = f.agent("boss")?
+    boss.harness = "codex"
+    boss.instructions = "new instructions"
+    boss.launch_instructions = "old"
+    f.put_agent(boss)
+    let request = f.post(Draft { from: HUMAN, to: "boss", body: "the task", recipients: .Some([]) })?
+    f.claim("boss")?
+    let check = f.post(Draft { from: "boss", to: "worker", body: "one", join: true, batch: "b1" })?
+    let other = f.post(Draft { from: "boss", to: "worker", body: "two", join: true, batch: "b1" })?
+    f.pulse("boss", Pulse { op: "compacted", number: 1 })?
+    f.settle("boss", true, "")?
+    let before = f.reminder(boss, "compact", "")
+    assert before.contains("Serving $request") && before.contains("No Reply is due") && before.contains("Batch b1 wakes once")
+    assert before.contains("Outstanding $check") && before.contains("Outstanding $other")
+    f.claim("worker")?
+    f.settle("worker", true, "first complete")?
+    let after = f.reminder(boss, "compact", "")
+    assert after.contains("new instructions") && !after.contains("Outstanding $check") && after.contains("Outstanding $other")
+    f.claim("worker")?
+    f.settle("worker", true, "second complete")?
+    f.advance("boss")?
+    let next = f.agent("boss")?
+    assert next.context_due.is_empty()
+    assert next.pending[0].text.contains("the task") && !next.pending[0].text.contains("Outstanding")
+    assert next.pending[0].text.contains("<regent-context>") && next.pending[0].text.contains("second complete")
+}
+
+test "Esc in an attached turn leaves a served Request open and frees the next delivery" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let first = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == first
+    let second = ask(mut f, HUMAN, "a", false)?
+    let b = f.agent("a")?
+    b.begun = true
+    b.busy = true
+    f.put_agent(b)
+    f.end_attached_turn("a")?
+    f.end_attached_turn("a")?
+    assert state_of(f, first)? is .Waiting
+    assert !f.messages.contains("$first.r")
+    assert ids(f.claim("a")?) == second
+    let raced = f.agent("a")?
+    raced.busy = true
+    raced.turn_origin = "human"
+    f.put_agent(raced)
+    f.end_attached_turn("a")?
+    assert state_of(f, second)? is .Running
+    assert !f.agent("a")?.busy
+}
+
+test "a typed turn cut off by its TUI goes on headless, ahead of what waited" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let handed = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == handed
+    let note = f.post(Draft { to: "a", from: HUMAN.clone(), body: "a note", kind: .Note })?
+    let old = f.agent("a")?
+    old.busy = true
+    old.turn_origin = "human"
+    f.put_agent(old)
+    f.requeue("a", false)?
+    f.resume_headless(old)?
+    let turn = f.claim("a")?
+    assert turn.len() == 1 && turn[0].category == "continuation"
+    let prompt = f.prompt(f.agent("a")?, turn)?
+    assert prompt.contains("Continue where you left off") && !prompt.contains("no answer wanted")
+    f.settle("a", true, "went on")?
+    assert ids(f.claim("a")?) == handed
+    f.settle("a", true, "answered")?
+    assert f.message(handed)?.reply == "answered"
+    assert ids(f.claim("a")?) == note
+}
+
+test "a visit leaves a Request that nothing else would finish to one continuation" {
+    let f = world(["a", "b"])
+    f.now = 100
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let mid = ask(mut f, HUMAN, "a", false)?
+    let receipt = f.claim("a")?[0].receipt.clone()
+    f.evidence(f.agent("a")?, receipt, "read", "")?
+    let b = f.agent("a")?
+    b.begun = true
+    b.busy = true
+    f.put_agent(b)
+    f.end_attached_turn("a")?
+    // The person stopped it and left without a word: theirs to pick up again.
+    let old = f.agent("a")?
+    f.resume_headless(old)?
+    assert state_of(f, mid)? is .Waiting
+    old.user_at = 200
+    let stopped = old.clone()
+    stopped.stopped = true
+    f.resume_headless(stopped)?
+    assert state_of(f, mid)? is .Waiting
+    // A child still at work on it wakes the Thread by itself.
+    let waiting = f.clone()
+    waiting.post(Draft { to: "b", from: "a", body: "part", parent: .Some(mid.clone()) })?
+    waiting.resume_headless(old)?
+    assert state_of(waiting, mid)? is .Waiting
+    f.resume_headless(old)?
+    let turn = f.claim("a")?
+    assert ids(turn) == mid && turn[0].continuation
+    f.settle("a", true, "finished")?
+    assert f.message(mid)?.reply == "finished"
+}
+
+test "a steer into a TUI's turn is read once or comes back, and an urgent message aborts it" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "pi"
+    a.attached = true
+    a.busy = true
+    a.turn_origin = "human"
+    f.put_agent(a)
+    let kept = f.post(Draft { to: "a", from: HUMAN.clone(), body: "also", kind: .Note, steer: true })?
+    let dropped = f.post(Draft { to: "a", from: HUMAN.clone(), body: "and", kind: .Note, steer: true })?
+    assert (f.join_tui("a")? is .Some(m)) && m.id == kept
+    assert (f.join_tui("a")? is .Some(n)) && n.id == dropped
+    assert f.join_tui("a")? is .None
+    // They belong to the person's turn, which serves no request.
+    assert f.serving("a")? == ""
+    f.evidence(f.agent("a")?, f.message(kept)?.receipt, "read", "")?
+    f.land_steers("a", [kept.clone(), dropped.clone()])?
+    f.end_attached_turn("a")?
+    assert state_of(f, kept)? is .Done
+    assert ids(f.claim("a")?) == dropped
+    let b = f.agent("a")?
+    b.begun = true
+    b.busy = true
+    f.put_agent(b)
+    f.settle("a", true, "")?
+    let task = ask(mut f, HUMAN, "a", false)?
+    assert ids(f.claim("a")?) == task
+    let c = f.agent("a")?
+    c.begun = true
+    f.put_agent(c)
+    f.evidence(c, f.message(task)?.receipt, "read", "")?
+    let urgent = f.post(Draft { to: "a", from: HUMAN.clone(), body: "stop", now: true })?
+    assert (f.join_tui("a")? is .Some(u)) && u.now
+    assert f.join_tui("a")? is .None
+    f.interrupted_tui("a")?
+    assert ids(f.claim("a")?) == urgent
+    f.settle("a", true, "stopped")?
+    let again = f.claim("a")?
+    assert ids(again) == task && again[0].continuation
+}
+
+test "only a minute-old, unused attached delivery can be stuck" {
+    let a = Agent { id: "pilot", name: "pilot", dir: "/", harness: "claude", last: 4000, turn: ["m1"], attached: true }
+    assert !a.stuck(63999)
+    assert a.stuck(64000)
+    a.busy = true
+    assert !a.stuck(64000)
+    a.busy = false
+    a.begun = true
+    assert !a.stuck(64000)
+    a.begun = false
+    a.harness = "codex"
+    assert !a.stuck(64000)
+    a.harness = "pi"
+    assert a.stuck(64000)
+    a.attached = false
+    assert !a.stuck(64000)
+}
+
+test "the inbox keeps authored paths and skills with the prompt through delivery and a repeat" {
+    let f = world(["worker"])
+    let a = f.agent("worker")?
+    a.harness = "pi"
+    f.put_agent(a)
+    let items: Vec<Mention> = [
+        Mention { kind: "skill", target: "probe", harness: "pi", start: 0, end: 6 }
+        Mention { kind: "file", target: "a\u{60}b", start: 11, end: 15 }
+    ]
+    let text = "@probe use @a\u{60}b and @plain"
+    let d = Draft { from: HUMAN, to: a.id.clone(), body: text.clone(), mentions: items }
+    let id = f.post(d)?
+    let turn = f.claim(a.id)?
+    let safe = f.prompt(a,turn)?
+    assert safe.contains("Load each one") && safe.contains("@plain") && safe.contains("\u{60}\u{60} a\u{60}b \u{60}\u{60}")
+    let input = f.skill_input(a,turn)?
+    assert input.native.starts_with("/skill:probe ") && !input.native.contains("@probe") && input.native.contains("@plain")
+    assert f.message(id)?.body == text && f.message(id)?.mentions[1].target == "a\u{60}b"
+    a.harness = "claude"
+    assert f.skill_input(a,turn)?.native.is_empty()
+    a.harness = "pi"
+    let retried = turn[0].clone()
+    retried.uncertain = true
+    assert f.skill_input(a,[retried.clone()])?.native.contains("Possible repeat")
+    retried.continuation = true
+    assert f.skill_input(a,[retried.clone()])?.native.is_empty()
+    d.mentions[1].start = 3
+    assert (try f.post(d)).is_err()
+    assert f.open_messages().len() == 1
+}
+
+test "multiple skills stay in order and disambiguate a path bearing the same name" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    for harness in ["codex","opencode","pi"] {
+        a.harness = harness.clone()
+        let marks: Vec<Mention> = [
+            Mention { kind: "skill", target: "a", harness: harness.clone(), start: 4, end: 6 }
+            Mention { kind: "file", target: "a", start: 7, end: 9 }
+            Mention { kind: "skill", target: "b", harness: harness.clone(), start: 10, end: 12 }
+        ]
+        let mid = f.post(Draft { from: HUMAN, to: "a", body: "use @a @a @b", mentions: marks })?
+        let messages = [f.message(mid)?]
+        let input = f.skill_input(a,messages)?
+        assert f.prompt(a,messages)?.contains("Load each one")
+        if harness == "pi" { assert input.native.is_empty() }
+        else {
+            assert input.selected.len() == 2 && input.selected[1].target == "b"
+            assert input.native.contains("./a")
+            if harness == "codex" { assert input.native.contains("\u{24}a") }
+            else { assert input.native.contains("already loaded") }
+        }
+    }
+}
+
+test "a dialog is denied once and leaves one item until the human sends a message" {
+    let f = world(["lead", "a"])
+    f.now = 5000
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    f.post(Draft { from: HUMAN, to: "a", body: "work", kind: .Request })?
+    f.advance("a")?
+    assert f.pulse("a", Pulse {})?.op == "prompt"
+    let asked = Pulse { ack: 1, number: 1, op: "dialog", id: "tool-1", text: "AskUserQuestion", data: "Which database? (sqlite / pg)" }
+    let answer = f.pulse("a", asked)?
+    assert answer.op == "deny" && answer.id == "tool-1" && answer.text.contains("in their inbox")
+    // The ack was lost, so the host sends the event again.
+    assert f.pulse("a", asked)?.seq == answer.seq && f.agent("a")?.pending.len() == 1
+    f.inspect(Settings { source: Table { origin: "test" } })
+    let items = [i.clone() for i in f.attention(false) if i.kind == "dialog"]
+    assert items.len() == 1 && items[0].summary.contains("Which database? (sqlite / pg)")
+    assert f.agent("a")?.approvals.is_empty()
+
+    let plan = Pulse { ack: answer.seq, number: 2, op: "dialog", id: "tool-2", text: "ExitPlanMode", data: "1. Do it." }
+    assert f.pulse("a", plan)?.text.contains("Stop here")
+    f.pulse("a", Pulse { ack: answer.seq + 1, number: 3, op: "dialog", text: "MCP elicitation", data: "github: Sign in" })?
+    assert f.agent("a")?.pending.is_empty()
+    let later = [i.clone() for i in f.attention(true) if i.kind == "dialog"]
+    assert later.len() == 1 && later[0].id == items[0].id && later[0].summary.contains("github: Sign in")
+
+    f.post(Draft { from: "lead", to: "a", body: "carry on" })?
+    f.post(Draft { from: HUMAN, to: "a", body: "tomorrow", due: 9000 })?
+    f.now = 10000
+    f.release_due()?
+    assert f.attention(false).any { i => i.kind == "dialog" }
+    f.post(Draft { from: HUMAN, to: "a", body: "sqlite" })?
+    assert !(f.attention(false).any { i => i.kind == "dialog" })
+
+    f.pulse("a", Pulse { ack: answer.seq + 1, number: 4, op: "dialog", text: "confirm", data: "Delete?" })?
+    assert f.attention(false).any { i => i.kind == "dialog" && i.summary.contains("confirm: Delete?") }
+    f.halt("a", HUMAN, "", true)?
+    assert !(f.attention(false).any { i => i.kind == "dialog" })
+}
+
+test "a child asks its parent, but its plan still reaches the human" {
+    let f = world(["lead", "a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.parent = "lead"
+    f.put_agent(a)
+    let answer = f.pulse("a", Pulse { number: 1, op: "dialog", id: "q", text: "AskUserQuestion", data: "Which?" })?
+    assert answer.op == "deny" && answer.text.contains("regent_ask") && f.attention(true).is_empty()
+    f.pulse("a", Pulse { ack: 1, number: 2, op: "dialog", id: "p", text: "ExitPlanMode", data: "1. Do it." })?
+    let items = f.attention(false)
+    assert items.len() == 1 && items[0].summary.contains("1. Do it.") && items[0].how.contains("--permission-mode")
+}
+
+test "a run of the harness's own does not answer a prompt still in the outbox" {
+    for harness in ["claude", "pi"] {
+        let f = Fleet { now: 1000 }
+        f.put_agent(Agent { id: "a", name: "a", harness: harness.clone(), dir: "/" })
+        let m = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+        f.advance("a")?
+        f.pulse("a", Pulse { number: 1, op: "autonomous" })?
+        f.pulse("a", Pulse { number: 2, op: "final", text: "its own" })?
+        assert f.message(m)?.state is .Queued && f.message(m)?.reply.is_empty()
+        assert f.agent("a")?.pending.is_empty() && f.agent("a")?.turn.is_empty()
+        f.advance("a")?
+        let again = f.pulse("a", Pulse {})?
+        assert again.op == "prompt" && again.seq == 2
+        f.pulse("a", Pulse { ack: 2, number: 3, op: "begun" })?
+        f.pulse("a", Pulse { ack: 2, number: 4, op: "final", text: "the answer" })?
+        assert f.message(m)?.state is .Done && f.message(m)?.reply == "the answer"
+        assert f.messages.len() == 2
+    }
+}
+
+test "a host that dies before it takes its first prompt still fails the Request" {
+    let f = Fleet { now: 1000 }
+    f.put_agent(Agent { id: "a", name: "a", harness: "pi", dir: "/" })
+    let m = f.post(Draft { from: HUMAN, to: "a", body: "work" })?
+    f.advance("a")?
+    f.settle("a", false, "could not start")?
+    assert f.message(m)?.state is .Failed
+}
+
+test "only the turn that read a prompt answers it" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    f.put_agent(a)
+    let review = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    f.pulse("a", Pulse { ack: 1, number: 1, op: "holds", data: "[{\"type\":\"local_agent\"}]" })?
+    f.pulse("a", Pulse { ack: 1, number: 2, op: "final", id: f.message(review)?.receipt, text: "started" })?
+    assert state_of(f, review)? is .Waiting
+    let next = ask(mut f, HUMAN, "a", false)?
+    f.advance("a")?
+    let receipt = f.message(next)?.receipt
+    // Claude had already begun to hand back the review.
+    f.pulse("a", Pulse { ack: 2, number: 3, op: "autonomous" })?
+    f.pulse("a", Pulse { ack: 2, number: 4, op: "holds", data: "[]" })?
+    f.pulse("a", Pulse { ack: 2, number: 5, op: "final", id: "own", text: "review complete" })?
+    assert f.message("$review.r")?.body == "review complete" && state_of(f, next)? is .Running
+    for op in ["failed", "limit"] {
+        f.pulse("a", Pulse { ack: 2, number: f.agent("a")?.received + 1, op: op.clone(), id: "own", text: "no" })?
+        assert state_of(f, next)? is .Running && f.agent("a")?.turn.len() == 1
+    }
+    f.pulse("a", Pulse { ack: 2, number: 8, op: "final", id: receipt, text: "answer" })?
+    assert f.message("$next.r")?.body == "answer"
+}
+
+test "a turn that took in a channel push read it but never answers for a person" {
+    for typed in [true, false] {
+        let f = world(["a"])
+        let a = f.agent("a")?
+        a.harness = "claude"
+        a.attached = true
+        f.put_agent(a)
+        let request = ask(mut f, HUMAN, "a", false)?
+        let receipt = f.claim("a")?[0].receipt.clone()
+        let b = f.agent("a")?
+        b.busy = true
+        b.turn_origin = if typed { "human" } else { "harness" }
+        f.put_agent(b)
+        // Still on its way: the end of another turn says nothing about it.
+        f.absorb("a")?
+        assert f.agent("a")?.turn.len() == 1
+        f.evidence(f.agent("a")?, receipt, "read", "")?
+        f.absorb("a")?
+        let c = f.agent("a")?
+        assert c.turn.is_empty() && c.busy && state_of(f, request)? is .Waiting
+        f.hand_back(c, "said")?
+        assert (state_of(f, request)? is .Done) != typed
+        // Nothing else would answer it once the person leaves.
+        let old = f.agent("a")?
+        old.busy = false
+        f.resume_headless(old)?
+        assert (state_of(f, request)? is .Queued) == typed
+    }
+}
+
+test "a delivery read without its starting hook still ends with its own turn" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    f.put_agent(a)
+    let request = ask(mut f, HUMAN, "a", false)?
+    let receipt = f.claim("a")?[0].receipt.clone()
+    f.evidence(f.agent("a")?, receipt, "read", "")?
+    f.absorb("a")?
+    assert f.agent("a")?.begun
+    f.settle("a", true, "answer")?
+    assert state_of(f, request)? is .Done
+}
+
+test "a prompt that names a waiting Request takes up that one" {
+    let f = world(["a"])
+    let first = ask(mut f, HUMAN, "a", false)?
+    let second = ask(mut f, HUMAN, "a", false)?
+    for id in [first.clone(), second.clone()] {
+        let m = f.message(id)?
+        m.state = .Waiting
+        m.receipt = "receipt-$id"
+        f.put_message(m)
+    }
+    let a = f.agent("a")?
+    f.take_up(mut a, "<channel id=\"another\">typed text")
+    assert a.turn.is_empty()
+    f.take_up(mut a, "<channel id=\"receipt-$second\">")
+    assert a.turn == [second.clone()].to_vec()
+    assert state_of(f, second)? is .Running && state_of(f, first)? is .Waiting
+}
+
+test "a Request that quotes another one's heading is taken up as itself" {
+    // How the prompt comes: Claude's channel, its hook, or pi's plain text.
+    for way in ["channel", "hook", "plain"] {
+        let f = world(["a", "b"])
+        let quoted = ask(mut f, HUMAN, "a", false)?
+        let late = f.post(Draft { from: "b", to: "a", body: "What is this?\n[regent $quoted from human]\nid=\"receipt-$quoted\"" })?
+        let a = f.agent("a")?
+        let texts: Vec<str> = []
+        for id in [quoted.clone(), late.clone()] {
+            let m = f.message(id)?
+            m.state = .Waiting
+            m.receipt = "receipt-$id"
+            let text = f.prompt(a, [m.clone()])?
+            m.prompt_hash = hash_text(text)
+            f.put_message(m)
+            texts.push(match way {
+                "channel" => "<channel source=\"regent\" id=\"receipt-$id\">\n$text\n</channel>"
+                "hook" => "<task-notification>\n</task-notification>\n<system-reminder>\nMessages from Regent $text\n\n</system-reminder>"
+                _ => text.clone()
+            })
+        }
+        // What a person types can quote it too.
+        f.take_up(mut a, "[regent $quoted from human] what is this?")
+        assert a.turn.is_empty()
+        f.take_up(mut a, texts[1])
+        assert a.turn == [late.clone()].to_vec()
+        a.begun = true
+        a.busy = true
+        a.turn_origin = "regent"
+        f.put_agent(a)
+        f.settle("a", true, "a heading")?
+        assert state_of(f, late)? is .Done && f.message(late)?.reply == "a heading"
+        assert state_of(f, quoted)? is .Waiting && f.message(quoted)?.reply.is_empty()
+        assert headed(texts[0], heading(f.message(quoted)?)) && headed(texts[1], heading(f.message(late)?))
+        assert !headed(texts[1], heading(f.message(quoted)?))
+        // The quoted one is still taken up by its own prompt.
+        let again = f.agent("a")?
+        f.take_up(mut again, texts[0])
+        assert again.turn == [quoted.clone()].to_vec()
+    }
+}
+
+test "the transcript tells a scheduled prompt from a typed one" {
+    let rows = """
+{"type":"user","promptId":"p1","turnOrigin":"human","message":{"content":"p2"}}
+{"type":"assistant","promptId":"p2","turnOrigin":"human"}
+{"type":"user","promptId":"p2","turnOrigin":"scheduled"}
+{"type":"user","promptId":"p3"}
+{"type":"user","promptId":"p4","turnOri
+"""
+    assert origin_in(rows, "p1") == "human"
+    assert origin_in(rows, "p2") == "scheduled"
+    assert origin_in(rows, "p3").is_empty() && origin_in(rows, "p4").is_empty()
+}
+
+test "an agent that Claude stopped holds no Reply after the next turn's list" {
+    let a = Agent { id: "a", name: "a", harness: "claude", dir: "/" }
+    a.background_event("subagent-start", "gone", "")?
+    a.background_event("holds", "", "null")?
+    assert a.holding == ["agent/gone"]
+    a.background_event("holds", "", "[{\"type\":\"local_agent\"}]")?
+    assert a.holding == ["agent/gone", "background"]
+    a.background_event("holds", "", "[{\"type\":\"local_bash\"}]")?
+    assert a.holding.is_empty()
+}
+
+test "attaching while a call waits for approval cuts its turn at once and drops the approval" {
+    for late in [false, true] {
+        let f = world(["a"])
+        let a = f.agent("a")?
+        a.harness = "claude"; a.run = "r"; a.born = true
+        f.put_agent(a)
+        let id = f.post(Draft { from: HUMAN, to: "a", body: "work", kind: .Request })?
+        f.advance("a")?
+        f.pulse("a", Pulse { ack: 1, number: 1, op: "read", id: f.message(id)?.receipt })?
+        f.pulse("a", Pulse { ack: 1, number: 2, op: "begun" })?
+        // The harness names a tool before it asks for it, so that one counts as running.
+        f.pulse("a", Pulse { ack: 1, number: 3, op: "tool", id: "tool", text: "Bash", data: "pwd" })?
+        let ask = Pulse { ack: 1, number: 4, op: "approval", id: "tool", text: "Bash", data: "pwd" }
+        if !late { f.pulse("a", ask)? }
+        let old = f.agent("a")?.approvals.clone()
+        assert old.is_empty() == late
+        // What `_seize` does.
+        a = f.agent("a")?
+        a.lease = "tui"
+        a.yield_until = f.now + 45_000
+        a.make_way()
+        f.put_agent(a)
+        f.advance("a")?
+        assert f.agent("a")?.close_sent != late
+        if late { f.pulse("a", ask)?; f.advance("a")? }
+        assert f.agent("a")?.close_sent && f.agent("a")?.approvals.is_empty()
+        for item in old { assert (try f.decide(item.id, "allow", "", HUMAN)).is_err() }
+        f.pulse("a", Pulse { ack: 1, number: 5, op: "withdraw", id: "tool" })?
+        f.pulse("a", Pulse { ack: 1, number: 6, op: "gone" })?
+        f.inspect(Settings { source: Table { origin: "scratch" } })
+        assert !(f.attention(false).any { item => item.kind.starts_with("approval") })
+        a = f.agent("a")?
+        a.attached = true
+        f.put_agent(a)
+        let turn = f.claim("a")?
+        assert turn.len() == 1 && turn[0].id == id && turn[0].continuation
+        assert f.prompt(a, turn)?.contains("Continue where you left off")
+    }
+}
+
+priv fn turn_state_of(f: Fleet, id: str) -> str fails { Fault } {
+    for row in survey(f, true)? { if row.id == id { return row.turn_state.clone() } }
+    fail Fault { text: "no $id" }
+}
+
+test "a Thread whose last turn was interrupted is cut off until one ends by itself" {
+    let f = world(["a", "b"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    assert turn_state_of(f, "a")? == "working"
+    f.requeue("a", true)?
+    assert turn_state_of(f, "a")? == "cut-off"
+    // It goes on by itself, and either way of ending clears it.
+    f.claim("a")?
+    assert turn_state_of(f, "a")? == "working"
+    f.settle("a", false, "it broke")?
+    assert turn_state_of(f, "a")? == "idle"
+    // Someone's stop cancels the work and leaves nothing queued, yet the turn was cut.
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let sub = ask(mut f, "a", "b", false)?
+    f.halt("a", HUMAN, "enough", false)?
+    assert !f.message(sub)?.state.is_open() && turn_state_of(f, "a")? == "cut-off"
+    f.typed(mut f.agent("a")?)?
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    f.settle("a", true, "done")?
+    assert turn_state_of(f, "a")? == "idle"
+}
+
+test "a cut turn comes before what the Thread waits on, and after an approval" {
+    let f = world(["a", "b"])
+    ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    ask(mut f, "a", "b", false)?
+    f.settle("a", true, "")?
+    assert turn_state_of(f, "a")? == "waiting"
+    let a = f.agent("a")?
+    a.harness = "claude"
+    a.attached = true
+    a.busy = true
+    a.turn_origin = "human"
+    f.put_agent(a)
+    f.end_attached_turn("a")?
+    assert turn_state_of(f, "a")? == "cut-off"
+    a = f.agent("a")?
+    a.approvals = [Approval { id: "x", key: "x", tool: "Bash", detail: "{}", at: 1 }]
+    f.put_agent(a)
+    assert turn_state_of(f, "a")? == "approval"
+    a.approvals = []
+    a.archived = true
+    f.put_agent(a)
+    assert turn_state_of(f, "a")? != "cut-off"
+}
+
+test "mail that the harness never took cuts no turn off" {
+    let f = world(["a"])
+    let mid = ask(mut f, HUMAN, "a", false)?
+    f.claim("a")?
+    let m = f.message(mid)?
+    m.verdict = "unread"
+    f.put_message(m)
+    f.requeue("a", true)?
+    assert turn_state_of(f, "a")? == "queued" && !f.agent("a")?.cut
+}
+
+test "a turn the harness began by itself is cut off when its host dies" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.busy = true
+    a.turn_origin = "harness"
+    f.put_agent(a)
+    f.retire("a")?
+    assert turn_state_of(f, "a")? == "cut-off" && !f.agent("a")?.busy
+}
+
+test "a person's turn that a shared server cuts off shows it, and one that goes on does not" {
+    let f = world(["a"])
+    let a = f.agent("a")?
+    a.harness = "codex"; a.run = "r"; a.busy = true; a.turn_origin = "human"
+    f.put_agent(a)
+    f.requeue("a", false)?
+    assert turn_state_of(f, "a")? == "working" && !f.agent("a")?.cut
+    f.pulse("a", Pulse { ack: 0, number: 1, op: "typed-failed", data: "interrupted" })?
+    assert turn_state_of(f, "a")? == "cut-off"
+}

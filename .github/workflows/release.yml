@@ -1,127 +1,114 @@
-# Cuts a GitHub Release from a `v*` tag (#400). Follows Worktrunk's
-# .github/workflows/release.yaml (cargo-dist, commit 00913fa): build the artifacts, then
-# `gh release create` with them. Not t3code's release.yml: it serves nightly, preview, and stable
-# channels across desktop, mobile, and npm, where regent ships one tarball from a tag.
-# Deviations from Worktrunk, each with its reason:
-# - The dry run is a manual dispatch, plus a pull request that changes this file. Worktrunk runs
-#   on every pull request; regent's CI Package job already builds and smoke-tests every push.
-# - Only the release job can write. Worktrunk grants `contents: write` to the whole workflow.
-# - No cargo-dist plan, installers, checksums, signing, or packslip: the Release carries one npm
-#   tarball, under its versioned name and as `regent.tgz`, the name `latest/download` serves.
-# - The tag filter is `v*`, and build:package rejects a tag that is not a semver version, so the
-#   check lives in one place (src/buildIdentity.ts) and a bad tag fails visibly.
-# - `--verify-tag` in place of `--target`: the Release is cut from the pushed tag, never a branch.
-# - Concurrency is one group per ref that never cancels, so a second push of a tag waits.
-# - Notes are the install command and GitHub's generated notes, in place of a changelog.
-# - `ubuntu-24.04` and job timeouts, as in ci.yml.
-# As in Worktrunk, nothing here reads a cache another run wrote: setup-vp's cache is off.
+# Cuts a GitHub Release from a v* tag. A pull request that changes what the package is made of, and a
+# manual run, build and try the same tarball and stop there.
 name: Release
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   pull_request:
     paths:
+      - .blood-version
       - .github/workflows/release.yml
+      - adapters/**
+      - package*.json
+      - packaging/**
+      - plugins/**
+      - scripts/*package.sh
+      - scripts/assets.sh
+      - scripts/link.sh
+      - scripts/zig.sh
   workflow_dispatch:
     inputs:
       version:
-        description: "The version to build and smoke-test, such as 0.1.0. A manual run never creates a Release."
+        description: "The version to build and try, such as 1.2.3-rc.1. A manual run never makes a Release."
         required: true
         type: string
 
 permissions:
   contents: read
 
-# One run per tag; a release run is never cancelled.
+# A release is never cancelled.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # One Linux machine makes the programs for every platform. No cache: another run could have written it.
   build:
-    name: Build and smoke-test
+    name: Build
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
-      version: ${{ steps.build.outputs.version }}
-      tarball: ${{ steps.build.outputs.tarball }}
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-
-      # As in ci.yml's Lint job, without the dependency cache.
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        env:
-          VP_DOWNLOAD_TIMEOUT: "120"
+      - id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - env:
+          VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version || '0.0.1' }}
+        run: scripts/npm-package.sh "$VERSION" "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          node-version-file: .node-version
-          cache: false
-          run-install: true
-
-      # build:package fails on a version that is not a release's semver version, and strips a
-      # tag's leading `v`. A pull request rehearses with 0.0.1, as the CI Package job does.
-      - name: Build the tarball
-        id: build
-        env:
-          REQUESTED: ${{ github.event_name == 'push' && github.ref_name || inputs.version || '0.0.1' }}
-        run: |
-          vp run build:package --version "$REQUESTED"
-          tarball=$(ls dist/regent-*.tgz)
-          echo "version=$(node -p 'require("./dist/package/package.json").version')" >> "$GITHUB_OUTPUT"
-          echo "tarball=$(basename "$tarball")" >> "$GITHUB_OUTPUT"
-          mkdir release-assets
-          cp "$tarball" release-assets/
-          cp "$tarball" release-assets/regent.tgz
-
-      - name: Install and run it
-        run: vp run smoke:package release-assets/regent.tgz
-
-      - name: Upload the tarballs
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-assets
-          path: release-assets/
+          name: regent
+          path: ${{ runner.temp }}/release/regent-*.tgz
           if-no-files-found: error
+
+  # Not on macOS: see "Cut a release" in the README.
+  smoke:
+    name: Try on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: regent
+          path: release
+      - run: scripts/smoke-npm-package.sh release/regent-*.tgz
 
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, smoke]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - name: Download the tarballs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-assets
-          path: release-assets
-
-      # A version with a prerelease part is a prerelease, which `releases/latest` skips.
-      - name: Create the Release
-        env:
+          name: regent
+          path: release
+      # regent.tgz is the name that releases/latest/download serves. That address skips a prerelease.
+      - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          VERSION: ${{ needs.build.outputs.version }}
-          TARBALL: ${{ needs.build.outputs.tarball }}
+          COMMIT: ${{ needs.build.outputs.commit }}
         run: |
+          # The tag may have moved while its first commit was built and tried.
+          now=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
+          [ "$now" = "$COMMIT" ] || { echo "$TAG is now $now, and this is $COMMIT"; exit 1; }
+          tarball=regent-${TAG#v}.tgz
+          cp "release/$tarball" release/regent.tgz
           prerelease=()
-          if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
-          notes=$RUNNER_TEMP/notes.md
-          cat > "$notes" <<EOF
+          if [[ "$TAG" == *-* ]]; then prerelease=(--prerelease); fi
+          cat > notes.md <<EOF
           Install or upgrade to this version:
 
           \`\`\`sh
-          npm i -g https://github.com/$GH_REPO/releases/download/$TAG/$TARBALL
+          npm i -g https://github.com/$GH_REPO/releases/download/$TAG/$tarball
           \`\`\`
           EOF
           gh release create "$TAG" --verify-tag "${prerelease[@]}" \
-            --title "regent $TAG" --notes-file "$notes" --generate-notes \
-            "release-assets/$TARBALL" release-assets/regent.tgz
+            --title "regent $TAG" --notes-file notes.md --generate-notes \
+            "release/$tarball" release/regent.tgz

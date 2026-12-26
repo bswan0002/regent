@@ -1,0 +1,147 @@
+namespace regent
+
+/// A repository in a scratch directory. Git ignores this Mac's own settings.
+priv fn path_sh(dir: str, script: str) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let env = clean_env()
+    for item in ["GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"] { env.push(item.clone()) }
+    let _ = run_script(Script { args: ["/bin/sh", "-euc", script.clone()], cwd: dir.clone(), env })?
+}
+
+priv const PATH_REPO: str = """
+repo() { mkdir -p "$$1"; git -C "$$1" init -q; }
+write() { for f; do mkdir -p "$(dirname "$$f")"; echo x > "$$f"; done; }
+"""
+
+priv fn found_paths(dir: str, query: str) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let names = [m.target.clone() for m in discover_paths(dir, query)?]
+    std.text.join(names, "|")
+}
+
+priv fn in_path_repo(script: str, check: |str| -> () from { check } fails E) needs { std.sys.Host } fails { Fault, std.sys.IoError, E } {
+    std.r#test.with_temp_dir("regent-paths") { dir =>
+        path_sh(dir, "$PATH_REPO\nrepo repo; cd repo; write README.md; git add .; $script")?
+        check("$dir/repo")?
+    }?
+}
+
+test "paths include tracked, untracked and hidden files with their directories" {
+    provide { std.sys.Host } {
+        in_path_repo("write src/tui/Chat.ts .config/wt.toml 'my docs/read me.md' src/日本語.ts ' lead' 'src/$$id.ts' 'src/!bang.ts'; git add src/tui/Chat.ts") { repo =>
+            let chat = discover_paths(repo, "Chat.ts")?
+            assert chat.len() == 1 && chat[0].kind == "file" && chat[0].target == "src/tui/Chat.ts"
+            assert chat[0].path.is_empty() && chat[0].harness.is_empty()
+            assert discover_paths(repo, "tui")?.any { m => m.kind == "directory" && m.target == "src/tui/" }
+            assert found_paths(repo, "wt.toml")? == ".config/wt.toml"
+            assert found_paths(repo, "readme.md")?.contains("my docs/read me.md")
+            assert found_paths(repo, "docs read")? == "my docs/read me.md"
+            assert found_paths(repo, "日本")? == "src/日本語.ts"
+            // Not fzf's operators, and no name is trimmed.
+            assert found_paths(repo, "$$id")? == "src/$$id.ts"
+            assert found_paths(repo, "!bang")? == "src/!bang.ts"
+            assert found_paths(repo, "lead")? == " lead"
+            assert found_paths(repo, "")?.starts_with(".config/|my docs/|src/| lead|README.md|")
+            assert found_paths(repo, "nothing like it")?.is_empty()
+        }?
+    }
+}
+
+test "paths leave out ignored trees until a typed prefix names one" {
+    provide { std.sys.Host } {
+        in_path_repo("write src/auto.ts dist/auto.js dist/deep/auto.map; printf 'dist/\\n.repos/\\n' > .gitignore; repo .repos/lib; write .repos/lib/prompt/autocomplete.tsx .repos/lib/out/autocomplete.js; echo out/ > .repos/lib/.gitignore") { repo =>
+            assert found_paths(repo, "auto")? == "src/auto.ts"
+            assert found_paths(repo, "dist/auto")? == "dist/auto.js|dist/deep/auto.map"
+            assert found_paths(repo, "dist/")? == "dist/deep/|dist/auto.js|dist/deep/auto.map"
+            // A clone inside keeps its own rules.
+            for query in [".repos/lib/prompt/auto", ".repos/lib/auto", ".repos/auto"] {
+                assert found_paths(repo, query)? == ".repos/lib/prompt/autocomplete.tsx"
+            }
+            for query in ["./src/auto", ".//././src/auto", "src/auto", "sr/auto"] { assert found_paths(repo, query)? == "src/auto.ts" }
+        }?
+    }
+}
+
+test "paths match without accents and keep the names on disk" {
+    provide { std.sys.Host } {
+        // An ignored directory is read from disk, so git cannot recompose its names.
+        in_path_repo("write docs/caf\u{e9}.md docs/\u{c9}cole.md docs/\u{1ec7}x.md docs/\u{439}.md; echo raw/ > .gitignore; write raw/cafe\u{301}.md raw/men\u{fc}/a.txt") { repo =>
+            for query in ["cafe", "CAFE", "caf\u{e9}", "cafe\u{301}", "CAF\u{c9}", "docs cafe"] {
+                assert found_paths(repo, query)? == "docs/caf\u{e9}.md"
+            }
+            for query in ["raw/cafe", "raw/caf\u{e9}", "raw/cafe\u{301}"] {
+                assert found_paths(repo, query)? == "raw/cafe\u{301}.md"
+            }
+            assert found_paths(repo, "ecole")? == "docs/\u{c9}cole.md"
+            assert found_paths(repo, "raw/menu/")?.is_empty()
+            assert found_paths(repo, "raw/menu")?.starts_with("raw/men\u{fc}/")
+            assert found_paths(repo, "ex.md")?.contains("docs/\u{1ec7}x.md")
+            // Only Latin letters: this one is a letter of its own.
+            assert found_paths(repo, "\u{438}")?.is_empty()
+            assert found_paths(repo, "\u{439}")? == "docs/\u{439}.md"
+        }?
+    }
+}
+
+test "every accented Latin letter has one plain letter" {
+    let bases = accents()
+    assert bases.len() == 251
+    for pair in ["\u{e0}a","\u{c5}A","\u{212b}A","\u{130}I","\u{1ed9}o","\u{1b0}u","\u{1e9b}\u{17f}","\u{1fd}\u{e6}"] {
+        let both = [c for c in pair.chars()]
+        let left = ""
+        let right = ""
+        std.text.push_char(mut left, both[0])
+        std.text.push_char(mut right, both[1])
+        assert unaccented(left, bases) == unaccented("$right\u{301}", bases)
+    }
+}
+
+test "paths stay in the workspace and out of git's own files" {
+    provide { std.sys.Host } {
+        in_path_repo("write ../outside/secret.txt; mkdir ../repo-next; ln -s ../outside link; ln -s ../repo-next next; ln -s ../outside/secret.txt leak.txt; ln -s .git internals; ln -s missing dangling; ln -s README.md readable.md") { repo =>
+            assert found_paths(repo, "")? == "readable.md|README.md"
+            for query in ["link", "leak", "next", "next/", "dangling", "internals/", "../outside/", "/etc/", "link/", "link/secret", "src/../../outside/", "./../outside/", "..", ".git/", ".GIT/", "HEAD"] {
+                assert found_paths(repo, query)?.is_empty()
+            }
+            // The Thread's own directory may be reached through a link.
+            path_sh(repo, "ln -s repo ../alias; mkdir inner; echo x > inner/a.txt; ln -s inner again")?
+            assert found_paths("$repo/../alias", "again")? == "again/"
+            assert found_paths(repo, "again/")? == "again/a.txt"
+        }?
+    }
+}
+
+test "paths drop deleted files and names a composer cannot hold" {
+    provide { std.sys.Host } {
+        in_path_repo("write 'note one.md' 'note\nsplit.md' \"$$(printf 'bad\\342\\200\\256note')\"; git add .; rm README.md") { repo =>
+            assert found_paths(repo, "README")?.is_empty()
+            assert found_paths(repo, "note")? == "note one.md"
+            path_sh(repo, "echo x > 'note two.md'; i=0; while [ $$i -lt 30 ]; do echo x > many$$i; i=$$((i+1)); done")?
+            assert found_paths(repo, "note")? == "note one.md|note two.md"
+            assert discover_paths(repo, "many")?.len() == 20
+        }?
+    }
+}
+
+test "paths search a directory of repositories and fail for one that is gone" {
+    provide { std.sys.Host } {
+        in_path_repo("cd ..; repo many/api; repo many/web; cd many; write web/app.ts web/node_modules/app.ts loose/app.txt locked/app.ts; echo node_modules > web/.gitignore; chmod 000 locked") { repo =>
+            let many = "$repo/../many"
+            let found = found_paths(many, "app.ts")?
+            path_sh(many, "chmod 700 locked")?
+            assert found == "web/app.ts"
+            assert found_paths(many, "app.tx")? == "loose/app.txt"
+            assert found_paths(repo, "app.ts")?.is_empty()
+            for dir in ["$repo/gone", "$repo/README.md"] {
+                let result: Option<Vec<Mention>> = try discover_paths(dir, "app")
+                assert result.is_none()
+            }
+        }?
+    }
+}
+
+test "ending a path search ends its git" {
+    provide { std.sys.Host } {
+        let own = std.sys.Process.run_status(captured(["/bin/ps", "-o", "pgid=", "-p", "${std.sys.Process.pid()}"]))?
+        let git = path_git("/", ["-c", "alias.group=!ps -o pgid= -p $$$$", "group"])?
+        assert !own.stdout.trim().is_empty() && git.stdout.trim() == own.stdout.trim()
+    }
+}

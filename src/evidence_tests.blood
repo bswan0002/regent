@@ -1,0 +1,226 @@
+namespace regent
+
+priv fn sent(id: str, text: str, size: u64 = 0, at: u64 = 0) -> Message {
+    let hash = hash_text(text)
+    Message { id: id.clone(), n: 1, kind: .Note, to: "a", from: HUMAN, body: text.clone(), receipt: "receipt-$id", prompt_hash: hash, checkpoint: FileTip { size, at } }
+}
+
+priv fn row(at: u64, text: str, created: u64 = 0) -> PiRow {
+    pi_row(FileRow { at, text: "{\"type\":\"message\",\"id\":\"r$at\",\"message\":{\"role\":\"user\",\"timestamp\":$created,\"content\":${j(text)}}}" }, false) ?? PiRow { at: 0 }
+}
+
+priv fn verdicts(sent: [Message], rows: [PiRow]) -> str {
+    std.text.join([v.clone() for (v, _) in pi_proofs(sent, rows)], " ")
+}
+
+test "one pi row proves one of two alike deliveries at most" {
+    assert verdicts([sent("a", "again")], [row(5, "again")]) == "read"
+    assert verdicts([sent("a", "first"), sent("b", "second", 1)], [row(5, "first")]) == "read unread"
+    assert verdicts([sent("a", "again"), sent("b", "again")], [row(5, "again")]) == "unknown unknown"
+    assert verdicts([sent("a", "again"), sent("b", "again")], [row(5, "again"), row(9, "again")]) == "read read"
+    // The first was written before the second one's checkpoint.
+    assert verdicts([sent("a", "again"), sent("b", "again", 7)], [row(5, "again")]) == "read unread"
+    // pi took it before the second was sent, and wrote it later.
+    assert verdicts([sent("a", "again", 0, 10), sent("b", "again", 0, 20)], [row(5, "again", 15)]) == "read unread"
+    let known = sent("a", "again")
+    known.native_id = "pi:31"
+    assert verdicts([known, sent("b", "again")], [row(5, "again", 31)]) == "read unread"
+    let (_, id) = pi_proofs([sent("a", "again")], [row(5, "again", 31)])[0]
+    assert id == "pi:31"
+}
+
+test "a pi row that no delivery explains leaves the unread ones unknown" {
+    assert verdicts([sent("a", "ask")], [row(5, "rewritten by an extension")]) == "unknown"
+    assert verdicts([sent("a", "ask", 0, 20)], [row(5, "an older input", 10)]) == "unread"
+    assert verdicts([sent("a", "ask"), sent("b", "more")], [row(5, "ask"), row(9, "other")]) == "read unknown"
+    let cut = pi_row(FileRow { at: 3, text: "{\"type\":\"message\",\"message\":{\"role\":\"us" }, false)
+    assert cut is .Some(_)
+    assert pi_row(FileRow { at: 3, text: "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":\"user" }, false) is .None
+    // A person typing into an attached pi says nothing about what we sent.
+    let typed = FileRow { at: 3, text: "{\"type\":\"message\",\"id\":\"x\",\"message\":{\"role\":\"user\",\"content\":\"typed\"}}" }
+    assert pi_row(typed, true) is .None && pi_row(typed, false) is .Some(_)
+}
+
+test "an expanded pi skill proves its arguments, not text inside the skill" {
+    let open = "<skill name=\"map\" location=\"/x\">\nfind it\n</skill>\n\nnot this\n</skill>"
+    let m = sent("a", "/skill:map  the docs\n")
+    m.skill_hash = hash_text(skill_form("/skill:map  the docs\n"))
+    assert verdicts([m.clone()], [row(5, "$open\n\nthe docs")]) == "read"
+    assert verdicts([m.clone()], [row(5, "$open\n\nother docs")]) == "unknown"
+    m.skill_hash = hash_text("/skill:map")
+    assert verdicts([m.clone()], [row(5, open)]) == "read"
+    m.skill_hash = hash_text(skill_form("/skill:map a\n</skill>\n\nb"))
+    assert verdicts([m.clone()], [row(5, "$open\n\na\n</skill>\n\nb")]) == "read"
+}
+
+priv fn world_on(path: str, harness: str) -> Fleet {
+    let f = Fleet {}
+    f.now = 50
+    f.put_agent(Agent { id: "a", name: "a", dir: "/", harness: harness.clone(), born: true, transcript: path.clone(), turn: ["m"] })
+    f.put_message(Message { id: "m", n: 1, kind: .Request, to: "a", from: HUMAN, body: "ask", receipt: "uuid-1", state: .Running })
+    f
+}
+
+/// In place, as a harness appends and as an editor can overwrite.
+priv fn rewrite(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+}
+
+priv fn claude_line(id: str) -> str { "{\"type\":\"user\",\"uuid\":\"$id\",\"message\":{\"content\":\"hi\"}}\n" }
+
+test "Claude's ids are found in a rewritten transcript, and their absence there proves nothing" {
+  provide { std.sys.Host } {
+    let dir = std.r#test.TempDir.with_prefix("regent-evidence")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = dir.join("s.jsonl")?
+    rewrite(path, claude_line("before"))?
+    let f = world_on(path, "claude")
+    f.checkpoint("a", "uuid-1", "ask")?
+    let base = f.clone()
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == "unread"
+    // Claude said that it took the prompt, and died before it saved it.
+    f = base.clone()
+    f.evidence(f.agent("a")?, "uuid-1", "read", "uuid-1")?
+    f.recover_file("a", true)?
+    assert f.message("m")?.verdict == "read"
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == "unknown"
+    f.requeue("a", true)?
+    assert !f.message("m")?.continuation && f.message("m")?.state is .Queued
+    // The same length or longer, in the same inode.
+    rewrite(path, "${claude_line("uuid-1")}${claude_line("after")}")?
+    f = base.clone()
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == "read" && f.message("m")?.native_id == "uuid-1"
+    rewrite(path, "${claude_line("others")}${claude_line("after")}")?
+    f = base.clone()
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == "unknown"
+  }
+}
+
+test "a row cut short names Claude's input, and an answer cut short proves nothing" {
+    let a = Agent { name: "a", harness: "claude", dir: "/" }
+    let m = sent("x", "hi")
+    let (named, _) = proof_after(a, m, "{\"parentUuid\":\"receipt-x\",\"type\":\"assistant\",\"mess")
+    let (other, _) = proof_after(a, m, "{\"parentUuid\":\"y\",\"type\":\"assistant\",\"mess")
+    let (open, _) = proof_after(a, m, "{\"parentUuid\":\"y\",\"type\":\"user\",\"mess")
+    assert named == "read" && other == "unread" && open == "unknown"
+    a.attached = true
+    let queued = "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"<channel source=\\\"r\\\" id=\\\"receipt-x\\\">hi</channel>\"}"
+    let (left, _) = proof_after(a, m, queued)
+    let (held, _) = proof_after(a, m, queued, true)
+    let (quoted, _) = proof_after(a, m, "{\"type\":\"user\",\"message\":{\"content\":\"<channel id=\\\"z\\\">id=\\\"receipt-x\\\"</channel>\"}}")
+    assert left == "unread" && held == "read" && quoted == "unread"
+}
+
+test "a pi session is read from the checkpoint, past a line still being written then" {
+  provide { std.sys.Host } {
+    let dir = std.r#test.TempDir.with_prefix("regent-evidence")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = dir.join("s.jsonl")?
+    let old = "{\"type\":\"message\",\"id\":\"1\",\"message\":{\"role\":\"user\",\"content\":\"ask\"}}\n"
+    rewrite(path, "$old{\"type\":\"message\",\"message\":{\"role\":\"assist")?
+    let f = world_on(path, "pi")
+    f.checkpoint("a", "uuid-1", "ask")?
+    let base = f.clone()
+    let rest = "$old{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":\"user \\\"user\\\"\"}}\n"
+    rewrite(path, rest)?
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == "unread"
+    // An answer larger than one read, with a character over its edge.
+    let big = "界".repeat(700_000)
+    rewrite(path, "$rest{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":\"$big\"}}\n$old")?
+    f = base.clone()
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == "read"
+    // Text cannot tell an input in a replaced file from an earlier one.
+    rewrite(path, "${rest.replace("ask", "ASK")}$old")?
+    f = base.clone()
+    f.recover_file("a")?
+    assert f.message("m")?.verdict == ""
+  }
+}
+
+test "only a prompt from elsewhere holds a cold session, and a replaced file loses it" {
+  provide { std.sys.Host } {
+    let dir = std.r#test.TempDir.with_prefix("regent-evidence")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let path = dir.join("s.jsonl")?
+    let mine = claude_line("one")
+    rewrite(path, mine)?
+    let f = world_on(path, "claude")
+    let a = f.agent("a")?
+    a.turn = []
+    a.tip = snapshot(path)
+    f.put_agent(a)
+    f.now = now_ms()
+    let base = f.clone()
+    let title = "{\"type\":\"ai-title\",\"title\":\"user\"}\n{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\"}]}}\n"
+    rewrite(path, "$mine$title")?
+    assert f.native_ready(dir.path(), "a")? && f.agent("a")?.session == a.session
+    rewrite(path, "$mine$title${claude_line("elsewhere")}")?
+    f = base.clone()
+    assert !f.native_ready(dir.path(), "a")? && f.agent("a")?.conflict
+    // The other writer has been quiet.
+    f = base.clone()
+    f.now += 600_000
+    assert f.native_ready(dir.path(), "a")? && f.agent("a")?.born && f.alerts.len() == 1
+    rewrite(path, claude_line("two"))?
+    f = base.clone()
+    f.now += 600_000
+    f.native_ready(dir.path(), "a")?
+    assert !f.agent("a")?.born && f.agent("a")?.transcript.is_empty()
+  }
+}
+
+test "a server that lost an input it reported gets the whole input again" {
+    let f = world_on("", "codex")
+    let a = f.agent("a")?
+    a.reclaim = ["uuid-1"]
+    f.put_agent(a)
+    let m = f.message("m")?
+    m.verdict = "read"
+    m.continuation = true
+    m.state = .Queued
+    f.put_message(m)
+    let base = f.clone()
+    f.reclaimed(a, Receipts {})?
+    assert f.message("m")?.verdict == "unknown" && !f.message("m")?.continuation
+    f = base
+    f.reclaimed(a, Receipts { complete: false })?
+    assert f.message("m")?.verdict == "read" && f.message("m")?.continuation
+}
+
+priv fn hooked(body: str) -> str {
+    "<task-notification>\n<summary>Regent</summary>\n</task-notification>\n<system-reminder>\nMessages from Regent $body\n\n</system-reminder>"
+}
+
+test "a prompt that a hook delivered is found by its text, and a changed one is not unread" {
+    let a = Agent { name: "a", harness: "claude", dir: "/", attached: true }
+    let prompt = "[regent m1 from human]\nFix </system-reminder> twice\n"
+    let m = sent("x", prompt)
+    m.prompt_hash = hash_text(prompt)
+    for body in [prompt, prompt.replace("</", "&lt;/")] {
+        let row = "{\"type\":\"user\",\"uuid\":\"u\",\"message\":{\"content\":${std.json.encode(hooked(body))}}}"
+        assert proof_after(a, m, row) == ("read", "u")
+        let steer = "{\"type\":\"attachment\",\"uuid\":\"s\",\"attachment\":{\"type\":\"queued_command\",\"prompt\":${std.json.encode(hooked(body))}}}"
+        assert proof_after(a, m, steer) == ("read", "s")
+        let queued = "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":${std.json.encode(hooked(body))}}"
+        assert proof_after(a, m, queued) == ("unread", "") && proof_after(a, m, queued, true) == ("read", "")
+    }
+    let changed = "{\"type\":\"user\",\"message\":{\"content\":${std.json.encode(hooked("[regent m1 from human]\nFix"))}}}"
+    assert proof_after(a, m, changed) == ("unknown", "")
+    let typed = "{\"type\":\"user\",\"message\":{\"content\":\"What are Messages from Regent [regent m1 from human]?\"}}"
+    assert proof_after(a, m, typed) == ("unread", "")
+}
+
+test "OpenCode loses a session only when it says the session is not there" {
+    let at = "OpenCode POST /api/session/ses_a404b/"
+    assert lost_error("opencode", "${at}prompt: 404 {\"_tag\":\"SessionNotFoundError\"}")
+    assert !lost_error("opencode", "${at}prompt: 500 {\"_tag\":\"UnknownError\"}")
+    assert !lost_error("opencode", "${at}permission/p: 404 {\"_tag\":\"PermissionNotFoundError\"}")
+}

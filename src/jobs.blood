@@ -1,0 +1,185 @@
+namespace regent
+
+/// Durable work that must run outside the sole writer. Commit the plan before
+/// spawn, authenticate the process before it runs and commit its result once.
+/// A lane serializes operations on the same project or hook destination.
+@derive(std.Json)
+pub struct Job {
+    pub id: str
+    pub agent: str
+    pub lane: str
+    pub op: str
+    pub body: str
+    pub run: str = ""
+    pub pid: u64 = 0
+    pub created: u64
+    pub started: u64 = 0
+    pub ended: u64 = 0
+    pub error: str = ""
+    pub output: str = ""
+    pub principal: Principal = Principal {}
+    pub title: str = ""
+}
+
+pub fn Fleet.put_job(mut f: Fleet, job: Job) {
+    f.dirty.insert("j/${job.id}", std.json.encode(job))
+    if job.ended != 0 { f.active = [k.clone() for k in f.active if k != job.id] }
+    else if !f.active.contains(job.id) { f.active.push(job.id.clone()) }
+    f.jobs.insert(job.id.clone(), job.clone())
+}
+
+pub fn Fleet.enqueue(mut f: Fleet, agent: str, lane: str, op: str, body: str) -> str {
+    let id = "job-${f.jobs.len() + 1}"
+    f.put_job(Job { id: id.clone(), agent: agent.clone(), op: op.clone(), lane: lane.clone(), body: body.clone(), created: f.now })
+    id
+}
+
+priv fn Fleet.finish_job(mut f: Fleet, mut job: Job, response: Response) fails { Fault } {
+    job.ended = f.now
+    job.error = response.error.clone()
+    job.output = response.output.clone()
+    if job.op == "layout" { f.finish_layout(job)? }
+    else if job.op == "pr" { f.finish_review(mut job)? }
+    else if job.op == "hook" { f.finish_hook(job) }
+    else { finish_workspace(mut f, mut job)? }
+    job.body = ""
+    job.run = ""
+    f.put_job(job)
+}
+
+pub fn completed(f: Fleet, response: Response) -> Response {
+    if response.work.is_empty() { return response.clone() }
+    let done: Vec<Job> = []
+    for id in response.work {
+        let .Some(job) = f.jobs.get_view(id) else { return problem("lost job $id") }
+        if job.ended == 0 { return response.clone() }
+        done.push(job.to_owned())
+    }
+    if response.format == "create" { return creations_done(f, response.output, done) }
+    let r = response.clone()
+    r.work = []
+    for job in done {
+        if !job.error.is_empty() && job.op != "archive" { return problem(job.error) }
+        if job.op == "archive" && !job.error.is_empty() && response.format != "json" { r.output.push("\nkept workspace: ${job.error}") }
+    }
+    r
+}
+
+priv fn spawn_worker(home: str, job: Job) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
+    let cmd = captured([program()?, "_worker"])
+    let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !v.0.starts_with("REGENT_")]
+    env.push("REGENT_HOME=$home")
+    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+    env.push("REGENT_WORK_ID=${job.id}")
+    env.push("REGENT_WORK_KEY=${job.run}")
+    cmd.env = .Some(move env)
+    std.sys.in_dir(mut cmd, home)
+    let log = std.sys.Stream.File { path: "$home/logs/work.log", append: true }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: log, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true
+    })?
+    let pid = child.pid().to_u64()
+    leave(move child)?
+    pid
+}
+
+pub fn schedule_jobs(home: str, mut db: bsqlite.Database, mut f: Fleet, mut children: Vec<i32>) needs { std.sys.Host } fails { bsqlite.Error, Fault, std.sys.IoError, std.os.Errno } {
+    if f.active.is_empty() { return }
+    let lanes: Vec<str> = []
+    for key in f.active.clone() {
+        let job = f.jobs.get(key) catch { _ => fail Fault { text: "missing $key" } }
+        if lanes.contains(job.lane) { continue }
+        lanes.push(job.lane.clone())
+        if !job.run.is_empty() {
+            let heard = f.heartbeat.lookup(key) ?? job.started
+            if f.now < heard + 3000 { continue }
+            f.heartbeat.insert(key.clone(), f.now)
+            if job.pid != 0 && started_at(job.pid)? is .Some(at) && at <= job.started + 2000 { continue }
+            f.finish_job(mut job, problem("${job.op} worker exited before reporting its result"))?
+            continue
+        }
+        if f.draining { continue }
+        if job.op == "hook" || job.op == "layout" {
+            let a = f.agent(job.agent)?
+            if !a.barrier.is_empty() { continue }
+            if (a.archived && (job.op == "layout" || job.principal.event == "pre-start")) || a.checkout.state == "failed" || (job.op == "layout" && a.layout_job != job.id) {
+                f.finish_job(mut job, if job.op == "layout" { problem("workspace unavailable") } else { result("") })?
+                continue
+            }
+        }
+        if job.op == "archive" || job.op == "remove" {
+            let a = f.agent(job.agent)?
+            if !a.run.is_empty() || a.attached { continue }
+            if f.using_workspace(a) {
+                f.finish_job(mut job, problem("another Thread is using this workspace"))?
+                continue
+            }
+        }
+        job.run = new_session("claude")?
+        job.started = f.now
+        f.put_job(job)
+        reconcile(home, mut f)
+        commit(mut db, mut f, "", Response {})?
+        let launch = try spawn_worker(home, job)
+        match launch {
+            .Ok(pid) => {
+                job.pid = pid
+                children.push(pid.to_i32())
+                f.put_job(job)
+            }
+            .Err(std.sys.IoError { kind, path }) => f.finish_job(mut job, problem("$kind: $path"))?
+        }
+    }
+    reconcile(home, mut f)
+    commit(mut db, mut f, "", Response {})?
+}
+
+/// This path is separate from ordinary agent and human commands.
+pub fn worker_call(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
+    let job = f.jobs.get(c.actor) catch { _ => fail Fault { text: "no pending work" } }
+    if c.run.is_empty() || job.run != c.run || c.pid < 2 || (job.pid != 0 && job.pid != c.pid) { fail Fault { text: "work lease expired" } }
+    if job.pid == 0 { job.pid = c.pid; f.put_job(job) }
+    if c.words[0] == "_pane" {
+        let a = f.agent(job.agent)?
+        if a.layout_job != job.id { fail Fault { text: "attach was cancelled" } }
+        return result(if a.pane_job == job.id { a.pane_block.clone() } else { "waiting" })
+    }
+    if c.input.is_empty() {
+        if job.op == "layout" {
+            let a = f.agent(job.agent)?
+            let layout = std.json.decode<Layout>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid layout job" } }
+            if layout.cwd != a.dir {
+                layout.request = layout.request.replace("\"cwd\":${j(layout.cwd)}", "\"cwd\":${j(a.dir)}")
+                layout.cwd = a.dir.clone()
+                job.body = std.json.encode(layout)
+            }
+        }
+        if job.op == "hook" { prepare_hook(home, f, mut job)? }
+        return result(std.json.encode(job))
+    }
+    let report = std.json.decode<Response>(c.input) catch { std.json.Bad { .. } => fail Fault { text: "invalid work result" } }
+    f.finish_job(mut job, report)?
+    result("")
+}
+
+pub fn worker(home: str) needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
+    let call = request(["_work"])?
+    call.id = ""
+    call.actor = std.sys.Env.var("REGENT_WORK_ID") ?? ""
+    call.run = std.sys.Env.var("REGENT_WORK_KEY") ?? ""
+    let link = Link { home: home.clone(), call }
+    let raw = link.call_daemon("_work", "")?
+    let job = std.json.decode<Job>(raw) catch { std.json.Bad { .. } => fail Fault { text: "invalid job" } }
+    let r = try {
+        match job.op {
+            "layout" => open_layout(home, job, link)?
+            "pr" => read_pulls(job)?
+            "hook" => run_hook(home, job)?
+            _ => run_workspace(home, job)?
+        }
+    } catch {
+        Fault { text } => problem(text)
+        std.sys.IoError { kind, path } => problem("$kind: $path")
+    }
+    let _ = link.call_daemon("_work", std.json.encode(r))?
+}

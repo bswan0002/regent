@@ -2,9 +2,10 @@
 
 Before you install Regent, you need these:
 
-- Node 24.15 or later, with npm.
-- [Rex](https://superlogical.com/rex) 1.0.0 or later, the terminal multiplexer that your agents' TUIs open in.
-- At least one [harness](../reference/glossary.md#harness): Claude Code, pi, Codex, or OpenCode.
+- macOS 15 or later on Apple silicon, or Linux with glibc 2.31 or later. On Linux, the processor is x86-64-v3, or arm64 from Armv8.2, such as Graviton2 or Raspberry Pi 5.
+- npm, to install Regent. Claude Code Threads also need Node 20 or later.
+- [Rex](https://superlogical.com/rex), the terminal multiplexer that your agents' TUIs open in.
+- At least one [harness](../reference/glossary.md#harness), on your PATH and signed in: Claude Code, pi, Codex, or OpenCode.
 
 Install Regent from its latest release:
 
@@ -14,51 +15,57 @@ npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
 
 Then [set up your first project](/get-started/first-thread) with `regent init`. If you use Claude Code, it also installs Regent's plugin for it.
 
+::: warning If you used version 0.12 or earlier
+This version replaces the earlier `regent` command and starts fresh. It doesn't read the earlier version's Threads or settings, and leaves both where they are.
+:::
+
 ## Upgrade
 
-Run the install command again. The next `regent` command restarts the [daemon](../reference/glossary.md#daemon) on the new build. If a Thread is busy, Regent leaves the daemon running and tells you what to run when you're ready.
+Run the install command again. The next `regent` command restarts the [daemon](../reference/glossary.md#daemon) on the new build. If a Thread is busy, Regent leaves the daemon running and tells you so. Run `regent daemon restart` when you're ready.
 
-To install a specific version, put it in the URL twice. For version 0.1.0:
+To install a specific version, or any prerelease, put the version in the URL twice. For version 1.0.0:
 
 ```sh
-npm i -g https://github.com/bswan0002/regent/releases/download/v0.1.0/regent-0.1.0.tgz
+npm i -g https://github.com/bswan0002/regent/releases/download/v1.0.0/regent-1.0.0.tgz
 ```
 
 ## Run a commit of main
 
-To run Regent ahead of its releases, build a commit of its repository into a managed install. The build needs git and [Vite+](https://viteplus.dev/guide/) (`vp`).
+To run Regent ahead of its releases, build a commit of its repository into a managed install. The build needs Git, curl, and Clang 16 or later.
 
 ```sh
 regent upgrade          # the latest main; or name a branch, tag, or commit
 ```
 
-It builds into `~/.local/share/regent`, makes that build live, and restarts the daemon onto it. Point your PATH and Claude Code at the install's `current` link, so each later `regent upgrade` moves them too:
+It builds into `~/.local/share/regent-blood`, makes that build live, and restarts the daemon onto it. Point your PATH and Claude Code at the install's `current` link, so each later `regent upgrade` moves them too:
 
 ```sh
-ln -sfn ~/.local/share/regent/current/bin/regent.js ~/.local/bin/regent
-claude plugin marketplace add ~/.local/share/regent/current
+ln -sfn ~/.local/share/regent-blood/current/regent ~/.local/bin/regent
+claude plugin marketplace add ~/.local/share/regent-blood/current
 ```
 
-Earlier builds stay installed. `regent upgrade <commit>` switches back to one without building it again.
+Regent keeps the last three builds. `regent upgrade <commit>` switches back to one without building it again.
 
 ## Uninstall
 
-```sh
-regent daemon stop
-npm uninstall -g regent
-```
-
-If you ran `regent upgrade`, also delete `~/.local/share/regent` and the `regent` link you made to it.
-
-If you use Claude Code, also remove Regent's plugin:
+If you use Claude Code, remove Regent's plugin:
 
 ```sh
 claude plugin uninstall regent@regent
 claude plugin marketplace remove regent
 ```
 
-Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.local/state/regent` and `~/.config/regent`, or the directories you set in `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR`.
+Then stop the daemon and remove Regent:
+
+```sh
+regent daemon stop
+npm uninstall -g regent
+```
+
+If you ran `regent upgrade`, run `regent uninstall --yes` before the last command. It removes the builds. Then delete the `regent` link you made to them.
+
+Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.regent-blood` and `~/.config/regent-blood`, or the directories you set in `REGENT_HOME` and `REGENT_CONFIG_DIR`.
 
 ## Work on Regent itself
 
-To run Regent from a clone, follow the [development setup in the README](https://github.com/bswan0002/regent#development).
+To run Regent from a clone, see [Develop in the README](https://github.com/bswan0002/regent#develop).

@@ -1,15 +1,9 @@
-# Based on bitshelf's .github/workflows/docs.yml (pinned actions; one concurrency group per
-# event). Deviations from bitshelf, each with its reason:
-# - Every push to main deploys. bitshelf deploys only from a manual dispatch with `deploy`
-#   checked, because its site documents releases; regent's site documents main.
-# - A manual dispatch always deploys, so it has no `deploy` input. It redeploys main by hand.
-# - Setup is checkout and setup-vp at ci.yml's pins, in place of setup-node with npm and the
-#   Rust toolchain: regent installs with pnpm through Vite+, and its build needs no Rust.
-# - Concurrency is per job. Builds keep bitshelf's per-event groups. Deploys share one group and
-#   never cancel, as in GitHub's starter Pages workflow: a cancelled deploy can leave Pages
-#   half-updated, and a push deploy and a manual deploy must not race.
-# - `ubuntu-24.04` and a 15-minute build timeout, as in ci.yml; bitshelf uses `ubuntu-22.04`
-#   and no timeout.
+# Builds the site in docs/user, and deploys it to GitHub Pages from main.
+# - Every push to main deploys, and so does a manual dispatch on main. A pull request that
+#   changes the site only builds it.
+# - The site is an npm project of its own, so nothing here installs or builds Regent.
+# - Concurrency is per job. Builds have a group for each event and ref. Deploys share one group
+#   and never cancel: a cancelled deploy can leave Pages half-updated.
 # The custom domain comes from docs/user/public/CNAME, which the build copies to the site root.
 name: Docs
 
@@ -17,6 +11,11 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    paths:
+      - docs/user/**
+      - docs/commands.md
+      - .github/workflows/docs.yml
   workflow_dispatch:
 
 permissions:
@@ -25,37 +24,43 @@ permissions:
 jobs:
   build:
     concurrency:
-      # Separate groups so a push build can never cancel a manual dispatch.
-      group: pages-build-${{ github.event_name }}
-      cancel-in-progress: ${{ github.event_name == 'push' }}
+      group: pages-build-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: docs/user
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
-      - name: Setup Vite+
-        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
-        env:
-          VP_DOWNLOAD_TIMEOUT: "120"
+      - name: Setup Node
+        uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
         with:
-          node-version-file: .node-version
-          cache: true
-          run-install: true
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/user/package-lock.json
 
-      - name: Build docs site
-        run: vp run docs:build
+      - name: Install
+        run: npm ci
+
+      - name: Build the site and check its links
+        run: npm run build
 
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
 
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           path: docs/user/.vitepress/dist
 
   deploy:
     needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     concurrency:
       group: pages-deploy
       cancel-in-progress: false

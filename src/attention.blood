@@ -1,0 +1,259 @@
+namespace regent
+
+/// The origin of an event survives asynchronous delivery. A hook inherits the
+/// first event's cap and increases its depth, including across daemon restarts.
+@derive(std.Json)
+pub struct Principal {
+    pub by: str = ""
+    pub owner: str = ""
+    pub event: str = ""
+    pub depth: u64 = 0
+    pub cap: str = ""
+}
+
+@derive(std.Json)
+pub struct Life {
+    pub event: str
+    pub agent: str
+    pub cause: Principal
+    pub request: str = ""
+    pub attention: str = ""
+    pub extra: str = ""
+}
+
+@derive(std.Json)
+pub struct Alert {
+    pub id: str = ""
+    pub key: str
+    pub kind: str
+    pub thread: str
+    pub summary: str
+    pub how: str
+    pub action: str = ""
+    pub request: str = ""
+    pub created: u64 = 0
+    pub seen: u64 = 0
+    pub resolved: u64 = 0
+    pub sticky: bool = false
+}
+
+pub fn Fleet.watch_agent(mut f: Fleet, a: Agent) {
+    if a.once { return }
+    let .Some(before) = f.agents.get_view(a.id) else {
+        f.events.push(Life { event: "pre-start", agent: a.id.clone(), cause: f.cause.clone() })
+        f.events.push(Life { event: "post-create", agent: a.id.clone(), cause: f.cause.clone() })
+        return
+    }
+    if !before.archived && a.archived { f.events.push(Life { event: "post-archive", agent: a.id.clone(), cause: f.cause.clone() }) }
+    if a.attached == before.attached { return }
+    let name = if a.attached { "attach" } else { "detach" }
+    let cause = if a.attached { a.attached_cause.clone() } else { before.detached_cause.clone() }
+    let block = if a.attached { a.block.clone() } else { before.block.clone() }
+    let extra = "{\"requestedBy\":${j(a.attached_by)},\"origin\":${or_null(a.origin_block)},\"block\":${or_null(block)},\"detachedBy\":${or_null(a.detached_by)}}"
+    f.events.push(Life { event: "post-$name", agent: a.id.clone(), cause: cause.clone(), extra: extra.clone() })
+    for id in f.agents.keys_view() {
+        if f.agents.get_view(id) is .Some(child) && !child.archived && child.parent == a.id && !child.once {
+            f.events.push(Life { event: "post-parent-$name", agent: id.clone(), cause: cause.clone(), extra: extra.clone() })
+        }
+    }
+}
+
+pub fn or_null(value: str) -> str { if value.is_empty() { "null" } else { j(value) } }
+pub fn optional_block(block: str) -> str { if block.is_empty() { "null" } else { "{\"block\":${j(block)}}" } }
+
+pub fn Fleet.watch_message(mut f: Fleet, m: Message) {
+    if !(m.kind is .Request) || m.to == HUMAN { return }
+    if f.agents.get_view(m.to) is .Some(a) && a.once { return }
+    let name = if f.messages.get_view(m.id) is .Some(prev) {
+        if prev.state.is_open() && !m.state.is_open() { "post-request-end" } else { return }
+    } else { "post-request-start" }
+    f.events.push(Life { event: name, agent: m.to.clone(), request: m.id.clone(), cause: f.cause.clone() })
+}
+
+priv fn Fleet.save_alert(mut f: Fleet, item: Alert) {
+    f.dirty.insert("alert/${item.id}", std.json.encode(item))
+    if item.resolved == 0 { f.opened.insert(item.key.clone(), item.id.clone()) }
+    else { let _ = f.opened.remove(item.key) }
+    f.alerts.insert(item.id.clone(), item.clone())
+}
+
+pub fn Fleet.notice(mut f: Fleet, item: Alert) {
+    if f.opened.lookup(item.key) is .Some(id) {
+        let .Some(open) = f.alerts.get_view(id) else { return }
+        if open.summary == item.summary && open.action == item.action && open.how == item.how { return }
+        let changed = open.to_owned()
+        changed.summary = item.summary.clone()
+        changed.action = item.action.clone()
+        changed.how = item.how.clone()
+        changed.seen = 0
+        f.save_alert(changed)
+        return
+    }
+    let next = item.clone()
+    next.id = "attention-${f.alerts.len() + 1}"
+    next.created = f.now
+    f.save_alert(next)
+    f.events.push(Life { event: "post-attention", agent: next.thread.clone(), cause: f.cause.clone(), request: next.request.clone(), attention: next.id.clone() })
+}
+
+pub fn Fleet.resolve_notice(mut f: Fleet, key: str) {
+    let .Some(id) = f.opened.lookup(key) else { return }
+    let .Some(current) = f.alerts.get_view(id) else { return }
+    let item = current.to_owned()
+    item.resolved = f.now
+    f.save_alert(item)
+}
+
+pub fn Fleet.see(mut f: Fleet, id: str) fails { Fault } {
+    let item = f.alerts.get(id) catch { _ => fail Fault { text: "unknown attention item $id" } }
+    if item.seen == 0 { item.seen = f.now; f.save_alert(item) }
+}
+
+priv fn elapsed(now: u64, then: u64, delay: u64) -> bool { now >= then && now - then >= delay }
+
+/// Reconcile observations with existing items. Repeated observations neither
+/// mark an item new nor run its hook twice. History survives resolution.
+pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
+    let items = account_alerts(f, cfg)
+    for id in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(id) else { continue }
+        if a.checkout.state == "kept" || a.checkout.state == "failed" || (a.archived && !a.checkout.reason.is_empty()) {
+            items.push(Alert { key: "workspace/$id", kind: "workspace", thread: id.clone(), summary: a.checkout.reason.clone(), how: "inspect ${a.dir}, then workspace rm $id or unarchive $id" })
+        }
+        if a.archived { continue }
+        if a.conflict {
+            items.push(Alert { key: "held/$id", kind: "session-held", thread: id.clone(), summary: "${a.name} is paused because its session file changed", how: "check for another writer, then send $id a message to open a fresh session" })
+        }
+        for p in a.approvals {
+            items.push(Alert { key: "approval/${p.id}", kind: "approval", thread: id.clone(), action: p.id.clone(), summary: "${p.tool}: ${p.detail}", how: "approve ${p.id} or deny ${p.id} [reason]" })
+        }
+        if a.stopped && a.failed_resumes >= 3 {
+            items.push(Alert { key: "limit-loop/$id", kind: "usage-limit-loop", thread: id.clone(), summary: a.stop_reason.clone(), how: "send a message to try again" })
+        }
+        if !a.layout_failure.is_empty() {
+            items.push(Alert { key: "layout/$id", kind: "attach", thread: id.clone(), summary: a.layout_failure.clone(), how: "check attach $id --dry-run, then retry" })
+        }
+        if !a.blocked.is_empty() {
+            items.push(Alert { key: "directory/$id", kind: "directory", thread: id.clone(), summary: a.blocked.clone(), how: "restore ${a.dir}, or archive $id" })
+        }
+        if !a.trouble.is_empty() && !a.stopped && !a.diagnostic.is_empty() {
+            let kind = a.diagnostic.clone()
+            items.push(Alert { key: "failure/$id", kind, thread: id.clone(), summary: a.trouble.clone(), how: "check show $id, then send another message" })
+        }
+        if a.attached && !a.shared() && !a.turn.is_empty() && !a.begun && !a.busy && elapsed(f.now, a.last, 5000) {
+            items.push(Alert { key: "adapter/$id", kind: "adapter", thread: id.clone(), request: a.turn[0].clone(),
+                summary: "${a.name}'s TUI has not acknowledged ${a.turn[0]}", how: "check the adapter with doctor or detach $id" })
+        }
+        let delay = if a.using_tool { cfg.tool_ms } else { cfg.silent_ms }
+        if !a.turn.is_empty() && (!a.attached || (a.shared() && a.begun)) && !a.stopped && a.approvals.is_empty() && elapsed(f.now, a.last, delay) {
+            let activity = if a.using_tool { "tool ${clip(a.activity, 60)}" } else { "turn" }
+            items.push(Alert { key: "silent/$id", kind: "turn-silent", thread: id.clone(), request: f.serving(id) catch { Fault { .. } => "" }, summary: "${a.name}'s $activity went quiet", how: "peek $id, attach $id or stop $id" })
+        }
+    }
+    for mid in f.pending {
+        let .Some(m) = f.messages.get_view(mid) else { continue }
+        if m.due > f.now || f.batch_open(m) { continue }
+        let id = if m.to == HUMAN { m.from.clone() } else { m.to.clone() }
+        let start = if m.due > m.created { m.due } else { m.created }
+        let label = if m.summary.is_empty() { clip(m.body, 200) } else { m.summary.clone() }
+        let gated = f.agents.get_view(m.to) is .Some(parent) && !parent.approvals.is_empty()
+        if m.question && (m.to == HUMAN || m.held || gated || elapsed(f.now, start, cfg.question_ms)) {
+            items.push(Alert { key: "question/$mid", kind: "question", thread: m.from.clone(), summary: label, action: mid.clone(), request: mid.clone(), how: "answer $mid TEXT" })
+        } else if m.to == HUMAN && m.state is .Queued {
+            items.push(Alert { key: "mail/$mid", kind: "message", thread: id, summary: label, action: mid.clone(), request: if m.kind is .Request { mid.clone() } else { "" }, how: if m.kind is .Request { "answer $mid TEXT" } else { "open inbox" } })
+        } else if f.agents.get_view(id) is .Some(a) && !a.archived && !a.stopped {
+            if m.held && (!a.conflict || f.wakes_left(a) == 0) {
+                items.push(Alert { key: "budget/$id", kind: "budget", thread: id.clone(), summary: "${a.name} spent its wake budget", how: "budget $id --reset or speak to ${a.name}" })
+            } else if m.kind is .Request && !m.question && !f.cut_off(m) && a.turn.is_empty() && !a.busy && a.holding.is_empty() && !a.once && !m.held && elapsed(f.now, start, cfg.request_ms) {
+                items.push(Alert { key: "request/$mid", kind: "request-stalled", thread: id, summary: label, request: mid.clone(), action: mid.clone(), how: "inspect requests $mid or cancel $mid" })
+            }
+        }
+    }
+    let still: Map<str, bool> = Map.new()
+    for item in items { still.insert(item.key.clone(), true); f.notice(item) }
+    for key in f.opened.keys_view().to_vec() {
+        if still.contains(key) { continue }
+        let .Some(id) = f.opened.lookup(key) else { continue }
+        if f.alerts.get_view(id) is .Some(item) && !item.sticky { f.resolve_notice(key) }
+    }
+}
+
+priv fn priority(kind: str) -> u64 {
+    match kind { "approval" => 0, "question" => 1, "message" => 2, _ => 3 }
+}
+
+pub fn Fleet.attention(f: Fleet, all: bool) -> Vec<Alert> {
+    let items: Vec<Alert> = []
+    for id in f.alerts.keys_view() {
+        let .Some(item) = f.alerts.get_view(id) else { continue }
+        if all || item.resolved == 0 { items.push(item.to_owned()) }
+    }
+    items.sort_by_key { item => (if item.resolved == 0 { 0u64 } else { 5u64 }) + priority(item.kind) }
+    items
+}
+
+/// The daemon calls this before each command and each pass, so an edit reaches Threads that
+/// already exist. A broken file means the defaults.
+pub fn configure(home: str, mut f: Fleet) needs { std.sys.Env, std.sys.Fs } {
+    let cfg = settings_or_defaults(home)
+    f.wake_budget = cfg.budget
+    f.idle_ms = cfg.idle_ms
+    f.limit_fallback = cfg.fallback_ms
+    f.resume_limits = cfg.resume
+}
+
+priv fn settings_or_defaults(home: str) -> Settings needs { std.sys.Env, std.sys.Fs } {
+    read_settings(home) catch { Fault { .. } => Settings { source: Table { origin: "defaults" } } }
+}
+
+pub fn reconcile(home: str, mut f: Fleet) needs { std.sys.Env, std.sys.Fs } {
+    if f.dirty.is_empty() && (f.pending.is_empty() || f.now < f.audited + 250) { return }
+    f.audited = f.now
+    let cfg = settings_or_defaults(home)
+    f.inspect(cfg)
+    post_events(home, mut f, cfg)
+}
+
+
+/// Only actionable failures raise attention. Transient and unclassified provider
+/// errors still reach the requester and remain visible in turn history.
+priv fn failure_kind(harness: str, signal: str, detail: str) -> str {
+    if harness == "pi" {
+        let lower = std.text.lower(detail)
+        for token in ["insufficient_quota", "out of budget", "quota exceeded", "billing"] {
+            if lower.contains(token) { return "billing" }
+        }
+        return ""
+    }
+    match signal {
+        "billing_error" | "apiKeySpendLimitExceeded" | "projectSpendLimitExceeded" | "organizationSpendLimitExceeded" |
+        "workspace_owner_credits_depleted" | "workspace_member_credits_depleted" |
+        "provider.budget-limit" | "provider.model-budget-limit" | "provider.quota" => "billing"
+        "authentication_failed" | "oauth_org_not_allowed" | "account_on_hold" | "verification_required" |
+        "cloud_credential_error" | "unauthorized" | "provider.auth" | "provider.go-access" => "credentials"
+        "model_not_found" | "invalid_request" | "max_output_tokens" | "contextWindowExceeded" | "modelNotFound" |
+        "badRequest" | "provider.invalid-request" | "provider.invalid-output" | "provider.content-filter" | "provider.no-route" => "thread"
+        _ => if harness == "opencode" && (signal.contains("context") || signal.contains("model") || signal.contains("invalid") || signal.contains("request")) { "thread" } else { "" }
+    }
+}
+
+pub fn Fleet.turn_failure(mut f: Fleet, a: Agent, signal: str, detail: str) {
+    let kind = failure_kind(a.harness, signal, detail)
+    let summary = clip(if signal.is_empty() { detail.clone() } else { "$signal $detail" }, 400)
+    if kind == "thread" {
+        f.notice(Alert { key: "turn/${a.id}", kind: "turn-failed", thread: a.id.clone(), summary, sticky: true,
+            how: "check this Thread's model and settings, then send a message" })
+    } else if !kind.is_empty() && !a.account.is_empty() {
+        let key = "account/$kind/${a.account}"
+        if f.opened.contains(key) { return }
+        f.notice(Alert { key, kind: "account-blocked", thread: a.id.clone(), summary: "$kind on ${a.account}. $summary", sticky: true,
+            how: if kind == "billing" { "check this account's billing" } else { "sign in to this account again" } })
+    }
+}
+
+pub fn Fleet.recovered(mut f: Fleet, a: Agent) {
+    f.resolve_notice("turn/${a.id}")
+    f.resolve_notice("swap/${a.id}")
+    for kind in ["credentials", "billing"] { f.resolve_notice("account/$kind/${a.account}") }
+    f.lift(a.account, true)
+}

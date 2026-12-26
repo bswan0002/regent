@@ -4,11 +4,11 @@ A project is the code a group of [Threads](../reference/glossary.md#thread) work
 
 ## A project is a file
 
-Each project is one file, `projects/<name>.toml`, in Regent's config directory (`~/.config/regent` by default). It names the root directory, any other repos, and defaults such as [harness](../reference/glossary.md#harness) and model. `regent project add` declares the repository you're in. [Config files](../reference/config.md) lists every key.
+Each project is one file, `projects/<name>.toml`, in Regent's config directory (`~/.config/regent-blood` by default). It names the root directory, any other repos, and defaults such as [harness](../reference/glossary.md#harness) and model. `regent project add` declares the repository you're in. [Config files](../reference/config.md) lists every key.
 
 A project whose file has a mistake is disabled, and commands run against it name the problem.
 
-Rename a project with `regent project rename`, which moves its Threads too; a file renamed by hand leaves them behind.
+Rename a project with `regent project rename`, which moves its Threads too; a file renamed by hand leaves them behind until you run it.
 
 ## Regent finds the project from where you are
 
@@ -18,7 +18,7 @@ A bare Thread name means a Thread of the project that holds your current directo
 
 Run `regent create` outside every project, and the Thread belongs to no project. It runs in that directory for life, and archiving never touches it. Only global [roles](../reference/glossary.md#role), limits, and [hooks](../reference/glossary.md#hook) apply.
 
-Address one as `:name`. `regent list` shows `~` as its project.
+Address one as `:name`. `regent list` leaves its project blank.
 
 Regent never recreates a missing directory: the Thread waits for it, with an [attention item](../reference/glossary.md#attention-item).
 
@@ -54,7 +54,7 @@ Archiving a Thread removes its isolated workspace only if no live Thread works t
 | Remove a project once it's archived    | `regent project rm <name>`                             |
 | Give a Thread its own workspace        | `regent create --isolation isolated <task>`            |
 | Work on a branch that already exists   | `regent create --isolation isolated --branch <branch>` |
-| Remove a workspace that archiving kept | `regent workspace rm <thread>`                         |
-| Remove it even with unsaved work       | `regent workspace rm <thread> --force`                 |
+| Remove a workspace that archiving kept | `regent workspace rm <id>`                             |
+| Remove it even with unsaved work       | `regent workspace rm <id> --force`                     |
 
 `--force` deletes uncommitted files for good, and keeps the branch.

@@ -1,0 +1,324 @@
+namespace regent
+
+// Keep results, order, command targets and query together. A new arrival can
+// add the last row, but can't move the option under a user's cursor.
+pub struct Choice {
+    pub file: u64 = 0
+    pub action: str
+    pub title: str
+    pub target: str = ""
+    pub aliases: str = ""
+    pub group: str = "Commands"
+    pub project: str = ""
+}
+
+pub struct Palette {
+    pub files: Vec<EditFile> = []
+    pub entries: Vec<Choice> = []
+    pub matches: Vec<Choice> = []
+    pub query: TextBox = TextBox {}
+    pub scope: str = ""
+    pub all: bool = false
+    pub more: u64 = 0
+    pub at: u64 = 0
+    pub top: u64 = 0
+}
+
+pub fn Palette.add(mut p: Palette, action: str, title: str, aliases: str, target: str) {
+    p.entries.push(Choice { action: action.clone(), title: title.clone(), aliases: aliases.clone(), target: target.clone() })
+}
+
+/// What an entry is called. A command goes by its title, with or without what it applies to, and
+/// by its aliases. A Thread goes by its name alone.
+priv fn Choice.names(c: Choice) -> Vec<str> {
+    let head = c.title.split("  ")[0].lower()
+    if c.action == "open" { return [head] }
+    let names = [c.title.lower(), head]
+    for alias in c.aliases.lower().split(" ") { names.push(alias.clone()) }
+    names
+}
+
+priv fn starts_word(name: str, word: str) -> bool {
+    let at = 0u64
+    loop {
+        at = name.find_from(word, at) catch { NotFound { .. } => return false }
+        if at == 0 { return true }
+        let c = name.byte(at - 1)
+        if !(c >= 128 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { return true }
+        at = name.floor_char_boundary(at) + 1
+        while at < name.len() && !name.is_char_boundary(at) { at += 1 }
+    }
+}
+
+/// How well a query names an entry, 0 the best: its whole name, its start, the starts of its words,
+/// anywhere in it, then anywhere in what else is known of it.
+priv fn Choice.rank(c: Choice, query: str) -> Option<u64> {
+    let names = c.names()
+    if names.contains(query) { return .Some(0) }
+    if names.any({ n => n.starts_with(query) }) { return .Some(1) }
+    let words = [w.clone() for w in query.split(" ") if !w.is_empty()]
+    if words.all({ w => names.any({ n => starts_word(n, w) }) }) { return .Some(2) }
+    if words.all({ w => names.any({ n => n.contains(w) }) }) { return .Some(3) }
+    let all = "${c.title} ${c.aliases}".lower()
+    if words.all({ w => all.contains(w) }) { .Some(4) } else { .None }
+}
+
+pub fn Palette.thread(mut p: Palette, t: Status, group: str) {
+    let place = if t.project.is_empty() { "" } else { "    ${t.project}" }
+    let state = if !t.approvals.is_empty() { "approval" } else { t.turn_state.clone() }
+    p.entries.push(Choice {
+        action: "open", target: t.id.clone(), title: "${t.name}$place    $state", project: t.project.clone(),
+        group: group.clone(), aliases: "${t.role} ${t.harness} ${t.id} ${t.first_line}"
+    })
+}
+
+pub fn Palette.search(mut p: Palette) {
+    let typed = p.query.current.text.trim()
+    let commands = typed.starts_with(">")
+    let query = if commands { typed[1..].trim() } else { typed.clone() }
+    let visible: Vec<Choice> = []
+    for entry in p.entries {
+        if entry.action == "open" {
+            if commands || (!p.all && !p.scope.is_empty() && entry.project != p.scope) { continue }
+            if query.is_empty() && entry.group == "Threads" { continue }
+        }
+        visible.push(entry.clone())
+    }
+    p.matches = []
+    if query.is_empty() { p.matches = visible }
+    else {
+        // Scattered letters count only after every plain match, and in a name before the rest.
+        let typed = query.lower()
+        let hits: Vec<(u64, u64)> = []
+        let left: Vec<u64> = []
+        for i in 0..visible.len() {
+            if visible[i].rank(typed) is .Some(rank) { hits.push((rank, i)) } else { left.push(i) }
+        }
+        let matcher = fuzzy.Matcher.new(.Insensitive)
+        let names = [if visible[i].action == "open" { visible[i].names()[0].clone() } else { visible[i].title.clone() } for i in left]
+        let named: Vec<u64> = []
+        for found in matcher.rank_lines(query, names, 200, .Fuzzy) {
+            hits.push((5, left[found.index]))
+            named.push(left[found.index])
+        }
+        let lines = ["${visible[i].title} ${visible[i].aliases}" for i in left]
+        for found in matcher.rank_lines(query, lines, 200, .Fuzzy) {
+            if !named.contains(left[found.index]) { hits.push((6, left[found.index])) }
+        }
+        // Between equals, a Thread comes before a command about it.
+        for rank in 0..7 {
+            for thread in [true, false] {
+                for (at, i) in hits {
+                    if at == rank && (visible[i].action == "open") == thread { p.matches.push(visible[i].clone()) }
+                }
+            }
+        }
+    }
+    p.at = 0
+    p.top = 0
+}
+
+priv fn Palette.first(p: Palette, query: str) -> str {
+    let q = p.clone()
+    q.query.current.text = query.clone()
+    q.search()
+    if q.matches.is_empty() { "" } else { q.matches[0].title.clone() }
+}
+
+test "a name outranks whatever else a query matches" {
+    let p = Palette {}
+    p.add("view", "Open Inbox  i", "questions messages approvals", "")
+    p.add("chat", "Chat    lead  C", "conversation", "a1")
+    p.add("quit", "Quit  q", "exit close", "")
+    // This directory holds the letters of the query below, in order and close together.
+    let dir = "/tmp/regent-e2e.tlC0tr/palette"
+    p.edit("Edit global config", EditFile { path: "$dir/config/config.toml", scope: "global" })
+    p.edit("Edit workspace .regent.toml    lead", EditFile { path: "$dir/one/.regent.toml", scope: "workspace" })
+    for (id, name, line) in [("a1", "lead", "fix the quit key"), ("a2", "caterpillar", "read the lead's inbox"), ("a3", "exit-codes", ""), ("a4", "misled", "")] {
+        p.entries.push(Choice { action: "open", target: id.clone(), title: "$name    one    idle", project: "one", group: "Threads", aliases: "worker none $id $line" })
+    }
+    assert p.first("ctplr") == "caterpillar    one    idle"
+    assert p.first("lead") == "lead    one    idle"
+    assert p.first("chat lead") == "Chat    lead  C"
+    assert p.first("quit") == "Quit  q" && p.first("exit") == "Quit  q"
+    assert p.first("inbox") == "Open Inbox  i"
+    assert p.first("codes") == "exit-codes    one    idle"
+    assert p.first("config") == "Edit global config" && p.first("config.toml") == "Edit global config"
+    assert p.first("led") == "misled    one    idle"
+    assert p.first("worker the lead's") == "caterpillar    one    idle"
+    assert p.first("tlC0tr/palette") == "" && p.first(">ctplr") == ""
+}
+
+pub fn App.visit(mut app: App, id: str) {
+    let recent: Vec<str> = [id.clone()]
+    for old in app.recent { if id != old && recent.len() < 20 { recent.push(old.clone()) } }
+    app.recent = recent
+}
+
+pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
+    let p = Palette { scope: if app.explicit.is_empty() { app.frame.scope.clone() } else { app.explicit.clone() } }
+    if keep { p.query = app.palette.query.clone(); p.all = app.palette.all }
+    let seen: Vec<str> = []
+    for a in app.frame.alerts {
+        if a.resolved != 0 || seen.contains(a.thread) { continue }
+        if app.frame.thread(a.thread) is .Some(t) && t.state != "archived" {
+            p.thread(t, "Waiting")
+            seen.push(a.thread.clone())
+        }
+    }
+    for id in app.recent {
+        if seen.contains(id) { continue }
+        if app.frame.thread(id) is .Some(t) && t.state != "archived" {
+            p.thread(t, "Recent")
+            seen.push(id.clone())
+        }
+    }
+    if app.inbox { p.add("view", "Open Fleet  i", "tree threads", "") }
+    else { p.add("view", "Open Inbox  i", "questions messages approvals", "") }
+    if app.current() is .Some(row) {
+        if app.frame.thread(row.thread) is .Some(t) && t.state != "archived" {
+            let name = t.name.clone()
+            p.add("chat", "Chat    $name  C", "conversation", t.id)
+            p.add("menu", "Menu    $name  m", "layouts actions", t.id)
+            let open = if t.mode == "attached" { "Focus" } else { "Attach" }
+            p.add("attach", "$open    $name  o", "native terminal", t.id)
+            if !app.frame.waits_on(t.id).is_empty() { p.add("cancel", "Cancel oldest wait    $name  c", "command", app.frame.waits_on(t.id)[0].id) }
+            p.add("archive", "Archive…    $name  X", "close", t.id)
+            p.add("move", "Move Thread…    $name  M", "reorder parent", t.id)
+        }
+        if app.inbox && app.frame.item(row.key) is .Some(a) {
+            if a.kind == "message" && a.resolved == 0 { p.add("read", "Mark Message read  x", "", a.id) }
+            if a.kind == "budget" { p.add("budget", "Reset Wake budget  b", "", a.id) }
+            p.add("reply", if a.kind == "question" { "Answer question  r" } else { "Reply  r" }, "message", a.id)
+        }
+    }
+    p.add("next", "Select next Thread that needs you  n", "attention", "")
+    p.add("scope", if app.scope().is_empty() { "Show this project  p" } else { "Show all projects  p" }, "scope", "")
+    p.add("archive-view", if app.inbox { "Toggle read Messages  a" } else { "Toggle archived Threads  a" }, "show hide", "")
+    p.add("refresh", "Refresh pull requests  R", "github", "")
+    if app.offline { p.add("retry", "Reconnect to the daemon  r", "retry lost", "") }
+    if app.call.actor == HUMAN {
+        p.add("settings", "Settings", "preferences", "")
+        p.add("open-pref", "Setting   Enter opens", "return key chat attach", "")
+        p.add("click-pref", "Setting   Click", "mouse", "")
+        p.add("hint-pref", "Setting   Shortcut hints", "footer keys", "")
+        app.config_files(mut p)
+    }
+    p.add("keys", "Keyboard shortcuts  ?", "help bindings", "")
+    p.add("quit", "Quit  q", "exit close", "")
+    for t in app.frame.rows {
+        if !seen.contains(t.id) && t.state != "archived" { p.thread(t, "Threads") }
+    }
+    p.search()
+    app.palette = p
+    app.menu = Panel { kind: "palette" }
+    app.notice = ""
+}
+
+pub fn App.palette_tick(mut app: App) {
+    if app.menu.kind != "palette" { return }
+    let p = app.palette
+    let new: Vec<str> = []
+    let known = [e.target.clone() for e in p.entries if e.group == "Waiting"]
+    let typed = p.query.current.text.trim()
+    for a in app.frame.alerts {
+        if a.resolved > 0 || known.contains(a.thread) || new.contains(a.thread) { continue }
+        let .Some(t) = app.frame.thread(a.thread) else { continue }
+        if !p.all && !p.scope.is_empty() && p.scope != t.project { continue }
+        new.push(a.thread.clone())
+    }
+    app.palette.more = if typed.is_empty() { new.len() } else { 0u64 }
+}
+
+pub fn App.draw_palette(app: App, mut screen: terminal.Screen) {
+    terminal.clear(mut screen.grid)
+    let p = app.palette
+    let scope = if p.all || p.scope.is_empty() { "All projects" } else { p.scope.clone() }
+    paint(mut screen, 0, " Search  ${p.query.current.caret()}", 6, true)
+    paint(mut screen, 1, " $scope    Tab scope    > commands    Esc close", 8, false)
+    let n = p.matches.len() + if p.more == 0 { 0u64 } else { 1u64 }
+    if n == 0 { paint(mut screen, 2, " No matches", 8, false) }
+    for i in p.top..std.num.min(n, p.top + offset(app.lines, 3)) {
+        let active = p.at == i
+        let cursor = if active { ">" } else { " " }
+        let line = if i == p.matches.len() { "Show ${p.more} new results" }
+            else { "${p.matches[i].group}    ${p.matches[i].title}" }
+        paint(mut screen, 2+i-p.top, " $cursor $line", 255, active)
+    }
+    paint(mut screen, offset(app.lines, 1), " ${app.notice}", 3, false)
+}
+
+priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let i = app.palette.at
+    if i == app.palette.matches.len() && app.palette.more != 0 { app.palette_start(true); return }
+    let .Some(c) = app.palette.matches.get_cloned(i) else { return }
+    if !app.offline { app.refresh()? }
+    if app.offline && c.action != "retry" && c.action != "quit" && c.action != "keys" { app.notice = "Offline. Reconnect first."; return }
+    let id = c.target.clone()
+    if (["open", "chat", "attach", "menu", "archive", "move"].any { op => op == c.action }) {
+        if !(app.frame.thread(id) is .Some(t) && t.state != "archived") { app.notice = "Thread no longer available"; return }
+    }
+    if c.action == "read" || c.action == "reply" || c.action == "budget" {
+        if app.frame.item(id) is .None { app.notice = "Item no longer available"; return }
+        app.focus(id)
+    }
+    app.menu = Panel {}
+    if (["view","next","reply","budget","read","scope","archive-view","move","archive","menu"].any { op => op == c.action }) { app.leave_chat() }
+    match c.action {
+        "open" | "chat" => { app.open_tree(id); app.open_thread(id,"",if c.action == "open" { "enter" } else { "chat" })? }
+        "settings" | "open-pref" => app.open_settings(0)
+        "click-pref" => app.open_settings(1)
+        "hint-pref" => app.open_settings(2)
+        "edit" => app.edit = app.palette.files[c.file].clone()
+        "view" => app.switch_view()
+        "menu" => app.menu_for(id)
+        "attach" => { app.visit(id); let _ = app.command(["attach", id])? }
+        "archive" => app.ask_archive(id)
+        "move" => { app.open_tree(id); app.begin_move(id, "keyboard", 0) }
+        "cancel" => { let _ = app.command(["cancel", id])? }
+        "next" => app.key('n', 0, false)?
+        "reply" => app.key('r', 0, false)?
+        "budget" => app.key('b', 0, false)?
+        "read" => app.key('x', 0, false)?
+        "scope" => app.key('p', 0, false)?
+        "archive-view" => app.key('a', 0, false)?
+        "refresh" => app.refresh_pulls()?
+        "retry" => app.retry = true
+        "keys" => app.menu = if app.chat.id.is_empty() { help_panel() } else { chat_keys() }
+        "quit" => app.quit = true
+        _ => ()
+    }
+}
+
+pub fn App.palette_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
+    if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) { app.menu = Panel {}; return }
+    if code == terminal.KEY_ENTER && mods == 0 { app.choose()?; return }
+    if code == terminal.KEY_TAB { app.palette.all = !app.palette.all; app.palette.search(); return }
+    let step = std.num.max(1u64, offset(app.lines, 3))
+    let n = app.palette.matches.len() + if app.palette.more == 0 { 0u64 } else { 1u64 }
+    let last = offset(n, 1)
+    let i = app.palette.at
+    if code == terminal.KEY_UP { i = offset(i, 1) }
+    else if code == terminal.KEY_DOWN { i = std.num.min(last, i+1) }
+    else if code == terminal.KEY_PAGE_UP { i = offset(i, step) }
+    else if code == terminal.KEY_PAGE_DOWN { i = std.num.min(last, i+step) }
+    else {
+        app.palette.query.edit(code, mods, false)
+        app.palette.search()
+        return
+    }
+    app.palette.at = i
+    if i < app.palette.top { app.palette.top = i }
+    if i >= app.palette.top+step { app.palette.top = i+1-step }
+}
+
+pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
+        app.palette_key(if kind == terminal.MOUSE_SCROLL_UP { terminal.KEY_UP } else { terminal.KEY_DOWN }, 0)?
+    }
+    if kind != terminal.MOUSE_PRESS || button != 0 { return }
+    let n = app.palette.matches.len() + if app.palette.more == 0 { 0u64 } else { 1u64 }
+    if y < 2 || y+1 >= app.lines || y-2+app.palette.top >= n { app.menu = Panel {}; return }
+    app.palette.at = y-2+app.palette.top
+    app.choose()?
+}

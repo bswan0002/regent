@@ -1,0 +1,156 @@
+namespace regent
+
+/// The oldest Rex that takes a block id where a session goes. With an older
+/// one an open pane looks closed, so its TUI would be closed too.
+pub const REX_MINIMUM: str = "0.1.0-preview.25"
+
+pub fn rex_program() -> str needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var_non_empty("REGENT_REX") is .Some(program) { return program }
+    let user = std.sys.Env.var_non_empty("HOME") ?? ""
+    let dirs = (std.sys.Env.var("PATH") ?? "").split(":")
+    dirs.push("$user/.local/bin")
+    dirs.push("/Applications/Rex.app/Contents/MacOS")
+    dirs.push("$user/Applications/Rex.app/Contents/MacOS")
+    for dir in dirs {
+        if !dir.starts_with("/") { continue }
+        let path = "$dir/rex"
+        if (try std.sys.Fs.exists(path)) is .Ok(true) { return path }
+    }
+    "rex"
+}
+
+priv fn call_rex(l: Layout, args: [str], input: str = "", start: bool = true) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let command: Vec<str> = [if l.rex.is_empty() { rex_program() } else { l.rex.clone() }]
+    let endpoint = if !l.endpoint.is_empty() { l.endpoint.clone() } else { std.sys.Env.var_non_empty("REX_SERVER") ?? "" }
+    if !endpoint.is_empty() {
+        command.push("-S")
+        command.push(endpoint.clone())
+    }
+    if !endpoint.is_empty() || !start { command.push("--autostart=false") }
+    for arg in args { command.push(arg.clone()) }
+    run_script(Script { args: command, cwd: l.cwd.clone(), env: clean_env(), input: input.clone(), timeout_ms: 10000, limit: 4194304 })?
+}
+
+priv fn outdated_rex(cli: str, server: str) -> str {
+    let old: Vec<str> = []
+    if newer_build(REX_MINIMUM, cli) { old.push("the rex CLI is $cli") }
+    if newer_build(REX_MINIMUM, server) { old.push("the Rex server is $server") }
+    if old.is_empty() { return "" }
+    "Rex is too old for Regent: ${std.text.join(old, " and ")}, and it needs $REX_MINIMUM or later. Upgrade Rex, then restart its server with rex server stop and open Rex again"
+}
+
+/// A layout need not use Rex, so one that is missing or gives no version passes.
+pub fn check_rex(l: Layout) needs { std.sys.Host } fails { Fault } {
+    let cli = call_rex(l, ["version"], "", false) catch { Fault { .. } | std.sys.IoError { .. } => return }
+    let status = call_rex(l, ["server", "status", "--json"], "", false) catch { Fault { .. } | std.sys.IoError { .. } => "" }
+    let server = std.json.Cursor.new(status).str_or("rex_version", "") catch { std.json.Bad { .. } => "" }
+    let old = outdated_rex(version_text(cli), server)
+    if !old.is_empty() { fail Fault { text: old } }
+}
+
+/// Only a pane in Rex depends on it. A layout has checked its own by now.
+pub fn check_here(words: [str]) needs { std.sys.Host } fails { Fault } {
+    if std.sys.Env.var_non_empty("REX_BLOCK") is .None || option_given(words, "--via") { return }
+    check_rex(Layout { cwd: "/", rex: rex_program() })?
+}
+
+priv struct Place { session: str = "", window: str = "" }
+
+priv fn locate(l: Layout, block: str) -> Place needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if block.is_empty() { return Place {} }
+    let raw = call_rex(l, ["block", "inspect", "-s", block.clone(), block.clone(), "--json"])?
+    let doc = std.json.Cursor.new(raw)
+    try {
+        Place { session: doc.field("session_id")?.as_str()?, window: doc.field("block")?.field("window_id")?.as_str()? }
+    } catch { std.json.Bad { .. } => fail Fault { text: "cannot locate $block in Rex" } }
+}
+
+priv fn connected(raw: str, session: str) -> Vec<str> fails { std.json.Bad } {
+    let list = std.json.Cursor.new(raw).field("clients")?
+    let out: Vec<str> = []
+    while list.next_elem()? is .Some(c) {
+        let .Some(info) = c.opt_field("info")? else { continue }
+        if info.kind()? is .Null || info.str_or("kind", "")? != "app" || c.str_or("connection_state", "")? == "lost" { continue }
+        if !session.is_empty() {
+            let .Some(ids) = c.opt_field("session_ids")? else { continue }
+            if !ids.decode<Vec<str>>()?.contains(session) { continue }
+        }
+        out.push(c.field("client_id")?.as_str()?)
+    }
+    out
+}
+
+pub fn show_block(l: Layout, block: str) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let place = locate(l, block)?
+    let origin = locate(l, l.origin) catch { Fault { .. } | std.sys.IoError { .. } => Place {} }
+    let raw = call_rex(l, ["client", "ls", "--json"])?
+    let apps = connected(raw, origin.session) catch { std.json.Bad { .. } => return }
+    for client in apps {
+        let _: Option<str> = try call_rex(l, ["-C", client.clone(), "do", "session.select", "session_id=${place.session}", "window_id=${place.window}"])
+    }
+}
+
+pub fn focus_block(l: Layout, block: str) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let _ = call_rex(l, ["focus", "-s", block.clone(), block.clone()])?
+    show_block(l, block) catch { Fault { .. } | std.sys.IoError { .. } => () }
+}
+
+priv fn session_named(raw: str, label: str) -> str fails { std.json.Bad } {
+    let list = std.json.Cursor.new(raw).field("sessions")?
+    while list.next_elem()? is .Some(row) {
+        if row.str_or("label", "")? == label { return row.field("session_id")?.as_str()? }
+    }
+    ""
+}
+
+/// Keep a new tab beside its origin when possible. It has already opened if
+/// placing it or selecting its window in a connected app fails.
+pub fn open_rex(l: Layout) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    if l.name == "float" {
+        if l.origin.is_empty() { fail Fault { text: "float needs a Rex origin, pass --rex-block" } }
+        let place = locate(l, l.origin)?
+        let opts = "{\"command\":${std.json.encode(l.command)},\"cwd\":${j(l.cwd)},\"shell\":\"none\"}"
+        let block = "{\"flavor\":\"com.superlogical.terminal.shell\",\"label\":${j(l.title)},\"options\":$opts}"
+        let layer = "{\"window_id\":${j(place.window)},\"bounds\":[0.05,0.05,0.9,0.9],\"layout\":{\"block\":$block},\"focus\":${l.focus}}"
+        let _ = call_rex(l, ["api", "call", "-s", l.origin.clone(), "session.new_layer", "-"], layer)?
+        return
+    }
+    let place = locate(l, l.origin) catch { Fault { .. } | std.sys.IoError { .. } => Place {} }
+    let label = if l.session.is_empty() { "regent" } else { l.session.clone() }
+    let session = if l.session.is_empty() && !place.session.is_empty() { place.session.clone() } else {
+        let raw = call_rex(l, ["ls", "--json"])?
+        session_named(raw, label) catch { std.json.Bad { .. } => fail Fault { text: "unexpected rex ls response" } }
+    }
+    let command: Vec<str> = if session.is_empty() { ["new", label, "--window", l.title.clone()] }
+        else { ["window", "new", "-s", session.clone(), l.title.clone(), "--focus=${l.focus}"] }
+    for arg in ["-c", l.cwd.clone(), "--shell=none", "--json", "--"] { command.push(arg.clone()) }
+    for arg in l.command { command.push(arg.clone()) }
+    let opened = call_rex(l, command)?
+    if !session.is_empty() && place.session == session {
+        let window = try { std.json.Cursor.new(opened).field("window_id")?.as_str()? } catch { std.json.Bad { .. } => return }
+        let _: Option<str> = try call_rex(l, ["window", "move", "-s", session, window, "--after", place.window.clone()])
+    }
+}
+
+pub fn closed_block(block: str, cwd: str, rex: str, endpoint: str) -> bool needs { std.sys.Host } {
+    if block.is_empty() { return false }
+    let l = Layout { cwd: cwd.clone(), rex: rex.clone(), endpoint: endpoint.clone() }
+    let _ = locate(l, block) catch {
+        Fault { text } => return text.contains("no open block") || text.contains("not found")
+        std.sys.IoError { .. } => return false
+    }
+    false
+}
+
+test "an attach needs a Rex whose CLI and server take a block as a session" {
+    for ok in ["", "0.1.0-preview.25", "0.1.0-preview.100", "0.1.0", "1.0.1"] { assert outdated_rex(ok, ok).is_empty() }
+    assert outdated_rex("0.1.0-preview.24", "1.0.1").contains("rex CLI is 0.1.0-preview.24,")
+    assert outdated_rex("1.0.1", "0.1.0-preview.9").contains("Rex server is 0.1.0-preview.9,")
+    assert outdated_rex("0.0.9", "0.0.9").contains("CLI is 0.0.9 and the Rex server is 0.0.9,")
+}
+
+test "only connected Rex apps viewing the origin session take focus" {
+    let raw = "{\"clients\":[{\"info\":{\"kind\":\"app\"},\"session_ids\":[\"s\"],\"client_id\":\"a\"},{\"info\":{\"kind\":\"app\"},\"session_ids\":[\"other\"],\"client_id\":\"b\"},{\"info\":{\"kind\":\"cli\"}},{\"info\":{\"kind\":\"app\"},\"connection_state\":\"lost\"}]}"
+    assert connected(raw, "s")? == ["a"].to_vec()
+    assert connected(raw, "")?.len() == 2
+}

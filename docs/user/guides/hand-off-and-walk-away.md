@@ -21,14 +21,15 @@ regent create --isolation isolated "Add tests for the date parser in src/dates.t
 ```
 
 ```text
-Created Thread demo:general-1 (…) with Request request-…, from role general: claude, model sonnet, permission mode auto.
-Workspace: /Users/you/code/demo.general-1 (isolated, branch general-1).
-Its Reply comes to your inbox (`regent inbox`). `regent requests` lists open Requests.
+general-1 m1
+  role general: claude, model sonnet, permission mode auto
+  workspace /Users/you/code/demo.general-1 (isolated, branch general-1)
+  its Reply goes to your inbox
 ```
 
 Add `--role <name>` to start from another role. For a read-only task, leave out `--isolation`, and the child works in the project's directory. [Projects and workspaces](../concepts/projects-and-workspaces.md) explains the difference.
 
-To hand out several tasks at once, give each its own argument. They start as one [batch](../reference/glossary.md#batch), with a child per task, sharing the flags:
+To hand out several tasks at once, give each its own argument. They start as one [batch](../reference/glossary.md#batch), with a child per task, sharing the flags. The first line of the output is the batch's id:
 
 ```sh
 regent create --isolation isolated "Fix the flaky date test." "Speed up the CSV import."
@@ -41,7 +42,7 @@ The Replies come to your inbox together, as one Message, once every child has en
 Each of these is read-only, so look as often as you like:
 
 - `regent peek general-1` follows the Thread's turns and tool calls live. Press Ctrl-C to stop.
-- `regent requests` shows the open Request and how long ago you sent it. For a batch, `regent requests <batch>` shows every Request in it.
+- `regent requests` shows the open Request and how long ago you sent it. For a batch, `regent requests <batch>` shows every Request in it, such as `regent requests batch-2`.
 - `regent tui` shows the project's Threads as a live tree. See [Watch the fleet](./watch-the-fleet.md).
 
 ## 4. Walk away
@@ -57,10 +58,9 @@ regent inbox
 ```
 
 ```text
-2026-12-01 14:32:10  from demo:general-1
-  Reply to Request request-… ("Add tests for the date parser in src/dates.ts. Commit them on your branch."):
-
-  Added 14 tests in src/dates.test.ts and committed them on general-1. All pass.
+=== m1.r from general-1 (message)  2026-12-01 14:32:10
+Reply to m1 from general-1 ("Add tests for the date parser in src/dates.ts. Commit them on your branch."):
+Added 14 tests in src/dates.test.ts and committed them on general-1. All pass.
 ```
 
 If it couldn't finish, the inbox says that instead, with the reason. When you come back to several Threads at once, start with [Triage after being away](./triage.md).
@@ -68,7 +68,7 @@ If it couldn't finish, the inbox says that instead, with the reason. When you co
 To block a script until the Replies arrive instead, pass the Request or batch id to `regent wait`:
 
 ```sh
-batch=$(regent create --json "Fix the flaky date test." "Speed up the CSV import." | jq -r .batchId)
+batch=$(regent create --json "Fix the flaky date test." "Speed up the CSV import." | jq -r .batch)
 regent wait "$batch" --timeout 2h
 ```
 

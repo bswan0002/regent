@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "regent": {
-      "command": "perl",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/channel/regent-channel.pl"]
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh", "channel"]
     }
   }
 }

@@ -1,0 +1,1515 @@
+namespace regent
+
+// The inbox is a state machine. The caller supplies the clock, persists the changed rows
+// in one transaction, and only then acts on the actions in each agent's outbox.
+
+pub struct Draft {
+    pub mentions: Vec<Mention> = []
+    pub to: str
+    pub from: str
+    pub body: str
+    pub kind: Kind = Kind.Request
+    pub join: bool = false
+    pub now: bool = false
+    pub steer: bool = false
+    pub question: bool = false
+    pub category: str = "request"
+    pub due: u64 = 0
+    pub summary: str = ""
+    pub batch: str = ""
+    pub recipients: Option<Vec<str>> = Option.None
+    /// The request this is sent for. None for the one the sender is serving.
+    pub parent: Option<str> = Option.None
+}
+
+pub fn Fleet.agent(f: Fleet, id: str) -> Agent fails { Fault } {
+    f.agents.get(id) catch { _ => fail Fault { text: "no thread $id" } }
+}
+
+pub fn Fleet.message(f: Fleet, id: str) -> Message fails { Fault } {
+    f.messages.get(id) catch { _ => fail Fault { text: "no message $id" } }
+}
+
+pub fn Fleet.open_messages(f: Fleet) -> Vec<Message> {
+    let out: Vec<Message> = []
+    for id in f.pending {
+        if f.messages.get_view(id) is .Some(m) { out.push(m.to_owned()) }
+    }
+    out
+}
+
+pub fn context(m: Message) -> str { if m.kind is .Reply { m.parent.clone() } else { m.id.clone() } }
+
+pub fn Fleet.origin(f: Fleet, message: str) -> str fails { Fault } {
+    let id = context(f.message(message)?)
+    if id.is_empty() { return id }
+    let r = f.message(id)?
+    if r.state is .Cancelled { fail Fault { text: "$id, which this is for, was cancelled" } }
+    if r.state.is_open() { id } else { "" }
+}
+
+pub fn Fleet.serving(f: Fleet, id: str) -> str fails { Fault } {
+    let .Some(a) = f.agents.get_view(id) else { return "" }
+    if a.turn.is_empty() {
+        if a.busy && a.turn_origin != "human" { return f.waiting_for(id) }
+        return ""
+    }
+    if !a.begun && (a.attached || a.turn_origin == "human") { return "" }
+    context(f.message(a.turn[0])?)
+}
+
+pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
+    check_mentions(d.body,d.mentions)?
+    if d.to != HUMAN && f.agent(d.to)?.archived { fail Fault { text: "thread ${d.to} is archived" } }
+    let parent = match d.parent {
+        .Some(id) => id.clone()
+        .None => f.serving(d.from)?
+    }
+    let n = f.sequence()
+    let recipients = if d.kind is .Request { d.recipients.clone() ?? [d.from.clone()] } else { [] }
+    // Work that answers only to another Thread is not part of what the sender serves.
+    if !recipients.contains(d.from) && (recipients.any { r => r != HUMAN }) { parent = "" }
+    let m = Message {
+        id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(), mentions: d.mentions.clone(),
+        parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
+        batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait" || d.category == "notice" || d.category == "brief",
+        category: if d.question { "question" } else { d.category.clone() }
+    }
+    m.delivery = if d.due > f.now { "delayed" } else if d.category == "notice" { "quiet" } else { "queued" }
+    if d.to != HUMAN && d.due <= f.now {
+        if d.from == HUMAN {
+            f.spoken_to(d.to)?
+            f.resolve_notice("dialog/${d.to}")
+        }
+        let a = f.agent(d.to)?
+        if a.stopped || a.conflict || a.runtime.user_stop || (costly(m) && f.wakes_free(a) == 0) {
+            m.held = true
+            m.delivery = "held"
+        } else if !f.can_deliver(a, m) { m.delivery = "paused" }
+        else if a.target is .Some(_) { m.delivery = "queued" }
+        else if d.now && !a.turn.is_empty() && !a.attached && !a.typed_turn() {
+            a.interrupt = true
+            f.put_agent(a)
+            m.delivery = "interrupt"
+        } else if d.steer && !a.turn.is_empty() { m.delivery = "steer" }
+    }
+    m.initial = m.delivery.clone()
+    f.put_message(m)
+    m.id.clone()
+}
+
+pub fn is_held(m: Message, open: [Message]) -> bool {
+    if m.held { return true }
+    if !m.join || !(m.kind is .Reply) { return false }
+    for o in open {
+        if !o.join || !(o.kind is .Request) { continue }
+        if !m.batch.is_empty() {
+            if o.batch == m.batch { return true }
+        } else if o.from == m.to && o.parent == m.parent && o.batch.is_empty() { return true }
+    }
+    false
+}
+
+/// A Reply to the human that still waits for the rest of its batch.
+pub fn Fleet.batch_open(f: Fleet, m: Message) -> bool {
+    m.to == HUMAN && !m.batch.is_empty() && m.state is .Queued && is_held(m, f.open_messages())
+}
+
+pub fn next_turn(id: str, open: [Message], now: u64) -> Vec<Message> {
+    let first: Option<u64> = .None
+    for i in 0..open.len() {
+        let m = open[i]
+        if m.to == id && m.category != "notice" && m.state is .Queued && m.due <= now && !is_held(m, open) {
+            let best = open[first ?? i]
+            if first is .None || (m.now && !best.now) || (best.yields && !m.yields && !best.now) { first = .Some(i) }
+        }
+    }
+    let .Some(at) = first else { return [] }
+    let lead = open[at].clone()
+    let turn: Vec<Message> = [lead.clone()]
+    if lead.kind is .Reply {
+        for m in open {
+            if m.id != lead.id && m.to == id && m.kind is .Reply && m.state is .Queued && m.parent == lead.parent && m.batch == lead.batch && (m.batch.is_empty() || m.join) && !is_held(m, open) {
+                turn.push(m.clone())
+            }
+        }
+    }
+    turn
+}
+
+pub fn Fleet.claim(mut f: Fleet, id: str) -> Vec<Message> fails { Fault } {
+    let a = f.agent(id)?
+    if !a.turn.is_empty() || a.busy || a.stopped || a.archived || a.conflict { return [] }
+    if a.runtime.user_stop && a.target is .None { return [] }
+    let open = f.open_messages()
+    if f.wakes_free(a) == 0 {
+        for m in mut open {
+            if m.to == id && costly(m) && !m.held && m.due <= f.now && m.state is .Queued {
+                m.held = true
+                m.delivery = "held"
+                f.put_message(m)
+            }
+        }
+    }
+    if a.attached || f.paused(a.account) || f.expired(id) {
+        for m in mut open { if m.to == id && !f.can_deliver(a, m) { m.held = true } }
+    }
+    if a.target is .Some(_) {
+        for m in mut open { if m.to == id && m.id != a.brief_id { m.held = true } }
+    }
+    let turn = next_turn(id, open, f.now)
+    if turn.is_empty() { return turn }
+    if turn[0].kind is .Note && a.harness != "exec" && turn[0].category != "continuation" {
+        for m in open {
+            if m.to == id && m.kind is .Note && m.category != "notice" && m.state is .Queued && !m.held && m.due <= f.now && m.id != turn[0].id && m.resumed == turn[0].resumed { turn.push(m.clone()) }
+        }
+    }
+    if a.harness != "exec" {
+        // The first item owns the turn. Notices ride along and survive requeue.
+        for m in open {
+            if m.to == id && m.category == "notice" && m.state is .Queued && !m.held { turn.push(m.clone()) }
+        }
+    }
+    if (turn.any { m => costly(m) }) { a.spent += 1 }
+    a.turn = [m.id.clone() for m in turn]
+    a.turn_origin = "regent"
+    if !a.context_due.is_empty() {
+        turn[0].reminder = a.context_due.clone()
+        a.context_due = ""
+    }
+    a.interrupt = false
+    a.interrupt_sent = false
+    a.last = f.now
+    f.put_agent(a)
+    f.record_turn(mut a, "started", "")
+    let receipt = turn[0].next_receipt(a)
+    for m in mut turn {
+        m.dispatched(receipt)
+        m.state = .Running
+        m.charged = m.charged || costly(m)
+        m.delivery = "sent"
+        f.put_message(m)
+    }
+    turn
+}
+
+pub fn Fleet.finish(mut f: Fleet, m: Message, state: State, text: str, notify: bool) {
+    let .Some(current) = f.messages.get_view(m.id) else { return }
+    if !current.state.is_open() { return }
+    let done = m.clone()
+    done.state = state
+    done.reply = text.clone()
+    done.ended = f.now
+    f.put_message(done)
+    if !notify || !(m.kind is .Request) { return }
+    for i in 0..m.recipients.len() { f.reply(done, i) }
+    f.close_batch(done)
+}
+
+/// The human reads a batch as one Message, once its last Request has ended. It holds each ending
+/// that they have not read. The Replies stay, so each can still be read by its own id.
+priv fn Fleet.close_batch(mut f: Fleet, last: Message) {
+    if !last.join || last.batch.is_empty() { return }
+    let news: Vec<Message> = []
+    for m in f.open_messages() {
+        if m.batch != last.batch || !m.join { continue }
+        if m.kind is .Request { return }
+        if m.to == HUMAN { news.push(m.clone()) }
+    }
+    if news.is_empty() { return }
+    let total = 0u64
+    for id in f.messages.keys_view() {
+        if f.messages.get_view(id) is .Some(m) && m.batch == last.batch && m.kind is .Request { total += 1 }
+    }
+    let known = total - news.len()
+    let text = "Batch ${last.batch} is complete: all $total of its Requests have ended."
+    if known != 0 { text.push(" You already know how $known of them ended.") }
+    for r in mut news {
+        if f.messages.get_view(r.re) is .Some(m) { text.push("\n\n${f.ending(m.to_owned())}") }
+        r.delivery = "batched"
+        f.finish(r, .Done, "", false)
+    }
+    let first = f.label(news[0].from)
+    let others = news.len() - 1
+    let who = if others == 0 { first } else { "$first and $others other${if others == 1 { "" } else { "s" }}" }
+    let n = f.sequence()
+    f.put_message(Message {
+        id: "${last.batch}.r", n, kind: .Reply, to: HUMAN, from: news[0].from.clone(), body: text, outcome: .Done,
+        batch: last.batch.clone(), summary: "$who ended the Requests of ${last.batch}", delivery: "queued", created: f.now
+    })
+}
+
+/// How a Request ended, for a person: whose it was, what it asked, and the answer or the reason.
+pub fn Fleet.ending(f: Fleet, m: Message) -> str {
+    let task = clip(if m.summary.is_empty() { m.body.lines().get_cloned(0) ?? "" } else { m.summary.clone() }, 120)
+    let about = if task.is_empty() { "" } else { " (\"$task\")" }
+    match m.state {
+        .Done => "Reply to ${m.id} from ${f.label(m.to)}$about:\n${m.reply}"
+        _ => "${m.id} to ${f.label(m.to)}$about ${m.state.label()}: ${m.reply}"
+    }
+}
+
+/// Send a recipient the outcome of `m`: once for each Request that waits for it, as each has its own answer.
+priv fn Fleet.reply(mut f: Fleet, m: Message, at: u64) {
+    let to = m.recipients[at].clone()
+    if to != HUMAN {
+        let .Some(target) = f.agents.get_view(to) else { return }
+        if target.archived { return }
+    }
+    for served in f.owed(m, to) {
+        let waits = f.messages.get_view(served) is .Some(r) && r.state is .Waiting
+        if m.state is .Cancelled && to == m.ended_by && !waits { continue }
+        let id = if at == 0 { "${m.id}.r" } else { "${m.id}.r$at" }
+        let next = m.recipients.len()
+        while f.messages.contains(id) { id = "${m.id}.r$next"; next += 1 }
+        let n = f.sequence()
+        f.put_message(Message {
+            id, n, kind: .Reply, to: to.clone(), from: if m.answered_by.is_empty() { m.to.clone() } else { m.answered_by.clone() }, body: m.reply.clone(),
+            parent: served.clone(), re: m.id.clone(), outcome: m.state, join: m.join, batch: m.batch.clone(), created: f.now
+        })
+    }
+}
+
+/// The Thread whose own Request `m` was sent for, or its sender.
+priv fn Fleet.holder(f: Fleet, m: Message) -> str {
+    if f.messages.get_view(m.parent) is .Some(served) { served.to.clone() } else { m.from.clone() }
+}
+
+/// The Requests of `to` that the Reply to `m` is for: the one `m` was sent for, or, when another
+/// Thread or a hook sent it, each one that `to` has begun. "" stands for none.
+priv fn Fleet.owed(f: Fleet, m: Message, to: str) -> Vec<str> {
+    if f.holder(m) == to { return [m.parent.clone()] }
+    let out: Vec<str> = []
+    for r in f.open_messages() {
+        if r.to == to && r.kind is .Request && !r.question && (!(r.state is .Queued) || r.deliveries > 0) { out.push(r.id.clone()) }
+    }
+    if out.is_empty() { [""] } else { out }
+}
+
+/// What `r` still waits for, leaving out `seen`: Replies and work sent for it, and any Reply that
+/// another Thread or a hook promised its Thread. A promise that itself waits for `r` does not
+/// count, or neither would end.
+pub fn Fleet.awaited(f: Fleet, r: Message, seen: Vec<str>) -> Vec<Message> {
+    let out: Vec<Message> = []
+    for m in f.open_messages() {
+        if m.id == r.id || seen.contains(m.id) { continue }
+        let promised = m.kind is .Request && m.recipients.contains(r.to)
+        let counts = if m.parent == r.id { promised || m.kind is .Reply }
+            else { promised && f.holder(m) != r.to && !f.depends(m, r.id) }
+        if counts { out.push(m.clone()) }
+    }
+    out
+}
+
+/// Whether `m` cannot end before the Request `id` does. A question ends when someone answers it.
+priv fn Fleet.depends(f: Fleet, m: Message, id: str) -> bool {
+    let open = f.open_messages()
+    let found = [m.clone()].to_vec()
+    let at: u64 = 0
+    while at < found.len() {
+        let x = found[at].clone()
+        if x.id == id { return true }
+        at += 1
+        if x.question { continue }
+        for o in open {
+            if !(o.kind is .Request) || !o.recipients.contains(x.to) || (found.any { y => y.id == o.id }) { continue }
+            if o.parent == x.id || f.holder(o) != x.to { found.push(o.clone()) }
+        }
+    }
+    false
+}
+
+/// Esc in an attached TUI stops this turn. Keep a served Request open for
+/// an explicit answer, never treat the person's next prompt as its Reply.
+pub fn Fleet.end_attached_turn(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if !a.attached || (!a.busy && !a.begun) { return }
+    if a.begun && !a.turn.is_empty() { return f.end_turn(id, true, "", true)? }
+    f.record_turn(mut a, "interrupted", "")
+    a.turn_origin = ""
+    a.busy = false
+    a.begun = false
+    a.activity = ""; a.runtime.preview = ""
+    f.put_agent(a)
+}
+
+/// Claude can take a channel push into a turn already running, and fires no hook
+/// for it. The push was read there, so it must not start a turn of its own. A
+/// Request stays open, as a turn that a person started never answers one.
+pub fn Fleet.absorb(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if a.begun || a.turn.is_empty() || f.message(a.turn[0])?.read_at == 0 { return }
+    if !a.busy {
+        // Its own turn ran, but the hook that starts one never arrived.
+        a.begun = true
+        a.turn_origin = "regent"
+        return f.put_agent(a)
+    }
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if !m.state.is_open() { continue }
+        if m.kind is .Request {
+            m.state = .Waiting
+            f.put_message(m)
+        } else { f.finish(m, .Done, "", false) }
+    }
+    // It ran in the person's turn, which goes on.
+    if a.turn_origin == "human" { a.user_at = std.num.max(f.now, f.message(a.turn[0])?.read_at + 1) }
+    a.turn = []
+    a.consumed = true
+    f.put_agent(a)
+}
+
+/// Claude queued a delivery, and Regent ended its turn before Claude came to it.
+/// The prompt names the Request, so its turn answers that one and no other.
+pub fn Fleet.take_up(mut f: Fleet, mut a: Agent, prompt: str) {
+    for m in f.open_messages() {
+        if m.to != a.id || !(m.kind is .Request) || !(m.state is .Waiting) { continue }
+        if !delivers(prompt, m) { continue }
+        let taken = m.clone()
+        taken.state = .Running
+        f.put_message(taken)
+        a.turn = [m.id.clone()]
+        f.record_turn(mut a, "started", "")
+        return
+    }
+}
+
+/// The person spoke in a TUI: release what waited for them.
+pub fn Fleet.typed(mut f: Fleet, mut a: Agent) fails { Fault } {
+    f.spoken_to(a.id)?
+    a.spent = f.agent(a.id)?.spent
+    a.stopped = false
+    a.stop_reason = ""
+    a.failed_resumes = 0
+}
+
+/// A TUI closed, and `old` is the Thread as it was then. Requeue has put back what the TUI was
+/// handed. Go on with a turn that a person typed, or else with a Request that nothing would wake.
+pub fn Fleet.resume_headless(mut f: Fleet, old: Agent) fails { Fault } {
+    if old.archived || old.stopped { return }
+    if old.busy && !old.begun {
+        let cut = f.agent(old.id)?
+        cut.turn = []
+        cut.turn_origin = old.turn_origin.clone()
+        f.record_turn(mut cut, "interrupted", "")
+        cut.turn_origin = ""
+        f.put_agent(cut)
+        f.post(Draft { to: old.id.clone(), from: old.id.clone(), kind: .Note, now: true, category: "continuation", body: closed_tui(), parent: .Some("") })?
+        return
+    }
+    let mid = f.waiting_for(old.id)
+    if mid.is_empty() { return }
+    let m = f.message(mid)?
+    // The person's own turns were no Reply, and the TUI took its background work with it.
+    if old.user_at <= m.read_at && old.holding.is_empty() { return }
+    let open = f.open_messages()
+    if !f.awaited(m, []).is_empty() || (open.any { o => o.from == old.id && o.kind is .Request && o.recipients.contains(old.id) }) { return }
+    m.state = .Queued
+    m.delivery = "queued"
+    m.now = true
+    m.resumed = true
+    m.continuation = m.continuation || m.verdict == "read"
+    f.put_message(m)
+}
+
+pub fn Fleet.settle(mut f: Fleet, id: str, ok: bool, text: str) fails { Fault } {
+    f.end_turn(id, ok, text, false)?
+}
+
+/// A final can cross a steer in the host stream. A steer still in the
+/// outbox was never acknowledged and must wake the next turn instead.
+priv fn Fleet.recall_steers(mut f: Fleet, mut a: Agent) fails { Fault } {
+    for action in a.pending {
+        if action.op != "steer" || !a.turn.contains(action.id) { continue }
+        let waiting = f.message(action.id)?
+        if waiting.state is .Running {
+            waiting.state = .Queued
+            waiting.steer = false
+            waiting.delivery = "queued"
+            f.put_message(waiting)
+        }
+        a.turn = [mid.clone() for mid in a.turn if mid != action.id]
+    }
+}
+
+/// An answer that dies with the turn. A subagent on a shared server outlives it, and still waits.
+priv fn Agent.turn_answer(a: Agent, p: Action) -> bool {
+    (p.op == "allow" || p.op == "session" || p.op == "deny") && !a.runtime.side_calls.contains(p.id)
+}
+
+/// A turn the person typed in a TUI, on a server that Regent can also steer and interrupt.
+pub fn Agent.typed_turn(a: Agent) -> bool { a.shared() && a.busy && a.turn_origin == "human" }
+
+/// The end of a turn the person typed in a TUI on a shared server. A steer it read is done.
+/// Its text belongs to the person, never to a Request.
+priv fn Fleet.end_typed(mut f: Fleet, id: str, status: str, text: str) fails { Fault } {
+    let a = f.agent(id)?
+    f.recall_steers(mut a)?
+    let left: Vec<str> = []
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if m.kind is .Note && m.verdict == "read" { f.finish(m, .Done, "", false) } else { left.push(mid.clone()) }
+    }
+    // A turn that Regent was told to stop is quiet, not one behind which its input is withdrawn.
+    let asked = a.interrupt
+    a.interrupt = false
+    let why = if a.runtime.stopping_typed { "" } else if status == "crashed" { "its host exited" } else { "its turn ended" }
+    f.expire(mut a, why, "", a.exit || status == "crashed")
+    a.interrupt = asked
+    a.pending = [p.clone() for p in a.pending if p.op != "steer" && !a.turn_answer(p)]
+    if status == "done" { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
+    // The host still has to withdraw input of Regent's that is queued behind this turn.
+    if left.is_empty() || a.runtime.stopping_typed {
+        a.pending = [p.clone() for p in a.pending if p.op != "interrupt"]
+        a.interrupt = false
+        a.interrupt_sent = false
+    }
+    a.turn = []
+    a.turn_origin = HUMAN.clone()
+    f.record_turn(mut a, status, text)
+    a.turn = move left
+    a.turn_origin = ""
+    a.busy = false
+    a.begun = false
+    a.runtime.stopping_typed = false
+    a.activity = ""; a.runtime.preview = ""
+    f.put_agent(a)
+}
+
+/// Codex can join Regent's input to the turn that the person just typed. It is theirs while it
+/// runs, so withdrawing that input leaves it alone. Its end, with nothing withdrawn, is Regent's.
+priv fn Fleet.part(mut f: Fleet, mut a: Agent) {
+    if !a.typed_turn() || !a.begun { return }
+    a.turn_origin = ""
+    f.put_agent(a)
+}
+
+/// Esc on a delivered turn keeps its Request open, as in end_attached_turn. Their stop
+/// also holds the inbox, or the server would run the same input again at once.
+priv fn Fleet.person_stopped(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    f.part(mut a)
+    if a.target is .Some(_) { f.settle(id, false, "stopped in the TUI")? }
+    else if a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.verdict == "read" { f.end_turn(id, true, "", true)? }
+    else { f.requeue(id, false)? }
+    f.hold_for_person(id)?
+}
+
+priv fn Fleet.hold_for_person(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    a.runtime.user_stop = true
+    f.put_agent(a)
+}
+
+priv fn Fleet.end_turn(mut f: Fleet, id: str, ok: bool, text: str, interrupted: bool) fails { Fault } {
+    let a = f.agent(id)?
+    if !ok && a.backup is .Some(_) && !a.begun && !a.turn.is_empty() && f.message(a.turn[0])?.read_at == 0 && f.rollback(id, text)? { return }
+    let asking = a.asks_on()
+    if !asking { f.expire(mut a, "its turn ended", "", false) }
+    if ok {
+        f.recovered(a)
+        a.consumed = true
+        a.failed_resumes = 0
+    }
+    f.recall_steers(mut a)?
+    // One that was accepted says nothing until its host names it read, dropped or unknown.
+    if a.native() && !a.attached {
+        for mid in a.turn.clone() {
+            let m = f.message(mid)?
+            if m.delivery != "steered" { continue }
+            f.dropped(a, m.receipt)?
+            a = f.agent(id)?
+        }
+    }
+    // Nor did a run of the harness's own answer a prompt still in the outbox.
+    if a.busy && a.turn_origin != "regent" && (a.pending.any { p => p.op == "prompt" }) {
+        for mid in a.turn {
+            let waiting = f.message(mid)?
+            if !(waiting.state is .Running) { continue }
+            waiting.state = .Queued
+            waiting.delivery = "queued"
+            f.put_message(waiting)
+        }
+        a.turn = []
+        a.pending = [p.clone() for p in a.pending if p.op != "prompt"]
+    }
+    a.pending = [p.clone() for p in a.pending if p.op != "steer" && (asking || !a.turn_answer(p))]
+    f.record_turn(mut a, if interrupted { "interrupted" } else if ok { "done" } else { "failed" }, text)
+    if ok && a.turn.is_empty() && a.busy && a.turn_origin != "human" { f.hand_back(a, text)? }
+    if !a.turn.is_empty() {
+        a.backup = .None
+        a.briefing = ""
+        let served = context(f.message(a.turn[0])?)
+        if !served.is_empty() {
+            let r = f.message(served)?
+            if r.kind is .Request && r.state.is_open() {
+                if r.question {
+                    r.state = .Waiting
+                    f.put_message(r)
+                } else if ok && (!f.awaited(r, a.turn).is_empty() || !a.holding.is_empty() || (a.native() && text.trim().is_empty())) {
+                    r.state = .Waiting
+                    r.reply = text.clone()
+                    f.put_message(r)
+                } else {
+                    f.finish(r, if ok { .Done } else { .Failed }, text, true)
+                }
+            }
+        }
+        for mid in a.turn {
+            let m = f.message(mid)?
+            if !m.state.is_open() || m.kind is .Request { continue }
+            let kept = if m.kind is .Reply { "" } else { text.clone() }
+            f.finish(m, if ok { .Done } else { .Failed }, kept, false)
+        }
+    }
+    a.turn = []
+    a.turn_origin = ""
+    a.busy = false
+    a.begun = false
+    a.interrupt = false
+    a.interrupt_sent = false
+    if (a.harness == "exec" || a.restart) && !a.run.is_empty() && !a.attached && a.approvals.is_empty() { a.exit = true }
+    a.activity = ""; a.runtime.preview = ""
+    a.using_tool = false
+    a.tools = []
+    a.trouble = if ok { "" } else { clip(text, 480) }
+    if ok { a.diagnostic = "" }
+    if a.target is .Some(_) { f.finish_brief(mut a, ok, text) }
+    a.last = f.now
+    f.put_agent(a)
+    f.refresh_after(a)
+}
+
+pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
+    let a = f.agent(id)?
+    // An interrupt can also only withdraw Regent's input. The person's turn then goes on.
+    let typed = a.typed_turn()
+    if typed && (crashed || a.exit || a.run.is_empty() || a.runtime.stopping_typed) {
+        f.end_typed(id, if crashed { "crashed" } else { "interrupted" }, "")?
+        a = f.agent(id)?
+        typed = false
+    }
+    if !typed {
+        if crashed || !a.asks_on() { f.expire(mut a, if crashed { "its host exited" } else { "its turn was cut off" }, "", crashed) }
+        f.put_agent(a)
+    }
+    let kept: Vec<str> = []
+    if crashed && a.target is .Some(_) && !a.turn.is_empty() {
+        return f.settle(id, false, "the host exited before writing a brief")?
+    }
+    if crashed && a.backup is .Some(_) && !a.turn.is_empty() && !f.expired(id) {
+        let first = f.message(a.turn[0])?
+        if ((!a.begun && first.read_at == 0) || first.attempts + 1 >= MAX_ATTEMPTS) && f.rollback(id, "the new host failed")? { return }
+    }
+    // What never reached the harness was no turn, so it cuts none off. Nor does input withdrawn
+    // from behind a turn of the person's, which goes on.
+    let cut = a.cut || (!typed && (a.busy || a.begun))
+    for mid in a.turn { if !typed && f.message(mid)?.verdict != "unread" { cut = true } }
+    if !a.turn.is_empty() { f.record_turn(mut a, if crashed { "crashed" } else { "interrupted" }, "") }
+    a.cut = cut
+    for m in f.open_messages() {
+        if m.to != id || !(m.state is .Running) { continue }
+        if typed && m.kind is .Note && m.verdict == "read" { kept.push(m.id.clone()); continue }
+        if a.once {
+            // A command can have side effects. Its missing result is not permission to run it twice.
+            f.finish(m, .Failed, if crashed { "wait host exited without reporting status" } else { "wait interrupted" }, true)
+            continue
+        }
+        let again = m.clone()
+        if a.shared() && a.born && !a.lost && !m.prompt_hash.is_empty() && !a.reclaim.contains(m.receipt) {
+            a.reclaim.push(m.receipt.clone())
+        }
+        if again.verdict.is_empty() && a.native() { again.verdict = "unknown" }
+        if !again.verdict.is_empty() {
+            again.delivery = again.verdict.clone()
+            f.record(Entry { thread: id.clone(), event: "receipt", message: m.id.clone(), source: again.receipt.clone(), status: again.verdict.clone(), detail: again.native_id.clone() })
+        }
+        if again.verdict == "read" { a.consumed = true }
+        again.continuation = again.continuation || (again.verdict == "read" && again.usage.is_empty())
+        again.resumed = again.verdict != "unread" || again.continuation
+        again.now = false
+        if crashed { again.attempts += 1 }
+        if again.attempts >= MAX_ATTEMPTS {
+            let why = "its host died $MAX_ATTEMPTS times"
+            if m.kind is .Reply && !m.parent.is_empty() {
+                let r = f.message(m.parent)?
+                if r.state is .Waiting && f.awaited(r, [m.id.clone()]).is_empty() { f.finish(r, .Failed, why, true) }
+            }
+            f.finish(again, .Failed, why, true)
+        } else {
+            again.state = .Queued
+            f.put_message(again)
+        }
+    }
+    a.turn = move kept
+    a.begun = false
+    a.interrupt = false
+    a.interrupt_sent = false
+    if !typed {
+        a.turn_origin = ""
+        a.busy = false
+        a.activity = ""; a.runtime.preview = ""
+        a.using_tool = false
+        a.tools = []
+    }
+    a.pending = [p.clone() for p in a.pending if p.op != "prompt" && p.op != "steer" && p.op != "interrupt"]
+    f.put_agent(a)
+}
+
+pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fault } {
+    let m = f.message(id)?
+    if !m.state.is_open() { return }
+    let parent_waits = !m.parent.is_empty() && f.message(m.parent)?.state is .Waiting
+    let notify = m.from != by || parent_waits || m.recipients.any { r => r != by }
+    let doomed: Vec<str> = [id.clone()]
+    let at: u64 = 0
+    while at < doomed.len() {
+        let next = doomed[at].clone()
+        for o in f.open_messages() {
+            if !doomed.contains(o.id) && (o.parent == next || f.only_for(o, next, doomed)) { doomed.push(o.id.clone()) }
+        }
+        at += 1
+    }
+    let ended: Vec<Message> = []
+    for mid in doomed {
+        let target = f.message(mid)?
+        target.ended_by = by.clone()
+        if !target.state.is_open() { continue }
+        f.finish(target, .Cancelled, if reason.is_empty() { "cancelled by $by" } else { "cancelled by $by: $reason" }, false)
+        ended.push(f.message(mid)?)
+        if target.to != HUMAN && f.agents.contains(target.to) {
+            let a = f.agent(target.to)?
+            if !a.turn.is_empty() && (a.turn.contains(mid) || context(f.message(a.turn[0])?) == mid) {
+                a.interrupt = true
+                f.put_agent(a)
+            }
+        }
+    }
+    for m in ended {
+        if !(m.kind is .Request) { continue }
+        for i in 0..m.recipients.len() {
+            let to = m.recipients[i].clone()
+            // Work that ends with what it was sent for can still be promised to another Thread.
+            let other = to != HUMAN && f.holder(m) != to && !(ended.any { r => r.to == to && f.owed(m, to) == [""] })
+            if (m.id == id && notify) || (m.id != id && other) { f.reply(m, i) }
+        }
+    }
+    for m in ended { if m.kind is .Request { f.close_batch(m) } }
+}
+
+/// Whether `m`, which another Thread or a hook sent, is of use only to `next` and what ends with it.
+priv fn Fleet.only_for(f: Fleet, m: Message, next: str, doomed: Vec<str>) -> bool {
+    let .Some(r) = f.messages.get_view(next) else { return false }
+    if !(m.kind is .Request) || !m.recipients.contains(r.to) || f.holder(m) == r.to || f.depends(m, next) { return false }
+    for to in m.recipients {
+        for served in f.owed(m, to) { if !doomed.contains(served) { return false } }
+    }
+    true
+}
+
+pub fn Fleet.collect(mut f: Fleet, id: str, by: str) fails { Fault } {
+    let r = f.message(id)?
+    if r.to != by || !(r.state is .Queued) { return }
+    if !r.parent.is_empty() && f.message(r.parent)?.state is .Waiting { return }
+    r.read_at = f.now
+    r.delivery = "read"
+    f.finish(r, .Done, "", false)
+}
+
+@derive(std.Json)
+pub struct Pulse {
+    /// Largest action applied by this host. Events have their own strictly increasing number.
+    pub ack: u64 = 0
+    pub number: u64 = 0
+    pub op: str = ""
+    pub id: str = ""
+    pub text: str = ""
+    pub data: str = ""
+}
+
+/// An attach drops the approvals of a host that has to go, as the TUI asks by itself. A call
+/// that waits for a person reaches no tool boundary, so nothing is left to wait for.
+pub fn Agent.make_way(mut a: Agent) {
+    if a.shared() || a.approvals.is_empty() { return }
+    a.approvals = []
+    a.hurry = true
+}
+
+pub fn Fleet.issue(mut f: Fleet, id: str, op: str, key: str, text: str, data: str, skills: SkillInput = SkillInput {}) fails { Fault } {
+    let a = f.agent(id)?
+    if op == "close" { a.close_sent = true }
+    if op == "interrupt" { a.interrupt_sent = true }
+    a.issued += 1
+    a.pending.push(Action { skills: skills.clone(), seq: a.issued, op: op.clone(), id: key.clone(), text: text.clone(), data: data.clone() })
+    f.put_agent(a)
+}
+
+pub fn Fleet.retire(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if a.typed_turn() {
+        f.end_typed(id, if a.exit { "interrupted" } else { "crashed" }, "")?
+        a = f.agent(id)?
+    }
+    f.expire(mut a, "its host exited")
+    a.runtime.side_calls = []
+    a.run = ""
+    a.host = 0
+    a.endpoint = ""
+    a.credential = ""
+    a.pid = 0
+    a.started = 0
+    a.received = 0
+    a.issued = 0
+    a.pending = []
+    a.restart = false
+    a.close_sent = false
+    if a.reclaiming && !a.reclaim.is_empty() && !a.lost && !a.exit {
+        a.reclaim_failures += 1
+        if a.reclaim_failures >= MAX_ATTEMPTS {
+            a.stopped = true
+            a.diagnostic = "session"
+            a.stop_reason = "could not recover queued native input"
+            a.trouble = a.stop_reason.clone()
+        }
+    }
+    a.reclaiming = false
+    a.exit = false
+    a.interrupt_sent = false
+    // The TUI was a client of the server that just ended.
+    if a.shared() && a.attached { a.closing_tui = true }
+    a.holding = []
+    a.background = false
+    a.scheduled = 0
+    if !a.attached {
+        if a.busy { f.record_turn(mut a, "interrupted", "") }
+        a.busy = false
+        a.turn_origin = ""
+    }
+    if a.once { a.archived = true }
+    f.put_agent(a)
+}
+
+pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
+    let a = f.agent(id)?
+    if p.ack > a.issued || p.number > a.received + 1 { fail Fault { text: "host stream out of sync" } }
+    if !a.pending.is_empty() && a.pending[0].seq <= p.ack {
+        // Allowed for the session once the host took that answer, and not before.
+        for x in a.pending { if x.seq <= p.ack && x.op == "session" { a.grants.push(x.data.clone()) } }
+        a.pending = [x.clone() for x in a.pending if x.seq > p.ack]
+        f.put_agent(a)
+    }
+    if p.number > a.received {
+        a.received = p.number
+        if p.op == "preview" {
+            if a.begun || a.busy || !a.turn.is_empty() { a.runtime.preview = clip(p.text, 32768) }
+        } else if p.op == "text" || p.op == "begun" || p.op == "user" || p.op == "tool" { a.runtime.preview = "" }
+        a.last = f.now
+        f.put_agent(a)
+        let ends = p.op == "final" || p.op == "failed" || p.op == "limit"
+        // Claude can end a turn of its own, or a late steer's, while the prompt we sent still waits in
+        // its queue. Its host names the prompt that a result answers.
+        let other = ends && a.harness == "claude" && !p.id.is_empty() && !a.turn.is_empty() && !f.was_sent(a, p.id)?
+        // The person's turn ended before its host took the interrupt for Regent's input.
+        let parting = ends && a.interrupt && a.typed_turn()
+        match if other { "aside" } else if parting { "parting" } else { p.op.clone() } {
+            "preview" => ()
+            "parting" => {
+                // As when the interrupt came first: the input is withdrawn, and the end is the person's.
+                // Input that waits in the harness's queue was not in the turn, and is still to be withdrawn.
+                let joined = a.begun
+                let stopping = a.runtime.stopping_typed || a.exit
+                if joined && !stopping { f.requeue(id, false)? }
+                if p.op == "failed" && !stopping { f.turn_failure(a, p.data, p.text) }
+                f.end_typed(id, if p.op == "final" { "done" } else { "failed" }, p.text)?
+                // Requeue would end a turn that Regent was told to stop, so there it comes after.
+                if joined && stopping { f.requeue(id, false)? }
+            }
+            "aside" => {
+                f.record(Entry { thread: id.clone(), event: "activity", text: clip(p.text, 400), status: "own turn" })
+                if p.op == "final" { f.hand_back(a, p.text)? }
+            }
+            "compacted" => {
+                a.context_due = "compact"
+                f.put_agent(a)
+                f.record(Entry { thread: id.clone(), event: "compaction" })
+            }
+            "session" => {
+                if !p.text.is_empty() { a.session = p.text.clone() }
+                a.born = true
+                a.endpoint = p.data.clone()
+                a.credential = p.id.clone()
+                // An extension can move pi to another file, where its receipts then are.
+                if a.harness == "pi" && !p.text.is_empty() { a.transcript = a.session.clone() }
+                f.put_agent(a)
+            }
+            "model" => {
+                // A Thread that nothing named a model for keeps the first one its harness ran.
+                // A host on its way out can speak for the harness that a swap replaced.
+                if a.model.is_empty() && !a.archived && !a.exit {
+                    a.model = p.text.clone()
+                    f.put_agent(a)
+                }
+            }
+            "begun" => {
+                if a.scheduled <= f.now { a.scheduled = 0 }
+                a.begun = true
+                f.put_agent(a)
+            }
+            "deferred" => {
+                a.restart = true
+                if a.turn.is_empty() && !a.attached && !a.busy && a.approvals.is_empty() { a.exit = true }
+                f.put_agent(a)
+                f.record(Entry { event: "settings", thread: id.clone(), text: clip(p.text, 400), status: "restart when idle" })
+            }
+            "dropped" => f.dropped(a, p.id)?
+            "reclaimed" => {
+                let report = std.json.decode<Receipts>(p.data) catch { std.json.Bad { .. } => fail Fault { text: "invalid native evidence" } }
+                f.reclaimed(a, report)?
+            }
+            "read" | "unread" | "unknown" => f.evidence(a, p.id, p.op, p.text)?
+            "autonomous" => {
+                if a.scheduled <= f.now { a.scheduled = 0 }
+                a.busy = true
+                a.turn_origin = if p.text.is_empty() { "harness" } else { p.text.clone() }
+                if a.turn_origin == "continuation" { a.spent += 1 }
+                f.put_agent(a)
+                f.record_turn(mut a, "started", "")
+            }
+            "subagent-start" | "subagent-end" | "holds" | "background" | "scheduled" => {
+                a.background_event(p.op, p.id, p.data)?
+                f.put_agent(a)
+            }
+            "user" => {
+                f.spoken_to(id)?
+                a = f.agent(id)?
+                a.user_at = f.now
+                a.turn_origin = "human"
+                a.busy = true
+                a.begun = false
+                f.put_agent(a)
+            }
+            "typed" | "typed-failed" => {
+                let ours = a.runtime.stopping_typed
+                let stopped = p.data == "interrupted" || ours
+                if p.op == "typed-failed" && !stopped { f.turn_failure(a, p.data, p.text) }
+                f.end_typed(id, if p.op == "typed" { "done" } else if stopped { "interrupted" } else { "failed" }, p.text)?
+                // Esc is a TUI's. Without one, nobody is there to say what comes next.
+                if stopped && !ours && a.attached { f.hold_for_person(id)? }
+            }
+            "activity" | "tool" | "text" | "tool-end" => {
+                f.record(Entry { thread: id.clone(), event: p.op.clone(), message: a.turn.get_cloned(0) ?? "", text: p.text.clone(), detail: p.data.clone(), source: p.id.clone() })
+                if p.op == "tool" && !a.tools.contains(p.id) { a.tools.push(p.id.clone()) }
+                if p.op == "tool-end" { a.tools = [key.clone() for key in a.tools if key != p.id] }
+                a.using_tool = !a.tools.is_empty()
+                if !a.using_tool || p.op == "tool" {
+                    a.activity = clip(if p.op == "tool" { "${p.text} ${p.data}" } else { p.text.clone() }, 240)
+                }
+                f.put_agent(a)
+            }
+            "approval" | "side-approval" => {
+                // Work the harness started itself asks too, so there may be no mail behind this.
+                let side = p.op == "side-approval"
+                if side && !a.runtime.side_calls.contains(p.id) {
+                    a.runtime.side_calls.push(p.id.clone())
+                    f.put_agent(a)
+                }
+                // Withdrawing Regent's input from behind a typed turn does not end that turn's calls.
+                let cut = a.interrupt && !side && (!a.typed_turn() || a.runtime.stopping_typed)
+                if cut || a.exit {
+                    f.issue(id, "deny", p.id, "turn ended", "")?
+                } else if a.grants.contains("${p.text}\n${p.data}") {
+                    f.issue(id, "allow", p.id, "", "")?
+                } else if !(a.approvals.any { v => v.key == p.id }) {
+                    let key = "approval-${f.sequence()}"
+                    a.approvals.push(Approval { id: key, key: p.id.clone(), tool: p.text.clone(), detail: p.data.clone(), at: f.now })
+                    if a.yield_until > f.now { a.make_way() }
+                    f.put_agent(a)
+                }
+            }
+            // A request for a person that is no approval. `text` is the harness's own method and `data`
+            // is what it asked. With an `id` the harness still waits, and the denial says what to do.
+            "dialog" => {
+                let child = !a.parent.is_empty()
+                if !p.id.is_empty() { f.issue(id, "deny", p.id, dialog_answer(p.text, child), "")? }
+                if !a.archived && !(child && dialog_question(p.text)) {
+                    let (what, how) = dialog_notice(p.text, clip(p.data, 2000), id)
+                    f.record(Entry { thread: id.clone(), event: "activity", message: a.turn.get_cloned(0) ?? "", text: "${a.name} $what" })
+                    f.notice(Alert { key: "dialog/$id", kind: "dialog", thread: id.clone(), sticky: true, summary: "${a.name} $what", how })
+                }
+            }
+            "withdraw" => {
+                // OpenCode says how a call was answered elsewhere. That one did not expire.
+                let answered = p.data == "once" || p.data == "always" || p.data == "reject"
+                f.expire(mut a, if answered { "" } else { "the harness withdrew it" }, p.id)
+                a.runtime.side_calls = [k.clone() for k in a.runtime.side_calls if k != p.id]
+                f.put_agent(a)
+            }
+            "limit" => {
+                f.part(mut a)
+                if a.interrupt { f.requeue(id, false)? }
+                else { f.limited(id, p.text, std.num.parse_u64(p.data) ?? 0)? }
+            }
+            "interrupted" => {
+                if p.data == "human" { f.person_stopped(id)? }
+                else { f.requeue(id, false)? }
+            }
+            "final" | "failed" => {
+                f.part(mut a)
+                if a.interrupt { f.requeue(id, false)? }
+                else {
+                    if a.once && !a.turn.is_empty() {
+                        let m = f.message(a.turn[0])?
+                        m.status = p.data.clone()
+                        f.put_message(m)
+                    }
+                    if p.op == "failed" && a.harness != "exec" { f.turn_failure(a, p.data, p.text) }
+                    f.settle(id, p.op == "final", p.text)?
+                }
+            }
+            "gone" => {
+                if a.typed_turn() {
+                    f.end_typed(id, if a.exit { "interrupted" } else { "crashed" }, "")?
+                    a = f.agent(id)?
+                }
+                f.expire(mut a, "its host exited")
+                f.put_agent(a)
+                let missing = a.born && lost_error(a.harness, p.text)
+                if missing {
+                    a.lost = true
+                    f.put_agent(a)
+                } else if !p.text.is_empty() && !a.exit && !a.interrupt {
+                    a.diagnostic = if p.text.contains("session") || p.text.contains("resume") { "session" } else { "adapter" }
+                    a.trouble = clip(p.text, 480)
+                    f.put_agent(a)
+                }
+                if !a.turn.is_empty() {
+                    if a.interrupt || a.exit || missing { f.requeue(id, false)? }
+                    // A harness that worked and then died says nothing about mail it had not been
+                    // handed. One that could not start will not start for the next attempt either.
+                    else if a.native() && (p.number > 1 || !f.message(a.turn[0])?.prompt_hash.is_empty()) { f.requeue(id, true)? }
+                    else if !p.text.is_empty() { f.settle(id, false, p.text)? }
+                    else { f.requeue(id, true)? }
+                }
+                f.retire(id)?
+                return Action { op: "closed" }
+            }
+            _ => fail Fault { text: "unknown host event ${p.op}" }
+        }
+    }
+    f.agent(id)?.pending.get_cloned(0) ?? Action {}
+}
+
+pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails { Fault } {
+    if by.starts_with("hook:") { fail Fault { text: "hooks cannot answer approvals" } }
+    for id in f.agents.keys_view().to_vec() {
+        let a = f.agent(id)?
+        for p in a.approvals.clone() {
+            if p.id != key { continue }
+            a.last = f.now
+            f.record(Entry { thread: id.clone(), event: "approval", source: by.clone(), message: key.clone(), status: op.clone(), text: reason.clone(), detail: p.tool.clone() })
+            a.approvals = [v.clone() for v in a.approvals if v.id != key]
+            f.put_agent(a)
+            // The answer names its call: if the host never takes it, that call did not run.
+            return f.issue(id, op, p.key, reason, "${p.tool}\n${p.detail}")?
+        }
+    }
+    fail Fault { text: "$key is not pending" }
+}
+
+/// Whether a call of this Thread's never ran because its approval expired, and nobody has
+/// spoken to the Thread since. What was cut off meanwhile must not continue by itself.
+pub fn Fleet.expired(f: Fleet, id: str) -> bool { f.opened.contains("expired/$id") }
+
+/// Work that already reached the harness once, and waits for a person after such an expiry.
+/// Other mail still goes.
+pub fn Fleet.cut_off(f: Fleet, m: Message) -> bool { m.deliveries > 0 && f.expired(m.to) }
+
+/// Whether a call can wait on after the turn. Claude's host withdraws each call that Claude gives up,
+/// so one that is left belongs to an agent in the background. An interrupt stops those agents too.
+priv fn Agent.asks_on(a: Agent) -> bool { a.harness == "claude" && !a.run.is_empty() && !a.attached && !a.interrupt }
+
+/// The calls that waited for an answer, or whose answer the host never took, did not run.
+/// With `key`, only that call. Without `side`, not those of subagents that go on. Without a
+/// `reason` it says nothing. It is silent too when someone stopped or interrupted the Thread, or
+/// takes its session into a TUI, which asks again itself. A shared server withdraws what its own
+/// TUI answered, so that is silent as well.
+priv fn Fleet.expire(mut f: Fleet, mut a: Agent, reason: str, key: str = "", side: bool = true) {
+    let calls: Vec<str> = []
+    let waiting: Vec<Approval> = []
+    for p in a.approvals {
+        if (key.is_empty() || p.key == key) && (side || !a.runtime.side_calls.contains(p.key)) { calls.push(clip("${p.tool} ${p.detail}".replace("\n", " "), 240)) } else { waiting.push(p.clone()) }
+    }
+    let pending: Vec<Action> = []
+    for p in a.pending {
+        let answer = (p.op == "allow" || p.op == "session" || p.op == "deny") && !p.data.is_empty()
+        if answer && (key.is_empty() || p.id == key) && (side || !a.runtime.side_calls.contains(p.id)) { calls.push(clip(p.data.replace("\n", " "), 240)) } else { pending.push(p.clone()) }
+    }
+    a.approvals = move waiting
+    a.pending = move pending
+    // Until the host takes "detached", what it withdraws was answered in the TUI.
+    let leaving = a.attached || a.pending.any { p => p.op == "detached" }
+    let tui = if a.shared() { leaving && !key.is_empty() } else { a.attached || a.yield_until > f.now }
+    if calls.is_empty() || reason.is_empty() || a.interrupt || a.stopped || a.archived || tui { return }
+    let text = std.text.join(calls, "; ")
+    f.record(Entry { thread: a.id.clone(), event: "approval", status: "expired", text: reason.clone(), detail: text.clone() })
+    f.notice(Alert { key: "expired/${a.id}", kind: "approval-expired", thread: a.id.clone(), sticky: true,
+        summary: "${a.name}'s approval expired before its call could run ($reason). $text", how: "send ${a.id} a message saying what to do next" })
+}
+
+/// Prepare a prompt or a control action. Only a committed action can leave the daemon.
+pub fn Fleet.advance(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if a.harness == "none" { return }
+    if a.once && !a.exit && a.deadline != 0 && f.now >= a.deadline {
+        for m in f.open_messages() {
+            if m.to == id { f.finish(m, .Failed, "wait timed out", true) }
+        }
+        a.exit = !a.run.is_empty()
+        a.archived = true
+        a.pending = []
+        f.put_agent(a)
+    }
+    if a.restart && !a.run.is_empty() && !a.attached && !a.busy && a.turn.is_empty() && a.approvals.is_empty() { a.exit = true }
+    let handoff = a.yield_until > f.now && !a.shared()
+    if !a.run.is_empty() && (a.exit || a.stopped || a.archived || (handoff && (a.hurry || a.turn.is_empty() || !a.using_tool || f.now + 15_000 >= a.yield_until))) {
+        if !a.close_sent {
+            a.exit = true
+            f.put_agent(a)
+            f.issue(id, "close", "", "", "")?
+        }
+        return
+    }
+    if a.stopped || a.archived || (!a.shared() && (a.attached || a.yield_until > f.now || !a.layout_job.is_empty())) { return }
+    if !a.reclaim.is_empty() && !a.lost {
+        if !a.reclaiming {
+            a.reclaiming = true
+            f.put_agent(a)
+            f.issue(id, if a.run.is_empty() { "connect" } else { "reclaim" }, "", "", std.json.encode(a.reclaim))?
+        }
+        return
+    }
+    if a.shared() && f.now < a.yield_until && a.run.is_empty() && a.pending.is_empty() { f.issue(id, "connect", "", "", "")?; return }
+    if !a.turn.is_empty() || a.typed_turn() {
+        if a.interrupt {
+            if !a.interrupt_sent { f.issue(id, "interrupt", "", "", "")? }
+            return
+        }
+        if a.target is .Some(_) { return }
+        for m in f.open_messages() {
+            if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) || !f.can_deliver(a, m) { continue }
+            if m.now {
+                a.interrupt = true
+                a.runtime.stopping_typed = a.typed_turn()
+                f.put_agent(a)
+                // Otherwise an interrupt only withdraws Regent's input and leaves the person's turn alone.
+                f.issue(id, "interrupt", "", "", if a.typed_turn() { "typed" } else { "" })?
+                return
+            }
+            if !m.steer || !(m.kind is .Note) || a.harness == "exec" { continue }
+            // Codex steers only a turn that runs. Handed over before that, it would hold up what follows.
+            if a.harness == "codex" && !a.begun && f.unread_prompt(a) { return }
+            let .Some(input) = f.steer(mut a, m) else { continue }
+            f.issue(id, "steer", m.id, f.prompt(a, [input.clone()])?, input.receipt, f.skill_input(a,[input.clone()])?)?
+            return
+        }
+        return
+    }
+    let turn = f.claim(id)?
+    if !turn.is_empty() {
+        f.issue(id, "prompt", turn[0].id, f.prompt(a, turn)?, turn[0].receipt, f.skill_input(a,turn)?)?
+    } else if !a.attached && a.yield_until <= f.now && !a.busy && a.approvals.is_empty() && !a.run.is_empty() && f.now >= a.last && (a.once || a.harness == "exec" || a.expired(f.now, f.idle_ms)) {
+        a.exit = true
+        f.put_agent(a)
+        f.issue(id, "close", "", "", "")?
+    }
+}
+
+/// Whether a prompt of Regent's is out that its turn has not read. A turn can also hold steers alone.
+priv fn Fleet.unread_prompt(f: Fleet, a: Agent) -> bool {
+    a.turn.any { mid => f.messages.get_view(mid) is .Some(m) && m.delivery != "steered" && m.read_at == 0 }
+}
+
+/// A steer delivered into an existing turn is free. If it misses that turn, claim charges when it
+/// actually wakes this Thread.
+priv fn Fleet.steer(mut f: Fleet, mut a: Agent, m: Message) -> Option<Message> {
+    let input = m.clone()
+    if costly(input) && f.wakes_free(a) == 0 {
+        input.held = true
+        input.delivery = "held"
+        f.put_message(input)
+        return .None
+    }
+    input.dispatched(input.next_receipt(a))
+    input.delivery = "steered"
+    input.state = .Running
+    f.put_message(input)
+    a.turn.push(m.id.clone())
+    f.put_agent(a)
+    .Some(input)
+}
+
+/// What a TUI that takes messages mid-turn is handed: an urgent one, for which it aborts the turn,
+/// or a steer, which is now Running.
+pub fn Fleet.join_tui(mut f: Fleet, id: str) -> Option<Message> fails { Fault } {
+    let a = f.agent(id)?
+    if (!a.busy && !a.begun) || a.interrupt || a.stopped || a.closing_tui { return .None }
+    for m in f.open_messages() {
+        if m.to != id || m.due > f.now || m.held || !(m.state is .Queued) || !f.can_deliver(a, m) { continue }
+        if costly(m) && m.now && f.wakes_free(a) == 0 { continue }
+        if m.now {
+            a.interrupt = true
+            f.put_agent(a)
+            return .Some(m.clone())
+        }
+        if !m.steer || !(m.kind is .Note) { continue }
+        if f.steer(mut a, m) is .Some(input) { return .Some(input) }
+    }
+    .None
+}
+
+/// The messages steered into the turn that a TUI runs now.
+pub fn Fleet.steered(f: Fleet, a: Agent) -> Vec<str> fails { Fault } {
+    let found: Vec<str> = []
+    for mid in a.turn { if f.message(mid)?.delivery == "steered" { found.push(mid.clone()) } }
+    found
+}
+
+/// That turn ended, and its transcript shows which of `steered` were read. The TUI dropped the rest.
+pub fn Fleet.land_steers(mut f: Fleet, id: str, steered: [str]) fails { Fault } {
+    let a = f.agent(id)?
+    for mid in steered {
+        let m = f.message(mid)?
+        if m.verdict == "read" {
+            if a.begun { continue }
+            f.finish(m, .Done, "", false)
+        } else {
+            m.state = .Queued
+            m.steer = false
+            m.delivery = "queued"
+            f.put_message(m)
+        }
+        a.turn = [other.clone() for other in a.turn if other != mid]
+    }
+    f.put_agent(a)
+}
+
+/// The TUI aborted its turn for an urgent message. Work of ours comes back after that one.
+pub fn Fleet.interrupted_tui(mut f: Fleet, id: str) fails { Fault } {
+    if f.agent(id)?.begun { f.requeue(id, false)? } else { f.end_attached_turn(id)? }
+    let a = f.agent(id)?
+    a.interrupt = false
+    f.put_agent(a)
+}
+
+/// A stopped Thread keeps ordinary mail. Closing a subtree cancels work in child-first
+/// order so that a late child result cannot put a closed request back on its parent.
+pub fn Fleet.halt(mut f: Fleet, id: str, by: str, reason: str, archive: bool) fails { Fault } {
+    let a = f.agent(id)?
+    a.stopped = true
+    a.stop_reason = reason.clone()
+    f.expire(mut a, "")
+    if !a.brief_id.is_empty() {
+        f.finish(f.message(a.brief_id)?, .Cancelled, reason, false)
+        a.brief_id = ""
+        a.target = .None
+    }
+    if archive { f.resolve_notice("swap/$id"); f.resolve_notice("dialog/$id") }
+    if !archive { a.briefing = f.stop_summary(a, by, reason) }
+    if archive {
+        f.resolve_notice("turn/$id")
+        f.resolve_notice("expired/$id")
+        a.archived = true
+        a.archived_at = f.now
+        a.layout_job = ""
+        a.yield_until = 0
+        a.lease = ""
+    }
+    if !a.run.is_empty() || a.busy { a.exit = true }
+    f.put_agent(a)
+    for m in f.open_messages() {
+        let outgoing = m.from == id && (m.kind is .Request || (m.due > f.now && m.to != id))
+        if m.to != id && !outgoing { continue }
+        if !(m.kind is .Request) && m.state is .Queued && !archive && !outgoing { continue }
+        if m.kind is .Request { f.cancel_for(m.id, by, reason)? }
+        else { f.finish(m, .Cancelled, reason, false) }
+    }
+    if a.run.is_empty() && !a.attached { f.requeue(id, false)? }
+}
+
+/// Resetting is different from speaking to a stopped Thread. Only speech resumes it.
+/// Already held Messages are released for free and keep their original queue position.
+pub fn Fleet.refill(mut f: Fleet, id: str, speech: bool) -> u64 fails { Fault } {
+    let a = f.agent(id)?
+    let count = 0u64
+    if speech {
+        a.stopped = false
+        a.runtime.user_stop = false
+        if a.conflict {
+            a.conflict = false
+            a.lost = true
+        }
+        f.resolve_notice("lost/$id")
+        a.stop_reason = ""
+        a.failed_resumes = 0
+        a.reclaim_failures = 0
+    }
+    a.spent = 0
+    if !a.stopped && !a.runtime.user_stop {
+        for m in f.open_messages() {
+            if m.to != id || !m.held { continue }
+            let free = m.clone()
+            free.held = false
+            free.exempt = true
+            free.delivery = "queued"
+            f.put_message(free)
+            count += 1
+        }
+    }
+    f.put_agent(a)
+    count
+}
+
+pub fn Fleet.spoken_to(mut f: Fleet, id: str) fails { Fault } {
+    for m in f.open_messages() {
+        if m.to != id || !(m.state is .Queued) || !f.cut_off(m) { continue }
+        // What the person says to do instead comes before the turn that was cut.
+        let after = m.clone()
+        after.yields = true
+        f.put_message(after)
+    }
+    f.resolve_notice("expired/$id")
+    f.release(id)?
+}
+
+priv fn Fleet.release(mut f: Fleet, id: str) fails { Fault } {
+    for child in f.subtree(id) {
+        let _ = f.refill(child, child == id)?
+    }
+}
+
+pub fn Fleet.wakes(f: Fleet, a: Agent) -> u64 { a.wake_limit ?? f.wake_budget }
+
+pub fn Fleet.wakes_left(f: Fleet, a: Agent) -> u64 {
+    let limit = f.wakes(a)
+    if a.spent < limit { limit - a.spent } else { 0 }
+}
+
+/// None while any mail is held, so that a raised limit cannot let a later Message pass it.
+priv fn Fleet.wakes_free(f: Fleet, a: Agent) -> u64 {
+    if (f.pending.any { id => f.messages.get_view(id) is .Some(m) && m.to == a.id && m.held }) { 0 } else { f.wakes_left(a) }
+}
+
+priv fn costly(m: Message) -> bool {
+    m.from != HUMAN && !(m.kind is .Reply) && !m.charged && !m.exempt
+}
+
+pub fn Fleet.release_due(mut f: Fleet) fails { Fault } {
+    for id in f.pending.clone() {
+        let .Some(msg) = f.messages.get_view(id) else { continue }
+        if msg.due == 0 || msg.due > f.now || msg.delivery != "delayed" { continue }
+        let m = msg.to_owned()
+        if m.to != HUMAN {
+            let a = f.agent(m.to)?
+            // Written before whatever has expired since, so it says nothing about that.
+            if m.from == HUMAN && !a.stopped { f.release(m.to)?; a = f.agent(m.to)? }
+            m.held = a.stopped || a.runtime.user_stop || (costly(m) && f.wakes_free(a) == 0)
+        }
+        m.delivery = if m.held { "held" } else { "queued" }
+        f.put_message(m)
+    }
+}
+
+priv fn Message.next_receipt(m: Message, a: Agent) -> str {
+    let key = "${a.id}/${a.session}/${m.id}/${m.deliveries}"
+    let h = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(key)))
+    "${h[0..8]}-${h[8..12]}-5${h[13..16]}-a${h[17..20]}-${h[20..32]}"
+}
+
+priv fn Message.dispatched(mut m: Message, receipt: str) {
+    m.deliveries += 1
+    m.yields = false
+    m.prompt_hash = ""
+    m.skill_hash = ""
+    m.checkpoint = FileTip {}
+    m.uncertain = m.verdict == "unknown"
+    m.receipt = receipt.clone()
+    m.read_at = 0
+    m.verdict = ""
+    m.native_id = ""
+}
+
+priv fn Fleet.was_sent(f: Fleet, a: Agent, receipt: str) -> bool fails { Fault } {
+    for mid in a.turn { if f.message(mid)?.receipt == receipt { return true } }
+    false
+}
+
+/// A matching observation may arrive more than once, including after a restart.
+/// Once proved read, a queued or cancelled event can no longer undo it.
+pub fn Fleet.evidence(mut f: Fleet, a: Agent, receipt: str, verdict: str, row: str) fails { Fault } {
+    if receipt.is_empty() { return }
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if m.receipt != receipt || m.verdict == "read" || m.verdict == verdict { continue }
+        m.verdict = verdict.clone()
+        m.native_id = row.clone()
+        m.delivery = verdict.clone()
+        if verdict == "read" { m.read_at = if f.now == 0 { 1 } else { f.now } }
+        f.put_message(m)
+    }
+}
+
+/// A server can take a queued prompt between list and delete. Check its
+/// history last. A successful delete alone is insufficient proof of a read.
+@derive(std.Json)
+pub struct Receipts {
+    pub read: Vec<str> = []
+    pub removed: Vec<str> = []
+    pub raced: Vec<str> = []
+    pub complete: bool = true
+}
+
+pub fn Receipts.verdict(r: Receipts, receipt: str) -> str {
+    if r.read.contains(receipt) { return "read" }
+    if r.removed.contains(receipt) || (r.complete && !r.raced.contains(receipt)) { return "unread" }
+    "unknown"
+}
+
+pub fn Fleet.reclaimed(mut f: Fleet, agent: Agent, report: Receipts) fails { Fault } {
+    if !agent.shared() || agent.reclaim.is_empty() { return }
+    let a = agent.clone()
+    for mid in f.pending.clone() {
+        let .Some(item) = f.messages.get_view(mid) else { continue }
+        if item.to != a.id || !a.reclaim.contains(item.receipt) || !(item.state is .Queued) { continue }
+        let m = item.to_owned()
+        let saved = report.verdict(m.receipt)
+        // It was reported as read, and the server died before it saved it.
+        if m.verdict != "read" { m.verdict = saved.clone() } else if saved == "unread" { m.verdict = "unknown"; m.continuation = false }
+        if m.verdict == "read" {
+            a.consumed = true
+            m.continuation = m.usage.is_empty()
+            if m.read_at == 0 { m.read_at = f.now }
+        }
+        m.resumed = m.verdict != "unread" || m.continuation
+        if m.usage.is_empty() { m.delivery = m.verdict.clone() }
+        f.put_message(m)
+        f.record(Entry { thread: a.id.clone(), event: "reclaimed", message: mid.clone(), source: m.receipt.clone(), status: m.verdict.clone(), detail: saved })
+    }
+    a.reclaim = []
+    a.reclaiming = false
+    a.reclaim_failures = 0
+    f.put_agent(a)
+}
+
+pub fn Fleet.dropped(mut f: Fleet, agent: Agent, receipt: str) fails { Fault } {
+    if receipt.is_empty() { return }
+    // Every way that an interrupt can end puts the whole turn back.
+    if agent.interrupt { return f.evidence(agent, receipt, "unread", "")? }
+    let a = agent.clone()
+    for mid in agent.turn {
+        let m = f.message(mid)?
+        if m.receipt != receipt || m.verdict == "read" || !(m.state is .Running) { continue }
+        a.turn = [id.clone() for id in a.turn if id != mid]
+        // A closing host can still end its turn, which must not take this along. Closing is no failure.
+        if !agent.exit { m.attempts += 1 }
+        m.delivery = "queued"
+        m.verdict = "unread"
+        m.steer = false
+        m.now = false
+        f.record(Entry { thread: a.id.clone(), event: "dropped", message: mid.clone(), source: receipt.clone(), status: "unread" })
+        if m.attempts >= MAX_ATTEMPTS {
+            f.finish(m, .Failed, DROPPED_INPUT, true)
+        } else {
+            m.state = .Queued
+            f.put_message(m)
+        }
+    }
+    if a.turn.is_empty() && !agent.turn.is_empty() { a.begun = false }
+    f.put_agent(a)
+}
+
+/// The harness may start a turn itself, for example a Claude subagent handing
+/// its result back. Only one unambiguous, delivered Request can own that turn.
+pub fn Fleet.waiting_for(f: Fleet, id: str) -> str {
+    let found = ""
+    for key in f.pending {
+        let .Some(m) = f.messages.get_view(key) else { continue }
+        if m.to != id || !(m.kind is .Request) || !(m.state is .Waiting) || m.question { continue }
+        if !found.is_empty() { return "" }
+        found = key.clone()
+    }
+    found
+}
+
+pub fn Fleet.hand_back(mut f: Fleet, a: Agent, text: str) fails { Fault } {
+    if !a.holding.is_empty() || text.trim().is_empty() || a.turn_origin == "human" { return }
+    let mid = f.waiting_for(a.id)
+    if mid.is_empty() { return }
+    let r = f.message(mid)?
+    if !f.awaited(r, []).is_empty() || (f.open_messages().any { m => m.from == a.id && m.kind is .Request && m.recipients.contains(a.id) }) { return }
+    f.finish(r, .Done, text, true)
+}
+
+priv fn Agent.expired(a: Agent, now: u64, idle_ms: u64) -> bool {
+    if now < a.last || now - a.last < idle_ms { return false }
+    if now - a.last >= 14_400_000 { return true }
+    a.holding.is_empty() && !a.background && a.scheduled <= now
+}
+
+pub fn Agent.background_event(mut a: Agent, op: str, key: str, data: str) fails { Fault } {
+    if op == "subagent-start" || op == "subagent-end" {
+        if key.is_empty() { return }
+        let id = "agent/$key"
+        if op == "subagent-start" {
+            if !a.holding.contains(id) { a.holding.push(id) }
+        } else { a.holding = [h.clone() for h in a.holding if h != id] }
+    } else if op == "scheduled" {
+        a.scheduled = std.num.parse_u64(data) ?? 0
+    } else {
+        let (warm, hold) = background_tasks(data) catch { std.json.Bad { .. } => fail Fault { text: "invalid background task report" } }
+        if op == "background" { a.background = warm }
+        else {
+            // An agent that Claude stopped has no end of its own. A turn's own list is complete.
+            let none = !hold && data.trim().starts_with("[")
+            a.holding = [h.clone() for h in a.holding if h != "background" && !none]
+            if hold { a.holding.push("background") }
+        }
+    }
+}
+
+/// Monitors and shells can live indefinitely. They keep the host warm when
+/// non-ambient, but only agents, tasks and unknown kinds defer the Reply.
+priv fn background_tasks(data: str) -> (bool, bool) fails { std.json.Bad } {
+    let tasks = std.json.Cursor.new(data)
+    let hold = false
+    let warm = false
+    if !(tasks.kind()? is .Array) { return (false, false) }
+    while tasks.next_elem()? is .Some(task) {
+        if !(task.kind()? is .Object) { hold = true; warm = true; continue }
+        if !task.bool_or("ambient", false)? { warm = true }
+        let kind = std.text.lower(task.str_or("type", task.str_or("kind", task.str_or("task_type", "")?)?)?)
+        if !(["bash", "shell", "command", "monitor"].any { s => kind.contains(s) }) { hold = true }
+    }
+    (warm, hold)
+}
+
+/// Time alone cannot make a working or shared-server turn safe to recover.
+/// The CLI and daemon use the same one-minute boundary for idle native TUIs.
+pub fn Agent.stuck(a: Agent, now: u64) -> bool {
+    a.attached && !a.archived && !a.shared() && !a.begun && !a.busy && !a.turn.is_empty() &&
+        now >= a.last && now - a.last >= 60000
+}
+
+pub fn Fleet.unstick(mut f: Fleet, id: str) fails { Fault } {
+    let a = f.agent(id)?
+    if !a.stuck(f.now) { return }
+    let checked = f.message(a.turn[0])?
+    let status = if checked.verdict.is_empty() { "unknown" } else { checked.verdict.clone() }
+    f.record(Entry { thread: id.clone(), event: "recovered", message: checked.id.clone(), status })
+    if checked.read_at > 0 {
+        let current = f.agent(id)?
+        current.begun = true
+        f.put_agent(current)
+        f.end_attached_turn(id)?
+    } else { f.requeue(id, false)? }
+}

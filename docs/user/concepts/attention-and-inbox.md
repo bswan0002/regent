@@ -18,12 +18,12 @@ For a notification when an item opens, add a `post-attention` [hook](../referenc
 
 ## Approvals stop a headless Thread
 
-An approval is a headless Thread asking to do something outside its [permission mode](../reference/glossary.md#permission-mode). It's blocked until someone answers. You usually do, but an agent can too: an agent runs every `regent` command you can, on any Thread, and its own permission mode decides whether it may run that command at all. An agent whose mode lets it run any command, such as `bypassPermissions` or any [pi Thread](./harnesses.md#pi-has-no-permission-prompts), runs them without asking you. Regent records which agent did it.
+An approval is a headless Thread asking to do something outside its [permission mode](../reference/glossary.md#permission-mode). It's blocked until someone answers. You usually do, but an agent can too: an agent runs almost every `regent` command you can, on any Thread, and its own permission mode decides whether it may run that command at all. An agent whose mode lets it run any command, such as `bypassPermissions` or any [pi Thread](./harnesses.md#pi-has-no-permission-prompts), runs them without asking you. Regent records which agent did it.
 
-- `regent approve <id>` lets the call run. Add `--session` to allow it for the rest of the session.
+- `regent approve <id>` lets the call run. Add `--session` to allow calls like it for the rest of the session.
 - `regent deny <id> [reason]` refuses it. The agent hears your reason.
 
-An approval expires if it can no longer be answered: its turn ended, its process exited, or the [daemon](../reference/glossary.md#daemon) restarted. The action didn't run, and the Thread doesn't continue on its own until you message it.
+An approval expires if it can no longer be answered: its turn ended, or its process exited. The action didn't run. If that cut off the turn, the Thread waits until you message it.
 
 When you [attach](../reference/glossary.md#attach) a Thread, its TUI asks you natively instead, and Regent raises no approval. Not every harness asks for approvals. See [harnesses](./harnesses.md).
 
@@ -39,7 +39,7 @@ A Thread's inbox holds the Messages sent to it that it hasn't received yet. You 
 | -------------------------------------- | ----------------------------------- |
 | See what needs you                     | `regent inbox`                      |
 | Approve a call                         | `regent approve <id>`               |
-| Approve it for the rest of the session | `regent approve <id> --session`     |
+| Approve calls like it for the session  | `regent approve <id> --session`     |
 | Refuse a call                          | `regent deny <id> [reason]`         |
 | Answer a question                      | `regent answer <question> <answer>` |
 

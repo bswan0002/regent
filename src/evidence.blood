@@ -1,0 +1,581 @@
+namespace regent
+
+/// Only the tail after the closing tag represents the arguments to a pi skill.
+/// A match in the skill's instructions would credit a different delivery.
+pub fn pi_echo(sent: str, echo: str) -> bool {
+    if sent == echo { return true }
+    if !sent.starts_with("/skill:") { return false }
+    let space = sent.find(" ") ?? sent.len()
+    if space <= 7 { return false }
+    let args = sent[space..].trim()
+    let open = "<skill name=\"${sent[7..space]}\" location=\""
+    let close = if args.is_empty() { "\n</skill>" } else { "\n</skill>\n\n$args" }
+    echo.len() >= open.len() + close.len() && echo.starts_with(open) && echo.ends_with(close)
+}
+
+/// `/skill:name args` as every reading of it agrees: the name ends at the first
+/// space and pi trims the arguments. Other text is itself.
+priv fn skill_form(text: str) -> str {
+    if !text.starts_with("/skill:") { return text.clone() }
+    let space = text.find(" ") ?? text.len()
+    "${text[0..space]} ${text[space..].trim()}".trim()
+}
+
+/// Every input that pi can have saved as `text`. The arguments follow one of the
+/// closing tags, and the skill's own instructions can hold more of them.
+priv fn authored_hashes(text: str) -> Vec<str> {
+    let out: Vec<str> = [hash_text(text)]
+    if text.starts_with("/skill:") { out.push(hash_text(skill_form(text))) }
+    if !text.starts_with("<skill name=\"") { return out }
+    let end = text.find("\" location=\"") ?? 0
+    if end <= 13 { return out }
+    let name = text[13..end].clone()
+    let from = end
+    while (try text.find_from("\n</skill>", from)) is .Ok(at) {
+        from = at + 9
+        if from == text.len() { out.push(hash_text("/skill:$name")) }
+        else if text[from..].starts_with("\n\n") { out.push(hash_text(skill_form("/skill:$name ${text[from..]}"))) }
+    }
+    out
+}
+
+pub fn native_text(m: std.json.Cursor) -> str fails { std.json.Bad } {
+    let .Some(parts) = m.opt_field("content")? else { return "" }
+    if !(parts.kind()? is .Array) { return m.str_or("content", "")? }
+    let texts: Vec<str> = []
+    while parts.next_elem()? is .Some(part) {
+        if part.str_or("type", "")? == "text" { texts.push(part.str_or("text", "")?) }
+    }
+    std.text.join(texts, "\n")
+}
+
+pub fn open_ref(item: std.json.Cursor) -> str fails { std.json.Bad } {
+    if item.opt_field("payload")? is .Some(data) { return open_meta(data)? }
+    open_meta(item)?
+}
+
+priv fn open_meta(data: std.json.Cursor) -> str fails { std.json.Bad } {
+    if data.opt_field("metadata")? is .Some(meta) && meta.kind()? is .Object {
+        let key = meta.str_or("regent", "")?
+        if key.starts_with("regent:") { return key[7..].clone() }
+    }
+    ""
+}
+
+/// How a session file ended when we last looked. `tail` is a hash of its last
+/// bytes: a file rewritten in place keeps its inode and can have any length.
+@derive(std.Json, std.Eq)
+pub struct FileTip {
+    pub ino: u64 = 0
+    pub dev: u64 = 0
+    pub size: u64 = 0
+    pub changed: i64 = 0
+    pub missing: bool = false
+    pub tail: str = ""
+    /// When an input was handed out, on a Message's checkpoint only.
+    pub at: u64 = 0
+}
+
+const TAIL: u64 = 256
+const CHUNK: u64 = 1_048_576
+/// A turn can add large tool results. Past this the evidence is unknown.
+const SCAN_LIMIT: u64 = 134_217_728
+
+priv fn tail_hash(fd: std.os.Fd, size: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n = std.num.min(TAIL, size)
+    if n == 0 { return "" }
+    std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read_exact_at(fd, size - n, n)?))
+}
+
+priv fn tip(st: std.sys.Stat) -> FileTip {
+    if !(st.kind is .File) { return FileTip {} }
+    FileTip { ino: st.inode, dev: st.dev, size: st.len, changed: st.modified.ns }
+}
+
+/// Never follows a link or waits for a pipe.
+pub fn snapshot(path: str) -> FileTip needs { std.sys.Fs } {
+    if path.is_empty() { return FileTip {} }
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let now = tip(std.sys.Fs.stat_fd(fd)?)
+        if now.ino != 0 { now.tail = tail_hash(fd, now.size)? }
+        now
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => FileTip { missing: true }
+        std.sys.IoError { .. } => FileTip {}
+    }
+}
+
+/// Whether the open file is the one `start` describes, with nothing but additions.
+priv fn FileTip.held(start: FileTip, fd: std.os.Fd, now: FileTip) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if start.missing { return true }
+    start.ino != 0 && now.ino == start.ino && now.dev == start.dev && now.size >= start.size && tail_hash(fd, start.size)? == start.tail
+}
+
+priv fn base36(n: u64) -> str {
+    let code = "0123456789abcdefghijklmnopqrstuvwxyz"
+    let out = ""
+    let v = n
+    loop {
+        let i = v % 36
+        out = "${code[i..i+1]}$out"
+        v /= 36
+        if v == 0 { return out }
+    }
+}
+
+/// Claude hashes JS strings (UTF-16) and truncates its project key to 200 units.
+priv fn project_key(dir: str) -> str {
+    let hash = 0u64
+    let out = std.bytes.Bytes.new()
+    for c in dir.chars() {
+        let n = c.to_u64()
+        if n > 65535 {
+            hash = (hash * 31 + 55296 + (n - 65536) / 1024) % 4294967296
+            n = 56320 + (n - 65536) % 1024
+            out.push_byte('-')
+        }
+        hash = (hash * 31 + n) % 4294967296
+        if (n >= 48 && n <= 57) || (n >= 65 && n <= 90) || (n >= 97 && n <= 122) {
+            out.push_byte(n.to_u8())
+        } else { out.push_byte('-') }
+    }
+    let name = std.sys.decode_utf8_lossy(out.view_of().to_vec())
+    if name.len() <= 200 { return name }
+    let suffix = base36(if hash >= 2147483648 { 4294967296 - hash } else { hash })
+    "${name[0..200]}-$suffix"
+}
+
+pub fn transcript(a: Agent, env: [str]) -> str needs { std.sys.Env } {
+    if a.harness == "pi" { return a.session.clone() }
+    if a.harness != "claude" || !valid_name(a.session) { return "" }
+    let root = config_value(env, "CLAUDE_CONFIG_DIR", "")
+    let home = if root.is_empty() { "${config_value(env, "HOME", a.dir)}/.claude" }
+        else if root.starts_with("/") { root.clone() } else { std.path.join(a.dir, root) }
+    let override = config_value(env, "CLAUDE_CODE_PROJECT_DIR_NAME", "")
+    let key = if !root.is_empty() && valid_name(std.text.lower(override)) && !override.contains(".") { override.clone() } else { project_key(a.dir) }
+    "$home/projects/$key/${a.session}.jsonl"
+}
+
+pub fn hash_text(text: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(text))) }
+
+/// Taken in the transaction that hands out an Action, even if its ack is lost.
+/// On retransmission we must keep the first boundary, before any native echo.
+pub fn Fleet.checkpoint(mut f: Fleet, id: str, receipt: str, prompt: str, native: str = "") needs { std.sys.Fs } fails { Fault } {
+    let a = f.agent(id)?
+    if !a.native() || receipt.is_empty() { return }
+    let current = snapshot(a.transcript)
+    current.at = f.now
+    let form = if native.is_empty() { prompt.clone() } else { native.clone() }
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if m.receipt != receipt || !m.prompt_hash.is_empty() { continue }
+        m.checkpoint = current.clone()
+        m.prompt_hash = hash_text(prompt)
+        if a.harness == "pi" && form.starts_with("/skill:") { m.skill_hash = hash_text(skill_form(form)) }
+        else if !native.is_empty() { m.skill_hash = hash_text(native) }
+        f.put_message(m)
+    }
+}
+
+/// A line of a session file, and where it starts.
+priv struct FileRow {
+    at: u64
+    text: str
+}
+
+priv struct Scan {
+    rows: Vec<FileRow> = []
+    /// False when the file was replaced or rewritten since `start`, and all of it was read.
+    held: bool = true
+}
+
+/// The lines added since `start` that name one of `marks`, and a last line cut
+/// short. A replaced file is read from its beginning only with `whole`, for ids
+/// that cannot occur in an earlier input.
+priv fn scan(path: str, start: FileTip, whole: bool, marks: [str]) -> Option<Scan> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let now = tip(std.sys.Fs.stat_fd(fd)?)
+    if now.ino == 0 { return .None }
+    let out = Scan { held: start.held(fd, now)? }
+    if !out.held && !whole { return .None }
+    let pos = if out.held { start.size } else { 0u64 }
+    if now.size - pos > SCAN_LIMIT { return .None }
+    let line = std.bytes.Bytes.new()
+    let at = pos
+    // The harness was still writing the line before the checkpoint.
+    let partial = pos > 0 && std.sys.Fs.read_exact_at(fd, pos - 1, 1)?[0] != '\n'
+    while pos < now.size {
+        let block = std.sys.Fs.read_exact_at(fd, pos, std.num.min(CHUNK, now.size - pos))?
+        let from = 0u64
+        while from < block.len() {
+            let end = std.bytes.find_byte(block, from, block.len(), '\n')
+            line.push_bytes(block[from..end])
+            if end == block.len() { break }
+            if !partial { out.keep(at, line.view_of(), marks, false) }
+            partial = false
+            line.clear()
+            from = end + 1
+            at = pos + from
+        }
+        pos += block.len()
+    }
+    if line.len() > 0 && !partial { out.keep(at, line.view_of(), marks, true) }
+    .Some(out)
+}
+
+priv fn Scan.keep(mut out: Scan, at: u64, line: [u8], marks: [str], cut: bool) {
+    if !cut && !(marks.any { m => std.bytes.find(line, 0, line.len(), std.bytes.of_str(m)) < line.len() }) { return }
+    out.rows.push(FileRow { at, text: std.sys.decode_utf8_lossy(line.to_vec()) })
+}
+
+/// The text of a prompt that Claude took. A TUI that still runs has queued
+/// input in hand and will take it too.
+priv fn claude_input(row: std.json.Cursor, live: bool) -> str fails { std.json.Bad } {
+    let kind = row.str_or("type", "")?
+    if kind == "user" && row.opt_field("message")? is .Some(message) { return native_text(message)? }
+    if kind == "attachment" && row.opt_field("attachment")? is .Some(info) && info.str_or("type", "")? == "queued_command" { return info.str_or("prompt", "")? }
+    if live && kind == "queue-operation" && row.str_or("operation", "")? == "enqueue" { return row.str_or("content", "")? }
+    ""
+}
+
+/// Whether a row of Claude's session shows this input: read, unread or unknown.
+priv fn claude_witness(row: std.json.Cursor, m: Message, attached: bool, live: bool) -> str fails { std.json.Bad } {
+    // Reads to the end first: a row cut short can still give up its first fields.
+    row.raw()?
+    if row.str_or("type", "")? == "user" {
+        if row.str_or("uuid", "")? == m.receipt { return "read" }
+        if row.opt_field("mergedSendUuids")? is .Some(batch) {
+            while batch.next_elem()? is .Some(item) { if item.as_str()? == m.receipt { return "read" } }
+        }
+    }
+    if row.opt_field("attachment")? is .Some(info) && info.kind()? is .Object && info.str_or("source_uuid", "")? == m.receipt { return "read" }
+    if !attached { return "unread" }
+    let text = claude_input(row, live)?
+    if channel_names(text, m.receipt) { return "read" }
+    hook_shows(text, m)
+}
+
+/// The wrapper names the delivery. A body can quote another one's id.
+priv fn channel_names(text: str, receipt: str) -> bool {
+    text.starts_with("<channel ") && text[0..text.find(">") ?? text.len()].contains("id=\"$receipt\"")
+}
+
+priv const HOOK_NOTE: str = "Messages from Regent"
+
+/// A hook that wakes Claude can name no delivery, so its text has to match.
+/// Text that Claude changed can still be this input: never call it unread.
+priv fn hook_shows(text: str, m: Message) -> str {
+    let start = "\n<system-reminder>\n$HOOK_NOTE "
+    let end = "\n\n</system-reminder>"
+    if !text.starts_with("<task-notification>") || !text.contains(start) { return "unread" }
+    let at = (text.find(start) ?? 0) + start.len()
+    if !text.ends_with(end) || text.len() < at + end.len() { return "unknown" }
+    let prompt = text[at..text.len()-end.len()].clone()
+    // Claude escapes its own closing tag inside a prompt.
+    let plain = prompt.replace("&lt;/system-reminder>", "</system-reminder>")
+    if hash_text(prompt) == m.prompt_hash || hash_text(plain) == m.prompt_hash { "read" } else { "unknown" }
+}
+
+/// Whether an attached harness took this delivery with this prompt: in Claude's channel, from its
+/// hook, or as pi's plain text. The body can quote another Message's heading or id.
+pub fn delivers(prompt: str, m: Message) -> bool {
+    if m.receipt.is_empty() { return false }
+    if prompt.starts_with("<channel ") { return channel_names(prompt, m.receipt) }
+    hash_text(prompt) == m.prompt_hash || hook_shows(prompt.trim(), m) == "read"
+}
+
+/// Whether a delivery has this heading. In a body it stands after `> ` or inside a line.
+pub fn headed(prompt: str, heading: str) -> bool {
+    prompt.starts_with(heading) || prompt.contains("\n$heading") || prompt.contains("\n$HOOK_NOTE $heading")
+}
+
+/// Claude names each input by the id Regent gave it, and nowhere before it takes it.
+pub fn proof_after(a: Agent, m: Message, data: str, live: bool = false) -> (str, str) {
+    let state = "unread"
+    for line in data.lines() {
+        if line.is_empty() { continue }
+        let row = std.json.Cursor.new(line)
+        let shown = claude_witness(row, m, a.attached, live) catch {
+            std.json.Bad { .. } => {
+                if !a.attached && line.contains(m.receipt) { return ("read", m.receipt.clone()) }
+                if line.contains("\"type\":\"assistant\"") { "unread" } else { "unknown" }
+            }
+        }
+        if shown == "read" { return ("read", row.str_or("uuid", "") catch { std.json.Bad { .. } => "" }) }
+        if shown == "unknown" { state = shown }
+    }
+    (state, "")
+}
+
+/// A user message in pi's session file. `created` is when pi took the input,
+/// which its live echo names too. It can be long before the row was written.
+pub struct PiRow {
+    pub at: u64
+    pub id: str = ""
+    pub created: u64 = 0
+    pub hashes: Vec<str> = []
+}
+
+priv fn pi_row(row: FileRow, attached: bool) -> Option<PiRow> {
+    try {
+        let c = std.json.Cursor.new(row.text)
+        c.raw()?
+        if c.str_or("type", "")? != "message" { return .None }
+        let m = c.field("message")?
+        if m.str_or("role", "")? != "user" { return .None }
+        let text = native_text(m)?
+        // A person types into an attached pi. Only our own envelope can be ours.
+        if attached && !text.contains("[regent") { return .None }
+        let created = if m.opt_field("timestamp")? is .Some(t) { t.as_u64() catch { std.json.Bad { .. } => 0u64 } } else { 0u64 }
+        .Some(PiRow { at: row.at, id: if created > 0 { "pi:$created" } else { c.str_or("id", "")? }, created, hashes: authored_hashes(text) })
+    } catch {
+        // Cut short. An answer or a tool result says nothing about an input.
+        std.json.Bad { .. } => {
+            if row.text.contains("\"role\":\"assistant\"") || row.text.contains("\"role\":\"toolResult\"") { .None }
+            else { .Some(PiRow { at: row.at }) }
+        }
+    }
+}
+
+/// pi's rows name no delivery, so match them one to one, by the id of an earlier
+/// echo or else by text, never before the send. A row that could be more than one
+/// delivery is given to none. A delivery is unread only if every later row is
+/// explained.
+pub fn pi_proofs(sent: [Message], rows: [PiRow]) -> Vec<(str, str)> {
+    let owner: Vec<u64> = [sent.len() for _ in rows]
+    let found: Vec<u64> = [rows.len() for _ in sent]
+    for i in 0..sent.len() {
+        if sent[i].native_id.is_empty() { continue }
+        for r in 0..rows.len() {
+            if rows[r].id == sent[i].native_id && owner[r] == sent.len() { owner[r] = i; found[i] = r; break }
+        }
+    }
+    let settled = false
+    while !settled {
+        settled = true
+        for r in 0..rows.len() {
+            if owner[r] != sent.len() { continue }
+            let alike = [i for i in 0..sent.len() if found[i] == rows.len() && sent[i].wrote(rows[r])]
+            if alike.is_empty() { continue }
+            let all = [n for n in 0..rows.len() if owner[n] == sent.len() && !(alike.any { i => !sent[i].wrote(rows[n]) })]
+            if all.len() < alike.len() { continue }
+            for k in 0..alike.len() { owner[all[k]] = alike[k]; found[alike[k]] = all[k] }
+            settled = false
+        }
+    }
+    let out: Vec<(str, str)> = []
+    for i in 0..sent.len() {
+        if found[i] < rows.len() {
+            let id = rows[found[i]].id.clone()
+            out.push(("read", if id.is_empty() { sent[i].receipt.clone() } else { id }))
+            continue
+        }
+        let open = false
+        for r in 0..rows.len() { if owner[r] == sent.len() && sent[i].before(rows[r]) { open = true } }
+        out.push((if open { "unknown" } else { "unread" }, ""))
+    }
+    out
+}
+
+priv fn Message.before(m: Message, row: PiRow) -> bool {
+    row.at >= m.checkpoint.size && (row.created == 0 || row.created >= m.checkpoint.at)
+}
+
+priv fn Message.wrote(m: Message, row: PiRow) -> bool {
+    m.before(row) && (row.hashes.any { h => h == m.prompt_hash || h == m.skill_hash })
+}
+
+/// A harness reports an input as read before it saves it. If it died in between,
+/// the session does not have the input, so never ask it to continue from there.
+pub fn Fleet.unsaved(mut f: Fleet, mid: str) fails { Fault } {
+    let m = f.message(mid)?
+    if m.verdict != "read" { return }
+    m.verdict = "unknown"
+    m.delivery = "unknown"
+    m.native_id = ""
+    f.put_message(m)
+}
+
+priv fn Fleet.settle_file(mut f: Fleet, a: Agent, m: Message, verdict: str, row: str, live: bool) fails { Fault } {
+    if m.verdict != "read" || verdict == "read" { return f.evidence(a, m.receipt, verdict, row)? }
+    // An attached TUI can take an input in a form of its own.
+    if live || a.attached { return }
+    for mid in a.turn { if f.message(mid)?.receipt == m.receipt { f.unsaved(mid)? } }
+}
+
+/// Settles what the session file shows about the inputs of the current turn.
+/// `live` says that the process holding them still runs and can write more.
+pub fn Fleet.recover_file(mut f: Fleet, id: str, live: bool = false) needs { std.sys.Fs } fails { Fault } {
+    let a = f.agent(id)?
+    if a.transcript.is_empty() { return }
+    // One prompt can carry several Messages.
+    let sent: Vec<Message> = []
+    for mid in a.turn {
+        let m = f.message(mid)?
+        if m.receipt.is_empty() || (sent.any { s => s.receipt == m.receipt }) { continue }
+        if m.prompt_hash.is_empty() { f.evidence(a, m.receipt, "unread", "")?; continue }
+        sent.push(m)
+    }
+    if a.harness == "claude" {
+        for m in sent {
+            if m.verdict == "read" && (live || a.attached) { continue }
+            let found = scan(a.transcript, m.checkpoint, true, [m.receipt.clone(), HOOK_NOTE.clone()]) catch { std.sys.IoError { .. } => .None }
+            let .Some(s) = found else { continue }
+            let (verdict, row) = proof_after(a, m, std.text.join([r.text.clone() for r in s.rows], "\n"), live)
+            f.settle_file(a, m, if s.held || verdict == "read" { verdict } else { "unknown" }, row, live)?
+        }
+    } else if a.harness == "pi" && !sent.is_empty() {
+        let start = sent[0].checkpoint.clone()
+        for m in sent { if m.checkpoint.size < start.size { start = m.checkpoint.clone() } }
+        let found = scan(a.transcript, start, false, ["\"user\""]) catch { std.sys.IoError { .. } => .None }
+        if found is .Some(s) {
+            let rows: Vec<PiRow> = []
+            for line in s.rows { if pi_row(line, a.attached) is .Some(row) { rows.push(row) } }
+            let proofs = pi_proofs(sent, rows)
+            for i in 0..sent.len() {
+                let (verdict, row) = proofs[i]
+                f.settle_file(a, sent[i], verdict, row, live)?
+            }
+        }
+    }
+    let latest = snapshot(a.transcript)
+    if latest.ino != 0 {
+        a.tip = latest
+        f.put_agent(a)
+    }
+}
+
+pub fn lost_error(harness: str, text: str) -> bool {
+    let s = std.text.lower(text)
+    match harness {
+        "pi" => s.contains("pi session is missing")
+        "claude" => s.contains("no conversation found") || s.contains("session not found") || s.contains("no session found")
+        "opencode" => s.contains("sessionnotfounderror")
+        "codex" => s.contains("no rollout found") || s.contains("thread not found") || s.contains("no such thread")
+        _ => false
+    }
+}
+
+/// Whether a harness put a prompt in the session. Its own titles, abort records
+/// and late tool output are not another conversation.
+priv fn prompted(harness: str, line: str) -> bool {
+    try {
+        let c = std.json.Cursor.new(line)
+        let kind = c.str_or("type", "")?
+        if kind != (if harness == "pi" { "message" } else { "user" }) { return false }
+        if c.bool_or("isMeta", false)? || c.bool_or("isSidechain", false)? { return false }
+        let m = c.field("message")?
+        if harness == "pi" { return m.str_or("role", "")? == "user" }
+        let content = m.field("content")?
+        if !(content.kind()? is .Array) { return true }
+        let text = false
+        while content.next_elem()? is .Some(part) {
+            let k = part.str_or("type", "")?
+            if k == "tool_result" { return false }
+            if k == "text" { text = true }
+        }
+        text
+    } catch { std.json.Bad { .. } => true }
+}
+
+/// What was added to the session we left: nothing that matters, or a prompt.
+/// None if the file is no longer that session.
+priv fn Agent.continued(a: Agent) -> Option<bool> needs { std.sys.Fs } {
+    let found = scan(a.transcript, a.tip, false, ["\"user\""]) catch { std.sys.IoError { .. } => .None }
+    let .Some(s) = found else { return .None }
+    .Some(s.rows.any { r => prompted(a.harness, r.text) })
+}
+
+/// Before opening a cold session, distinguish disappearance from another writer
+/// who may still own it. A human message after the warning authorizes replacement.
+/// Once another writer is quiet, resume what it added to and say so.
+pub fn Fleet.native_ready(mut f: Fleet, home: str, id: str) -> bool needs { std.sys.Host } fails { Fault, std.os.Errno } {
+    let a = f.agent(id)?
+    if a.conflict { return false }
+    if !a.native() || !a.run.is_empty() || a.attached { return true }
+    if !a.lost && a.born && a.tip.ino != 0 && !a.transcript.is_empty() {
+        let current = snapshot(a.transcript)
+        let more: Option<bool> = if current == a.tip { .Some(false) } else { a.continued() }
+        if more is .Some(false) {
+            a.tip = current
+            f.put_agent(a)
+            return true
+        }
+        if !current.missing && (current.ino == 0 || (current.changed > 0 && current.changed.to_u64()/1_000_000 + 300_000 > f.now)) {
+            a.conflict = true
+            f.put_agent(a)
+            for m in f.open_messages() {
+                if m.to != id || !(m.state is .Queued) { continue }
+                let held = m.clone()
+                held.held = true
+                held.delivery = "held"
+                f.put_message(held)
+            }
+            return false
+        }
+        if more is .Some(_) {
+            f.notice(Alert { key: "diverged/$id", kind: "session-diverged", thread: id.clone(), summary: "Something else added a prompt to ${a.name}'s session. Regent resumed it anyway", how: "close any other process using that session, then inspect show $id", sticky: true })
+            a.tip = current
+            f.put_agent(a)
+            return true
+        }
+        a.lost = true
+    }
+    if !a.lost { return true }
+    if a.consumed {
+        a.superseded.push(a.session.clone())
+        a.briefing = f.seed(a)
+        a.session = session_ref(home, a)?
+        f.notice(Alert { key: "lost/$id", kind: "lost-session", thread: id.clone(), summary: "${a.name}'s previous session could not be resumed", how: "inspect show $id, then send $id a message", sticky: true })
+        for m in f.open_messages() {
+            if m.to != id || !m.continuation { continue }
+            let again = m.clone()
+            again.continuation = false
+            f.put_message(again)
+        }
+    } else if a.harness == "codex" { a.session = "" }
+    // Claude refuses to begin a session under an id that has a file, even an empty one.
+    else if a.harness == "claude" && !snapshot(a.transcript).missing { a.session = session_ref(home, a)? }
+    a.tip = FileTip {}
+    a.reclaim = []
+    a.reclaiming = false
+    a.reclaim_failures = 0
+    a.transcript = ""
+    a.born = false
+    a.consumed = false
+    a.lost = false
+    a.grants = []
+    a.diagnostic = ""
+    a.trouble = ""
+    f.put_agent(a)
+    true
+}
+
+/// Claude writes who started a prompt beside it in the transcript, after its
+/// UserPromptSubmit hook. Empty when the row is missing or beyond the tail.
+pub fn prompt_origin(path: str, prompt: str) -> str needs { std.sys.Fs } {
+    if path.is_empty() || prompt.is_empty() { return "" }
+    let rows = try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = tip(std.sys.Fs.stat_fd(fd)?).size
+        let n = std.num.min(size, 2_097_152)
+        std.sys.decode_utf8_lossy(std.sys.Fs.read_exact_at(fd, size - n, n)?)
+    } catch { std.sys.IoError { .. } => "" }
+    origin_in(rows, prompt)
+}
+
+pub fn origin_in(rows: str, prompt: str) -> str {
+    for line in rows.lines() {
+        if !line.contains(prompt) { continue }
+        let origin = try {
+            let row = std.json.Cursor.new(line)
+            if row.str_or("type", "")? == "user" && row.str_or("promptId", "")? == prompt { row.str_or("turnOrigin", "")? } else { "" }
+        } catch { std.json.Bad { .. } => "" }
+        if !origin.is_empty() { return origin }
+    }
+    ""
+}

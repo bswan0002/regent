@@ -1,0 +1,272 @@
+namespace regent
+
+pub fn NativePage.codex_item(mut page: NativePage, s: NativeSource, id: str, at: u64, body: str) fails { std.json.Bad } {
+    let row = std.json.Cursor.new(body)
+    let kind = row.str_or("type", "")?
+    match kind {
+        "user_message" | "userMessage" | "UserMessage" => {
+            let client = row.str_or("clientId", "") catch { std.json.Bad { .. } => "" }
+            let raw = row.str_or("client_id", "") catch { std.json.Bad { .. } => "" }
+            if client.starts_with("regent:") || raw.starts_with("regent:") || s.inputs.contains(id) { return }
+            let text = if row.opt_field("message")? is .Some(m) && m.kind()? is .Str { m.as_str()? } else { native_content(row)? }
+            if !own_prompt(text) { page.append(s, id, at, "user", text) }
+        }
+        "agent_message" | "agentMessage" | "AgentMessage" => {
+            if !display_codex(row) { page.append(s, id, at, "notice", "Assistant message unavailable"); return }
+            let text = if row.opt_field("text")? is .Some(v) && v.kind()? is .Str { v.as_str()? } else if row.opt_field("message")? is .Some(v) && v.kind()? is .Str { v.as_str()? } else { native_content(row)? }
+            page.append(s, id, at, "text", text)
+        }
+        "context_compacted" | "contextCompaction" | "ContextCompaction" => page.append(s, id, at, "compaction", "Context compacted")
+        "CommandExecution" | "commandExecution" => page.append(s, id, at, "tool", "command")
+        "FileChange" | "fileChange" => page.append(s, id, at, "tool", "file change")
+        "WebSearch" | "webSearch" => page.append(s, id, at, "tool", "web search")
+        "McpToolCall" | "mcpToolCall" | "dynamicToolCall" | "DynamicToolCall" => page.append(s, id, at, "tool", "${if name_in(row, "server").is_empty() { "" } else { "${name_in(row, "server")}." }}${row.str_or("tool", "tool")?}")
+        _ => ()
+    }
+}
+
+priv fn NativePage.open_part(mut page: NativePage, s: NativeSource, id: str, at: u64, part: std.json.Cursor) fails { std.json.Bad } {
+    let kind = part.str_or("type", "")?
+    if kind == "text" { page.append(s, id, at, "text", part.str_or("text", "")?) }
+    if kind == "tool" { page.append(s, part.str_or("id", id)?, at, "tool", part.str_or("name", "tool")?) }
+}
+
+priv fn NativePage.open_message(mut page: NativePage, s: NativeSource, id: str, at: u64, kind: str, raw: str) -> bool fails { std.json.Bad } {
+    let body = std.json.Cursor.new(raw)
+    if kind == "compaction" && body.str_or("status", "")? == "completed" { page.append(s, id, at, "compaction", "Context compacted") }
+    if kind == "user" && open_ref(body)?.is_empty() && !s.inputs.contains(id) {
+        let text = body.str_or("text", "")?
+        if !own_prompt(text) { page.append(s, id, at, "user", text) }
+    }
+    if kind != "assistant" { return false }
+    let parts = false
+    if body.opt_field("content")? is .Some(content) && content.kind()? is .Array {
+        while content.next_elem()? is .Some(row) {
+            parts = true
+            page.open_part(s, id, at, row)?
+        }
+    }
+    !parts
+}
+
+/// A page of a database, or why it has none now. A writer can hold it for a
+/// moment, which says nothing about what we already read.
+pub fn read_sql(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } {
+    sql_history(s, before, parent) catch {
+        why => sql_failed(why)
+    }
+}
+
+priv fn sql_failed(why: bsqlite.Error) -> NativePage {
+    let busy = why is .Busy
+    NativePage { warning: "Native history ${if busy { "busy" } else { "unavailable" }}", busy }
+}
+
+priv fn sql_history(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(s.path)?
+    defer bsqlite.Database.close(move db)
+    let codex = s.harness == "codex"
+    if codex {
+        // An older session has only its rollout file.
+        let any = db.query_params("SELECT 1 FROM thread_items WHERE thread_id=? LIMIT 1", [db_value(s.session)])?
+        if any.rows.is_empty() { return NativePage {} }
+    } else {
+        // An undo keeps the discarded messages until the next prompt.
+        let session = db.query_params("SELECT revert FROM session_v2 WHERE id = ? LIMIT 1", [db_value(s.session)])?
+        if session.rows.is_empty() || !(session.rows[0].vals[0] is .Null) { return NativePage { warning: "No stable OpenCode session" } }
+    }
+    let out = NativePage { source: native_origin(s.path, s.session) }
+    if !out.resumes(before, parent) { return stale_page(out.source) }
+    let edge = if before == 0 { 9223372036854775807u64 } else { before }
+    let sql = if codex {
+        "SELECT rollout_ordinal,created_at_ms,item_id,substr(item_json,1,262145) FROM thread_items WHERE thread_id=? AND rollout_ordinal<? ORDER BY rollout_ordinal DESC LIMIT 65"
+    } else {
+        "SELECT seq,time_created,id,substr(data,1,262145),type FROM session_message WHERE session_id=? AND seq<? ORDER BY seq DESC LIMIT 65"
+    }
+    let rows = db.query_params(sql, [db_value(s.session), .Int(edge.to_i64())])?
+    let entries: Vec<Vec<Entry>> = []
+    let bytes = 0u64
+    for i in 0..rows.rows.len() {
+        let row = rows.rows[i]
+        let .Int(position) = row.vals[0] else { continue }
+        let .Int(at) = row.vals[1] else { continue }
+        if position < 0 || at < 0 { continue }
+        if i == 64 || bytes > 1048576 {
+            out.before = position.to_u64() + 1
+            out.parent = out.source.clone()
+            break
+        }
+        let id = db_text(row.vals[2])?
+        let body = db_text(row.vals[3])?
+        if body.len() > 262144 { out.warning = "Large transcript entry skipped"; continue }
+        let page = NativePage {}
+        if codex {
+            page.codex_item(s, id, at.to_u64(), body) catch { std.json.Bad { .. } => out.warning = "Partial native history" }
+        } else {
+            let kind = db_text(row.vals[4])?
+            let read_parts = page.open_message(s, id, at.to_u64(), kind, body) catch { std.json.Bad { .. } => { out.warning = "Partial native history"; false } }
+            if read_parts {
+                let parts = db.query_params("SELECT substr(data,1,262145) FROM session_part WHERE session_id=? AND message_id=? AND type IN ('text','tool') ORDER BY ordinal DESC LIMIT 65", [db_value(s.session), db_value(id)])?
+                // The answer comes after the calls that led to it.
+                if parts.rows.len() > 64 { out.warning = "Older parts of a long message left out" }
+                for n in 0..std.num.min(64u64, parts.rows.len()) {
+                    let content = db_text(parts.rows[std.num.min(64u64, parts.rows.len()) - 1 - n].vals[0])?
+                    page.open_part(s, id, at.to_u64(), std.json.Cursor.new(content)) catch { std.json.Bad { .. } => out.warning = "Partial native history" }
+                }
+            }
+        }
+        if !page.warning.is_empty() { out.warning = page.warning.clone() }
+        for entry in page.rows { bytes += entry.text.len() }
+        entries.push(page.rows.clone())
+    }
+    entries.reverse()
+    for group in entries { for e in group { out.rows.push(e.clone()) } }
+    out
+}
+
+/// Codex keeps the old projection after a revert. Only the active rollout
+/// recorded for this Thread may supply a projection or a legacy event file.
+priv fn rollout_path(state: str, id: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open(state)?
+    defer bsqlite.Database.close(move db)
+    let files = db.query_params("SELECT rollout_path FROM threads WHERE id=? LIMIT 1", [db_value(id)])?
+    if files.rows.is_empty() { fail .Corrupt }
+    db_text(files.rows[0].vals[0])?
+}
+
+pub fn codex_history(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } {
+    let missing = NativePage { warning: "Native history unavailable" }
+    let .Ok(dir) = try std.path.parent(s.path) else { return missing }
+    let state = "$dir/state_5.sqlite"
+    if snapshot(state).ino == 0 { return missing }
+    let file = rollout_path(state,s.session) catch {
+        why => return sql_failed(why)
+    }
+    if !file.contains("/sessions/") && !file.contains("/archived_sessions/") { return missing }
+    if !file.starts_with("/") || (!file.ends_with(".jsonl") && !file.ends_with(".jsonl.zst")) { return missing }
+    let segments = file.split("/")
+    let stem = segments[segments.len()-1].replace(".jsonl.zst", "").replace(".jsonl", "").split("_")
+    if stem.len() > 2 || !stem[0].ends_with("-${s.session}") { return missing }
+    let ref = s.clone()
+    if stem.len() == 2 {
+        let uuid = stem[1].lower()
+        if uuid.len() != 36 { return missing }
+        for i in 0..uuid.len() {
+            let c = uuid.byte(i)
+            if c != '-' && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return missing }
+        }
+        ref.session = uuid
+    }
+    if snapshot(ref.path).ino != 0 {
+        let page = read_sql(ref, before, parent)
+        if !page.source.is_empty() || !page.warning.is_empty() {
+            if ref.session != s.session && page.before == 0 && page.warning.is_empty() { page.warning = "History before revert unavailable" }
+            return page
+        }
+    }
+    if file.ends_with(".zst") || snapshot(file).ino == 0 { return missing }
+    legacy_rollout(s, file, before, parent) catch { std.sys.IoError { .. } | std.json.Bad { .. } | Fault { .. } => missing }
+}
+
+/// How much of a rollout one page covers, and how far on either side to look
+/// for the other copy of an answer.
+const SPAN: u64 = 2_097_152
+const ASIDE: u64 = 1_048_576
+
+/// A legacy file can repeat display decisions and unmoderated representations
+/// in either order. Reconcile by item id before selecting a page. An item
+/// belongs to the page of its first copy. Never use a raw model response.
+priv fn legacy_rollout(s: NativeSource, file: str, before: u64, parent: str) -> NativePage needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Fault } {
+    let fd = std.sys.Fs.open(file, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) || st.len == 0 { fail Fault { text: "no rollout" } }
+    let head = std.sys.decode_utf8_lossy(std.sys.Fs.read_exact_at(fd, 0, std.num.min(1048576u64, st.len))?).split("\n")[0].clone()
+    let meta = std.json.Cursor.new(head)
+    if meta.str_or("type", "")? != "session_meta" || meta.field("payload")?.str_or("id", "")? != s.session { fail Fault { text: "wrong rollout" } }
+    let out = NativePage { source: native_origin(file, s.session) }
+    if !out.resumes(before, parent) || before > st.len { return stale_page(out.source) }
+    let end = if before == 0 { st.len } else { before }
+    let low = offset(end, SPAN)
+    let from = offset(low, ASIDE)
+    let data = std.sys.Fs.read_exact_at(fd, from, std.num.min(st.len, end+ASIDE) - from)?
+    if from == 0 { low = 0 }
+    let rows: Vec<Entry> = []
+    let starts: Vec<u64> = []
+    let known: Map<str, u64> = Map.new()
+    let next = 0u64
+    let partial = from > 0
+    while next < data.len() {
+        let pos = from + next
+        let stop = std.bytes.find_byte(data, next, data.len(), '\n')
+        let line = data[next..stop].to_vec()
+        next = stop + 1
+        if partial { partial = false; continue }
+        let row = std.json.Cursor.new(line)
+        if line.is_empty() { continue }
+        if (try row.raw()) is .Err(_) {
+            if stop < data.len() || (pos < end && end < st.len) { out.warning = "Partial native history" }
+            continue
+        }
+        if row.str_or("type", "")? != "event_msg" { continue }
+        let e = row.field("payload")?
+        if e.str_or("thread_id", s.session)? != s.session { continue }
+        let kind = e.str_or("type", "")?
+        if kind == "thread_rolled_back" {
+            // Rolled back since this cursor was handed out.
+            if pos >= end { return stale_page(out.source) }
+            rows = []
+            starts = []
+            known = Map.new()
+            low = 0
+            out.warning = "History before rollback unavailable"
+            continue
+        }
+        let v = if kind == "item_completed" { e.field("item")? } else { e }
+        let key = name_in(v, "id")
+        if kind == "agent_message" && v.opt_field("moderation")? is .Some(m) && m.kind()? is .Object { key = m.str_or("item_id", key)? }
+        if key.is_empty() { key = "event:$pos" }
+        let one = NativePage {}
+        let read = try { one.codex_item(s, key, stamp(row.str_or("timestamp", "")?), raw_json(v)?)?; true } catch { std.json.Bad { .. } => false }
+        if !read { out.warning = "Partial native history" }
+        if !one.warning.is_empty() { out.warning = one.warning.clone() }
+        if one.rows.is_empty() { continue }
+        let entry = one.rows[0].clone()
+        if known.lookup(key) is .Some(index) {
+            if entry.event == "notice" { rows[index] = entry }
+        } else {
+            known.insert(key, rows.len())
+            rows.push(entry)
+            starts.push(pos)
+        }
+    }
+    let size = 0u64
+    let i = rows.len()
+    while i > 0 {
+        i -= 1
+        if starts[i] >= end { continue }
+        if starts[i] < low { break }
+        if out.rows.len() >= 64 || size >= 1048576 {
+            // The next page ends just past this item.
+            low = starts[i] + 1
+            break
+        }
+        size += rows[i].text.len()
+        out.rows.push(rows[i].clone())
+    }
+    out.rows.reverse()
+    if low > 0 {
+        out.before = low
+        out.parent = out.source.clone()
+    }
+    out
+}
+
+test "Codex legacy events take the display decision over an earlier answer" {
+    let src = NativeSource { harness: "codex", session: "a", dir: "/", thread: "test", path: "", born: true }
+    let page = NativePage {}
+    page.codex_item(src, "one", 2, "{\"type\":\"agent_message\",\"message\":\"visible\"}")?
+    page.codex_item(src, "two", 3, "{\"type\":\"agent_message\",\"message\":\"hidden\",\"moderation\":{\"moderated\":true}}")?
+    page.codex_item(src, "three", 4, "{\"type\":\"userMessage\",\"clientId\":\"regent:one\",\"message\":\"own delivery\"}")?
+    assert page.rows.len() == 2 && page.rows[0].text == "visible" && page.rows[1].event == "notice"
+}

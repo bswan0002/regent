@@ -10,7 +10,7 @@ Build seven workflows from [roles](../reference/glossary.md#role), [hooks](../co
 - a [hook](../reference/glossary.md#hook) that nudges a stalled Thread once, then tells its [parent](../reference/glossary.md#parent)
 - a hook that has a small model sum up each new Thread's task, for `regent tui` to show
 
-Regent supplies the pieces and you own the result, so change any of it. The example files are in [Regent's repository](https://github.com/bswan0002/regent/tree/main/docs/user/examples), under `docs/user/examples`. They use `jq`.
+Regent supplies the pieces and you own the result, so change any of it. The example files are in [Regent's repository](https://github.com/bswan0002/regent/tree/main/docs/user/examples), under `docs/user/examples`, with a [README](https://github.com/bswan0002/regent/blob/main/docs/user/examples/README.md) that lists the files of each workflow. They use `jq`.
 
 ## 1. Install the examples
 
@@ -19,9 +19,9 @@ Download the examples into the current directory, then copy the layouts and hook
 ```sh
 curl -fsSL https://github.com/bswan0002/regent/archive/main.tar.gz |
   tar -xz --strip-components=1 regent-main/docs/user/examples
-mkdir -p ~/.config/regent/layouts ~/.config/regent/hooks ~/.config/regent/roles
-cp docs/user/examples/layouts/*.sh ~/.config/regent/layouts/
-cp docs/user/examples/hooks/*.sh ~/.config/regent/hooks/
+mkdir -p ~/.config/regent-blood/layouts ~/.config/regent-blood/hooks ~/.config/regent-blood/roles
+cp docs/user/examples/layouts/*.sh ~/.config/regent-blood/layouts/
+cp docs/user/examples/hooks/*.sh ~/.config/regent-blood/hooks/
 ```
 
 The hook scripts need `regent` and `jq` on the PATH your shell profile sets. Each role or skill below names a model in angle brackets, such as `"<your reviewer model>"`. Replace it with a model your harness takes, and put any other setting in `[launch]`, as [Write a role](./write-a-role.md#_2-pass-your-harness-s-own-settings) explains.
@@ -32,13 +32,13 @@ The implementor is any Claude Code Thread. A skill tells it to [create](../refer
 
 <<< @/examples/skills/request-review/SKILL.md{md}
 
-The reviewer role runs on Codex and opens with the minimized float layout. It works the same on pi or Claude Code: change its `harness` and `model`. Copy `docs/user/examples/roles/reviewer.toml` to `~/.config/regent/roles/`:
+The reviewer role runs on Codex and opens with the minimized float layout. It works the same on pi or Claude Code: change its `harness` and `model`. Copy `docs/user/examples/roles/reviewer.toml` to `~/.config/regent-blood/roles/`:
 
 <<< @/examples/roles/reviewer.toml
 
 ### Start the reviewer from a hook
 
-The skill is a step the implementor can skip. A [role](../reference/glossary.md#role)'s `post-pr-change` hook starts the reviewer instead, once, when the pull request opens or a draft is marked ready. The implementor needs its own [workspace](../reference/glossary.md#workspace), so this one is `isolated`. Copy `docs/user/examples/roles/worker.toml` to `~/.config/regent/roles/`, and leave out the skill:
+The skill is a step the implementor can skip. A [role](../reference/glossary.md#role)'s `post-pr-change` hook starts the reviewer instead, once, when the pull request opens or a draft is marked ready. The implementor needs its own [workspace](../reference/glossary.md#workspace), so this one is `isolated`. Copy `docs/user/examples/roles/worker.toml` to `~/.config/regent-blood/roles/`, and leave out the skill:
 
 <<< @/examples/roles/worker.toml
 
@@ -71,7 +71,7 @@ To see what a hook would get without waiting for its event, run `regent hooks te
 
 ## 3. Fan out UI checks to Codex
 
-Copy `docs/user/examples/roles/ui-check.toml` to `~/.config/regent/roles/`:
+Copy `docs/user/examples/roles/ui-check.toml` to `~/.config/regent-blood/roles/`:
 
 <<< @/examples/roles/ui-check.toml
 
@@ -89,7 +89,7 @@ A script that builds a long task, such as a Markdown checklist, can pipe it in a
 
 Section 3 splits the work: each child gets its own piece. An ensemble gives several children the same task, each on a different harness or model, and compares their Replies. Split the work when it divides into parts that no two children share. Use an ensemble when one model's blind spot could hide a problem, as in a review or a diagnosis. It costs a child per opinion, so keep it for work where a miss costs more.
 
-Copy `docs/user/examples/roles/ensemble-reviewer.toml` to `~/.config/regent/roles/`. It names no harness and lets an agent choose one, so one role serves every reviewer:
+Copy `docs/user/examples/roles/ensemble-reviewer.toml` to `~/.config/regent-blood/roles/`. It names no harness and lets an agent choose one, so one role serves every reviewer:
 
 <<< @/examples/roles/ensemble-reviewer.toml
 
@@ -101,7 +101,7 @@ A reviewer that fails still ends its Request, so it doesn't hold up the others' 
 
 ## 5. The Advisor
 
-The Advisor is a Claude Code Thread that floats over your current tab. Copy `docs/user/examples/roles/advisor.toml` to `~/.config/regent/roles/`:
+The Advisor is a Claude Code Thread that floats over your current tab. Copy `docs/user/examples/roles/advisor.toml` to `~/.config/regent-blood/roles/`:
 
 <<< @/examples/roles/advisor.toml
 
@@ -123,7 +123,7 @@ Press Cmd-Shift-A in any tab. The Advisor joins the project whose directory hold
 
 An implementor sometimes finds work that belongs to another project. The work should answer to that project's orchestrator, not to the implementor. The convention here is that a project's orchestrator is the Thread named `<project>-main`. Change it to suit your own.
 
-Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. Its instructions tell the agent where such work goes:
+Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent-blood/roles/`. Its instructions tell the agent where such work goes:
 
 <<< @/examples/roles/implementor.toml
 
@@ -131,7 +131,7 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/bin/regent-create-in{sh}
 
-A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](../reference/glossary.md#daemon), so a Codex implementor needs `bypassPermissions`, or your [approval](../reference/glossary.md#approval) when it asks to run the script outside the sandbox. An orchestrator the script creates gets its project's defaults, and a [permission mode](../reference/glossary.md#permission-mode) no broader than the agent's. To give it a role, add `--role` to the script's first `regent create`.
+A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](../reference/glossary.md#daemon), so a Codex implementor needs `bypassPermissions`, or your [approval](../reference/glossary.md#approval) when it asks to run the script outside the sandbox. An orchestrator the script creates gets its own project's defaults, so its [permission mode](../reference/glossary.md#permission-mode) can be broader than the agent's. To give it a role, add `--role` to the script's first `regent create`.
 
 The child's Reply wakes the orchestrator, which also gets a notice of who created the child. Any flag after the task goes to `regent create`, such as `--role`. To try it yourself, run `regent create-in <project> "<task>"`.
 
@@ -139,7 +139,7 @@ Archive the implementor after you merge its branch. Until then, a follow-up [Mes
 
 ## 7. Nudge a stalled Request
 
-When a Thread stops working on a Request without Replying, or its turn serving the Request goes quiet, Regent raises a `request-stalled` or `turn-silent` [attention item](../reference/glossary.md#attention-item). This hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's parent instead, then leaves the Request to you. Add it to `~/.config/regent/config.toml`:
+When a Thread stops working on a Request without Replying, or its turn serving the Request goes quiet, Regent raises a `request-stalled` or `turn-silent` [attention item](../reference/glossary.md#attention-item). This hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's parent instead, then leaves the Request to you. Add it to `~/.config/regent-blood/config.toml`:
 
 ```toml
 [hooks.post-attention]
@@ -154,7 +154,7 @@ It records what it did for each Request under `~/.local/state/regent-examples/`,
 
 `regent tui` shows the first line of the [Request](../reference/glossary.md#request) a Thread serves, which often holds context rather than the task. A Request can have a summary to show instead. Whoever creates the Thread can give one, with `--summary` or the `summary` of `regent_create`, and `regent summarize <request> "<summary>"` sets one later. A summary is written once: the first one stays.
 
-This hook has Claude Haiku write the missing ones, for the tasks Threads are created with. It skips [questions](../reference/glossary.md#question). **It sends the start of each task's text, up to 8,000 characters, to the provider your `claude` command uses: Anthropic, unless you set up another.** Leave it out of projects whose tasks must not go there. Add it to `~/.config/regent/config.toml`, or to a project's file for that project only:
+This hook has Claude Haiku write the missing ones, for the tasks Threads are created with. It skips [questions](../reference/glossary.md#question). **It sends the start of each task's text, up to 8,000 characters, to the provider your `claude` command uses: Anthropic, unless you set up another.** Leave it out of projects whose tasks must not go there. Add it to `~/.config/regent-blood/config.toml`, or to a project's file for that project only:
 
 ```toml
 [hooks.post-request-start]
@@ -167,7 +167,7 @@ The Thread starts its turn without waiting for the summary. Until the hook is do
 
 ## Example layouts
 
-A layout gets the layout request on stdin and starts its `command` in a Rex block, as [Config files](../reference/config.md#layouts) describes. Set one as a role's or project's `layout`, such as `layout = "~/.config/regent/layouts/split.sh"`. Each example places the TUI beside the origin, the block the [attach](../reference/glossary.md#attach) was asked from, and fails with a reason when there is none. Each passes the request to one Lua script that `rex do` runs, which opens the pane sooner than a separate `rex` command for each step.
+A layout gets the layout request on stdin and starts its `command` in a Rex block, as [Config files](../reference/config.md#layouts) describes. Set one as a role's or project's `layout`, such as `layout = "~/.config/regent-blood/layouts/split.sh"`. Each example places the TUI beside the origin, the block the [attach](../reference/glossary.md#attach) was asked from, and fails with a reason when there is none. Each passes the request to one Lua script that `rex do` runs, which opens the pane sooner than a separate `rex` command for each step.
 
 A floating pane over the origin's tab:
 

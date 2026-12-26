@@ -1,0 +1,98 @@
+namespace regent
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let words = std.os.args()
+    try {
+        let path = std.sys.Process.self_path()?
+        let own = std.sys.EnvPatch.new().set("REGENT_PROGRAM", path) catch { std.Malformed { .. } => std.sys.EnvPatch.new() }
+        provide { std.sys.Env.Overlay(move own), std.tasks.PoolTasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
+    } catch {
+        Fault { text } => cli_failure(words, text)
+        std.sys.IoError { kind: .BrokenPipe, .. } => 0
+        std.sys.IoError { kind: .Denied, path } => cli_failure(words, "permission denied: $path\nIf this runs in a sandbox, see Sandboxes in README.md.")
+        std.sys.IoError { kind, path } => cli_failure(words, "$kind: $path")
+        std.os.Errno { code } => cli_failure(words, "system error $code")
+    }
+}
+
+priv fn dispatch(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    if !words.is_empty() && words[0] != "uninstall" {
+        let dir = std.path.parent(std.sys.Process.self_path()?) ?? ""
+        if std.sys.Fs.exists("$dir/.install-complete")? {
+            let lease = std.sys.Fs.open("$dir/.install-complete", .ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move lease)
+            std.sys.Fs.lock(lease, .Shared)?
+            if !std.sys.Fs.exists("$dir/.install-complete")? { fail Fault { text: "build retired, retry through current" } }
+            return run_cli(words)?
+        }
+    }
+    run_cli(words)?
+}
+
+priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let custom = provide { std.sys.Signals.Live } { extension(raw)? }
+    if custom is .Some(status) { return status }
+    let pipe = std.sys.ignore_sigpipe_scoped()?
+    defer std.sys.SigpipeGuard.restore(move pipe)
+    let cli = invocation(raw)?
+    let words = cli.args.clone()
+    let json = option_given(words, "--json")
+    if cli.version {
+        let build = current_build()
+        let version = version_of_build(build)
+        say(if json { "{\"version\":${j(version)},\"build\":${j(build)}}" } else if version == build { "regent $version" } else { "regent $version ($build)" })?
+        return 0
+    }
+    if !cli.shell.is_empty() { say(completions(cli.shell))?; return 0 }
+    if cli.help || (words.is_empty() && !cli.wizard) {
+        let name = if !words.is_empty() && !words[0].starts_with("-") { words[0].clone() } else { "" }
+        let text = help_for(name)?
+        say(if json { "{\"help\":${j(text)}}" } else { text })?
+        return 0
+    }
+    if cli.wizard && !wizard(mut words)? { return 0 }
+    if words.is_empty() || words[0].starts_with("-") { fail Fault { text: "expected a command. Run regent --help." } }
+    if !words[0].starts_with("_") && !builtin(words[0]) { fail Fault { text: "unknown command ${words[0]}" } }
+    if cli.level == "trace" || cli.level == "debug" || cli.level == "all" {
+        std.sys.Stdio.eprintln("regent ${current_build()}  ${words[0]}")
+    }
+    let store = if words[0] == "attach" { parse_args(words[1..], ATTACH_OPTIONS)?.get("--store") ?? "" } else { "" }
+    if words[0] == "_guard" { guard(words.get_cloned(1) ?? "", words.contains("--pipe"))?; return 0 }
+    if words[0] == "doctor" { return doctor(home_path()?, words)? }
+    let home = open_home(store)?
+    if store.is_empty() && !words[0].starts_with("_") && words[0] != "daemon" && words[0] != "upgrade" && words[0] != "uninstall" {
+        let running = small_file("$home/live-build", 128)
+        if !running.is_empty() && newer_build(current_build(), running) && request(words)?.actor == HUMAN {
+            let _ = daemon_command(home, ["daemon", "restart"], true)?
+        }
+    }
+
+    match words[0] {
+        "_daemon" => daemon(home)?
+        "_host" => host(home)?
+        "_worker" => worker(home)?
+        "_find" => find(home)?
+        "_channel" => cmd_channel(home, true, false, words.get_cloned(1) ?? "")?
+        "_tools" => cmd_channel(home, false, false, words.get_cloned(1) ?? "")?
+        "_opencode" => cmd_channel(home, false, true, "")?
+        "_catalog" => say(tool_catalog(false))?
+        "_tool" => {
+            if words.len() != 2 { fail Fault { text: "expected a tool name" } }
+            return report(invoke(home, words[1], read_stdin()?)?, false)?
+        }
+        "_rewake" => return rewake(home, words.get_cloned(1) ?? "")?
+        "attach" => {
+            if option_given(words, "--here") && !option_given(words, "--dry-run") {
+                check_here(words)?
+                return attach_here(home, request(words)?)?
+            }
+            return client(home, words)?
+        }
+        "upgrade" | "uninstall" => return upgrade(home, words)?
+        "init" => return initialize(home, words)?
+        "tui" => return provide { std.sys.Signals.Live } { fleet_tui(home, words)? }
+        "daemon" => return daemon_command(home, words)?
+        _ => return client(home, words)?
+    }
+    0
+}

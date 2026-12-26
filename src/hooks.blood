@@ -1,0 +1,263 @@
+namespace regent
+
+pub const HOOKS: [str; 11] = [
+    "pre-start", "post-create", "post-archive", "post-request-start", "post-request-end",
+    "post-pr-change", "post-attention", "post-attach", "post-detach", "post-parent-attach", "post-parent-detach"
+]
+
+@derive(std.Json)
+pub struct HookDef {
+    pub event: str
+    pub name: str
+    pub source: str
+    pub argv: Vec<str> = []
+    pub error: str = ""
+}
+
+@derive(std.Json)
+pub struct HookPlan {
+    pub hook: HookDef
+    pub life: Life
+}
+
+priv fn hook_entry(config: str, t: Table, event: str, key: str) -> HookDef needs { std.sys.Env } {
+    let def = HookDef { event: event.clone(), name: key.clone(), source: "${t.origin}.$key" }
+    if !(HOOKS.any { e => e == event }) { def.error = "unknown hook event"; return def }
+    if !valid_name(key) { def.error = "invalid hook name"; return def }
+    def.argv = command_path(config, t, key) catch { Fault { text } => { def.error = text; return def } }
+    def
+}
+
+priv fn layer_hooks(dir: str, t: Table, override: Vec<str>, mut out: Vec<HookDef>) needs { std.sys.Env } {
+    let hooks = t.sub("hooks") catch {
+        Fault { text } => { out.push(HookDef { event: "", name: "", source: t.origin.clone(), error: text }); return }
+    }
+    for event in hooks.keys() {
+        if override.contains(event) { continue }
+        if hooks.value.get_table(event) is .Some(_) {
+            let named = hooks.sub(event) catch { Fault { .. } => continue }
+            for key in named.keys() { out.push(hook_entry(dir, named, event, key)) }
+        } else {
+            out.push(hook_entry(dir, hooks, event, event))
+        }
+    }
+}
+
+priv fn role_hooks(home: str, p: Project, role: str, mut out: Vec<HookDef>) needs { std.sys.Fs, std.sys.Env } {
+    let dir = config_dir(home)
+    let local = try { p.file.sub("roles")?.sub(role)? } catch { Fault { .. } => return }
+    let replace = try { local.sub("hooks")?.keys() } catch { Fault { .. } => [] }
+    if (try role_table(home, role)) is .Ok(t) { layer_hooks(dir, t, replace, mut out) }
+    layer_hooks(dir, local, [], mut out)
+}
+
+priv fn gather(home: str, cfg: Settings, p: Project, role: str) -> Vec<HookDef> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<HookDef> = []
+    let dir = config_dir(home)
+    layer_hooks(dir, cfg.source, [], mut out)
+    layer_hooks(dir, p.file, [], mut out)
+    if !role.is_empty() { role_hooks(home, p, role, mut out) }
+    out
+}
+
+pub fn Fleet.preparing(f: Fleet, id: str) -> bool {
+    for key in f.active {
+        if f.jobs.get_view(key) is .Some(job) && job.agent == id && job.op == "hook" && job.principal.event == "pre-start" { return true }
+    }
+    false
+}
+
+pub fn post_events(home: str, mut f: Fleet, cfg: Settings) needs { std.sys.Fs, std.sys.Env } {
+    if f.events.is_empty() { return }
+    let events = f.events.clone()
+    f.events = []
+    for event in events {
+        let a = f.agent(event.agent) catch { Fault { .. } => continue }
+        let p = project_for(home, a.project, a.dir) catch { Fault { .. } | std.sys.IoError { .. } => continue }
+        let hooks = gather(home, cfg, p, a.role)
+        for hook in hooks {
+            if hook.event != event.event || !hook.error.is_empty() { continue }
+            if event.cause.depth > 8 {
+                if event.event != "post-attention" {
+                    f.notice(Alert { key: "chain/${a.id}", kind: "hook", thread: a.id.clone(), sticky: true, summary: "stopped a recursive hook chain at ${event.event}", how: "check hooks, then restart the daemon" })
+                }
+                break
+            }
+            let inherited = event.cause.by.starts_with("hook:") || event.cause.by == HUMAN
+            let principal = Principal {
+                by: "hook:${hook.name}", owner: a.id.clone(), event: event.event.clone(),
+                depth: event.cause.depth + 1, cap: if inherited { event.cause.cap.clone() } else { a.permission.clone() }
+            }
+            let body = std.json.encode(HookPlan { hook: hook.clone(), life: event.clone() })
+            let id = f.enqueue(a.id, "hooks/${a.id}", "hook", body)
+            let .Some(saved) = f.jobs.get_view(id) else { continue }
+            let job = saved.to_owned()
+            job.principal = principal
+            job.title = hook.source.clone()
+            f.put_job(job)
+        }
+    }
+}
+
+pub fn Fleet.finish_hook(mut f: Fleet, job: Job) {
+    let key = "hook/${job.agent}/${job.title}"
+    if job.error.is_empty() { f.resolve_notice(key); return }
+    f.cause = job.principal.clone()
+    f.notice(Alert {
+        key, kind: "hook", thread: job.agent.clone(), sticky: true,
+        summary: "${job.principal.event} ${job.principal.by}: ${clip(job.error, 400)}",
+        how: "check ${job.title}. It clears on success or daemon restart."
+    })
+}
+
+priv fn rank(mode: str) -> u64 {
+    match mode { "manual" | "default" => 1, "acceptEdits" => 2, "auto" => 3, "bypassPermissions" => 4, _ => 0 }
+}
+
+pub fn capped(mode: str, cap: str, explicit: bool) -> str fails { Fault } {
+    if cap.is_empty() || mode == cap || rank(mode) < rank(cap) { return mode.clone() }
+    if explicit { fail Fault { text: "$mode is broader than this hook's $cap permission" } }
+    cap.clone()
+}
+
+pub fn Fleet.hook_actor(f: Fleet, c: Call) -> Principal fails { Fault } {
+    let key = c.actor[5..].clone()
+    let .Some(job) = f.jobs.get_view(key) else { fail Fault { text: "unknown hook credential" } }
+    if c.run.is_empty() || job.run != c.run || job.op != "hook" || job.ended != 0 { fail Fault { text: "expired hook credential" } }
+    job.principal.clone()
+}
+
+/// An agent may do what the human can: its harness decides what it may run. A hook may not answer
+/// for the human, lift a guardrail, change settings or take a terminal, so what it may run is listed.
+pub fn guard_hook(cmd: str, words: [str]) fails { Fault } {
+    let known = ["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "rename", "archive", "unarchive", "attach", "detach", "requests", "_wait", "hooks", "history", "peek", "log", "budget", "pr", "summarize", "doctor"].any { s => s == cmd }
+    let reads = cmd == "project" && !words.is_empty() && words[0] == "list"
+    if !(known || reads) || (cmd == "budget" && words.to_vec().contains("--reset")) || option_given(words, "--here") {
+        fail Fault { text: "a hook cannot use $cmd here" }
+    }
+}
+
+test "a hook keeps main's limits" {
+    for cmd in ["rename", "unarchive", "archive", "stop", "create", "send", "attach", "detach", "doctor"] { guard_hook(cmd, ["x"])? }
+    guard_hook("project", ["list"])?
+    guard_hook("budget", ["x"])?
+    guard_hook("send", ["x", "--", "--here"])?
+    for cmd in ["cancel", "approve", "deny", "answer", "reply", "seen", "read", "set", "workspace", "_native", "_seize", "run", "new"] {
+        assert (try guard_hook(cmd, ["x"])).is_err()
+    }
+    for line in ["project add", "project rename", "project rm", "project", "budget x --reset", "attach x --here", "create --here"] {
+        let words = line.split(" ")
+        assert (try guard_hook(words[0], words[1..])).is_err()
+    }
+}
+
+priv fn hook_payload(f: Fleet, plan: HookPlan) -> str fails { Fault } {
+    let e = plan.life.clone()
+    let a = f.agent(e.agent)?
+    let thread = thread_json(f, a, "")
+    let parent = if a.parent.is_empty() { "null" } else { thread_json(f, f.agent(a.parent)?, "") }
+    let extra = ""
+    if !e.request.is_empty() { extra.push(",\"request\":${request_json(f.message(e.request)?)}") }
+    if !e.attention.is_empty() && f.alerts.get_view(e.attention) is .Some(item) { extra.push(",\"attention\":${std.json.encode(item.to_owned())}") }
+    if !e.extra.is_empty() {
+        let key = if e.event == "post-pr-change" { "pullRequest" } else { "attach" }
+        extra.push(",\"$key\":${e.extra}")
+    }
+    "{\"version\":1,\"event\":${j(e.event)},\"hook\":${j(plan.hook.name)},\"thread\":$thread,\"parent\":$parent,\"depth\":${e.cause.depth}$extra}"
+}
+
+priv fn preview_event(f: Fleet, a: Agent, event: str) -> Life fails { Fault } {
+    if !(HOOKS.any { name => name == event }) { fail Fault { text: "unknown hook event $event" } }
+    let life = Life { event: event.clone(), agent: a.id.clone(), cause: Principal {} }
+    if event == "post-request-start" || event == "post-request-end" {
+        for key in f.messages.keys_view() {
+            let .Some(m) = f.messages.get_view(key) else { continue }
+            if m.to == a.id && m.kind is .Request && (event == "post-request-start" || !m.state.is_open()) { life.request = key.clone() }
+        }
+        if life.request.is_empty() { fail Fault { text: "no request to show" } }
+    } else if event == "post-attention" {
+        for key in f.alerts.keys_view() {
+            if f.alerts.get_view(key) is .Some(item) && item.thread == a.id { life.attention = key.clone(); life.request = item.request.clone() }
+        }
+        if life.attention.is_empty() { fail Fault { text: "no attention item to show" } }
+    } else if event == "post-pr-change" {
+        if a.reviews.latest.is_empty() { fail Fault { text: "no pull request change to show" } }
+        life.extra = a.reviews.latest.clone()
+    }
+    else if event.ends_with("attach") || event.ends_with("detach") {
+        let subject = if event.contains("parent") && !a.parent.is_empty() { f.agent(a.parent)? } else { a.clone() }
+        life.extra = "{\"requestedBy\":${j(subject.attached_by)},\"origin\":${or_null(subject.origin_block)},\"block\":${or_null(subject.block)},\"detachedBy\":${or_null(subject.detached_by)}}"
+    }
+    life
+}
+
+priv fn hook_cwd(a: Agent, p: Project) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if a.archived && !std.sys.Fs.exists(a.dir)? { p.info.root.clone() } else { a.dir.clone() }
+}
+
+pub fn hooks_command(home: str, f: Fleet, project: str, c: Call) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let args = parse_args(c.words[1..], ["--project=", "--json"])?
+    let cfg = read_settings(home)?
+    let json = args.has("--json")
+    let lines: Vec<str> = []
+    if args.rest.is_empty() {
+        let p = project_for(home, args.get("--project") ?? project, c.cwd)?
+        let all = gather(home, cfg, p, "")
+        for role in load_roles(home, p)? { role_hooks(home, p, role.name, mut all) }
+        if json { return result(std.json.encode(all)) }
+        for h in all {
+            let cmd = if h.error.is_empty() { std.json.encode(h.argv) } else { "disabled: ${h.error}" }
+            lines.push("${h.event} ${h.name}  $cmd  ${h.source}")
+        }
+    } else {
+        if args.rest.len() != 3 || args.rest[0] != "test" { fail Fault { text: "hooks test EVENT THREAD" } }
+        let a = f.find_thread(project, args.rest[2])?
+        let p = project_for(home, a.project, a.dir)?
+        let life = preview_event(f, a, args.rest[1])?
+        let cwd = hook_cwd(a, p)?
+        for h in gather(home, cfg, p, a.role) {
+            if h.event != life.event || !h.error.is_empty() { continue }
+            let input = hook_payload(f, HookPlan { hook: h.clone(), life: life.clone() })?
+            lines.push("{\"hook\":${std.json.encode(h)},\"cwd\":${j(cwd)},\"input\":$input}")
+        }
+        if json { return result("[${std.text.join(lines, ",")}]") }
+    }
+    result(std.text.join(lines, "\n"))
+}
+
+pub fn prepare_hook(home: str, f: Fleet, mut job: Job) needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
+    let plan = std.json.decode<HookPlan>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid hook plan" } }
+    let a = f.agent(job.agent)?
+    let p = project_for(home, a.project, a.dir)?
+    let input = hook_payload(f, plan)?.replace("\n", "")
+    job.body = std.json.encode(HookInput { argv: plan.hook.argv.clone(), cwd: hook_cwd(a, p)?, input })
+}
+
+@derive(std.Json)
+priv struct HookInput { argv: Vec<str>, cwd: str, input: str }
+
+pub fn run_hook(home: str, job: Job) -> Response needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let spec = std.json.decode<HookInput>(job.body) catch { std.json.Bad { .. } => fail Fault { text: "invalid hook JSON" } }
+    let cli = program()?
+    let bin = std.path.parent(cli) ?? "."
+    let env = [pair.clone() for pair in clean_env() if !pair.starts_with("PATH=")]
+    env.push("PATH=$bin:${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}")
+    env.push("REGENT_HOME=$home")
+    env.push("REGENT_CLI=$cli")
+    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+    env.push("REGENT_HOOK_CREDENTIAL=${job.id}:${job.run}")
+    let _ = run_script(Script {
+        args: spec.argv.clone(), cwd: spec.cwd.clone(), env, input: "${spec.input}\n",
+        timeout_ms: if job.principal.event == "pre-start" { 30000 } else { 60000 }
+    })?
+    result("")
+}
+
+test "a hook steps down inherited permissions and cannot cross incomparable modes" {
+    assert capped("auto", "manual", false)? == "manual"
+    assert capped("auto", "", true)? == "auto"
+    assert capped("manual", "auto", true)? == "manual"
+    assert (try capped("plan", "dontAsk", true)).is_err()
+    assert (try capped("dontAsk", "plan", true)).is_err()
+    assert (try capped("bypassPermissions", "auto", true)).is_err()
+}

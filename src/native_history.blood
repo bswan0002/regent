@@ -1,0 +1,398 @@
+namespace regent
+
+// Only the reader opens native history, and only for the current session.
+// The daemon supplies the identity and paths it launched, never a host's
+// credentials or the rest of its environment.
+@derive(std.Json)
+pub struct NativeSource {
+    pub thread: str
+    pub harness: str
+    pub session: str
+    pub path: str
+    pub dir: str
+    pub born: bool
+    pub inputs: Vec<str> = []
+}
+
+/// Pass `before` and `parent` back together, even from an empty page. `parent`
+/// binds the cursor to the file it came from and names the row the active branch
+/// continues at.
+@derive(std.Json)
+pub struct NativePage {
+    pub rows: Vec<Entry> = []
+    pub before: u64 = 0
+    pub parent: str = ""
+    pub warning: str = ""
+    /// Which file and session this shows. Empty when there was none to read.
+    pub source: str = ""
+    /// Locked for now. What was read before still holds.
+    pub busy: bool = false
+}
+
+pub fn native_database(a: Agent, env: [str]) -> str needs { std.sys.Env } {
+    let base = config_value(env, "HOME", a.dir)
+    let file = if a.harness == "codex" {
+        let profile = config_value(env, "CODEX_HOME", "$base/.codex")
+        "${config_value(env, "CODEX_SQLITE_HOME", profile)}/thread_history_1.sqlite"
+    } else if a.harness == "opencode" {
+        let name = config_value(env, "OPENCODE_DB", "opencode.db")
+        if name.starts_with("/") { name.clone() }
+        else { "${config_value(env, "XDG_DATA_HOME", "$base/.local/share")}/opencode/$name" }
+    } else { return "" }
+    if file.starts_with("/") { file } else { std.path.join(a.dir, file) }
+}
+
+pub fn native_source(f: Fleet, thread: Agent) -> Response {
+    let spec = NativeSource {
+        thread: thread.id.clone(), harness: thread.harness.clone(), session: thread.session.clone(),
+        path: if thread.shared() { thread.runtime.database.clone() } else { thread.transcript.clone() },
+        dir: thread.dir.clone(), born: thread.born
+    }
+    for mid in f.messages.keys_view() {
+        let .Some(m) = f.messages.get_view(mid) else { continue }
+        if m.to != thread.id { continue }
+        if !m.native_id.is_empty() { spec.inputs.push(m.native_id.clone()) }
+        if !m.receipt.is_empty() { spec.inputs.push(m.receipt.clone()) }
+    }
+    result(std.json.encode(spec))
+}
+
+pub fn native_request(home: str, c: Call, id: str) -> NativeSource needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let read = c.clone()
+    read.words = ["_native", id.clone()]
+    read.id = ""
+    let r = exchange(home, read, 1500)?
+    if r.code != 0 { fail Fault { text: r.error } }
+    std.json.decode<NativeSource>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "bad history source" } }
+}
+
+pub fn native_cli(home: str, c: Call) -> u8 needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let args = parse_args(c.words[1..], ["--native", "--json", "--before=", "--branch="])?
+    let id = one(args, "Thread")?
+    let cursor = std.num.parse_u64(args.get("--before") ?? "0") catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "expected a cursor" } }
+    if cursor > 9223372036854775807 { fail Fault { text: "invalid cursor" } }
+    let read = c.clone()
+    read.words = ["_native", id.clone()]
+    read.id = ""
+    let result = rpc(home, read)?
+    if result.code != 0 { return report(result, args.has("--json"))? }
+    let spec = std.json.decode<NativeSource>(result.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid history response" } }
+    let page = read_native(spec, cursor, args.get("--branch") ?? "")
+    if args.has("--json") { say(std.json.encode(page))? }
+    else {
+        for e in page.rows { say(entry_line(e))? }
+        if !page.warning.is_empty() { std.sys.Stdio.eprintln(page.warning) }
+    }
+    0
+}
+
+pub fn read_native(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } {
+    if s.path.is_empty() || s.session.is_empty() || !s.born { return NativePage {} }
+    if s.harness == "codex" { return codex_history(s, before, parent) }
+    if snapshot(s.path).ino == 0 { return NativePage { warning: "Native history unavailable" } }
+    if s.harness == "opencode" { return read_sql(s, before, parent) }
+    file_history(s, before, parent) catch {
+        std.sys.IoError { .. } | Fault { .. } | std.json.Bad { .. } => NativePage { warning: "Native history unavailable" }
+    }
+}
+
+pub fn NativePage.append(mut p: NativePage, s: NativeSource, id: str, at: u64, kind: str, text: str) {
+    if text.trim().is_empty() { return }
+    if text.len() > 32768 { p.warning = "Native history shortened" }
+    p.rows.push(Entry { at, thread: s.thread.clone(), event: kind.clone(), text: clip(text, 32768), source: id.clone(), detail: s.session.clone(), status: "native" })
+}
+
+pub fn native_content(m: std.json.Cursor) -> str fails { std.json.Bad } {
+    let .Some(content) = m.opt_field("content")? else { return m.str_or("text", "")? }
+    if content.kind()? is .Str { return content.as_str()? }
+    native_blocks(content)?
+}
+
+priv fn native_blocks(blocks: std.json.Cursor) -> str fails { std.json.Bad } {
+    let content = blocks
+    let texts: Vec<str> = []
+    while content.next_elem()? is .Some(block) {
+        let k = block.str_or("type", "")?
+        if k == "text" || k == "input_text" || k == "output_text" || k == "Text" { texts.push(block.str_or("text", "")?) }
+    }
+    std.text.join(texts, "\n")
+}
+
+/// Regent keeps its own deliveries as Messages. In a session they start with
+/// their heading, or have it after a reminder or a skill command.
+pub fn own_prompt(text: str) -> bool {
+    let start = text.trim()
+    if start.starts_with("/") { start = start[start.find(" ") ?? start.len()..].trim() }
+    for mark in ["[regent ", "[regent]", "<regent-", "<channel "] { if start.starts_with(mark) { return true } }
+    text.contains("\n\n[regent ")
+}
+
+/// Names the file and session a cursor belongs to, without its path.
+pub fn native_origin(path: str, session: str, header: str = "") -> str needs { std.sys.Fs } {
+    let st = snapshot(path)
+    hash_text("$path\n${st.dev}\n${st.ino}\n$session\n$header")[0..24].clone()
+}
+
+/// Continue only where the same file left off. An offset into another file could
+/// show a discarded answer.
+pub fn NativePage.resumes(p: NativePage, before: u64, parent: str) -> bool {
+    before == 0 || parent == p.source || parent.starts_with("${p.source}:")
+}
+
+pub fn stale_page(source: str) -> NativePage { NativePage { source: source.clone(), warning: "Native history changed" } }
+
+/// Replaces the newest page and keeps the older ones a reader already loaded,
+/// unless the session was rewound or replaced below them.
+pub fn NativePage.refreshed(saved: NativePage, latest: NativePage, loaded: bool) -> NativePage {
+    if latest.busy {
+        let kept = saved.clone()
+        kept.warning = latest.warning.clone()
+        return kept
+    }
+    if !loaded || latest.before == 0 || latest.source != saved.source || latest.rows.is_empty() { return latest.clone() }
+    let first = latest.rows[0].source.clone()
+    let out = latest.clone()
+    out.rows = []
+    let joined = for e in saved.rows {
+        if e.source == first { break true }
+        out.rows.push(e.clone())
+    } else { false }
+    if !joined { return latest.clone() }
+    for e in latest.rows { out.rows.push(e.clone()) }
+    out.before = saved.before
+    out.parent = saved.parent.clone()
+    out
+}
+
+/// Puts the page before `saved` in front of it.
+pub fn NativePage.preceded(saved: NativePage, earlier: NativePage) -> NativePage {
+    if earlier.busy || earlier.source != saved.source {
+        let kept = saved.clone()
+        kept.warning = earlier.warning.clone()
+        if !earlier.busy { kept.before = 0; kept.parent = "" }
+        return kept
+    }
+    let out = earlier.clone()
+    for e in saved.rows { out.rows.push(e.clone()) }
+    out
+}
+
+/// A field that names something, or nothing if it is null or another type.
+priv fn name_in(c: std.json.Cursor, key: str) -> str {
+    c.str_or(key, "") catch { std.json.Bad { .. } => "" }
+}
+
+/// Regent gives Claude its own version 5 ids.
+priv fn delivered(id: str) -> bool { id.len() == 36 && id.byte(14) == '5' && id.byte(8) == '-' }
+
+/// What a person typed into Claude, by itself or into a running turn.
+priv fn claude_typed(row: std.json.Cursor, key: str) -> Option<(str, str)> fails { std.json.Bad } {
+    if delivered(key) || name_in(row, "promptSource") == "sdk" { return .None }
+    let kind = row.str_or("type", "")?
+    if kind == "attachment" {
+        let info = row.field("attachment")?
+        if info.str_or("type", "")? != "queued_command" || info.bool_or("isMeta", false)? || info.opt_field("forwardedIntent")? is .Some(_) || info.opt_field("origin")? is .None { return .None }
+        let source = name_in(info, "source_uuid")
+        if name_in(info.field("origin")?, "kind") != "human" || delivered(source) { return .None }
+        let prompt = info.field("prompt")?
+        let text = if prompt.kind()? is .Str { prompt.as_str()? } else { native_blocks(prompt)? }
+        return .Some((if source.is_empty() { key.clone() } else { source }, text))
+    }
+    if kind != "user" || !prompted("claude", std.sys.decode_utf8_lossy(row.raw()?.to_vec())) { return .None }
+    if row.opt_field("origin")? is .Some(from) && name_in(from, "kind") != "human" { return .None }
+    let turn = name_in(row, "turnOrigin")
+    if !turn.is_empty() && turn != "human" { return .None }
+    .Some((key.clone(), native_content(row.field("message")?)?))
+}
+
+priv fn NativePage.from_claude(mut p: NativePage, s: NativeSource, row: std.json.Cursor, key: str) fails { std.json.Bad } {
+    let kind = row.str_or("type", "")?
+    let at = stamp(name_in(row, "timestamp"))
+    if kind == "system" && name_in(row, "subtype") == "compact_boundary" { return p.append(s, key, at, "compaction", "Context compacted") }
+    if row.bool_or("isMeta", false)? || row.bool_or("isCompactSummary", false)? || row.bool_or("isVisibleInTranscriptOnly", false)? { return }
+    if kind == "assistant" {
+        let m = row.field("message")?
+        if m.str_or("role", "")? != "assistant" { return }
+        let content = m.field("content")?
+        if row.bool_or("closesQuietTurn", false)? && native_content(m)? == "No response requested." { return }
+        if content.kind()? is .Str { return p.append(s, "$key:0", at, "text", content.as_str()?) }
+        let hidden: Vec<str> = []
+        if row.opt_field("hostHiddenToolUseIds")? is .Some(ids) && ids.kind()? is .Array {
+            while ids.next_elem()? is .Some(id) { hidden.push(id.as_str()?) }
+        }
+        let n = 0u64
+        while content.next_elem()? is .Some(block) {
+            let k = block.str_or("type", "")?
+            if k == "text" { p.append(s, "$key:$n", at, "text", block.str_or("text", "")?) }
+            if k == "tool_use" {
+                let id = block.str_or("id", key)?
+                if !hidden.contains(id) { p.append(s, id, at, "tool", block.str_or("name", "tool")?) }
+            }
+            n += 1
+        }
+        return
+    }
+    if s.inputs.contains(key) { return }
+    if claude_typed(row, key)? is .Some((id, text)) {
+        let start = text.trim()
+        for tag in ["<agent-message", "<task-notification", "<system-reminder", "<local-command-"] { if start.starts_with(tag) { return } }
+        if start.starts_with("[Request interrupted by user") { p.append(s, id, at, "notice", "Interrupted") }
+        else if !own_prompt(text) { p.append(s, id, at, "user", text) }
+    }
+}
+
+priv fn NativePage.from_pi(mut p: NativePage, s: NativeSource, row: std.json.Cursor, key: str) fails { std.json.Bad } {
+    let kind = row.str_or("type", "")?
+    let at = stamp(name_in(row, "timestamp"))
+    if kind == "compaction" { return p.append(s, key, at, "compaction", "Context compacted") }
+    if kind != "message" { return }
+    let m = row.field("message")?
+    let role = m.str_or("role", "")?
+    if role == "user" {
+        let text = authored_pi(native_content(m)?)
+        let input = if m.opt_field("timestamp")? is .Some(t) && (try t.as_u64()) is .Ok(n) { "pi:$n" } else { key.clone() }
+        if !s.inputs.contains(input) && !s.inputs.contains(key) && !own_prompt(text) { p.append(s, input, at, "user", text) }
+    } else if role == "assistant" {
+        let content = m.field("content")?
+        if content.kind()? is .Str { return p.append(s, key, at, "text", content.as_str()?) }
+        // pi reports a message's text as one, so show it as one.
+        let texts: Vec<str> = []
+        let blocks = content
+        while blocks.next_elem()? is .Some(block) { if block.str_or("type", "")? == "text" { texts.push(block.str_or("text", "")?) } }
+        p.append(s, key, at, "text", std.text.join(texts, "\n\n"))
+        while content.next_elem()? is .Some(block) {
+            if block.str_or("type", "")? == "toolCall" { p.append(s, block.str_or("id", key)?, at, "tool", block.str_or("name", "tool")?) }
+        }
+    }
+}
+
+/// Where a row sits in the session's tree. An `aside` can lead to the previous
+/// turn but never ends the conversation or shows.
+priv struct Branch {
+    key: str
+    parent: str
+    aside: bool = false
+}
+
+priv fn branch(s: NativeSource, row: std.json.Cursor) -> Option<Branch> fails { std.json.Bad, Fault } {
+    if s.harness == "pi" {
+        let key = name_in(row, "id")
+        if key.is_empty() || row.str_or("type", "")? == "session" { return .None }
+        return .Some(Branch { key, parent: name_in(row, "parentId") })
+    }
+    let key = name_in(row, "uuid")
+    let kind = row.str_or("type", "")?
+    let spoken = kind == "user" || kind == "assistant"
+    // Titles, snapshots and the last prompt are not in the conversation.
+    if key.is_empty() || (!spoken && row.get_field("parentUuid")? is .None) { return .None }
+    if row.str_or("sessionId", "")? != s.session { fail Fault { text: "wrong session" } }
+    let parent = name_in(row, "parentUuid")
+    // A compaction starts a new tree and says what came before.
+    if parent.is_empty() { parent = name_in(row, "logicalParentUuid") }
+    let fork = kind == "attachment" && row.opt_field("attachment")? is .Some(info) && name_in(info, "type") == "fork_briefing"
+    let aside = fork || kind == "progress" || row.bool_or("isSidechain", false)? || !name_in(row, "teamName").is_empty() || row.opt_field("parent_tool_use_id")? is .Some(_)
+    if !aside && !spoken && parent.is_empty() { return .None }
+    .Some(Branch { key, parent, aside })
+}
+
+/// The first line of a pi session, once it proves to be this Thread's.
+priv fn pi_header(s: NativeSource, fd: std.os.Fd, len: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Fault } {
+    let header = std.sys.decode_utf8_lossy(std.sys.Fs.read_exact_at(fd, 0, std.num.min(131072u64, len))?).split("\n")[0].clone()
+    let row = std.json.Cursor.new(header)
+    let version = row.field("version")?.as_u64()?
+    if (version != 2 && version != 3) || row.str_or("id", "")?.is_empty() { fail Fault { text: "unknown session header" } }
+    let path = row.str_or("cwd", "")?
+    if row.str_or("type", "")? != "session" || path.is_empty() || (path != s.dir && std.sys.Fs.resolve(path)? != std.sys.Fs.resolve(s.dir)?) {
+        fail Fault { text: "different session" }
+    }
+    header
+}
+
+const WINDOW: u64 = 2_097_152
+/// A pasted image can make one row several MB. Look this far back for its start.
+const LONGEST: u64 = 33_554_432
+
+/// Page backwards over full records only. Follow the active branch through
+/// parent ids, never drawing abandoned forks, side chains or tool result data.
+priv fn file_history(s: NativeSource, before: u64, parent: str) -> NativePage needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Fault } {
+    let fd = std.sys.Fs.open(s.path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd)?
+    if !(st.kind is .File) || st.len == 0 { fail Fault { text: "transcript changed" } }
+    let page = NativePage { source: native_origin(s.path, s.session, if s.harness == "pi" { pi_header(s, fd, st.len)? } else { "" }) }
+    if !page.resumes(before, parent) || before > st.len || (before > 0 && std.sys.Fs.read_exact_at(fd, before-1, 1)?[0] != '\n') { return stale_page(page.source) }
+    let next = if before == 0 || parent == page.source { "" } else { parent[page.source.len()+1..].clone() }
+    let end = if before == 0 { st.len } else { before }
+    let bytes = 0u64
+    let scanned = 0u64
+    let span = WINDOW
+    let start = offset(end, span)
+    let data = std.sys.Fs.read_exact_at(fd, start, end-start)?
+    // The harness is still writing a last line without an end.
+    let cursor = if std.bytes.rfind_byte(data, '\n') is .Some(at) { at+1 } else { 0u64 }
+    loop {
+        if cursor == 0 && start == 0 {
+            if !next.is_empty() { page.warning = "Part of this conversation is unavailable" }
+            break
+        }
+        let pos = if cursor == 0 { 0u64 } else if std.bytes.rfind_byte(data[0..cursor-1], '\n') is .Some(at) { at+1 } else { 0u64 }
+        if pos == 0 && start > 0 {
+            // This row starts before the window. Begin another one at its end.
+            if cursor > 0 && cursor < data.len() {
+                end = start+cursor
+                span = WINDOW
+                if scanned >= WINDOW { page.before = end; break }
+            } else if span >= LONGEST { page.warning = "Older history unavailable before a large transcript entry"; break }
+            else { span *= 4 }
+            start = offset(end, span)
+            data = std.sys.Fs.read_exact_at(fd, start, end-start)?
+            scanned += data.len()
+            cursor = if std.bytes.rfind_byte(data, '\n') is .Some(at) { at+1 } else { 0u64 }
+            continue
+        }
+        if page.rows.len() >= 80 || bytes >= 1048576 { page.before = start+cursor; break }
+        let line = data[pos..cursor-1].to_vec()
+        cursor = pos
+        if line.is_empty() { continue }
+        let row = std.json.Cursor.new(line)
+        // A damaged row can hide a link of the branch, so say that it was there.
+        if (try row.raw()) is .Err(_) { page.warning = "Partial native history"; continue }
+        let .Some(at) = branch(s, row)? else { continue }
+        if if next.is_empty() { at.aside } else { at.key != next } { continue }
+        next = at.parent.clone()
+        if !at.aside {
+            let one = NativePage {}
+            let shown = try { if s.harness == "pi" { one.from_pi(s, row, at.key)? } else { one.from_claude(s, row, at.key)? }; true } catch { std.json.Bad { .. } => false }
+            if !shown { page.warning = "Partial native history" }
+            if !one.warning.is_empty() { page.warning = one.warning.clone() }
+            one.rows.reverse()
+            for e in one.rows { bytes += e.text.len(); page.rows.push(e.clone()) }
+        }
+        if next.is_empty() { break }
+    }
+    if page.before != 0 { page.parent = if next.is_empty() { page.source.clone() } else { "${page.source}:$next" } }
+    // Claude saves an input it queued twice, under one id. Keep the first.
+    let seen: Set<str> = Set.new()
+    page.rows.reverse()
+    page.rows = [e.clone() for e in page.rows if e.event != "user" || seen.insert(e.source.clone())]
+    page
+}
+
+pub fn authored_pi(text: str) -> str {
+    if !text.starts_with("<skill ") { return text.clone() }
+    if !text.starts_with("<skill name=\"") { return "" }
+    let close = "\n</skill>"
+    let parts = text.split(close)
+    let start = text.find("\" location=\"") ?? 0
+    if parts.len() < 2 || start <= 13 { return "" }
+    let name = text[13..start].clone()
+    if name.contains("\"") || name.contains("\n") { return "" }
+    let args = parts[parts.len()-1].trim()
+    if args.is_empty() { "/skill:$name" } else { "/skill:$name $args" }
+}
+
+test "pi saved skill prompts never expose instructions or local paths" {
+    assert authored_pi("<skill name=\"inspect\" location=\"/private\">\nsecret\n</skill>\n\nmore\n</skill>\n\nnow") == "/skill:inspect now"
+    assert authored_pi("<skill name=\"read\" location=\"/hidden\">\nsecret") == ""
+    assert authored_pi("typed") == "typed"
+}

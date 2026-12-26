@@ -1,0 +1,71 @@
+namespace regent
+
+priv fn read(harness: str, lines: [str]) -> Turn {
+    let t = Turn {}
+    for l in lines { let _ = read_line(harness, l, mut t) }
+    t
+}
+
+test "pi: the last message is the answer, and its error is the one that counts" {
+    let t = read("pi", [
+        "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"error\",\"errorMessage\":\"overloaded\",\"content\":[]}}"
+        "{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"stopReason\":\"stop\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"hm\"},{\"type\":\"text\",\"text\":\"4\"}]}}"
+        "{\"type\":\"message_end\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"not this\"}]}}"
+        "{\"type\":\"agent_settled\"}"
+    ])
+    assert t.ended && t.text == "4" && t.error.is_empty()
+}
+
+test "a line that is not JSON is shown and changes nothing" {
+    let t = Turn {}
+    assert read_line("pi", "warning: old version", mut t) == "warning: old version"
+    assert !t.ended && t.text.is_empty()
+}
+
+test "a role's own system prompt joins Claude's guide" {
+    let a = Agent { name: "a", harness: "claude", dir: "/", session: "s", args: ["--append-system-prompt", "one", "--chrome", "--append-system-prompt=two"] }
+    let args = tui_launch(a, "GUIDE").args
+    assert args.contains("GUIDE\n\none\n\ntwo") && args.contains("--chrome") && [x.clone() for x in args if x.starts_with("--append")].len() == 1
+    a.harness = "pi"
+    assert tui_launch(a, "GUIDE").args.contains("one")
+}
+
+test "clip cuts between characters" {
+    assert clip("aé", 2) == "a…"
+    assert clip("abc", 3) == "abc"
+}
+
+test "ps's elapsed times" {
+    assert parse_etime("00:05")? == 5
+    assert parse_etime("01:02:03")? == 3723
+    assert parse_etime("2-01:00:00")? == 176400
+}
+
+test "Codex and OpenCode native TUIs only join their own server" {
+    let a = Agent { name: "one", harness: "codex", dir: "/ws", session: "t", endpoint: "unix:///tmp/test", args: ["--headless-flag"] }
+    let args = tui_launch(a, "guide").args
+    assert args.contains("--remote") && args.contains(a.endpoint) && !args.contains("--headless-flag")
+    a.harness = "opencode"
+    a.endpoint = "http://127.0.0.1:7777"
+    let client = tui_launch(a, "guide")
+    assert client.args.contains("--server") && client.args.contains(a.endpoint) && client.args.contains(a.session)
+    assert !client.args.contains("--headless-flag")
+}
+
+test "permissions stay native to each server" {
+    assert codex_policy("plan").contains("read-only")
+    assert !codex_policy("manual").contains("auto_review")
+    assert codex_policy("auto").contains("workspace-write")
+    assert open_rules("plan").contains("\"action\":\"edit\",\"resource\":\"*\",\"effect\":\"deny\"")
+    assert (try open_model("missing-provider", "")).is_err()
+    assert open_model("local/small", "low")? == "{\"providerID\":\"local\",\"id\":\"small\",\"variant\":\"low\"}"
+}
+
+test "an attached Claude opens in its Thread's permission mode" {
+    let a = Agent { name: "one", harness: "claude", dir: "/ws", session: "s", permission: "plan" }
+    for (mode, native) in [("plan", "plan"), ("manual", "manual"), ("default", "manual")] {
+        a.permission = mode.clone()
+        let args = tui_launch(a, "guide").args
+        assert std.text.join(args, " ").contains("--permission-mode $native ")
+    }
+}

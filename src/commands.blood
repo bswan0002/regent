@@ -1,0 +1,705 @@
+namespace regent
+
+pub fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$text\n")? }
+
+/// What follows the name or id. Text that starts with a dash goes after `--`.
+pub fn words_of(a: Args) -> Vec<str> { text_words(a, false) }
+
+pub fn text_words(a: Args, all: bool) -> Vec<str> {
+    let out = if all || a.rest.is_empty() { a.rest.clone() } else { a.rest.slice(1, a.rest.len()) }
+    for w in a.after { out.push(w.clone()) }
+    out
+}
+
+/// The text of a command that takes some: its words, or stdin for `-`.
+pub fn body(words: [str], input: str) -> str fails { Fault } {
+    let text = if words.len() == 1 && words[0] == "-" { input.clone() } else { std.text.join(words.to_vec(), " ") }
+    if text.trim().is_empty() { fail Fault { text: "no text: give some, or - to read stdin" } }
+    text
+}
+
+pub fn read_stdin() -> str needs { std.sys.Stdio } fails { std.sys.IoError, Fault } {
+    let b = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut b)? > 0 {}
+    b.to_str() catch { std.Malformed { .. } => fail Fault { text: "stdin is not UTF-8" } }
+}
+
+pub fn one(a: Args, what: str) -> str fails { Fault } {
+    if a.rest.len() != 1 { fail Fault { text: "expected one $what" } }
+    a.rest[0].clone()
+}
+
+priv fn dir_of(args: Args, otherwise: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let .Some(dir) = args.get("--dir") else { return otherwise.clone() }
+    let full = std.sys.Fs.resolve(if dir.starts_with("/") { dir.clone() } else { std.path.join(otherwise, dir) }) catch { std.sys.IoError { .. } => fail Fault { text: "no directory $dir" } }
+    if !(std.sys.Fs.stat(full)?.kind is .Dir) { fail Fault { text: "$dir is not a directory" } }
+    full
+}
+
+/// A command after `--` takes the place of a harness, so it cannot go with one that the call or the
+/// role names. The words there are often a task, and a Thread that ran them would lose it silently.
+pub fn command_fits(args: Args, role: Role) fails { Fault } {
+    if args.after.is_empty() { return }
+    let harness = args.get("--harness") ?? role.harness
+    if harness.is_empty() || harness == "exec" { return }
+    let whose = if args.has("--harness") { "--harness $harness" } else { "role ${role.name}, which runs on $harness" }
+    fail Fault { text: "what follows -- is a command, and does not go with $whose. Put a task before --, or give it on stdin with -. To run a command, use --harness exec" }
+}
+
+test "a command goes with no harness but exec" {
+    for (line, own, fits) in [("x -- cat", "", true), ("x -- cat", "exec", true), ("x -- cat", "claude", false),
+        ("x -H exec -- cat", "claude", true), ("x -H claude -- cat", "", false), ("x -H none -- cat", "", false),
+        ("x -H claude -- cat", "exec", false), ("x -H claude", "claude", true), ("x", "claude", true)] {
+        let role = Role { name: "worker", harness: own.clone() }
+        assert (try command_fits(parse_args(line.split(" "), THREAD_OPTIONS)?, role)).is_ok() == fits
+    }
+}
+
+/// Puts the options of `new` and `set` into an agent.
+pub fn apply(mut a: Agent, args: Args) needs { std.sys.Fs } fails { std.sys.IoError, Fault } {
+    a.dir = dir_of(args, a.dir)?
+    if args.get("--harness") is .Some(h) { a.harness = h }
+    if args.get("--model") is .Some(m) { a.model = m }
+    if args.get("--effort") is .Some(e) { a.effort = e; a.effort_cleared = false }
+    if args.has("--clear-effort") && args.has("--effort") { fail Fault { text: "choose an effort or --clear-effort" } }
+    if args.has("--clear-effort") { a.effort = ""; a.effort_cleared = true }
+    if args.get("--wake-budget") is .Some(limit) {
+        a.wake_limit = .Some(std.num.parse_u64(limit) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "invalid budget" } })
+        a.spent = 0
+    }
+    if args.get("--instructions") is .Some(i) { a.instructions = i; a.custom_instructions = true }
+    if args.get("--permission-mode") is .Some(permission) { a.permission = permission }
+    if !(["manual", "default", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"].any { p => p == a.permission }) {
+        fail Fault { text: "unknown permission mode ${a.permission}" }
+    }
+    let extra = args.all("--arg")
+    if !extra.is_empty() { a.args = extra }
+    if !args.after.is_empty() {
+        a.harness = "exec"
+        a.command = args.after.clone()
+    }
+    if a.harness == "pi" || a.harness == "claude" {
+        let basic = ["", "low", "medium", "high", "xhigh", "max"].any { e => e == a.effort }
+        if !basic && !(a.harness == "pi" && (a.effort == "minimal" || a.effort == "off")) { fail Fault { text: "invalid ${a.harness} effort ${a.effort}" } }
+    }
+    if !(HARNESSES.any { h => h == a.harness }) { fail Fault { text: "no harness ${a.harness}: use ${std.text.join(HARNESSES.to_vec(), ", ")}" } }
+    if a.harness == "exec" && a.command.is_empty() { fail Fault { text: "exec needs a command after --" } }
+}
+
+pub fn bytes_of(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b
+}
+
+/// A child that has the terminal: same streams, same foreground process group.
+pub fn here() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+}
+
+
+/// What `_wait` returns for each Request.
+@derive(std.Json)
+pub struct Waited { pub ending: str, pub message: Message }
+
+/// A Message to the human as they read it. A Reply says what it answers and whether it failed.
+priv fn Fleet.told(f: Fleet, m: Message) -> str {
+    if m.kind is .Reply && f.messages.get_view(m.re) is .Some(r) { f.ending(r.to_owned()) } else { m.body.clone() }
+}
+
+/// Why the human's new Message does not start a turn at once, or "" when it does.
+priv fn Fleet.wait_note(f: Fleet, m: Message) -> str needs { std.sys.Clock } {
+    let .Some(a) = f.agents.get_view(m.to) else { return "" }
+    match m.delivery {
+        "delayed" => "${m.id} goes to ${a.name} at ${local_time(m.due)}"
+        "steer" => "${m.id} goes into ${a.name}'s running turn"
+        "interrupt" => "${m.id} stops ${a.name}'s running turn and goes next"
+        _ => if a.busy || !a.turn.is_empty() { "${m.id} goes to ${a.name} when its running turn ends" } else { "" }
+    }
+}
+
+pub fn Fleet.label(f: Fleet, id: str) -> str {
+    if f.agents.get_view(id) is .Some(a) { return a.name.clone() }
+    id.clone()
+}
+
+pub fn Fleet.find_thread(f: Fleet, project: str, ref: str) -> Agent fails { Fault } {
+    if f.agents.contains(ref) { return f.agent(ref)? }
+    let parts = ref.split(":")
+    let name = if parts.len() == 2 { parts[1].clone() } else { ref.clone() }
+    let scope = if parts.len() == 2 { parts[0].clone() } else { project.clone() }
+    for id in f.agents.keys_view() {
+        let .Some(a) = f.agents.get_view(id) else { continue }
+        if !a.archived && a.project == scope && a.name == name { return a.to_owned() }
+    }
+    fail Fault { text: "no live thread named $ref" }
+}
+
+pub fn Fleet.actor(f: Fleet, c: Call) -> str fails { Fault } {
+    if c.actor.starts_with("hook:") { return f.hook_actor(c)?.by }
+    if c.actor == HUMAN || c.actor == UNKNOWN {
+        if !c.run.is_empty() { fail Fault { text: "launch token without a thread" } }
+        return c.actor.clone()
+    }
+    let a = f.find_thread("", c.actor)?
+    if (c.run.is_empty() && a.harness != "none") || a.archived || (!c.run.is_empty() && c.run != a.run && c.run != a.lease) {
+        fail Fault { text: "expired launch for ${a.name}" }
+    }
+    if !c.message.is_empty() && f.message(c.message)?.to != a.id { fail Fault { text: "wrong delivery for ${a.name}" } }
+    if !c.shell.is_empty() && a.harness != "exec" {
+        if c.proof.is_empty() || c.shell == UNKNOWN { return UNKNOWN }
+        if c.shell != a.harness || (c.proof != a.session && !a.superseded.contains(c.proof)) { fail Fault { text: "wrong harness session for ${a.name}" } }
+    }
+    a.id.clone()
+}
+
+pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
+    let cmd = c.words[0].clone()
+    let w = c.words.slice(1, c.words.len())
+    let speaker = f.actor(c)?
+    let actor = if speaker == UNKNOWN { HUMAN } else { speaker.clone() }
+    f.cause.by = speaker.clone()
+    if actor.starts_with("hook:") {
+        f.cause = f.hook_actor(c)?
+        guard_hook(cmd, w)?
+    }
+    if cmd == "project" { return projects(home, mut f, c.cwd, w)? }
+    if !cmd.starts_with("_") && cmd != "doctor" && cmd != "init" && cmd != "detach" && cmd != "history" && cmd != "peek" { let _ = read_settings(home)? }
+    let project = if actor.starts_with("hook:") { f.agent(f.cause.owner)?.project } else if actor != HUMAN { f.agent(actor)?.project } else { scope_at(home, f, c.cwd)? }
+    match cmd {
+        "_native" => {
+            let args = parse_args(w, [])?
+            return native_source(f, f.find_thread(project, one(args, "Thread")?)?)
+        }
+        "_skills" => return skill_source(home, f.find_thread(project, one(parse_args(w, [])?, "Thread")?)?, speaker)?
+        "_fleet" => return fleet_frame(f, project, w)?
+        "_upgrade_access" => {
+            if actor == HUMAN || c.run.is_empty() || actor.starts_with("hook:") { return problem("upgrade needs an authenticated launch") }
+            return result("")
+        }
+        "doctor" => return diagnose(mut f, c)?
+        "attach" => return layout_command(home, mut f, c, actor, project)?
+        "pr" => return review_command(mut f, project, w)?
+        "hooks" => return hooks_command(home, f, project, c)?
+        "_seize" | "_hurry" | "_opening" | "_leave" | "_closed_block" | "_watch_tui" | "_waiter" | "_listens" | "_deliver" | "_noted" | "_hook" | "detach" => return attach_event(home, mut f, c, actor, project)?
+        "new" | "create" | "run" | "tool-create" => return create_thread(home, mut f, c, actor, project)?
+        "list" | "ls" => return listing(f, project, w)?
+        "_threads" => return result(thread_lines(f, project, actor)?)
+        "send" | "ask" => {
+            if !c.mentions.is_empty() && (speaker != HUMAN || cmd != "send") { fail Fault { text: "only human Messages can carry selections" } }
+            let args = parse_args(w, SEND_OPTIONS)?
+            if args.rest.is_empty() && cmd == "send" { fail Fault { text: "expected a recipient and text" } }
+            let dest = if cmd == "ask" {
+                let parent = if actor == HUMAN { "" } else { f.agent(actor)?.parent }
+                if parent.is_empty() { HUMAN } else { parent }
+            } else if args.rest[0] == HUMAN { HUMAN } else { f.find_thread(project, args.rest[0])?.id }
+            let text = body(text_words(args, cmd == "ask"), c.input)?
+            if args.has("--now") && args.has("--mode") { fail Fault { text: "use --mode interrupt in place of --now" } }
+            let mode = args.get("--mode") ?? "queue"
+            if mode != "queue" && mode != "interrupt" && mode != "steer" { fail Fault { text: "bad mode $mode" } }
+            let due = if args.get("--after") is .Some(d) {
+                if !(d.ends_with("s") || d.ends_with("m") || d.ends_with("h") || d.ends_with("d")) { fail Fault { text: "use a delay such as 30s, 10m, 1h30m or 1d" } }
+                f.now + duration(d)?
+            } else { 0u64 }
+            if actor == dest && actor != HUMAN && due == 0 { fail Fault { text: "use --after to send a reminder to yourself" } }
+            if args.has("--note") && (cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")) { fail Fault { text: "a note cannot request a reply" } }
+            let wants = cmd == "ask" || args.has("--ask") || args.has("--join") || args.has("--wait")
+            let id = f.post(Draft {
+                from: speaker.clone(), to: dest, body: text, mentions: c.mentions.clone(), kind: if wants { .Request } else { .Note },
+                now: mode == "interrupt" || args.has("--now"), steer: mode == "steer", due,
+                question: cmd == "ask", join: args.has("--join"), parent: if speaker == UNKNOWN { .Some("") } else { sent_for(f, c)? },
+                recipients: if speaker == UNKNOWN { .Some([HUMAN].to_vec()) } else { .None }
+            })?
+            if args.has("--json") && !args.has("--wait") { return result(std.json.encode(f.message(id)?)) }
+            // Not for an agent, whose shell can mix this into the id.
+            if actor != HUMAN { return result(id) }
+            return Response { output: id, format: "aside ${f.wait_note(f.message(id)?)}" }
+        }
+        "history" | "peek" => {
+            let args = parse_args(w, ["--json", "--before=", "--since=", "--limit="])?
+            let a = f.find_thread(project, one(args, "thread")?)?
+            return history_request(args, a.id)?
+        }
+        "show" | "log" => {
+            let args = parse_args(w, ["--json", "-f"])?
+            let ref = one(args, "id")?
+            if f.messages.contains(ref) {
+                let m = f.message(ref)?
+                if cmd == "log" && m.category == "wait" { return result(tail("$home/logs/${m.to}.log")?) }
+                return result(std.json.encode_pretty(m))
+            }
+            let a = f.find_thread(project, ref)?
+            if cmd == "show" {
+                return Response { format: "turns/${a.id}", output: show_thread(f, a, actor) }
+            }
+            return result(tail("$home/logs/${a.id}.log")?)
+        }
+        "_wait" | "requests" => {
+            let args = parse_args(w, ["--json", "--all", "--mine"])?
+            if args.rest.len() > 1 || !args.after.is_empty() { fail Fault { text: "expected at most one request or batch" } }
+            let ref = args.rest.get_cloned(0) ?? ""
+            let items: Vec<Message> = []
+            if f.messages.contains(ref) {
+                items.push(f.message(ref)?)
+            } else {
+                for key in f.messages.keys_view() {
+                    let .Some(m) = f.messages.get_view(key) else { continue }
+                    if !(m.kind is .Request) { continue }
+                    if args.has("--mine") && ref.is_empty() && m.from != actor { continue }
+                    if ref.is_empty() && !args.has("--all") && !m.state.is_open() { continue }
+                    if !ref.is_empty() && m.batch != ref { continue }
+                    items.push(m.to_owned())
+                }
+            }
+            if !ref.is_empty() && items.is_empty() { fail Fault { text: "no request or batch $ref" } }
+            if cmd == "_wait" {
+                for m in items {
+                    if m.state.is_open() { continue }
+                    for r in f.open_messages() { if r.re == m.id && r.to == actor { f.collect(r.id, actor)? } }
+                }
+            }
+            if cmd == "_wait" {
+                // Whoever waited for a whole batch has read its Message too.
+                let whole = "$ref.r"
+                if f.messages.contains(whole) { f.collect(whole, actor)? }
+                return result(std.json.encode([Waited { ending: f.ending(m), message: m.clone() } for m in items]))
+            }
+            if args.has("--json") { return result("[${std.text.join([request_json(m) for m in items], ",")}]") }
+            if items.is_empty() { return result(if args.has("--all") { "No Requests." } else { "No open Requests." }) }
+            let lines: Vec<str> = []
+            for m in items {
+                let age = if m.state.is_open() { ui_age(f.now, m.created) } else { "ran ${ui_age(m.ended, m.created)}" }
+                lines.push("${m.id} ${f.label(m.from)} → ${f.label(m.to)} ${m.state.label()} $age ${clip(m.body, 120)} ${m.batch}")
+            }
+            if ref.is_empty() || f.messages.contains(ref) { return result(std.text.join(lines, "\n")) }
+            let open = [m.id.clone() for m in items if m.state.is_open()].len()
+            let stands = if open == 0 { "complete." } else { "$open of ${items.len()} Requests open." }
+            let wake = if items[0].join { "all" } else { "each" }
+            return result("Batch $ref from ${f.label(items[0].from)}, wake $wake: $stands\n${std.text.join(lines, "\n")}")
+        }
+        "approve" | "deny" => {
+            let args = parse_args(w, ["--json", "--session"])?
+            if args.rest.is_empty() { fail Fault { text: "expected approval id" } }
+            if cmd == "deny" && args.has("--session") { fail Fault { text: "--session applies to approve" } }
+            if cmd == "approve" && (!args.after.is_empty() || args.rest.len() > 1) { fail Fault { text: "expected one approval id" } }
+            let op = if cmd == "deny" { "deny" } else if args.has("--session") { "session" } else { "allow" }
+            f.decide(args.rest[0], op, std.text.join(words_of(args), " "), speaker)?
+            return result(if args.has("--json") { "{\"ok\":true}" } else { op })
+        }
+        "seen" | "read" => {
+            let args = parse_args(w, ["--json"])?
+            for id in args.rest {
+                if cmd == "seen" { f.see(id)? }
+                else if !(f.message(id)?.kind is .Request) { f.collect(id, HUMAN)? }
+            }
+            return result(if args.has("--json") { "{\"ok\":true}" } else { "" })
+        }
+        "_inbox" | "inbox" => {
+            let viewer = if actor.starts_with("hook:") { HUMAN } else { actor.clone() }
+            let args = parse_args(w, ["--all", "--json"])?
+            if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "inbox takes no arguments" } }
+            let mail: Vec<Message> = []
+            for key in f.messages.keys_view() {
+                let .Some(m) = f.messages.get_view(key) else { continue }
+                let human_question = viewer == HUMAN && m.question && m.state.is_open() && f.opened.contains("question/${m.id}")
+                if (m.to != viewer && !human_question) || m.due > f.now || f.batch_open(m) || (!human_question && !args.has("--all") && !(m.state is .Queued)) { continue }
+                // A batch's one Message to the human stands for these.
+                if m.delivery == "batched" { continue }
+                if viewer != HUMAN && m.kind is .Reply && !m.parent.is_empty() && f.message(m.parent)?.state is .Waiting { continue }
+                mail.push(m.to_owned())
+            }
+            let items = f.attention(args.has("--all"))
+            if cmd == "inbox" && !actor.starts_with("hook:") {
+                for m in mail { if !(m.kind is .Request) { f.collect(m.id, actor)? } }
+            }
+            let approvals: Vec<Approval> = []
+            for id in f.agents.keys_view() {
+                for item in f.agent(id)?.approvals { approvals.push(item.clone()) }
+            }
+            if args.has("--json") { return result("{\"approvals\":${std.json.encode(approvals)},\"messages\":${std.json.encode(mail)},\"items\":${std.json.encode(items)}}") }
+            if viewer == HUMAN {
+                if items.is_empty() { return result("Your inbox is empty.") }
+                let lines: Vec<str> = []
+                for item in items {
+                    let subject = if item.action.is_empty() { item.id.clone() } else { item.action.clone() }
+                    let desc = if item.kind == "message" || item.kind == "question" { f.told(f.message(item.action)?) } else { item.summary.clone() }
+                    let history = if item.resolved == 0 { "" } else { " (resolved ${local_time(item.resolved)})" }
+                    let mark = if item.kind == "approval" { "" } else { "=== " }
+                    lines.push("$mark$subject from ${f.label(item.thread)} (${item.kind})  ${local_time(item.created)}$history\n$desc")
+                    if item.kind != "message" && item.resolved == 0 { lines.push("  ${item.how}") }
+                }
+                return result(std.text.join(lines, "\n"))
+            }
+            let pending = std.text.join(["${p.id} ${p.tool} ${p.detail}\n" for p in approvals], "")
+            return result("$pending${std.text.join(["=== ${m.id} from ${f.label(m.from)}\n${m.body}" for m in mail], "\n")}")
+        }
+        "answer" | "reply" | "summarize" => {
+            let args = parse_args(w, ["--json"])?
+            if args.rest.is_empty() { fail Fault { text: "expected a request" } }
+            let m = f.message(args.rest[0])?
+            let text = body(words_of(args), c.input)?
+            if !(m.kind is .Request) { fail Fault { text: "not a request" } }
+            if cmd == "summarize" {
+                if m.summary.is_empty() {
+                    m.summary = summary_of(text)
+                    f.put_message(m)
+                }
+                return result(if args.has("--json") { "{\"id\":${j(m.id)},\"summary\":${j(m.summary)}}" } else { m.summary.clone() })
+            }
+            if m.question && m.from == actor { fail Fault { text: "a thread cannot answer its own question" } }
+            if !m.state.is_open() || (m.to != actor && !m.question) {
+                fail Fault { text: "no pending question for ${f.label(actor)}" }
+            }
+            m.answered_by = speaker.clone()
+            f.finish(m, .Done, text, true)
+            return result(if args.has("--json") { std.json.encode(f.message(m.id)?) } else { "answered ${m.id}" })
+        }
+        "fail" => {
+            let args = parse_args(w, ["--json"])?
+            let id = f.serving(actor)?
+            if id.is_empty() { fail Fault { text: "not serving a request" } }
+            let m = f.message(id)?
+            if !(m.kind is .Request) || m.to != actor || !m.state.is_open() || m.question { fail Fault { text: "not serving an open request" } }
+            let open = [r.id.clone() for r in f.awaited(m, []) if r.kind is .Request]
+            if !open.is_empty() { fail Fault { text: "wait for or cancel ${std.text.join(open, ", ")} first" } }
+            m.ended_by = actor.clone()
+            f.finish(m, .Failed, body(text_words(args, true), c.input)?, true)
+            return result("failed $id")
+        }
+        "cancel" => {
+            let args = parse_args(w, ["--json", "--reason="])?
+            let id = one(args, "id")?
+            let ids = if f.messages.contains(id) { [id.clone()].to_vec() }
+                else { [m.id.clone() for m in f.open_messages() if m.batch == id && m.kind is .Request] }
+            if ids.is_empty() { fail Fault { text: "no open request or batch $id" } }
+            for mid in ids {
+                let m = f.message(mid)?
+                if m.kind is .Reply { fail Fault { text: "a reply cannot be cancelled separately" } }
+                let created = f.agents.get_view(m.to) is .Some(t) && t.creator == actor
+                if actor != HUMAN && m.category != "wait" && m.from != actor && !m.recipients.contains(actor) && !created {
+                    fail Fault { text: "only the requester, a recipient or the responder's creator can cancel ${m.id}" }
+                }
+                if !m.state.is_open() {
+                    if ids.len() == 1 { return result(if args.has("--json") { std.json.encode(m) } else { "already ${m.state.label()} ${m.id}\n${m.reply}" }) }
+                    continue
+                }
+                let reason = args.get("--reason") ?? ""
+                f.cancel_for(mid, actor, reason)?
+                if m.category == "create" {
+                    let subtree = f.subtree(m.to)
+                    subtree.reverse()
+                    for child in subtree { f.halt(child, actor, "cancelled $mid. $reason", false)? }
+                }
+            }
+            return result(if args.has("--json") { std.json.encode(ids) } else { "cancelled $id" })
+        }
+        "next" | "settle" => {
+            let args = parse_args(w, ["--failed", "--prompt", "--json"])?
+            let a = f.find_thread(project, one(args, "name")?)?
+            if a.harness != "none" { fail Fault { text: "only for manual agents" } }
+            if cmd == "next" {
+                let turn = f.claim(a.id)?
+                if turn.is_empty() { return result("") }
+                if args.has("--prompt") { return result(f.prompt(a, turn)?) }
+                return result(std.json.encode(turn))
+            }
+            if a.turn.is_empty() { fail Fault { text: "no turn" } }
+            f.settle(a.id, !args.has("--failed"), c.input.trim())?
+        }
+        "roles" => {
+            let args = parse_args(w, ["--json", "--project="])?
+            if !args.rest.is_empty() { fail Fault { text: "use roles [--project NAME]" } }
+            let p = project_for(home, args.get("--project") ?? project, c.cwd)?
+            let roles = load_roles(home, p)?
+            if w.contains("--json") { return result(std.json.encode(roles)) }
+            return result(describe_roles(p, roles)?)
+        }
+        "set" => {
+            let args = parse_args(w, [
+                "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-i|--instructions=", "-a|--arg=",
+                "--json", "--parent=", "--no-parent", "--from-parent=", "--permission-mode=", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget="
+            ])?
+            let a = f.find_thread(project, one(args, "name")?)?
+            if args.get("--from-parent") is .Some(expected) && a.parent != expected { fail Fault { text: "Thread has moved. Choose the move again." } }
+            if a.archived { fail Fault { text: "unarchive this thread first" } }
+            if a.target is .Some(_) { fail Fault { text: "the outgoing harness is writing a brief" } }
+            if args.has("--brief") && (!args.has("--harness") || args.get("--harness") == .Some(a.harness.clone())) { fail Fault { text: "--brief needs a different --harness" } }
+            command_fits(args, Role { name: a.role.clone() })?
+            f.place(mut a, args, move_limits(home, a, args, actor)?)?
+            let old = a.clone()
+            if args.get("--harness") is .Some(h) && h != a.harness {
+                a.model = ""
+                a.effort = ""
+                a.effort_cleared = false
+                a.args = []
+                a.command = []
+                a.grants = []
+            }
+            apply(mut a, args)?
+            validate_launch(a.harness, a.args, a.effort)?
+            if a.harness != old.harness || a.model != old.model || a.args != old.args {
+                let extra = refresh_role(home, mut a)?
+                a.account = account_key(a, extra)
+            }
+            let changed_effort = a.effort != old.effort || a.effort_cleared != old.effort_cleared
+            let settings = a.model != old.model || changed_effort || a.permission != old.permission
+            let live = !a.run.is_empty() && !a.exit
+            if a.harness != old.harness || !args.after.is_empty() {
+                a.session = session_ref(home, a)?
+                a.born = false
+                a.transcript = ""
+                a.consumed = false
+                a.tip = FileTip {}
+                f.swap(mut a, old, args.has("--brief"))?
+            } else if live {
+                if (a.harness == "pi" || a.harness == "codex") && (a.model != old.model || a.permission != old.permission) { a.restart = true }
+                if old.dir != a.dir || old.args != a.args || old.instructions != a.instructions { a.restart = true }
+                if (a.harness == "claude" || a.harness == "codex") && old.effort != a.effort && a.effort.is_empty() { a.restart = true }
+                if a.restart && a.turn.is_empty() && !a.attached && !a.busy { a.exit = true }
+            }
+            f.put_agent(a)
+            if settings && live && !a.exit && !a.restart && a.target is .None && a.harness != "exec" {
+                let values = LiveSettings {
+                    model: a.model.clone(), effort: a.effort.clone(), permission: a.permission.clone(),
+                    model_changed: a.model != old.model, effort_changed: changed_effort, permission_changed: a.permission != old.permission
+                }
+                f.issue(a.id, "settings", "", a.effort, std.json.encode(values))?
+            }
+            return result(if args.has("--json") { std.json.encode(public_agent(a, actor)) } else { "" })
+        }
+        "workspace" => return workspace_remove(mut f, project, w)?
+        "rename" | "archive" | "unarchive" | "rm" | "stop" | "budget" => return tree_command(home, mut f, project, actor, cmd, w)?
+        "up" => {
+            let args = parse_args(w, ["--json"])?
+            if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "up takes no arguments" } }
+        }
+        _ => fail Fault { text: "unknown command $cmd" }
+    }
+    result("")
+}
+
+pub fn sent_for(f: Fleet, c: Call) -> Option<str> fails { Fault } {
+    if c.message.is_empty() { .None } else { .Some(f.origin(c.message)?) }
+}
+
+pub fn summary_of(text: str) -> str {
+    let s = text.replace("\r", " ").replace("\n", " ").trim()
+    let at = 0u64
+    for _ in s.chars() {
+        if at >= 120 { break }
+        at += 1
+    }
+    let end = 0u64
+    while at > 0 {
+        end += 1
+        while !s.is_char_boundary(end) { end += 1 }
+        at -= 1
+    }
+    s[0..end].clone()
+}
+
+@derive(std.Json)
+pub struct LiveSettings {
+    pub model: str
+    pub effort: str
+    pub permission: str
+    pub model_changed: bool
+    pub effort_changed: bool
+    pub permission_changed: bool
+}
+
+pub const SEND_OPTIONS: [str; 8] = ["--ask", "--wait", "--note", "--now", "--join", "--json", "--after=", "--mode="]
+pub const THREAD_OPTIONS: [str; 32] = [
+    "-r|--role=", "-H|--harness=", "-m|--model=", "-e|--effort=", "-d|--dir=", "-w|--workspace=", "-i|--instructions=", "-a|--arg=",
+    "--name=", "--json", "--parent=", "--no-parent", "--reply=", "--summary=", "--permission-mode=", "--wake=", "--join", "--attach", "--no-attach", "--here", "--before=", "--after=", "--clear-effort", "--brief", "--wake-budget=", "--targets=", "--project=", "--branch=", "--isolation=", "--layout=", "--rex-block=", "--timeout="
+]
+
+@derive(std.Json)
+pub struct Status {
+    pub id: str
+    pub name: str
+    pub harness: str
+    pub state: str
+    pub parent: str
+    pub project: str
+    pub serving: str
+    pub preview: str
+    pub session: str
+    pub first_line: str
+    pub started: u64
+    pub attention: u64
+    pub turn_state: str
+    pub depth: u64
+    pub role: str
+    pub mode: str
+    pub dir: str
+    pub held: u64
+    pub last: u64
+    pub created: u64
+    pub effort: str
+    pub permission: str
+    pub open: u64
+    pub budget: u64
+    pub pulls: Vec<Pull>
+    pub approvals: Vec<Approval>
+    pub activity: str
+    pub model: str
+    pub branch: str = ""
+}
+
+pub fn survey(f: Fleet, archived: bool) -> Vec<Status> fails { Fault } {
+    let out: Vec<Status> = []
+    let counts: Map<str, u64> = Map.new()
+    for item in f.attention(false) { counts.insert(item.thread.clone(), 1 + (counts.lookup(item.thread) ?? 0)) }
+    for id in f.agents.keys_view() {
+        let a = f.agent(id)?
+        if (a.archived && !archived) || a.once { continue }
+        let held = 0u64
+        let waiting = ""
+        let count = 0u64
+        for mid in f.pending {
+            let .Some(m) = f.messages.get_view(mid) else { continue }
+            if m.to != id { continue }
+            if m.state is .Waiting { waiting = m.id.clone() }
+            if m.state is .Queued { count += 1 }
+            if m.held { held += 1 }
+        }
+        let state = if a.archived { "archived" } else if a.attached { "attached" }
+            else if a.stopped { "stopped" } else if !a.blocked.is_empty() { "blocked" } else if !a.turn.is_empty() { "running" }
+            else if f.paused(a.account) { "paused" } else if !waiting.is_empty() { "waiting" } else if count > 0 { "queued" } else { "idle" }
+        let on = f.serving(id)?
+        let serving = if on.is_empty() { waiting.clone() } else { on.clone() }
+        let first_line = ""
+        let started = 0u64
+        if f.messages.get_view(serving) is .Some(request) {
+            first_line = terminal.sanitize(clip(request.body, 256).split("\n")[0])
+            started = request.created
+        }
+        let turn_state = if !a.approvals.is_empty() { "approval" } else if a.busy || !a.turn.is_empty() { "working" }
+            else if a.cut && !a.archived { "cut-off" } else if !waiting.is_empty() { "waiting" } else if a.attached { "idle" } else { state.clone() }
+        let depth = 0u64
+        let cursor = a.parent.clone()
+        while !cursor.is_empty() && depth < f.agents.len() {
+            let .Some(node) = f.agents.get_view(cursor) else { break }
+            cursor = node.parent.clone()
+            depth += 1
+        }
+        out.push(Status {
+            id: id.clone(), name: a.name.clone(), harness: a.harness.clone(), state, parent: a.parent.clone(),
+            preview: if a.busy || !a.turn.is_empty() { a.runtime.preview.clone() } else { "" }, session: a.session.clone(),
+            project: a.project.clone(), serving, first_line, started, turn_state, attention: counts.lookup(id) ?? 0,
+            mode: if a.closing_tui { "closing" } else if a.attached { "attached" } else if f.now < a.yield_until || !a.layout_job.is_empty() { "attaching" } else { "headless" },
+            role: a.role.clone(), depth, dir: a.dir.clone(), held, created: a.created, last: a.last,
+            effort: a.effort.clone(), permission: a.permission.clone(), open: count, pulls: f.badges(a), approvals: a.approvals.clone(), budget: f.wakes_left(a), activity: if a.blocked.is_empty() { a.activity.clone() } else { a.blocked.clone() }, model: a.model.clone(), branch: a.branch.clone()
+        })
+    }
+    let sorted: Vec<Status> = []
+    let stack = [row.id.clone() for row in out if row.parent.is_empty()]
+    let rows: Map<str, Status> = Map.new()
+    let children: Map<str, Vec<str>> = Map.new()
+    let order: Map<str, u64> = Map.new()
+    for row in out {
+        order.insert(row.id.clone(), f.agent(row.id)?.order)
+        rows.insert(row.id.clone(), row.clone())
+        if row.parent.is_empty() { continue }
+        let kids = children.lookup(row.parent) ?? []
+        kids.push(row.id.clone())
+        children.insert(row.parent.clone(), move kids)
+    }
+    stack.sort_by_key { id => order.lookup(id) ?? 0 }
+    stack.reverse()
+    while !stack.is_empty() {
+        let key = stack.pop() catch { std.NotFound { .. } => break }
+        if rows.lookup(key) is .Some(row) { sorted.push(row.clone()) }
+        let kids = children.lookup(key) ?? []
+        kids.sort_by_key { id => order.lookup(id) ?? 0 }
+        kids.reverse()
+        for child in kids { stack.push(child.clone()) }
+    }
+    sorted
+}
+
+priv fn listing(f: Fleet, project: str, words: [str]) -> Response fails { Fault } {
+    let args = parse_args(words, ["--json", "--all", "--archived", "--watch", "--project=", "--descendants-of="])?
+    if !args.rest.is_empty() || !args.after.is_empty() { fail Fault { text: "list takes no arguments" } }
+    if args.has("--all") && args.has("--project") { fail Fault { text: "choose --all or --project" } }
+    let selected = args.get("--project") ?? project
+    let root = if args.get("--descendants-of") is .Some(ref) { f.find_thread(project, ref)?.id } else { "" }
+    let descendants: Vec<str> = if root.is_empty() { [] } else { f.subtree(root) }
+    let all: Vec<Status> = []
+    for a in survey(f, args.has("--archived"))? {
+        if !root.is_empty() {
+            if a.id == root || !descendants.contains(a.id) { continue }
+        } else if !args.has("--all") && !selected.is_empty() && selected != a.project { continue }
+        all.push(a.clone())
+    }
+    if args.has("--json") { return result(std.json.encode(all)) }
+    let rows: Vec<str> = ["THREAD  PROJECT  HARNESS  MODE  STATE  REQUEST  INBOX  BUDGET"]
+    for a in all { rows.push("${a.name}  ${a.project}  ${a.harness}  ${a.mode}  ${a.state}  ${a.serving}  ${a.open}  ${a.budget}  ${a.activity} ${std.text.join([badge(p) for p in a.pulls], " ")}") }
+    result(std.text.join(rows, "\n"))
+}
+
+pub fn public_agent(a: Agent, actor: str) -> Agent {
+    let out = a.clone()
+    out.credential = ""
+    out.launch_env = []
+    out.run = ""
+    out.lease = ""
+    if actor != HUMAN { out.attached_cause = Principal {} }
+    out
+}
+
+@derive(std.Json)
+priv struct HookSummary {
+    id: str, event: str, hook: str, source: str, depth: u64, created: u64, started: u64, ended: u64, error: str
+}
+
+pub fn show_thread(f: Fleet, a: Agent, actor: str) -> str {
+    let raw = thread_json(f, a, actor)
+    let paused = if f.pauses.get_view(a.account) is .Some(p) && p.active { std.json.encode(p.to_owned()) } else { "null" }
+    let hooks: Vec<HookSummary> = []
+    let messages: Vec<Message> = []
+    let waits: Vec<str> = []
+    for key in f.jobs.keys_view() {
+        let .Some(job) = f.jobs.get_view(key) else { continue }
+        if job.agent != a.id || job.op != "hook" { continue }
+        hooks.push(HookSummary {
+            id: key.clone(), event: job.principal.event.clone(), hook: job.principal.by.clone(),
+            source: job.title.clone(), depth: job.principal.depth, created: job.created, started: job.started, ended: job.ended, error: job.error.clone()
+        })
+        if hooks.len() > 16 { hooks = hooks.slice(1, hooks.len()) }
+    }
+    for id in f.messages.keys_view() {
+        let .Some(m) = f.messages.get_view(id) else { continue }
+        if a.id != m.to && a.id != m.from { continue }
+        if m.state.is_open() && m.from == a.id && m.kind is .Request { waits.push(m.id.clone()) }
+        let entry = m.to_owned()
+        entry.body = clip(entry.body, 1024)
+        entry.reply = clip(entry.reply, 1024)
+        messages.push(entry)
+        if messages.len() > 16 { messages = messages.slice(1, messages.len()) }
+    }
+    "${raw[0..raw.len()-1].trim()},\n  \"paused\": $paused,\n  \"waits\": ${std.json.encode(waits)},\n  \"messages\": ${std.json.encode(messages)},\n  \"hooks\": ${std.json.encode(hooks)}\n}"
+}
+
+pub fn request_json(m: Message) -> str {
+    let text = std.json.encode(m)
+    // A Request's task kind and optional summary are distinct from the
+    // transport's Message kind and the prompt that is actually delivered.
+    let base = text.replace("\"kind\":\"Request\"", "\"kind\":${j(m.category)}")
+    if m.summary.is_empty() { base = base.replace("\"summary\":\"\"", "\"summary\":null") }
+    "${base[0..base.len()-1]},\"task\":${j(m.body)}}"
+}
+
+pub fn thread_json(f: Fleet, a: Agent, actor: str) -> str {
+    let raw = std.json.encode_pretty(public_agent(a, actor)).trim()
+    let attach = if a.attached { "{\"status\":\"running\",\"block\":${or_null(a.block)}}" } else { "null" }
+    let serving = f.serving(a.id) catch { Fault { .. } => "" }
+    let id = serving.clone()
+    if id.is_empty() {
+        for key in f.pending {
+            if f.messages.get_view(key) is .Some(m) && m.to == a.id && m.kind is .Request { id = key.clone(); break }
+        }
+    }
+    "${raw[0..raw.len()-1].trim()},\n  \"budget\": ${f.wakes_left(a)},\n  \"limit\": ${f.wakes(a)},\n  \"servedRequest\": ${or_null(id)},\n  \"attach\": $attach\n}"
+}
