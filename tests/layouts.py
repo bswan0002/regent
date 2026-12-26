@@ -46,9 +46,12 @@ echo "$*" >> "$REGENT_HOME/rex-log"
 echo '{"session_id":"s","block":{"window_id":"w"}}'
 """.replace("$REGENT_HOME", str(home)))
 binary.chmod(0o700)
-node = subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip()
+# Node's own directory may hold an installed rex, so only a link to node goes on PATH.
+node = home / "node-bin"
+node.mkdir()
+(node / "node").symlink_to(subprocess.check_output(["node", "-p", "process.execPath"], text=True).strip())
 os.environ.pop("REGENT_REX")
-os.environ.update(HOME=str(home), PATH=os.pathsep.join([str(Path(__file__).parent / "bin"), os.path.dirname(node), "/usr/bin", "/bin"]))
+os.environ.update(HOME=str(home), PATH=os.pathsep.join([str(Path(__file__).parent / "bin"), str(node), "/usr/bin", "/bin"]))
 # Keep the SDK double and node on PATH. No command may invoke the default Rex.
 # The sole available Rex binary is $HOME/.local/bin/rex.
 
@@ -229,6 +232,7 @@ def bundle():
     report = subprocess.run([cli, "doctor", "--json"], stdout=subprocess.PIPE, text=True, timeout=15)
     rex = next(c for c in json.loads(report.stdout)["checks"] if c["id"] == "rex")
     assert rex["summary"].endswith(f"({helper})"), rex
+    (home / "rex-log").unlink()
     run("create", "--name", "here", "--here", "task", env={"REX_BLOCK": "block:here"})
     assert not started.exists()
     assert "--autostart=false version" in (home / "rex-log").read_text()
