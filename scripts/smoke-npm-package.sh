@@ -20,7 +20,8 @@ for fake in "claude 2.1.358 (Claude Code)" "pi 1.11.0"; do
   chmod +x "$scratch/tools/${fake%% *}"
 done
 
-machine() { env -i HOME="$scratch/home" TMPDIR="$scratch" SHELL=/bin/sh PATH="$prefix/bin:$scratch/tools" "$@"; }
+# REGENT_REX keeps Regent from finding and starting the Rex installed in /Applications.
+machine() { env -i HOME="$scratch/home" TMPDIR="$scratch" SHELL=/bin/sh REGENT_REX="$scratch/no-rex" PATH="$prefix/bin:$scratch/tools" "$@"; }
 regent() { (cd "$scratch/work" && machine REGENT_HOME="$scratch/store" REGENT_CONFIG_DIR="$scratch/config" regent "$@"); }
 # The npm beside the real Node: a version manager's shim would fetch a Node for the new HOME.
 npm_() { (cd "$scratch/work" && env -i HOME="$scratch/home" PATH="$(dirname "$node"):/usr/bin:/bin" npm "$@" --global --prefix "$prefix" --cache "$scratch/npm" --no-audit --no-fund --loglevel=error); }
