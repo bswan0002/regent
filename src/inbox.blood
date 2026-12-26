@@ -458,6 +458,7 @@ priv fn Fleet.end_typed(mut f: Fleet, id: str, status: str, text: str) fails { F
     f.expire(mut a, why, "", a.exit || status == "crashed")
     a.interrupt = asked
     a.pending = [p.clone() for p in a.pending if p.op != "steer" && !a.turn_answer(p)]
+    if status == "done" { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
     // The host still has to withdraw input of Regent's that is queued behind this turn.
     if left.is_empty() || a.runtime.stopping_typed {
         a.pending = [p.clone() for p in a.pending if p.op != "interrupt"]
@@ -809,8 +810,21 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
         // Claude can end a turn of its own, or a late steer's, while the prompt we sent still waits in
         // its queue. Its host names the prompt that a result answers.
         let other = ends && a.harness == "claude" && !p.id.is_empty() && !a.turn.is_empty() && !f.was_sent(a, p.id)?
-        match if other { "aside" } else { p.op.clone() } {
+        // The person's turn ended before its host took the interrupt for Regent's input.
+        let parting = ends && a.interrupt && a.typed_turn()
+        match if other { "aside" } else if parting { "parting" } else { p.op.clone() } {
             "preview" => ()
+            "parting" => {
+                // As when the interrupt came first: the input is withdrawn, and the end is the person's.
+                // Input that waits in the harness's queue was not in the turn, and is still to be withdrawn.
+                let joined = a.begun
+                let stopping = a.runtime.stopping_typed || a.exit
+                if joined && !stopping { f.requeue(id, false)? }
+                if p.op == "failed" && !stopping { f.turn_failure(a, p.data, p.text) }
+                f.end_typed(id, if p.op == "final" { "done" } else { "failed" }, p.text)?
+                // Requeue would end a turn that Regent was told to stop, so there it comes after.
+                if joined && stopping { f.requeue(id, false)? }
+            }
             "aside" => {
                 f.record(Entry { thread: id.clone(), event: "activity", text: clip(p.text, 400), status: "own turn" })
                 if p.op == "final" { f.hand_back(a, p.text)? }
@@ -878,9 +892,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             "typed" | "typed-failed" => {
                 let ours = a.runtime.stopping_typed
                 let stopped = p.data == "interrupted" || ours
-                if p.op == "typed" { a.consumed = true; f.recovered(a); a.diagnostic = ""; a.trouble = "" }
-                else if !stopped { f.turn_failure(a, p.data, p.text) }
-                f.put_agent(a)
+                if p.op == "typed-failed" && !stopped { f.turn_failure(a, p.data, p.text) }
                 f.end_typed(id, if p.op == "typed" { "done" } else if stopped { "interrupted" } else { "failed" }, p.text)?
                 // Esc is a TUI's. Without one, nobody is there to say what comes next.
                 if stopped && !ours && a.attached { f.hold_for_person(id)? }
@@ -935,10 +947,7 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
             }
             "limit" => {
                 f.part(mut a)
-                if a.interrupt {
-                    if a.typed_turn() { f.end_typed(id, "failed", p.text)? }
-                    f.requeue(id, false)?
-                }
+                if a.interrupt { f.requeue(id, false)? }
                 else { f.limited(id, p.text, std.num.parse_u64(p.data) ?? 0)? }
             }
             "interrupted" => {

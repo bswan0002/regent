@@ -28,6 +28,11 @@ def tell(**order):
         script.write(json.dumps(order) + "\n")
 
 
+def told():
+    """Codex has said everything so far, whether or not the host has read it."""
+    until(lambda: (codex / "told").read_text() == str((codex / "say").stat().st_size))
+
+
 def event(method, id=None, thread="t1", **params):
     message = dict(method=method, params=dict(threadId=thread, **params))
     if id is not None:
