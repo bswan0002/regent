@@ -3,7 +3,9 @@ namespace regent
 pub fn main() -> u8 needs { std.sys.Host } {
     let words = std.os.args()
     try {
-        provide { std.tasks.PoolTasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
+        let path = std.sys.Process.self_path()?
+        let own = std.sys.EnvPatch.new().set("REGENT_PROGRAM", path) catch { std.Malformed { .. } => std.sys.EnvPatch.new() }
+        provide { std.sys.Env.Overlay(move own), std.tasks.PoolTasks, terminal.HostSys, std.sys.ProcSys, std.os.Libc, std.os.ExitCleanup } { dispatch(words)? }
     } catch {
         Fault { text } => cli_failure(words, text)
         std.sys.IoError { kind: .BrokenPipe, .. } => 0
@@ -37,10 +39,8 @@ priv fn run_cli(raw: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks, termina
     let json = option_given(words, "--json")
     if cli.version {
         let build = current_build()
-        // A release is known by its tag. Any other build says what it was made from.
-        let release = release_version(build)
-        let version = if release { build.clone() } else { VERSION.clone() }
-        say(if json { "{\"version\":${j(version)},\"build\":${j(build)}}" } else if release { "regent $version" } else { "regent $version ($build)" })?
+        let version = version_of_build(build)
+        say(if json { "{\"version\":${j(version)},\"build\":${j(build)}}" } else if version == build { "regent $version" } else { "regent $version ($build)" })?
         return 0
     }
     if !cli.shell.is_empty() { say(completions(cli.shell))?; return 0 }

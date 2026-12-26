@@ -43,7 +43,7 @@ machine node --input-type=module -e 'await import(process.argv[1])' "$package/no
 # A turn, through a daemon, a host and a worker of the installed program.
 regent new shout -- tr a-z A-Z > /dev/null
 [ "$(regent send shout hello --wait)" = HELLO ] || fail "a command Thread did not answer"
-has "daemon build" "$(regent daemon status --json)" "\"build\":\"$version\""
+has "daemon version" "$(regent daemon status --json)" "\"version\":\"$version\",\"build\":\"$version\""
 pid=$(regent daemon status --json | sed 's/^{"pid":\([0-9]*\),.*/\1/')
 has "daemon program" "$(ps -o command= -p "$pid")" "$package/"
 doctor=$(regent doctor 2>&1) || : # It has no project or sign-in to pass with.

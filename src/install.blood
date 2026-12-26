@@ -30,7 +30,7 @@ priv fn hex_id(value: str) -> bool {
 
 pub fn managed_root() -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     if std.sys.Env.var_non_empty("REGENT_INSTALL_DIR") is .Some(dir) { return expand_path(dir)? }
-    let current = std.path.parent(std.sys.Process.self_path()?) ?? ""
+    let current = std.path.parent(program()?) ?? ""
     if std.sys.Fs.exists("$current/.install-complete")? {
         let versions = std.path.parent(current) ?? ""
         if versions.ends_with("/versions") { return std.path.parent(versions) ?? "" }

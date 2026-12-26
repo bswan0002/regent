@@ -71,7 +71,7 @@ pub fn request_layout(home: str, f: Fleet, a: Agent, args: Args, actor: str, ori
     let l = resolve_layout(home, a, p, args)?
     if l.rex.is_empty() { l.rex = rex_program() }
     l.endpoint = std.sys.Env.var("REX_SERVER") ?? ""
-    l.cli = std.sys.Process.self_path()?
+    l.cli = program()?
     l.origin = args.get("--rex-block") ?? origin
     if !l.origin.is_empty() && (!l.origin.starts_with("block:") || l.origin.len() > 180 || l.origin.contains("\n")) { fail Fault { text: "expected a Rex block id" } }
     l.focus = !args.has("--no-focus") && (args.has("--focus") || actor == HUMAN)

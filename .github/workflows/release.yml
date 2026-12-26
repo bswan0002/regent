@@ -38,10 +38,14 @@ jobs:
     name: Build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - id: commit
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - env:
           VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version || '0.0.1' }}
         run: scripts/npm-package.sh "$VERSION" "$RUNNER_TEMP/release"
@@ -73,7 +77,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: smoke
+    needs: [build, smoke]
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -89,7 +93,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          COMMIT: ${{ needs.build.outputs.commit }}
         run: |
+          # The tag may have moved while its first commit was built and tried.
+          now=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
+          [ "$now" = "$COMMIT" ] || { echo "$TAG is now $now, and this is $COMMIT"; exit 1; }
           tarball=regent-${TAG#v}.tgz
           cp "release/$tarball" release/regent.tgz
           prerelease=()

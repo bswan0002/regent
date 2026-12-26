@@ -86,7 +86,7 @@ priv fn OpenCode.open(x: OpenCode, info: HostConfig, home: str) needs { std.sys.
     }
     x.local.call("PUT", "/api/experimental/session/${a.session}/instructions/entries/regent", "{\"value\":${j(info.instructions)}}")?
     let env = child_env(home, a)
-    env.push("REGENT_CLI=${std.sys.Process.self_path()?}")
+    env.push("REGENT_CLI=${program()?}")
     env.push("REGENT_OPENCODE_SESSION=${a.session}")
     let _ = x.local.call("PUT", "${x.path}/environment", "{\"variables\":${open_environment(env)}}")?
 }
@@ -451,7 +451,7 @@ pub fn drive_opencode(mut link: Link, info: HostConfig) needs { std.sys.Host } f
     let a = info.agent.clone()
     let args: Vec<str> = ["serve", "--hostname", "127.0.0.1", "--port", "0"]
     for arg in a.args { args.push(arg.clone()) }
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let cmd = watched(cli, guard_path(link.home, a.run), Launch { program: "opencode", args })
     std.sys.in_dir(mut cmd, a.dir)
     let inherited = child_env(link.home, a)

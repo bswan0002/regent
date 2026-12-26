@@ -67,7 +67,7 @@ priv fn serve(home: str, lock: std.os.Fd) needs { std.sys.Host, std.sys.ProcSys,
     for key in f.opened.keys_view().to_vec() {
         if key.starts_with("hook/") || key.starts_with("chain/") { f.resolve_notice(key) }
     }
-    let service = Service { pid: std.sys.Process.pid(), build: current_build(), started: f.now }
+    let service = Service { pid: std.sys.Process.pid(), version: version_of_build(current_build()), build: current_build(), started: f.now }
     std.sys.Fs.write_atomic("$home/live-build", service.build)?
     defer { if holds(lock, home) { std.sys.Fs.remove("$home/live-build") catch { std.sys.IoError { .. } => () } } }
     let fd = bind_api(home)?

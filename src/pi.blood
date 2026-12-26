@@ -309,7 +309,7 @@ pub fn drive_pi(mut link: Link, info: HostConfig) needs { std.sys.Host } fails {
     settings(a, info.instructions, mut args)
     args.push("--extension")
     args.push("${assets()?}/adapters/pi.ts")
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let cmd = watched(cli, guard_path(link.home, a.run), Launch { program: "pi", args })
     std.sys.in_dir(mut cmd, a.dir)
     let env = child_env(link.home, a)

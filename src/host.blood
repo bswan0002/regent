@@ -79,7 +79,7 @@ priv fn drive(mut link: Link, info: HostConfig) needs { std.sys.Host } fails { s
     if info.agent.harness == "codex" { return drive_codex(mut link, info)? }
     if info.agent.harness == "pi" { return drive_pi(mut link, info)? }
     let a = info.agent.clone()
-    let cli = std.sys.Process.self_path()?
+    let cli = program()?
     let action = link.poll()?
     if action.op != "prompt" { return }
     if a.once { return run_wait(mut link, a, action, cli)? }

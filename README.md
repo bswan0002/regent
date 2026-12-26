@@ -25,8 +25,11 @@ Workflows are yours to build from shell commands, roles, hooks, and Markdown ski
 You need:
 
 - macOS 15 or later on Apple silicon, or Linux with glibc 2.31 or later on x86-64-v3 or arm64 (Armv8.2, such as Graviton2 or Raspberry Pi 5).
-- npm, to install and upgrade. Claude Threads also run on Node, version 20 or later.
+- Node 20 or later, with npm. npm installs and upgrades Regent, and Claude Threads run on Node.
 - The harnesses that you want to use, on your `PATH` and signed in.
+
+> [!IMPORTANT]
+> The rewrite has no release yet, so [build it from source](#build-from-source) for now. Until its first stable release, the first command below installs the Node Regent. Prereleases need the second command.
 
 Install Regent from its latest release:
 
@@ -37,14 +40,13 @@ regent --version
 
 The package holds a ready program for each of these systems, so nothing is compiled.
 
-> [!IMPORTANT]
-> The rewrite has no release yet. Until its first stable one, that address installs the Node Regent. Take a prerelease by its version, or [build from source](#build-from-source). Either Regent replaces the other's `regent` command when npm installs it, and the rewrite does not read the Node Regent's Threads or settings.
-
 To install one version, such as a prerelease, put it in the address twice. The [releases page](https://github.com/bswan0002/regent/releases) has the command for each:
 
 ```sh
 npm i -g https://github.com/bswan0002/regent/releases/download/vX.Y.Z/regent-X.Y.Z.tgz
 ```
+
+If you have the Node Regent, npm replaces its `regent` command. The rewrite does not read its Threads or settings. Both use the Claude Code plugin `regent@regent`, so run `regent doctor` afterwards, which tells you if Claude Code still loads the old one.
 
 ### Build from source
 
@@ -266,7 +268,7 @@ scripts/smoke-npm-package.sh DIR/regent-X.Y.Z.tgz            # on a Mac
 git tag vX.Y.Z COMMIT && git push origin vX.Y.Z              # makes the Release
 ```
 
-`scripts/npm-package.sh X.Y.Z DIR` builds the same tarball on a Mac. A version with a prerelease part, such as `1.2.3-rc.1`, makes a prerelease, which `releases/latest` skips. A tag that is not a version fails the build and makes no Release.
+`scripts/npm-package.sh X.Y.Z DIR` builds the same tarball on a Mac. A version with a prerelease part, such as `1.2.3-rc.1`, makes a prerelease, which `releases/latest` skips. A tag that is not a version, or that has build metadata (`+...`), fails the build and makes no Release. Do not move a tag: a new version is cheaper.
 
 ## License
 
