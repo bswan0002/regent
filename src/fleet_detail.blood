@@ -133,22 +133,25 @@ test "a call spells out what a terminal would hide" {
     assert call_preview(p, "/w", 40, 3).lines[0] == "x\\u000ay: \\u2066"
 }
 
-/// One line of the detail area. A URL is whole across the lines that share it.
-pub struct DetailLine {
-    pub text: str
-    pub color: u8 = 255
-    pub url: str = ""
-}
-
 /// Beside the list on a wide screen, else a strip under it.
 pub fn App.pane(app: App) -> u64 {
-    if app.width < 120 || app.lines < 11 { 0 } else { std.num.clamp(app.width * 34 / 100, 40u64, 52u64) }
+    if app.width < 120 || app.lines < 11 { 0 } else { std.num.clamp(app.width * 34 / 100, 40u64, 64u64) }
 }
 
 pub fn App.strip(app: App) -> u64 { if app.pane() > 0 { 0 } else { strip_rows(app.lines) } }
 
-priv fn add(mut out: Vec<DetailLine>, lines: Vec<str>, color: u8) {
-    for text in lines { out.push(DetailLine { text: text.clone(), color }) }
+priv fn add(mut out: Vec<Vec<Part>>, lines: Vec<str>, color: u8) {
+    for text in lines { out.push([ink(text, color)]) }
+}
+
+/// Wrapped text after a mark, which the lines below it leave clear.
+priv fn add_marked(mut out: Vec<Vec<Part>>, mark: [Part], text: str, color: u8, width: u64, max: u64) {
+    let indent = cols(mark)
+    let room = offset(width, indent)
+    let lines = shorten(wrapped(text, room), max, room)
+    for i in 0..lines.len() {
+        out.push(if i == 0 { together(mark, [ink(lines[i], color)]) } else { [ink(" ".repeat(indent), TEXT), ink(lines[i], color)] })
+    }
 }
 
 pub fn ui_span(ms: u64) -> str {
@@ -157,95 +160,149 @@ pub fn ui_span(ms: u64) -> str {
 }
 
 /// The age and limit always show. A long command gives way in its middle.
-pub fn wait_line(w: CommandWait, now: u64, width: u64) -> str {
+pub fn wait_line(w: CommandWait, now: u64, width: u64) -> Vec<Part> {
     let limit = if w.timeout == 0 { "" } else { " of ${ui_span(w.timeout)}" }
     let age = " · ${ui_age(now, w.created)}$limit"
-    "${ui.tokens.fit(w.name.replace("\n", " "), offset(width, text_cols(age)), .Middle)}$age"
+    [ink(ui.tokens.fit(w.name.replace("\n", " "), offset(width, text_cols(age)), .Middle), TEXT), ink(age, MUTED)]
 }
 
-/// What needs the user comes first, because a short strip shows only the top.
-pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<DetailLine> {
-    let out: Vec<DetailLine> = []
+/// Who a Thread or the user is to the user.
+priv fn App.called(app: App, id: str) -> str { if id == HUMAN { "you" } else { app.frame.name(id) } }
+
+priv fn dotted(parts: [str]) -> str { std.text.join([p.clone() for p in parts if !p.is_empty()], " · ") }
+
+/// The Thread, in sections with what needs the user first, because a short screen shows only the
+/// top. A pane gives each section a title. A strip has a line or two for each.
+pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec<Vec<Part>>> {
+    let wide = app.pane() > 0
     let state = if a.state == "archived" { "archived" } else { a.turn_state.clone() }
-    let head = "${a.name}  $state  ${a.mode}"
-    let facts = std.text.join([part.clone() for part in [a.role.clone(), a.harness.clone(), a.model.clone(), a.effort.clone(), a.permission.clone(), ui_age(app.frame.now, a.created)] if !part.is_empty()], " · ")
-    if text_cols(head) + text_cols(facts) + 3 <= width { add(mut out, ["$head   $facts"], 6) }
-    else { add(mut out, shorten(wrapped(head, width), 1, width), 6); add(mut out, shorten(wrapped(facts, width), 2, width), 8) }
-    let items = [item.clone() for item in app.frame.alerts if item.thread == a.id && item.resolved == 0]
-    for i in 0..std.num.min(items.len(), 3u64) {
-        let wide = app.pane() > 0
-        let kind = items[i].kind
-        add(mut out, shorten(wrapped("! ${literal(items[i].summary.replace("\n", " "))}", width), if wide { 2 } else { 1 }, width), if kind == "approval" { 1 } else { 3 })
-        // A command cut off in a strip is no way to review a call, so point to the way.
-        if wide { add(mut out, shorten(wrapped("  ${items[i].how}", width), 2, width), 8) }
-        else if kind == "approval" || kind == "question" { add(mut out, ["  C review in Chat   i Inbox"], 8) }
+    let head = [strong(a.name, TEXT), ink("  ${state_mark(state, app.ascii)} ${state_word(state)}", state_color(state))]
+    let effort = if a.effort.is_empty() { "" } else { "${a.effort} effort" }
+    let facts = dotted([a.role.clone(), a.harness.clone(), a.model.clone(), effort, a.permission.clone()])
+    let mode = [if attached_mark(a.mode, app.ascii) is .Some(mark) { ink("${mark.text} ${a.mode}", mark.color) } else { ink(a.mode, MUTED) }]
+    let branch = if a.branch.is_empty() { "" } else { "${if app.ascii { "branch" } else { "⎇" }} ${a.branch}" }
+    let top: Vec<Vec<Part>> = []
+    if wide {
+        top.push(fitted(head, width))
+        add(mut top, shorten(wrapped(facts, width), 2, width), MUTED)
+        if branch.is_empty() || cols(mode) + 2 + text_cols(branch) <= width { top.push(together(mode, [ink(if branch.is_empty() { "" } else { "  $branch" }, MUTED)])) }
+        else { top.push(mode.to_vec()); add(mut top, broken(branch, width), MUTED) }
+    } else {
+        let line = together(together(head, [ink("  ", TEXT)]), mode)
+        top.push(fitted(together(line, [ink(if facts.is_empty() { "" } else { "  $facts" }, MUTED)]), width))
     }
-    if items.len() > 3 { add(mut out, ["+${items.len() - 3} more   i Inbox"], 3) }
+    let out: Vec<Vec<Vec<Part>>> = [top]
+
+    let needs: Vec<Vec<Part>> = []
+    let items = [item.clone() for item in app.frame.alerts if item.thread == a.id && item.resolved == 0]
+    if wide && (!items.is_empty() || r.attention > a.attention) { needs.push([strong("Needs you", WARN), ink("  ", TEXT), strong("i", ACCENT), ink(" to act", MUTED)]) }
+    for i in 0..std.num.min(items.len(), 3u64) {
+        let kind = items[i].kind
+        let bang = strong("! ", if kind == "approval" { ERR } else { WARN })
+        add_marked(mut needs, [bang], literal(items[i].summary.replace("\n", " ")), TEXT, width, if wide { 2 } else { 1 })
+        // A command cut off in a strip is no way to review a call, so point to the way.
+        if wide { add_marked(mut needs, [ink("  ", TEXT)], items[i].how, MUTED, width, 2) }
+        else if kind == "approval" || kind == "question" { needs.push([ink("  ", TEXT), strong("C", ACCENT), ink(" review in Chat   ", MUTED), strong("i", ACCENT), ink(" Inbox", MUTED)]) }
+    }
+    if items.len() > 3 { needs.push([ink("  +${items.len() - 3} more", MUTED)]) }
     let folded = offset(r.attention, a.attention)
-    if folded > 0 { add(mut out, ["! $folded in folded Threads"], 3) }
+    if folded > 0 { needs.push([strong("! ", WARN), ink("$folded in folded Threads", TEXT)]) }
+    out.push(needs)
+
+    let waiting: Vec<Vec<Part>> = []
     let waits = app.frame.waits_on(a.id)
     if !waits.is_empty() {
-        add(mut out, ["${waits.len()} waits   c cancels the oldest"], 8)
-        for w in waits { add(mut out, [wait_line(w, app.frame.now, width)], 255) }
+        waiting.push([strong("${waits.len()} wait${if waits.len() == 1 { "" } else { "s" }}", MUTED), ink("  ", TEXT), strong("c", ACCENT), ink(if waits.len() == 1 { " to cancel" } else { " cancels the oldest" }, MUTED)])
+        for w in waits { waiting.push(wait_line(w, app.frame.now, width)) }
     }
+    out.push(waiting)
+
+    let work: Vec<Vec<Part>> = []
     if !a.first_line.is_empty() {
-        let text = "${a.serving} · ${ui_age(app.frame.now, a.started)}   ${a.first_line}"
-        add(mut out, shorten(wrapped(text, width), if app.pane() > 0 { 5 } else { 2 }, width), 255)
+        let about = dotted(["from ${app.called(a.from)}", ui_age(app.frame.now, a.started), a.serving.clone()])
+        if wide { work.push(fitted([strong("Request", MUTED), ink("  $about", MUTED)], width)); add(mut work, shorten(wrapped(a.first_line, width), 5, width), TEXT) }
+        else { add_marked(mut work, [ink("$about  ", MUTED)], a.first_line, TEXT, width, 2) }
     }
-    if !a.activity.is_empty() { add(mut out, shorten(wrapped(literal(a.activity), width), 2, width), 255) }
-    if !a.branch.is_empty() { add(mut out, broken("${if app.ascii { "branch" } else { "⎇" }} ${a.branch}", width), 8) }
+    if !a.activity.is_empty() { add_marked(mut work, [ink("${state_mark(state, app.ascii)} ", state_color(state))], literal(a.activity), TEXT, width, 2) }
+    if !wide && !branch.is_empty() { add(mut work, broken(branch, width), MUTED) }
+    out.push(work)
+
+    let pulls: Vec<Vec<Part>> = []
+    if wide && !a.pulls.is_empty() { pulls.push([strong(if a.pulls.len() == 1 { "Pull request" } else { "Pull requests" }, MUTED)]) }
     for p in a.pulls {
-        add(mut out, ["${ui_badge(p, app.ascii)} ${p.state}  ${p.repo}"], 255)
+        pulls.push(fitted(together(pull_badge(p, app.ascii), [ink(" ${p.state}  ${p.repo}", MUTED)]), width))
+        // Whole, for a terminal that opens no links. Each piece links to all of it.
         let checked = (try link_url(p.url)) is .Ok(_)
-        for line in broken(literal(p.url), width) { out.push(DetailLine { text: line.clone(), color: 4, url: if checked { p.url.clone() } else { "" } }) }
+        for line in broken(literal(p.url), width) { pulls.push([Part { text: line.clone(), color: MUTED, url: if checked { p.url.clone() } else { "" } }]) }
     }
-    add(mut out, ["${a.budget} wakes left   ${a.held} held   ${a.open} queued"], 8)
-    add(mut out, broken(literal(a.dir), width), 8)
+    out.push(pulls)
+
+    let rest: Vec<Vec<Part>> = []
+    let age = ui_age(app.frame.now, a.created)
+    let counts = dotted(["${a.budget} wakes left", if a.held > 0 { "${a.held} held" } else { "" }, if a.open > 0 { "${a.open} queued" } else { "" }, if age.is_empty() { "" } else { "created $age ago" }])
+    add(mut rest, shorten(wrapped(counts, width), 2, width), MUTED)
+    add(mut rest, broken(literal(a.dir), width), MUTED)
+    out.push(rest)
+    out
+}
+
+/// The sections in `room` rows, apart while they fit so. What is cut from the end is marked.
+priv fn stacked(sections: Vec<Vec<Vec<Part>>>, room: u64, width: u64, gaps: bool) -> Vec<Vec<Part>> {
+    let out: Vec<Vec<Part>> = []
+    for section in sections {
+        if section.is_empty() { continue }
+        if gaps && !out.is_empty() { out.push([]) }
+        for line in section { out.push(line.clone()) }
+    }
+    if out.len() <= room { return out }
+    if gaps { return stacked(sections, room, width, false) }
+    out = out.slice(0, room)
+    if room > 0 {
+        let last = fitted(out[room - 1], offset(width, 2))
+        out[room - 1] = together(last, [ink(" …", MUTED)])
+    }
     out
 }
 
 /// Also records what the frame shows of an Inbox item, for `y` and for seen.
-pub fn App.detail_lines(mut app: App, r: ViewRow, width: u64, room: u64) -> Vec<DetailLine> {
-    let out: Vec<DetailLine> = []
+pub fn App.detail_lines(mut app: App, r: ViewRow, width: u64, room: u64) -> Vec<Vec<Part>> {
+    let wide = app.pane() > 0
     if !app.inbox {
-        let .Some(t) = app.frame.thread(r.thread) else { return out }
-        out = app.thread_detail(t, r, width)
-    } else {
-        let .Some(a) = app.frame.item(r.key) else { return out }
-        let title = "${r.label}   ${a.kind}   ${ui_age(app.frame.now, a.created)}"
-        let how = shorten(wrapped(a.how, width), 3, width)
-        let wide = app.pane() > 0
-        add(mut out, shorten(wrapped(if wide { title } else { "$title   ${a.how}" }, width), 1, width), 6)
-        let view = app.preview(a, width, offset(room, if wide { how.len() + 2 } else { 1 }))
-        add(mut out, view.lines, 255)
-        if wide { add(mut out, [""], 8); add(mut out, how, 8) }
-        // An overlay covers the item, so it offers no decision and is not seen.
-        if app.menu.kind.is_empty() { app.view = move view }
+        let .Some(t) = app.frame.thread(r.thread) else { return app.project_detail(r) }
+        return stacked(app.thread_detail(t, r, width), room, width, wide)
     }
-    if out.len() > room && room > 0 {
-        out = out.slice(0, room)
-        out[room - 1].text = shorten([out[room - 1].text.clone(), ""], 1, width)[0].clone()
-    }
+    let out: Vec<Vec<Part>> = []
+    let .Some(a) = app.frame.item(r.key) else { return out }
+    let (glyph, color) = item_mark(a.kind, app.ascii)
+    let how = shorten(wrapped(a.how, width), 3, width)
+    let title: Vec<Part> = [strong("$glyph ", color), strong(r.label, TEXT), ink("  ${a.kind} · ${ui_age(app.frame.now, a.created)}", MUTED)]
+    if !wide { title.push(ink("   ${a.how}", MUTED)) }
+    out.push(fitted(title, width))
+    let view = app.preview(a, width, offset(room, if wide { how.len() + 2 } else { 1 }))
+    add(mut out, view.lines, TEXT)
+    if wide && !how.is_empty() { out.push([]); add(mut out, how, MUTED) }
+    // An overlay covers the item, so it offers no decision and is not seen.
+    if app.menu.kind.is_empty() { app.view = move view }
+    out.slice(0, std.num.min(out.len(), room))
+}
+
+priv fn App.project_detail(app: App, r: ViewRow) -> Vec<Vec<Part>> {
+    let out: Vec<Vec<Part>> = [[strong(r.label, TEXT), ink("  ${r.children} Thread${if r.children == 1 { "" } else { "s" }}", MUTED)]]
+    if r.attention > 0 { out.push([strong("! ", if r.approval { ERR } else { WARN }), ink("${r.attention} to act on   ", TEXT), strong("i", ACCENT), ink(" Inbox", MUTED)]) }
     out
 }
 
 pub fn App.draw_detail(mut app: App, mut u: terminal.Screen) {
-    let .Some(r) = app.current() else { return }
     let pane = app.pane()
-    let left = if pane > 0 { app.width - pane } else { 0u64 }
-    let top = if pane > 0 { 1u64 } else { offset(app.lines, 2 + app.strip()) }
+    let left = if pane > 0 { app.list_width() + 1 } else { 0u64 }
+    let top = if pane > 0 { app.list_top() } else { offset(app.lines, 2 + app.strip()) }
     let room = if pane > 0 { app.height } else { app.strip() }
     if room == 0 { return }
+    if pane > 0 { for y in top..top + room { let _ = put(mut u, left - 1, y, if app.ascii { "|" } else { "│" }, MUTED, false) } }
+    else if app.ruled() { rule(mut u, top - 1, 0, false, app.ascii) }
+    let .Some(r) = app.current() else { return }
     let lines = app.detail_lines(r, offset(app.width - left, 2), room)
-    if pane > 0 {
-        let area = ui.tokens.Area { x: (left - 1).to_u16(), y: 1, w: (pane + 1).to_u16(), h: room.to_u16() }
-        terminal.fill_rect(mut u.grid, area, std.text.Char(' '), terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_NONE })
-        for y in 1..=room { let _ = put(mut u, left - 1, y, if app.ascii { "|" } else { "│" }, 8, false) }
-    }
-    for i in 0..lines.len() {
-        let end = put(mut u, left + 1, top + i, lines[i].text, if app.offline { 8 } else { lines[i].color }, false)
-        if !lines[i].url.is_empty() { linked(mut u.grid, left + 1, end, top + i, lines[i].url) }
-    }
+    for i in 0..lines.len() { let _ = put_line(mut u, left + 1, top + i, app.width, lines[i]) }
 }
 
 /// Tint what a click would act on. The pointer reports nothing when it leaves
@@ -261,17 +318,23 @@ pub fn App.draw_hover(app: App, mut g: terminal.Grid) {
         let .Some((_, start, end)) = tab_at(app.header(), x) else { return }
         from = start
         to = end
-    } else if y + 1 == app.lines && x < 18 && app.prefs.hints { from = 1; to = 16 }
-    else {
-        if app.pane() > 0 { to = app.width - app.pane() - 1 }
-        if y > app.height || x >= to || app.scroll.top + y - 1 >= app.rows.len() || app.rows[app.scroll.top + y - 1].heading { return }
+    } else if y + 1 == app.lines {
+        let (start, end) = app.palette_span()
+        if x < start || x >= end { return }
+        from = start
+        to = end
+    } else {
+        to = app.list_width()
+        let .Some(i) = app.row_at(y) else { return }
+        // The selection has a tint of its own.
+        if x >= to || app.rows[i].heading || (!app.scroll.stale && app.rows[i].key == app.scroll.key) { return }
     }
     tint(mut g, y, from, to, hovering())
 }
 
 test "a wait keeps its age and limit beside a long command" {
     let w = CommandWait { from: "a", id: "w", name: "scripts/land.sh ${"part ".replace("part ", "part part part part part ")}764", created: 60_000, timeout: 7_200_000 }
-    let line = wait_line(w, 300_000, 32)
+    let line = std.text.join([p.text.clone() for p in wait_line(w, 300_000, 32)], "")
     assert text_cols(line) <= 32 && line.ends_with(" · 4m of 2h") && line.starts_with("scripts") && line.contains("764")
     assert ui_span(5_400_000) == "90m" && ui_span(10_000) == "10s"
 }

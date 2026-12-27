@@ -15,7 +15,7 @@ import unicodedata
 
 # Reconstruct the subset of VT operations emitted by terminal.Screen. Testing
 # the visible page catches stale details and actions on clipped selections.
-escape = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()][0-9A-Za-z]|[@-_])")
+escape = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()][0-9A-Za-z]|[@-OQ-Z\\^_])")
 
 
 class Tui:

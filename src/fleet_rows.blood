@@ -88,23 +88,35 @@ pub fn state_mark(state: str, ascii: bool) -> str {
     }
 }
 
+pub fn state_color(state: str) -> u8 {
+    match state { "working" => OK, "waiting" => INFO, "approval" => ERR, "stopped" | "cut-off" => WARN, _ => MUTED }
+}
+
+pub fn state_word(state: str) -> str {
+    match state { "approval" => "needs approval", "cut-off" => "cut off", _ => state.clone() }
+}
+
 /// A TUI has the Thread, or one is on its way in or out.
-pub fn ui_attached(row: Status, ascii: bool) -> str {
-    match row.mode {
-        "attached" => if ascii { " @" } else { " ◆" }
-        "attaching" | "closing" => if ascii { " ~" } else { " ◇" }
-        _ => ""
+pub fn attached_mark(mode: str, ascii: bool) -> Option<Part> {
+    match mode {
+        "attached" => .Some(ink(if ascii { "@" } else { "◆" }, ACCENT))
+        "attaching" | "closing" => .Some(ink(if ascii { "~" } else { "◇" }, MUTED))
+        _ => .None
     }
 }
 
-pub fn ui_badge(p: Pull, ascii: bool) -> str {
+/// A pull request's state and its number, which links to it.
+pub fn pull_badge(p: Pull, ascii: bool) -> Vec<Part> {
+    let color = match p.state { "merged" => MERGED, "closed" => ERR, "draft" => MUTED, _ => OK }
     let mark = match p.state {
         "merged" => if ascii { "M" } else { "" }
         "closed" => if ascii { "C" } else { "" }
         "draft" => if ascii { "D" } else { "" }
         _ => if ascii { "O" } else { "" }
     }
-    "$mark #${p.number}"
+    let number = ink("#${p.number}", color)
+    if (try link_url(p.url)) is .Ok(_) { number.url = p.url.clone() }
+    [ink("$mark ", color), number]
 }
 
 pub struct ViewRow {
@@ -117,16 +129,41 @@ pub struct ViewRow {
     pub attention: u64 = 0
     pub approval: bool = false
     pub fresh: bool = false
+    /// The lines that join a Thread to its parent, two columns for each level.
+    pub guide: str = ""
+    /// How many of a project's Threads are working.
+    pub working: u64 = 0
     /// An Inbox group's title, with its `children` and how many of them are new.
     pub heading: bool = false
     pub news: u64 = 0
 }
 
 /// ` !2`, or ` !2•` with one among them that the user has yet to see.
-pub fn ViewRow.badge(r: ViewRow, ascii: bool) -> (str, str) {
-    if r.attention == 0 { return ("", "") }
-    (" !${r.attention}", if r.fresh { new_mark(ascii) } else { "" })
+pub fn ViewRow.badge(r: ViewRow, ascii: bool) -> Vec<Part> {
+    if r.attention == 0 { return [] }
+    let count = strong(" !${r.attention}", if r.approval { ERR } else { WARN })
+    if r.fresh { [count, strong(new_mark(ascii), ACCENT)] } else { [count] }
 }
+
+/// Walks up from the last row, where it is known which siblings are still to come. The guides
+/// are drawn in Unicode; `ascii_guide` spells them for a terminal without it.
+priv fn draw_guides(mut rows: Vec<ViewRow>, depths: [u64]) {
+    // Whether a later row at each depth hangs from the same parent.
+    let more: Vec<bool> = Vec.filled(25, false)
+    for back in 1..=rows.len() {
+        let i = rows.len() - back
+        let depth = depths[i]
+        if rows[i].thread.is_empty() { for d in 0..25 { more[d] = false }; continue }
+        let guide = ""
+        for d in 1..depth { guide.push(if more[d] { "│ " } else { "  " }) }
+        if depth > 0 { guide.push(if more[depth] { "├ " } else { "└ " }) }
+        rows[i].guide = guide
+        more[depth] = true
+        for d in depth + 1..25 { more[d] = false }
+    }
+}
+
+pub fn ascii_guide(guide: str) -> str { guide.replace("│", "|").replace("├", "+").replace("└", "`") }
 
 pub fn new_mark(ascii: bool) -> str { if ascii { "*" } else { "•" } }
 
@@ -223,6 +260,7 @@ pub fn tree_rows(f: FleetFrame, scope: str, folded: Vec<str>) -> Vec<ViewRow> {
         counts.insert(a.parent.clone(), (counts.lookup(a.parent) ?? 0) + 1)
     }
     let rows: Vec<ViewRow> = []
+    let depths: Vec<u64> = []
     let fresh = f.fresh()
     for project in projects {
         let key = "project/$project"
@@ -231,12 +269,15 @@ pub fn tree_rows(f: FleetFrame, scope: str, folded: Vec<str>) -> Vec<ViewRow> {
         let alerts = 0u64
         let approval = false
         let new = false
+        let working = 0u64
         for a in group {
+            if a.turn_state == "working" { working += 1 }
             alerts += a.attention
             if !a.approvals.is_empty() { approval = true }
             if fresh.contains(a.id) { new = true }
         }
-        rows.push(ViewRow { key: key.clone(), label: title, children: group.len(), project: project.clone(), collapsed: folded.contains(key), attention: alerts, approval, fresh: new })
+        rows.push(ViewRow { key: key.clone(), label: title, children: group.len(), project: project.clone(), collapsed: folded.contains(key), attention: alerts, approval, fresh: new, working })
+        depths.push(0)
         if folded.contains(key) { continue }
         // Each folded or hidden Thread, and the row that stands for it.
         let hidden: Map<str, u64> = Map.new()
@@ -251,8 +292,10 @@ pub fn tree_rows(f: FleetFrame, scope: str, folded: Vec<str>) -> Vec<ViewRow> {
             }
             if collapse { hidden.insert(a.id.clone(), rows.len()) }
             rows.push(ViewRow { key: a.id.clone(), thread: a.id.clone(), project: project.clone(), children: counts.lookup(a.id) ?? 0, collapsed: collapse, attention: a.attention, approval: !a.approvals.is_empty(), fresh: fresh.contains(a.id) })
+            depths.push(std.num.min(a.depth, 24u64))
         }
     }
+    draw_guides(mut rows, depths)
     rows
 }
 
@@ -306,14 +349,16 @@ pub fn FleetFrame.oldest(f: FleetFrame, scope: str, thread: str) -> str {
 /// What an item is, as one mark and its colour.
 pub fn item_mark(kind: str, ascii: bool) -> (str, u8) {
     match kind {
-        "approval" => (state_mark("approval", ascii), 1)
-        "question" => ("?", 5)
-        "message" => (if ascii { ">" } else { "»" }, 6)
-        "budget" => (if ascii { "=" } else { "⏸" }, 3)
-        "attach" | "adapter" | "hook" | "workspace" | "swap-failed" | "turn-failed" => (if ascii { "x" } else { "✗" }, 1)
-        _ => ("!", 3)
+        "approval" => (state_mark("approval", ascii), ERR)
+        "question" => ("?", INFO)
+        "message" => (if ascii { ">" } else { "»" }, ACCENT)
+        "budget" => (held_mark(ascii), WARN)
+        "attach" | "adapter" | "hook" | "workspace" | "swap-failed" | "turn-failed" => (if ascii { "x" } else { "✗" }, ERR)
+        _ => ("!", WARN)
     }
 }
+
+pub fn held_mark(ascii: bool) -> str { if ascii { "=" } else { "⏸" } }
 
 test "tree scroll keeps hidden and vanished selections inert" {
     let rows: Vec<ViewRow> = []
