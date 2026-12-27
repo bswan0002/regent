@@ -19,6 +19,7 @@ thread = event["thread"]
 name = thread["name"]
 hook = event["hook"]
 event["cwd"] = os.getcwd()
+assert os.environ["REGENT_STATE_DIR"] == os.environ["REGENT_HOME"]
 with (home / "events").open("a") as f:
     f.write(json.dumps(event) + "\n")
 

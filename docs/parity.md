@@ -136,8 +136,8 @@ Each is a choice of this version and not a gap.
 | Where | pinned main | This version |
 | --- | --- | --- |
 | M4, pi | Text that pi wrote before it took a prompt can answer that Request | It never does. The Request keeps waiting until text that comes after the prompt, or a cancel |
-| P2, TOML roles | `harness` names one of the four harnesses | It can also be `exec` or `none`, as in a Markdown role. A project's `[defaults]` still takes only the four |
-| P2, Markdown roles | Roles are TOML | A Markdown role works too. It is refused when it sets a key twice, where #964 used the last value. `env:` may repeat, one line for each variable |
+| P2, TOML roles | `harness` names one of the four harnesses | It can also be `exec` or `none`, as in #964. A project's `[defaults]` still takes only the four |
+| P2, TOML roles | `instructions` holds the text | `instructions_file` can name a file instead. A role can also have a `workspace` command. #964's Markdown roles are gone, and a checkout cannot bring a role |
 | M8 | `wake_budget` must be positive | The setting must be too. The flag `--wake-budget 0` makes a Thread that other agents cannot wake |
 | M4, H12, Codex and OpenCode | A cancel stops the responder's running turn, also one that the person typed in the TUI | The person's turn goes on, and only Regent's input is withdrawn. A cancel cannot take back input that Codex has already joined to that turn and read, so Codex may still act on it there. `--now` or a stop ends the shared turn |
 | H12, history | A delivery already on its way when the person's turn starts takes that turn: one entry, under the delivery | Two entries. The person's turn keeps its own text and names no message. The delivery's turn names its message and has its own answer |

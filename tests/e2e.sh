@@ -225,6 +225,7 @@ test_example_rex() {
 
 test_relocate() { python3 "$here/relocate.py" || fail "tree drag and move"; }
 test_desk() { python3 "$here/desk.py" || fail "Inbox actions"; }
+test_paths() { python3 "$here/paths.py" || fail "default state and configuration paths"; }
 test_preferences() { python3 "$here/preferences.py" || fail "Settings and editor"; }
 test_palette() { python3 "$here/palette.py" || fail "stable command palette"; }
 test_chat_log() { python3 "$here/chat_log.py" || fail "Chat history and retries"; }
@@ -491,14 +492,14 @@ test_human_answers() {
 
 test_roles_and_workspace() {
   $R ls > /dev/null
-  mkdir -p "$REGENT_HOME/project/.regent/roles"; cd "$REGENT_HOME/project" || return
-  cat > .regent/roles/builder.md <<'ROLE'
----
-description: Builds one thing.
-model: some-model
-workspace: mkdir -p "../ws-$REGENT_NAME" && echo "../ws-$REGENT_NAME"
----
-Build it well.
+  roles="$REGENT_CONFIG_DIR/roles"
+  mkdir -p "$roles" "$REGENT_HOME/project"; cd "$REGENT_HOME/project" || return
+  printf '\nBuild it well.\n' > "$roles/builder.md"
+  cat > "$roles/builder.toml" <<'ROLE'
+description = "Builds one thing."
+model = "some-model"
+instructions_file = "roles/builder.md"
+workspace = 'mkdir -p "../ws-$REGENT_NAME" && echo "../ws-$REGENT_NAME"'
 ROLE
   has "listed" "$($R roles)" "builder: Builds one thing."
   $R new b1 -r builder > /dev/null
@@ -506,7 +507,7 @@ ROLE
   is "instructions" "$(field b1 instructions)" "Build it well."
   # A role can also describe an agent that a person or a command runs.
   for h in none exec; do
-    printf '%s\n' --- "harness: $h" 'workspace: mkdir -p "../ws-$REGENT_NAME" && echo "../ws-$REGENT_NAME"' --- 'Your own.' > ".regent/roles/$h.md"
+    printf '%s\n' "harness = '$h'" "workspace = 'mkdir -p \"../ws-\$REGENT_NAME\" && echo \"../ws-\$REGENT_NAME\"'" > "$roles/$h.toml"
   done
   $R new hand -r none > /dev/null || fail "no agent from a role with harness none"
   is "manual harness" "$(field hand harness)" none; has "manual directory" "$(field hand dir)" ws-hand

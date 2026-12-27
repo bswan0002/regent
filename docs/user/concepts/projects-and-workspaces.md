@@ -4,7 +4,7 @@ A project is the code a group of [Threads](../reference/glossary.md#thread) work
 
 ## A project is a file
 
-Each project is one file, `projects/<name>.toml`, in Regent's config directory (`~/.config/regent-blood` by default). It names the root directory, any other repos, and defaults such as [harness](../reference/glossary.md#harness) and model. `regent project add` declares the repository you're in. [Config files](../reference/config.md) lists every key.
+Each project is one file, `projects/<name>.toml`, in Regent's config directory (`~/.config/regent` by default). It names the root directory, any other repos, and defaults such as [harness](../reference/glossary.md#harness) and model. `regent project add` declares the repository you're in. [Config files](../reference/config.md) lists every key.
 
 A project whose file has a mistake is disabled, and commands run against it name the problem.
 

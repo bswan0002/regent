@@ -19,7 +19,7 @@ pub struct Visits {
 }
 
 priv fn visit_env(origin: str) -> Vec<str> needs { std.sys.Env } {
-    let allow: Vec<str> = ["HOME","PATH","LANG","TMPDIR","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_DATA_HOME","REGENT_CONFIG_DIR","REGENT_HOME"]
+    let allow: Vec<str> = ["HOME","PATH","LANG","TMPDIR","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_STATE_HOME","XDG_DATA_HOME","REGENT_CONFIG_DIR","REGENT_STATE_DIR","REGENT_HOME"]
     let env: Vec<str> = []
     for v in std.sys.Env.vars() {
         if v.0 != "REX_BLOCK" && (pane_key(v.0) || allow.contains(v.0)) { env.push("${v.0}=${v.1}") }

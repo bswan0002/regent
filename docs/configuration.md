@@ -8,12 +8,20 @@ This page lists the settings that Regent reads. `regent init` and `regent projec
 | `projects/NAME.toml` | one project |
 | `roles/NAME.toml` | one role |
 
-The configuration directory is the first of these that applies:
+### Where files live
 
-1. `$REGENT_CONFIG_DIR`
-2. `$REGENT_HOME/config`, if `REGENT_HOME` is set
-3. `$XDG_CONFIG_HOME/regent-blood`
-4. `~/.config/regent-blood`
+Each directory is the first of these that applies:
+
+| Configuration | State |
+| --- | --- |
+| `$REGENT_CONFIG_DIR` | `$REGENT_HOME` |
+| `$REGENT_HOME/config` | `$REGENT_STATE_DIR` |
+| `$XDG_CONFIG_HOME/regent` | `$XDG_STATE_HOME/regent` |
+| `~/.config/regent` | `~/.local/state/regent` |
+
+`REGENT_HOME` moves both, unless `REGENT_CONFIG_DIR` is set too. For a scratch home, unset that one: every agent's shell has it.
+
+The Node Regent used the same directories. This version reads its settings, projects, and TOML roles. It does not read its Threads, and leaves its database, `regent.sqlite`, alone. Stop its daemon first with that version's `regent daemon stop`.
 
 Regent reads a file each time it needs it, so a change needs no restart. An unknown key is an error that names the file. A mistake in one project or role does not disable the others.
 
@@ -129,6 +137,8 @@ EXAMPLE = "1"
 | `attach` | `false` | open the TUI when the Thread is created |
 | `layout` | the project's | where the TUI opens |
 | `instructions` | | text that the agent receives |
+| `instructions_file` | | a file that holds that text, instead of `instructions` |
+| `workspace` | | a command that makes the Thread's directory. See [below](#a-workspace-command) |
 | `parent` | `"creator"` | `"none"` puts the Thread at the root of the tree |
 | `reply` | `["parent"]` | who receives Replies: `"parent"`, `"creator"`, or `"human"`. `[]` is nobody. |
 | `[launch]` | | `args` and `env` for the harness. Regent refuses the options that it sets itself. |
@@ -141,42 +151,33 @@ Two values of `harness` start no coding agent:
 
 A project's `[defaults]` accept only the four coding agents.
 
-Up to three files can describe one role. Each changes only the keys that it sets, and a later one wins:
-
-1. a [Markdown role](#markdown-roles)
-2. `roles/NAME.toml`
-3. `[roles.NAME]` in the project's file
+`roles/NAME.toml` and `[roles.NAME]` in the project's file can both describe one role. Each changes only the keys that it sets, and the project wins. Regent reads no roles from a repository.
 
 `[launch]` counts as one key, so a file that sets it replaces both `args` and `env`. The project's `[defaults]` fill in what the role leaves out, and the options of a command win over the role.
 
 A Thread keeps the `args` that it was created with. Its `env` and instructions follow the role, and a change reaches it when its harness next starts.
 
-### Markdown roles
+### Instructions in a file
 
-A role can also be a Markdown file, in `$REGENT_HOME/roles` or in the nearest `.regent/roles` of the project. If both have a file for the role, Regent reads only yours. The text below the settings is the agent's instructions:
+Long instructions are easier to write as Markdown. Name the file in the role:
 
-```markdown
----
-description: Implements one ticket in its own worktree.
-harness: claude
-model: opus
-isolation: isolated
-reply: creator, human
-args: --add-dir ../shared
-env: EXAMPLE=1
----
-Open a pull request and answer with its URL.
+```toml
+# roles/reviewer.toml
+harness = "codex"
+instructions_file = "roles/reviewer.md"
 ```
 
-It takes the settings of a TOML role, except for hooks, which need TOML. These are written differently:
+A relative path starts at the configuration directory. The whole file is text for the agent, so settings in it have no effect. A role takes `instructions` or `instructions_file`, not both.
 
-- `args`, `layout`, and `reply` are words with spaces between them. `reply` also takes commas.
-- `args` and `env` stand on their own, without a `[launch]` table.
-- `env` takes one `NAME=value`. Write a line for each variable.
+### A workspace command
 
-A setting with no value counts as not set. Regent disables a role that sets a key twice.
+`workspace` is a shell command that makes the Thread's directory and prints it on its last line:
 
-A Markdown role has one more setting, `workspace`: a shell command that makes the Thread's directory and prints it on its last line, as in `git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"`. Agents can create Threads from such a role too. `--isolation` on the command line replaces it.
+```toml
+workspace = 'git worktree add -q "../$REGENT_NAME" -b "$REGENT_NAME" && echo "../$REGENT_NAME"'
+```
+
+Agents can create Threads from such a role too. `--isolation` on the command line replaces the command. For most projects, `isolation = "isolated"` and the project's [workspace provider](#workspaces) are enough.
 
 If the directory is a Git worktree that the command made, `regent archive` and `regent unarchive` treat it like [one of Regent's own](#workspaces). Regent leaves any other directory in place.
 
@@ -269,7 +270,8 @@ The program receives one line of JSON on stdin with `thread`, `project`, `harnes
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `REGENT_HOME` | `~/.regent-blood` | where state lives |
+| `REGENT_HOME` | unset | [where state and configuration live](#where-files-live) |
+| `REGENT_STATE_DIR` | see above | where state lives |
 | `REGENT_CONFIG_DIR` | see above | where configuration lives |
 | `REGENT_DAEMON_IDLE_SECONDS` | `600` | how long an idle daemon stays. `0` is forever. |
 | `REGENT_REX` | `rex` on `PATH`, then in `~/.local/bin`, then the CLI inside `~/Applications/Rex.app` or `/Applications/Rex.app` | the Rex program |
@@ -285,9 +287,10 @@ Regent sets these for a command that runs as an agent:
 | `REGENT_THREAD_ID` | its permanent id |
 | `REGENT_MESSAGE` | the id of the message on stdin |
 | `REGENT_CLI` | the path of `regent` |
-| `REGENT_HOME`, `REGENT_RUN` | what `regent` needs to know who calls |
+| `REGENT_HOME`, `REGENT_CONFIG_DIR` | where state and configuration live. `REGENT_STATE_DIR` is the same as `REGENT_HOME`, for scripts written for the Node Regent |
+| `REGENT_RUN` | what `regent` needs to know who calls |
 
-## Files in the home
+## Files in the state directory
 
 | Path | Holds |
 | --- | --- |
@@ -296,7 +299,6 @@ Regent sets these for a command that runs as an agent:
 | `logs/THREAD-ID.log`, `logs/THREAD-ID.err` | a Thread's processes |
 | `logs/work.log` | worktrees, hooks, and layouts |
 | `hosts/` | pi's sessions |
-| `roles/` | your Markdown roles |
 | `api.sock` | the daemon's socket. A home with a long path has `endpoint` instead, which names one in `/tmp`. |
 
 Do not open the database for writing while the daemon runs.

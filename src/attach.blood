@@ -122,7 +122,7 @@ priv fn open_tui(home: str, details: Ticket, ticket: Call) -> u8 needs { std.sys
                 // next one. A planned restart is back before this.
                 if now_ms() > heard + 2000 {
                     heard = now_ms()
-                    let _ = autostart(home) catch { std.sys.IoError { .. } => false }
+                    let _ = autostart(home) catch { std.sys.IoError { .. } | Fault { .. } => false }
                 }
                 continue
             }

@@ -223,9 +223,8 @@ pub fn run_hook(home: str, job: Job) -> Response needs { std.sys.Host } fails { 
     let bin = std.path.parent(cli) ?? "."
     let env = [pair.clone() for pair in clean_env() if !pair.starts_with("PATH=")]
     env.push("PATH=$bin:${std.sys.Env.var("PATH") ?? "/usr/bin:/bin"}")
-    env.push("REGENT_HOME=$home")
+    for pair in store_env(home) { env.push(pair.clone()) }
     env.push("REGENT_CLI=$cli")
-    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
     env.push("REGENT_HOOK_CREDENTIAL=${job.id}:${job.run}")
     let _ = run_script(Script {
         args: spec.argv.clone(), cwd: spec.cwd.clone(), env, input: "${spec.input}\n",
