@@ -181,6 +181,8 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec
     let facts = dotted([a.role.clone(), a.harness.clone(), a.model.clone(), effort, a.permission.clone()])
     let mode = [if attached_mark(a.mode, app.ascii) is .Some(mark) { ink("${mark.text} ${a.mode}", mark.color) } else { ink(a.mode, MUTED) }]
     let branch = if a.branch.is_empty() { "" } else { "${if app.ascii { "branch" } else { "⎇" }} ${a.branch}" }
+    // A branch too long to stand beside the mode takes lines, so it comes after what needs the user.
+    let beside = !branch.is_empty() && cols(mode) + 2 + text_cols(branch) <= width
     let top: Vec<Vec<Part>> = []
     if wide && a.mode == "headless" && branch.is_empty() {
         top.push(fitted(head, width))
@@ -188,8 +190,7 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec
     } else if wide {
         top.push(fitted(head, width))
         add(mut top, shorten(wrapped(facts, width), 2, width), MUTED)
-        if branch.is_empty() || cols(mode) + 2 + text_cols(branch) <= width { top.push(together(mode, [ink(if branch.is_empty() { "" } else { "  $branch" }, MUTED)])) }
-        else { top.push(mode.to_vec()); add(mut top, broken(branch, width), MUTED) }
+        top.push(if beside { together(mode, [ink("  $branch", MUTED)]) } else { mode.to_vec() })
     } else {
         let line = together(together(head, [ink("  ", TEXT)]), mode)
         top.push(fitted(together(line, [ink(if facts.is_empty() { "" } else { "  $facts" }, MUTED)]), width))
@@ -221,13 +222,14 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec
     out.push(waiting)
 
     let work: Vec<Vec<Part>> = []
-    if !a.first_line.is_empty() {
+    let asked = a.asked()
+    if !asked.is_empty() {
         let about = dotted(["from ${app.called(a.from)}", ui_age(app.frame.now, a.started), a.serving.clone()])
-        if wide { work.push(fitted([strong("Request", MUTED), ink("  $about", MUTED)], width)); add(mut work, shorten(wrapped(a.first_line, width), 5, width), TEXT) }
-        else { add_marked(mut work, [ink("$about  ", MUTED)], a.first_line, TEXT, width, 2) }
+        if wide { work.push(fitted([strong("Request", MUTED), ink("  $about", MUTED)], width)); add(mut work, shorten(wrapped(asked, width), 5, width), TEXT) }
+        else { add_marked(mut work, [ink("$about  ", MUTED)], asked, TEXT, width, 2) }
     }
     if !a.activity.is_empty() { add_marked(mut work, [ink("${state_mark(state, app.ascii)} ", state_color(state))], literal(activity_words(a.activity, a.dir).replace("\n", " ")), TEXT, width, 2) }
-    if !wide && !branch.is_empty() { add(mut work, broken(branch, width), MUTED) }
+    if !(wide && beside) && !branch.is_empty() { add(mut work, broken(branch, width), MUTED) }
     out.push(work)
 
     let pulls: Vec<Vec<Part>> = []

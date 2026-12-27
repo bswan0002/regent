@@ -306,7 +306,7 @@ pub fn App.draw_palette(app: App, mut u: terminal.Screen) {
     let over: Option<u64> = if app.hover is .Some((x, y)) { p.hit(v, x, y) } else { .None }
     // New results are offered only while nothing is typed.
     let ask = if p.query.current.text.is_empty() { "Find a Thread or command" } else { "" }
-    let left: Vec<Part> = [strong(prompt, ACCENT), ink(" $ask", MUTED)]
+    let left: Vec<Part> = [strong("$prompt ", ACCENT), ink(ask, MUTED)]
     d.line(mut u, 0, if v.news.is_empty() { left } else { fitted(left, offset(d.inner, text_cols(v.news) + 2)) }, [ink(v.news, MERGED)])
     if !v.news.is_empty() && (p.at == p.matches.len() || over == .Some(p.matches.len())) { d.choose(mut u, 0, p.at == p.matches.len()) }
     put_field(mut u, d.x() + 2, d.y(), p.query.current, offset(d.inner, 2))

@@ -83,6 +83,9 @@ pub fn state_mark(state: str, ascii: bool) -> str {
         "waiting" => if ascii { "~" } else { "◐" }
         "approval" => if ascii { "?" } else { "■" }
         "stopped" | "cut-off" => if ascii { "x" } else { "◌" }
+        "queued" => if ascii { ":" } else { "◔" }
+        "paused" => if ascii { "=" } else { "‖" }
+        "blocked" => if ascii { "#" } else { "⊘" }
         "archived" => if ascii { "-" } else { "□" }
         _ => if ascii { "." } else { "○" }
     }
@@ -93,8 +96,12 @@ pub fn state_mark(state: str, ascii: bool) -> str {
 pub fn activity_words(activity: str, dir: str) -> str {
     let at = activity.find(" ") catch { NotFound { .. } => return activity.clone() }
     let input = activity[at + 1..].trim().clone()
-    if !input.starts_with("{\"") && input != "{}" { return activity.clone() }
-    let (name, what) = tool_call(activity[0..at].clone(), input, dir)
+    let tool = activity[0..at].clone()
+    // Codex gives a command and its files as they are. Any other text without JSON is a sentence.
+    let plain = ["command", "fileChange", "webSearch"].any { known => known == tool }
+    let json = input.starts_with("{") && (input[1..].trim().starts_with("\"") || input[1..].trim().starts_with("}"))
+    if !plain && !json { return activity.clone() }
+    let (name, what) = tool_call(tool, input, dir)
     if what.is_empty() { return name }
     let words = [near_path(word) for word in what.split(" ")]
     "$name: ${std.text.join(words, " ")}"
@@ -107,12 +114,15 @@ priv fn near_path(word: str) -> str {
 }
 
 pub fn state_color(state: str) -> u8 {
-    match state { "working" => OK, "waiting" => INFO, "approval" => ERR, "stopped" | "cut-off" => WARN, _ => MUTED }
+    match state { "working" => OK, "waiting" | "queued" => INFO, "approval" | "blocked" => ERR, "stopped" | "cut-off" | "paused" => WARN, _ => MUTED }
 }
 
 pub fn state_word(state: str) -> str {
     match state { "approval" => "needs approval", "cut-off" => "cut off", _ => state.clone() }
 }
+
+/// What the Request that a Thread serves asks: its summary, or its first line without one.
+pub fn Status.asked(t: Status) -> str { if t.summary.is_empty() { t.first_line.clone() } else { t.summary.clone() } }
 
 /// A TUI has the Thread, or one is on its way in or out.
 pub fn attached_mark(mode: str, ascii: bool) -> Option<Part> {

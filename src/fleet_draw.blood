@@ -68,8 +68,17 @@ priv fn Columns.after(c: Columns) -> u64 {
     2 + c.age + if c.harness > 0 { c.harness + 2 } else { 0 } + if c.role > 0 { c.role + 2 } else { 0 }
 }
 
-/// What a Thread is doing, or else what it was asked.
-priv fn doing(t: Status) -> str { if t.activity.is_empty() { t.first_line.clone() } else { activity_words(t.activity, t.dir) } }
+/// What a Thread is doing, or else what it was asked, or else what holds it up.
+priv fn doing(t: Status) -> str {
+    if !t.activity.is_empty() { return activity_words(t.activity, t.dir) }
+    let asked = t.asked()
+    if !asked.is_empty() { return asked }
+    match t.turn_state {
+        "queued" => "${t.open} queued"
+        "idle" | "working" | "archived" => ""
+        _ => state_word(t.turn_state)
+    }
+}
 
 priv fn App.columns(app: App) -> Columns {
     let c = Columns {}
@@ -80,7 +89,7 @@ priv fn App.columns(app: App) -> Columns {
         let .Some(t) = app.frame.thread(r.thread) else { continue }
         if app.list_width() >= HARNESS_FROM { c.harness = std.num.max(c.harness, text_cols(t.harness)) }
         if app.list_width() >= ROLE_FROM { c.role = std.num.max(c.role, text_cols(t.role)) }
-        c.names = std.num.max(c.names, cols(app.name_parts(r, t, false)))
+        c.names = std.num.max(c.names, cols(app.name_parts(r, t, false, std.u64.MAX)))
         if !doing(t).is_empty() { texts = true }
     }
     // With nothing to read between them, the facts stay beside the names and not across a gulf.
@@ -101,18 +110,31 @@ priv fn App.mark(app: App, r: ViewRow, selected: bool) -> Part {
     if selected { ink(if app.ascii { ">" } else { "▌" }, ACCENT) } else { ink(" ", TEXT) }
 }
 
+/// A name cut shorter than this no longer says which Thread it is.
+const NAME_MIN: u64 = 6
+
 /// A Thread as its row leads with it: how it hangs in the tree, its state, its name and its badges.
-priv fn App.name_parts(app: App, r: ViewRow, t: Status, selected: bool) -> Vec<Part> {
+/// Without room for all of it, the pull requests go and then the name is cut, but no other badge.
+priv fn App.name_parts(app: App, r: ViewRow, t: Status, selected: bool, room: u64) -> Vec<Part> {
     let gone = t.state == "archived"
-    let out: Vec<Part> = [ink(if app.ascii { ascii_guide(r.guide) } else { r.guide }, MUTED), ink("${ui_mark(t, app.ascii)} ", state_color(t.turn_state)),
-        Part { text: t.name.clone(), color: if gone { MUTED } else { TEXT }, bold: !gone && (selected || r.attention > 0) }]
-    for p in t.pulls { out.push(ink(" ", TEXT)); for part in pull_badge(p, app.ascii) { out.push(part.clone()) } }
-    if r.collapsed && r.children > 0 { out.push(ink(" +${r.children}", MUTED)) }
-    if attached_mark(t.mode, app.ascii) is .Some(mark) { out.push(ink(" ", TEXT)); out.push(mark) }
+    let start = [ink(if app.ascii { ascii_guide(r.guide) } else { r.guide }, MUTED), ink("${ui_mark(t, app.ascii)} ", state_color(t.turn_state))]
+    let badges: Vec<Part> = []
+    if r.collapsed && r.children > 0 { badges.push(ink(" +${r.children}", MUTED)) }
+    if attached_mark(t.mode, app.ascii) is .Some(mark) { badges.push(ink(" ", TEXT)); badges.push(mark) }
     // Counts what a fold hides too, so folding never hides a request for input.
-    for part in r.badge(app.ascii) { out.push(part.clone()) }
-    if t.held > 0 { out.push(ink(" ${held_mark(app.ascii)}${t.held}", WARN)) }
-    out
+    for part in r.badge(app.ascii) { badges.push(part.clone()) }
+    if t.held > 0 { badges.push(ink(" ${held_mark(app.ascii)}${t.held}", WARN)) }
+    let left = offset(room, cols(start) + cols(badges))
+    let name = if text_cols(t.name) <= left { t.name.clone() } else { ui.tokens.fit(t.name, std.num.max(left, NAME_MIN), .Right) }
+    let out = together(start, [Part { text: name.clone(), color: if gone { MUTED } else { TEXT }, bold: !gone && (selected || r.attention > 0) }])
+    let used = text_cols(name)
+    for p in t.pulls {
+        let pull = together([ink(" ", TEXT)], pull_badge(p, app.ascii))
+        used += cols(pull)
+        if used > left { break }
+        out = together(out, pull)
+    }
+    together(out, badges)
 }
 
 /// Lays a row out: its lead, its text up to the shared columns, and those.
@@ -142,8 +164,9 @@ priv fn App.thread_row(app: App, r: ViewRow, t: Status, c: Columns, selected: bo
     if c.role > 0 { facts.push(cell(t.role, c.role, false)) }
     if c.harness > 0 { facts.push(cell(t.harness, c.harness, false)) }
     facts.push(cell(ui_age(app.frame.now, if t.started == 0 { t.last } else { t.started }), c.age, true))
-    let lead = together([app.mark(r, selected), ink(" ", TEXT)], app.name_parts(r, t, selected))
-    lay(lead, doing(t), c, facts, offset(app.list_width(), 1))
+    let room = offset(app.list_width(), 1)
+    let lead = together([app.mark(r, selected), ink(" ", TEXT)], app.name_parts(r, t, selected, offset(room, 2)))
+    lay(lead, doing(t), c, facts, room)
 }
 
 priv fn App.project_row(app: App, r: ViewRow, selected: bool) -> Vec<Part> {
@@ -220,16 +243,17 @@ priv fn App.tree_hints(app: App) -> Vec<Hint> {
     if app.current() is .Some(r) {
         if r.thread.is_empty() { out.push(hint("Enter", if r.collapsed { "unfold" } else { "fold" }, 0)) }
         else if app.frame.thread(r.thread) is .Some(t) {
-            let native = if t.mode == "attached" { "focus" } else { "attach" }
-            out.push(hint("Enter", if app.prefs.open == "chat" { "chat" } else { native }, 0))
-            if app.prefs.open == "chat" { out.push(hint("o", native, 2)) }
+            let native = if t.state == "archived" || !has_tui(t.harness) { "" } else if t.mode == "attached" { "focus" } else { "attach" }
+            let opens = if app.prefs.open == "chat" { "chat" } else { native }
+            if !opens.is_empty() { out.push(hint("Enter", opens, 0)) }
+            if opens != native && !native.is_empty() { out.push(hint("o", native, 2)) }
             if !app.frame.waits_on(t.id).is_empty() { out.push(hint("c", "cancel wait", 3).or("cancel")) }
             out.push(hint("m", "menu", 4))
         }
     }
     out.push(if waiting > 0 { hint("i", "inbox $waiting", 0) } else { hint("i", "inbox", 5) })
     if waiting > 0 { out.push(hint("n", "next needing you", 1).or("next !")) }
-    out.push(hint("p", if app.all { "this project" } else { "all projects" }, 6).or("scope"))
+    if !app.explicit.is_empty() || !app.frame.scope.is_empty() { out.push(hint("p", if app.all { "this project" } else { "all projects" }, 6).or("scope")) }
     out.push(hint("?", "help", 3))
     out.push(hint("q", "quit", 7))
     out
@@ -248,10 +272,11 @@ priv fn App.hints(app: App) -> Vec<Hint> {
 const PALETTE: str = "ctrl+p"
 
 /// Where the footer offers the palette: against the right edge, and only its key when narrow.
+/// Nowhere during a move, which takes every key.
 pub fn App.palette_span(app: App) -> (u64, u64) {
     let wide = app.width >= 60
     let size = text_cols(PALETTE) + if wide { text_cols(" commands") } else { 0 }
-    if !app.prefs.hints || app.width < 30 { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
+    if !app.prefs.hints || app.width < 30 || !(app.moving.mode.is_empty() || app.moving.mode == "press") { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
 }
 
 priv fn App.draw_footer(app: App, mut u: terminal.Screen) {
