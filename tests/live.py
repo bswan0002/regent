@@ -18,6 +18,8 @@ import tempfile
 import threading
 import time
 
+from terminal import Tui
+
 ROOT = Path(__file__).resolve().parents[1]
 REGENT = Path(os.environ.get("REGENT_TEST_BINARY", ROOT / "build/regent")).resolve()
 seq = itertools.count()
@@ -453,7 +455,6 @@ def check_warm(harness):
                 ui.close()
             return
         if "--chat" in sys.argv:
-            from terminal import Tui
             assert "--preview" in sys.argv
             with Tui(cwd=project, executable=REGENT, variables=env, rows=32, cols=109) as t:
                 t.expect("pilot")
@@ -669,7 +670,11 @@ def check_warm(harness):
             assert not (project / "parity-proof.txt").exists()
             r("daemon", "restart")
             assert approval()[0]["id"] == item["id"]
-            subprocess.run([sys.executable, str(ROOT / "tests/terminal.py")], env={**env, "R": str(REGENT), "EXPECT_ROW": "pilot !1•   approval"}, cwd=project, timeout=10, check=True)
+            with Tui(cwd=project, executable=REGENT, variables=env) as t:
+                # The tree's row and the selected Thread's details each say which call waits. Spacing is free.
+                t.check(lambda ui: re.search(r"■ pilot +!1\b.*\bWrite: .*parity-proof\.txt", ui.text)
+                        and re.search(r"^ *pilot +■ needs approval\b", ui.text, re.M)
+                        and "■ 1 approval" in ui.lines[0])
             r("send", "pilot", "PARITY_STEER", "--mode", "steer")
             until(lambda: not show()["pending"])
             time.sleep(.3)
