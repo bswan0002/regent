@@ -307,6 +307,12 @@ test_launch_roles() { python3 "$here/launch_roles.py" || fail launch_roles; }
 test_inbox_approvals() { python3 "$here/inbox_guard.py" approvals || fail "approvals from the Inbox"; }
 test_inbox_seen() { python3 "$here/inbox_guard.py" seen || fail "items seen in the Inbox"; }
 test_docs() { python3 "$here/docs.py" "$R" || fail "command reference"; }
+# The tarball a release would carry, with only this program in it, installed as a user would.
+test_package() {
+  "$here/../scripts/npm-package.sh" 0.0.1 "$HOME/release" "$R" && "$here/../scripts/smoke-npm-package.sh" "$HOME/release/regent-0.0.1.tgz" ||
+    fail "the npm package"
+}
+test_land() { python3 "$here/land.py" || fail "landing"; }
 test_handoff_lost() { python3 "$here/handoff.py" lost || fail "lost delivery answer"; }
 test_handoff_waiter() { python3 "$here/handoff.py" waiter || fail "waiting hook"; }
 test_handoff_closed() { python3 "$here/handoff.py" closed || fail "closed TUI"; }
@@ -692,7 +698,7 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
 fi
 
 # The longest go first, so that none of them starts last. Each line of the output has its time.
-long='codex_driver plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
+long='codex_driver package land plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
 all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
 if [ $# -eq 0 ]; then

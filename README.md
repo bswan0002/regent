@@ -254,7 +254,9 @@ Both ways of removing Regent keep your state and configuration. Delete `~/.regen
 
 ```sh
 scripts/build.sh                 # build/regent
-scripts/check.sh                 # everything that CI runs, which is on Linux only
+scripts/check.sh                 # what CI runs on Linux: unit, crash, end-to-end and package tests
+(cd docs/user && npm ci && npm run build)    # CI also builds the site
+claude plugin test plugins/regent            # and tests the Claude Code plugin
 ```
 
 Set `REGENT_HOME` to a scratch directory before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
