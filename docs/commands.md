@@ -67,7 +67,7 @@ The reason goes to stderr. With `--json`, it goes to stdout as an object with an
 
 An agent can run the same commands as you, and a command knows which Thread it runs in. A message from an agent's shell comes from that agent.
 
-An agent or a hook can do what you can. For an agent, its harness decides what it may run. To set who does what in a workflow, write it in the [role's](configuration.md#roles) instructions.
+An agent or a hook can do what you can. For an agent, its harness decides what it may run. To set who does what in a workflow, write it in the [role's](configuration.md) instructions.
 
 These differences remain:
 
