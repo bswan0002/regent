@@ -12,7 +12,6 @@ Last run 2026-12-24 on macOS 15: Claude Code 2.1.357, Agent SDK 0.3.332, Rex 1.0
 
 | In the guide | Here |
 | --- | --- |
-| `~/.config/regent` | `~/.config/regent-blood`. The walk sets `REGENT_CONFIG_DIR` to the guide's path |
 | `jq -r .batchId` | `jq -r .batch` |
 | `request-…`, `question-…`, `3f9c2a1b` | `m1`, `m6`, `approval-7`. A Thread's id is `thread-1` |
 | `regent workspace rm 8d1e…` | `regent workspace rm thread-4`. As on main, an archived Thread goes by id, and the inbox line gives it |

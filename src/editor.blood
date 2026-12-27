@@ -40,11 +40,13 @@ pub fn App.config_files(app: App, mut p: Palette) needs { std.sys.Host } {
     if files.is_empty() { files.push("$dir/roles/${t.role}.toml") }
     files.reverse()
     for path in files {
-        let kind = if path == files[0] { "" } else if path.ends_with(".md") { "Markdown " } else { "global " }
+        let kind = if path == files[0] { "" } else { "global " }
         let label = "Edit ${kind}role definition   ${t.role}"
         if path == name { p.edit(label, EditFile { path: path.clone(), project: project.clone(), scope: "project", thread: id.clone() }) }
         else { p.edit(label, EditFile { path: path.clone(), scope: "role", thread: id.clone() }) }
     }
+    let text = try { resolve_role(app.home, project_for(app.home, project, t.dir)?, t.role)?.instructions_file } catch { std.sys.IoError { .. } | Fault { .. } => "" }
+    if !text.is_empty() { p.edit("Edit role instructions   ${t.role}", EditFile { path: text, scope: "role", thread: id.clone() }) }
 }
 
 priv fn App.run_editor(mut app: App, item: EditFile) needs { std.sys.Host } fails { Fault, std.sys.IoError } {

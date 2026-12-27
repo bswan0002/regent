@@ -11,7 +11,7 @@ pub fn config_dir(home: str) -> str needs { std.sys.Env } {
     if std.sys.Env.var_non_empty("REGENT_CONFIG_DIR") is .Some(path) { return path }
     if std.sys.Env.var_non_empty("REGENT_HOME") is .Some(_) { return "$home/config" }
     let base = std.sys.Env.var_non_empty("XDG_CONFIG_HOME") ?? "${std.sys.Env.var("HOME") ?? home}/.config"
-    "$base/regent-blood"
+    "$base/regent"
 }
 
 pub fn expand_path(path: str) -> str needs { std.sys.Env } fails { Fault } {

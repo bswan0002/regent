@@ -11,7 +11,7 @@ cd ~/code/demo
 regent init --model sonnet
 ```
 
-`regent init` writes `~/.config/regent-blood/projects/demo.toml`, installs Regent's plugin for Claude Code if it's missing, and ends with the [`regent doctor`](/get-started/doctor) report. `--model` sets the model new Threads use. Leave it out to use your [harness](../reference/glossary.md#harness)'s own default model. In a terminal, `regent init` asks for anything you didn't pass as a flag. Press Enter to take each default.
+`regent init` writes `~/.config/regent/projects/demo.toml`, installs Regent's plugin for Claude Code if it's missing, and ends with the [`regent doctor`](/get-started/doctor) report. `--model` sets the model new Threads use. Leave it out to use your [harness](../reference/glossary.md#harness)'s own default model. In a terminal, `regent init` asks for anything you didn't pass as a flag. Press Enter to take each default.
 
 Fix any `fail` the report shows before you go on.
 

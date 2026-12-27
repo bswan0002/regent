@@ -253,16 +253,12 @@ def wt():
 def scripts():
     """A role's own command and --workspace, from the human and from an agent."""
     repo(root)
-    roles = root / ".regent/roles"
+    roles = config / "roles"
     roles.mkdir(parents=True)
-    (roles / "worker.md").write_text("""---
-description: Works in its own worktree.
-workspace: git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME" && echo "../tree.$REGENT_NAME"
----
-Work.
+    (roles / "worker.toml").write_text("""description = "Works in its own worktree."
+workspace = 'git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME" && echo "../tree.$REGENT_NAME"'
+instructions = "Work."
 """)
-    git(root, "add", ".")
-    git(root, "commit", "-m", "role")
 
     def lifecycle(thread, actor=None):
         path = Path(thread["dir"])
