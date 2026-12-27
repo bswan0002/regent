@@ -277,4 +277,4 @@ class Tui:
 
 if __name__ == "__main__":
     with Tui() as t:
-        t.expect(os.environ.get("EXPECT_ROW", "pilot"))
+        t.expect("pilot")
