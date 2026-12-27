@@ -1,22 +1,10 @@
-# Cuts a GitHub Release from a v* tag. A pull request that changes what the package is made of, and a
-# manual run, build and try the same tarball and stop there.
+# Cuts a GitHub Release from a v* tag. A manual run builds and tries the same tarball and stops there.
+# Pull requests do not come here: ci.yml tries a package with only the Linux program.
 name: Release
 
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    paths:
-      - .blood-version
-      - .github/workflows/release.yml
-      - adapters/**
-      - package*.json
-      - packaging/**
-      - plugins/**
-      - scripts/*package.sh
-      - scripts/assets.sh
-      - scripts/link.sh
-      - scripts/zig.sh
   workflow_dispatch:
     inputs:
       version:
@@ -30,7 +18,7 @@ permissions:
 # A release is never cancelled.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 jobs:
   # One Linux machine makes the programs for every platform. No cache: another run could have written it.
@@ -47,7 +35,7 @@ jobs:
       - id: commit
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - env:
-          VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version || '0.0.1' }}
+          VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: scripts/npm-package.sh "$VERSION" "$RUNNER_TEMP/release"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

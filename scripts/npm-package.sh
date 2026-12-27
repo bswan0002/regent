@@ -1,10 +1,13 @@
 #!/bin/sh
 # Builds what a release carries: one npm tarball with the programs for every platform.
-#   scripts/npm-package.sh VERSION DIR     DIR/regent-VERSION.tgz, from macOS arm64 or Linux x86-64
+#   scripts/npm-package.sh VERSION DIR            DIR/regent-VERSION.tgz, from macOS arm64 or Linux x86-64
+#   scripts/npm-package.sh VERSION DIR PROGRAM    builds nothing: this built regent, for this machine alone
 # DIR must be new. A tag's leading v is not part of its version.
 set -eu
-[ $# -eq 2 ] || { echo "usage: scripts/npm-package.sh VERSION DIR" >&2; exit 2; }
+[ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: scripts/npm-package.sh VERSION DIR [PROGRAM]" >&2; exit 2; }
 version=${1#v}
+program=
+[ $# -eq 2 ] || program=$(cd "$(dirname "$3")" && pwd)/$(basename "$3")
 id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
 n='(0|[1-9][0-9]*)'
 case $version in 0.0.0-local*) version="" ;; esac
@@ -14,9 +17,6 @@ mkdir "$2"
 out=$(cd "$2" && pwd)
 cd "$(dirname "$0")/.."
 blood=$(scripts/blood.sh)
-ZIG=$(scripts/zig.sh)
-export ZIG ZIG_GLOBAL_CACHE_DIR="${ZIG%/*/*/*}/cache"
-scripts/dependencies.sh
 
 package=$out/package
 mkdir -p "$package/bin"
@@ -32,12 +32,22 @@ toolchain=$(dirname "$(readlink -f "$blood")")
 mkdir -p "$package/licenses/blood"
 cp "$toolchain/LICENSE" "$toolchain/THIRD-PARTY-NOTICES.md" "$toolchain/UNICODE-LICENSE.txt" "$package/licenses/blood/"
 
-for pair in darwin-arm64=arm64-apple-macosx15.0 linux-x64=x86_64-unknown-linux-gnu linux-arm64=aarch64-unknown-linux-gnu; do
-  dir=$package/${pair%%=*}
-  mkdir "$dir"
-  BLOOD_CC=$PWD/scripts/link.sh "$blood" build --target "${pair#*=}" -o "$dir/regent"
-  printf '%s\n' "$version" > "$dir/regent.version"
-done
+stamp() { printf '%s\n' "$version" > "$package/$1/regent.version"; }
+if [ -n "$program" ]; then
+  host=$(uname -sm | sed 's/Darwin arm64/darwin-arm64/; s/Linux x86_64/linux-x64/; s/Linux aarch64/linux-arm64/')
+  mkdir "$package/$host"
+  cp "$program" "$package/$host/regent"
+  stamp "$host"
+else
+  ZIG=$(scripts/zig.sh)
+  export ZIG ZIG_GLOBAL_CACHE_DIR="${ZIG%/*/*/*}/cache"
+  scripts/dependencies.sh
+  for pair in darwin-arm64=arm64-apple-macosx15.0 linux-x64=x86_64-unknown-linux-gnu linux-arm64=aarch64-unknown-linux-gnu; do
+    mkdir "$package/${pair%%=*}"
+    BLOOD_CC=$PWD/scripts/link.sh "$blood" build --target "${pair#*=}" -o "$package/${pair%%=*}/regent"
+    stamp "${pair%%=*}"
+  done
+fi
 [ "$("$package/bin/regent" --version)" = "regent $version" ] || { echo "the program does not report $version" >&2; exit 1; }
 (cd "$package" && npm pack --silent --pack-destination "$out")
 ls -l "$out/regent-$version.tgz"

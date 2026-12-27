@@ -57,14 +57,15 @@ sed "s/^  \"version\": .*/  \"version\": \"$newer\",/" "$package/package.json" >
 for stamp in "$scratch"/next/package/*/regent.version; do echo $newer > "$stamp"; done
 tar -czf "$scratch/newer.tgz" -C "$scratch/next" package
 regent new other -- tr a-z A-Z > /dev/null
-regent new slow -- sh -c 'sleep 8; tr a-z A-Z' > /dev/null
+regent new slow -- sh -c 'until [ -e "$0" ]; do sleep 0.1; done; tr a-z A-Z' "$scratch/go" > /dev/null
 busy=$(regent send slow during --ask)
 npm_ install "$scratch/newer.tgz"
 # The old daemon has the turn, so it must still find the program to start another Thread with.
 meanwhile=$(regent send other meanwhile --ask 2> /dev/null)
-[ "$(regent wait "$meanwhile" --timeout 20s 2> /dev/null)" = MEANWHILE ] || fail "a busy daemon could not start a Thread after the upgrade"
-[ "$(regent wait "$busy" --timeout 20s 2> "$scratch/busy")" = DURING ] || fail "the upgrade lost a running turn"
+[ "$(regent wait "$meanwhile" --timeout 60s 2> "$scratch/busy")" = MEANWHILE ] || fail "a busy daemon could not start a Thread after the upgrade"
 has "a busy daemon" "$(cat "$scratch/busy")" "daemon is busy on $version"
+: > "$scratch/go"
+[ "$(regent wait "$busy" --timeout 60s 2> /dev/null)" = DURING ] || fail "the upgrade lost a running turn"
 [ "$(regent send shout again --wait)" = AGAIN ] || fail "the Thread is gone after the upgrade"
 has "upgraded daemon" "$(regent daemon status --json)" "\"build\":\"$newer\""
 

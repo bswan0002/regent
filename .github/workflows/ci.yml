@@ -13,7 +13,7 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Linux only. A Mac runs the same checks before a change lands: see the deliver skill.
+# Linux only. A Mac runs scripts/check.sh before a change lands: see the deliver skill.
 jobs:
   test:
     strategy:
@@ -25,6 +25,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       # What Blood fetched and compiled, which it stores by the hash of what went in. A branch saves it
       # at each push. A pull request starts from its branch's, or saves its own, which no branch can read.
       # The build also keeps its store, so that it checks only what changed. The unit tests must not:
@@ -58,11 +60,37 @@ jobs:
           path: *blood
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
 
-  # Branch protection requires a check of this name. It passes only when every part did.
+  # What needs Node and no Regent. Every change runs it: it ends long before e2e, and a filter on paths
+  # can skip what it should not.
+  node:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f # v6.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: docs/user/package-lock.json
+      - name: Build the docs site and check its links
+        working-directory: docs/user
+        run: npm ci && npm run build
+      # Only Claude Code can run them. They need no sign-in.
+      - name: Test the Claude Code plugin
+        run: |
+          npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358
+          claude plugin test plugins/regent
+
+  # Branch protection requires a check of this name. It needs every other job, and passes only when
+  # each succeeded: a skipped or cancelled one is a failure. scripts/land.sh reads the whole run.
   Check:
-    needs: test
+    needs: [test, node]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - run: '[ "${{ needs.test.result }}" = success ]'
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq -e '[.[].result] | length > 0 and all(. == "success")' <<< "$NEEDS"
