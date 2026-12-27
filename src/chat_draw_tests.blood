@@ -14,3 +14,14 @@ test "a narrow pane keeps the way to deny a call and the way out" {
         assert foot.text.contains("Esc back   Ctrl+P") && text_cols(foot.text) <= app.chat_width()
     }
 }
+
+test "a colour the user sets changes that role alone" {
+    let app = App { home: "", call: Call {} }
+    let red: terminal.Color = .Rgb { r: 200, g: 0, b: 0 }
+    for key in ["accent","info","link"] { app.prefs.colors.insert(key.clone(),red) }
+    for (role,idx) in [("agent",12u8),("human",14),("code",14)] {
+        assert app.prefs.style(role,.Default).fg == .Ansi { idx }
+        app.prefs.colors.insert(role.clone(),red)
+        assert app.prefs.style(role,.Default).fg == red
+    }
+}

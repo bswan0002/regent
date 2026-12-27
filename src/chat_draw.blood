@@ -2,7 +2,7 @@ namespace regent
 
 /// How Chat draws a role, or several of them together: the first that names a colour gives it.
 /// Amber and red are for what needs attention or failed, and nothing else uses them.
-priv fn Preferences.style(p: Preferences, roles: str, bg: terminal.Color) -> terminal.Style {
+pub fn Preferences.style(p: Preferences, roles: str, bg: terminal.Color) -> terminal.Style {
     let style = terminal.Style { fg: .Default, bg, attr: terminal.ATTR_NONE }
     let coloured = false
     for role in roles.split(" ") {
@@ -14,10 +14,14 @@ priv fn Preferences.style(p: Preferences, roles: str, bg: terminal.Color) -> ter
             _ => ()
         }
         if coloured { continue }
+        // The theme gives its own numbers the user's colours. What has a key of its own takes the
+        // terminal's bright blue and cyan instead, so that no other key changes it.
         let (key,fallback): (str,u8) = match role {
-            "accent" | "agent" => (role.clone(),ACCENT)
+            "accent" => (role.clone(),ACCENT)
+            "agent" => (role.clone(),12)
             "link" => (role.clone(),LINK)
-            "human" | "code" | "info" => (role.clone(),INFO)
+            "info" => (role.clone(),INFO)
+            "human" | "code" => (role.clone(),14)
             "file" => ("",LINK)
             "skill" => ("",INFO)
             "muted" | "list" => (role.clone(),MUTED)

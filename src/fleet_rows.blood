@@ -99,8 +99,7 @@ pub fn activity_words(activity: str, dir: str) -> str {
     let tool = activity[0..at].clone()
     // Codex gives a command and its files as they are. Any other text without JSON is a sentence.
     let plain = ["command", "fileChange", "webSearch"].any { known => known == tool }
-    let json = input.starts_with("{") && (input[1..].trim().starts_with("\"") || input[1..].trim().starts_with("}"))
-    if !plain && !json { return activity.clone() }
+    if !plain && !is_object(input) { return activity.clone() }
     let (name, what) = tool_call(tool, input, dir)
     if what.is_empty() { return name }
     let words = [near_path(word) for word in what.split(" ")]

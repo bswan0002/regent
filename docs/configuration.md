@@ -57,7 +57,7 @@ chat_leave = "chat/leave.sh"
 accent = "#5fafff"
 ```
 
-`[tui.colors]` accepts `accent`, `human`, `agent`, `speaker`, `heading`, `code`, `link`, `info`, `muted`, and `selection`, as `#RRGGBB`. `speaker` also sets `human` and `agent` when they are missing. `hover` is the background of the row under the mouse, and of a list over a Chat. `list` is the marks of the lists in a Chat.
+`[tui.colors]` accepts `accent`, `human`, `agent`, `speaker`, `heading`, `code`, `link`, `info`, `muted`, and `selection`, as `#RRGGBB`. `speaker` also sets `human` and `agent` when they are missing. `hover` is the background of the row under the mouse, and of a list over a Chat. `list` is the marks of the lists in a Chat, and follows `muted` when it is missing.
 
 `chat_enter` and `chat_leave` run when you open and close a Chat, for example to change a pane's title. Each has two seconds. They receive JSON on stdin with `event`, `thread`, `project`, `origin`, and `state`. What `chat_enter` prints becomes the `state` of the matching `chat_leave`.
 

@@ -10,7 +10,8 @@ test "a tool call reads as one short line" {
         ("mcp__regent__regent_wait", "{\"command\":[\"npm\",\"test\"]}", "regent_wait", "npm test"),
         ("mcp__github__create_issue", "{\"n\":4}", "github create_issue", ""),
         ("command", "ls -la", "command", "ls -la"),
-        ("Odd", "{broken", "Odd", ""),
+        ("command", "{ echo a; }", "command", "{ echo a; }"),
+        ("Odd", "{\"broken", "Odd", ""),
     ]
     for (tool,input,name,what) in said {
         let (a,b) = tool_call(tool,input,"/w/demo")

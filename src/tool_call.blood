@@ -121,6 +121,14 @@ priv fn relative_to(text: str, dir: str) -> str {
     out
 }
 
+/// Whether this is a JSON object, or the start of one, and not a shell's `{ ls; }`.
+pub fn is_object(text: str) -> bool {
+    let said = text.trim()
+    if !said.starts_with("{") { return false }
+    let rest = said[1..].trim()
+    rest.is_empty() || rest.starts_with("\"") || rest.starts_with("}")
+}
+
 /// A tool call on one line for a person: the tool, and what it does or works on. Never raw JSON.
 pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
     let name = tool.clone()
@@ -131,7 +139,7 @@ pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
         if !name.starts_with(server) { name = "$server $name" }
     }
     let what = ""
-    if !input.trim().starts_with("{") { what = telling_line(input) }
+    if !is_object(input) { what = telling_line(input) }
     else {
         for key in TELLING {
             if input_text(input,key) is .Some((text,whole)) {
