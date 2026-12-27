@@ -38,7 +38,6 @@ case "$*" in
 esac
 """,
     npm="""
-cat package.json package-lock.json > /dev/null
 case "$*" in *--omit=dev*) echo "npm $1" ;; *) echo "npm $1 with tools" ;; esac >> "$RAN"
 rm -rf node_modules; mkdir -p node_modules/.bin node_modules/@anthropic-ai/claude-agent-sdk
 touch node_modules/@anthropic-ai/claude-agent-sdk/LICENSE.md
