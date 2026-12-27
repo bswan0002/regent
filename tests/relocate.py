@@ -1,4 +1,5 @@
 """Two terminal clients and the CLI share one tree. Each uses stable ids."""
+import time
 from scratch import home, read, run, until
 from terminal import Tui
 
@@ -131,7 +132,7 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     left.resize(80,2)
     left.expect("Regent")
     left.send("y")
-    left.pump(.3)
+    time.sleep(.4)  # nothing shows that the key was read at this size
     left.resize(104,24)
     left.expect("Archive twig and the Thread below it?")
     assert not any(read("show",id)["archived"] for id in [leaf,ids["first"],ids["third"]])

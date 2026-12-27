@@ -49,7 +49,7 @@ priv fn App.draw_archive(app: App, mut u: terminal.Screen) {
     paint(mut u, y, "", TEXT, false)
     if app.ruled() { rule(mut u, y, if app.pane() > 0 { app.list_width() } else { 0 }, false, app.ascii) }
     let _ = put_line(mut u, 1, y, app.width, [strong(" ? ", WARN), ink("${app.archive_question(offset(app.width, 6))} ", TEXT)])
-    app.draw_keys(mut u, [hint("y", "archive", 0), hint("n", "keep it", 0)])
+    app.draw_keys(mut u, [hint("y", "archive", 0), hint("n", "keep it", 2)])
 }
 
 /// One box of a menu on the screen, and the items it has room for, from `first`.
@@ -132,7 +132,7 @@ priv fn App.archive_question(app: App, width: u64) -> str {
     let n = app.menu.lines.len()
     let rest = if n == 0 { "?" } else if n == 1 { " and the Thread below it?" } else { " and the $n Threads below it?" }
     if n > 0 && text_cols("Archive ${app.menu.title}$rest") > width { rest = " +$n?" }
-    // The footer says `archive` too.
+    // The footer keeps the verb: `y archive`.
     let verb = if width < 24 { "" } else { "Archive " }
     "$verb${ui.tokens.fit(app.menu.title, offset(width, text_cols(verb) + text_cols(rest)), .Right)}$rest"
 }

@@ -257,7 +257,7 @@ pub fn App.handle_settings(mut app: App, event: terminal.Event) needs { std.sys.
     if event is .Mouse { kind, col, row, button, .. } {
         let (x, y) = (col.to_u64(), row.to_u64())
         app.hover = .Some((x, y))
-        if kind != terminal.MOUSE_PRESS || button != 0 { return }
+        if kind != terminal.MOUSE_PRESS || button != 0 || !app.legible() { return }
         let d = app.settings_view()
         if !d.holds(x, y) { app.settings_key(terminal.KEY_ESCAPE, 0); return }
         if y < d.y() || y >= d.y() + std.num.min(3u64, d.room) { return }

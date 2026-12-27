@@ -272,7 +272,7 @@ test "the question before an archive says how many Threads go, at any width" {
     for (cols, said) in [(178u64, "Archive a-thread-with-a-very-long-name and the Thread below it?"), (30, "Archive a-t"), (30, "+1?"), (24, "+1?"), (14, "a-t… +1?")] {
         let app = overlays(cols, 16)
         app.menu = Panel { kind: "archive", target: "x", title: "a-thread-with-a-very-long-name", lines: ["kid"] }
-        assert row_text(app.screen(), 14, 0, cols).contains(said) && !app.foot().contains("ctrl+p")
+        assert row_text(app.screen(), 14, 0, cols).contains(said) && app.foot().contains("y archive") && !app.foot().contains("ctrl+p")
     }
 }
 

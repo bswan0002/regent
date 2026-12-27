@@ -3,6 +3,7 @@ import json
 import os
 import stat
 import sys
+import time
 from scratch import config, home, read, run, until
 from terminal import Tui
 
@@ -76,6 +77,13 @@ with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor
     assert settings.is_symlink() and stat.S_IMODE(target.stat().st_mode)==0o640
     assert target.read_bytes()==initial.replace(b"'chat'",b'"attach"'),target.read_bytes()
     t.send("j\x1b[D","Select")
+    # A screen with no room to draw them takes no click for them.
+    t.resize(80,2)
+    t.expect("Regent")
+    t.click(30,0)
+    time.sleep(.4)  # nothing shows that the click was read at this size
+    t.resize(104,30)
+    t.expect("Shortcut hints")
     t.click(*t.at("Shortcut hints"))
     t.check(lambda t: setting(t, "Shortcut hints", "Off"))
     assert b"hints = false\r\n" in target.read_bytes()
