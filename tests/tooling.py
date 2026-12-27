@@ -28,7 +28,8 @@ fakes = dict(
 [ "$1" != --version ] || {{ echo "blood {version} (fixture)"; exit; }}
 echo "blood $*" >> "$RAN"
 case "$*" in
-  "pkg fetch") [ -z "$REWRITES" ] || echo changed >> package.lock ;;
+  "pkg fetch --frozen") cmp -s package.lock .blood/fetched || exit 1 ;;
+  "pkg fetch") mkdir -p .blood; cp package.lock .blood/fetched; [ -z "$REWRITES" ] || echo changed >> package.lock ;;
   build*) touch build/regent ;;
   "lint --dead")
     echo "  toml.parse  .blood/pkgs/0/value.blood:1 (5 lines)"; echo "$DEAD"
@@ -65,16 +66,18 @@ ran("scripts/build.sh", "--fast", code=2)
 lock = (copy / "package.lock").read_text()
 ran("scripts/build.sh", code=1, REWRITES="1")
 (copy / "package.lock").write_text(lock)
-fetches = ["blood pkg fetch", "blood pkg fetch --frozen"]
+here = "blood pkg fetch --frozen"
+fetches = [here, "blood pkg fetch", here]
+(copy / ".blood/fetched").unlink()
 assert ran("scripts/build.sh")[0] == [*fetches, "npm ci", "blood build -o build/regent"]
 assert (copy / "build/regent.version").read_text().startswith("0.0.0-local.")
-assert ran("scripts/build.sh", "--dev")[0] == ["blood build --dev -o build/regent"]
+assert ran("scripts/build.sh", "--dev")[0] == [here, "blood build --dev -o build/regent"]
 (copy / "package.lock").write_text(lock + "\n")
-assert ran("scripts/build.sh")[0][:2] == fetches
+assert ran("scripts/build.sh")[0][:3] == fetches
 (copy / "package.lock").write_text(lock)
 ran("scripts/build.sh")
-shutil.rmtree(copy / ".blood/pkgs")
-assert ran("scripts/build.sh")[0][:2] == fetches
+(copy / ".blood/fetched").unlink()
+assert ran("scripts/build.sh")[0][:3] == fetches
 
 # So does a manifest that the lock may not fit, and a lost package. An upgrade's build has its own.
 package = (copy / "package.json").read_text()
@@ -122,9 +125,9 @@ assert "elsewhere from" in ran(*check, code=1)[1]
 (copy / "package.lock").write_text(lock)
 
 # One command finds the tests, wherever they are.
-assert ran("scripts/test.sh")[0] == ["blood test"]
+assert ran("scripts/test.sh")[0] == [here, "blood test"]
 assert ran("scripts/test.sh", "some_flow", "src/some.blood", "a name")[0] == [
-    "blood test src/some.blood", "blood test -k a name", "npm ci", "blood build --dev -o build/regent",
+    here, "blood test src/some.blood", "blood test -k a name", here, "npm ci", "blood build --dev -o build/regent",
     "e2e build/regent some_flow"]
 
 # All of it, from wherever it is called, fails when one part does.

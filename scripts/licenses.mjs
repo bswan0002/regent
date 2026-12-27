@@ -14,7 +14,7 @@ for (const [, name, url] of read("package.lock").matchAll(/^\s*name: "(.*)"\n\s*
   if (url !== "https://github.com/anomalyco/blood.git" && !covered(name)) missing.push(`${name} from ${url}`)
 }
 const blood = `v${read(".blood-version").trim()}`
-if (!covered("Blood") || !sections.get("Blood").split(/[^\w.-]+/).includes(blood)) missing.push(`Blood ${blood}`)
+if (!covered("Blood") || !sections.get("Blood").split(/[\s,]+|\.\s/).includes(blood)) missing.push(`Blood ${blood}`)
 for (const [path, entry] of Object.entries(JSON.parse(read("package-lock.json")).packages)) {
   if (!path || entry.dev || entry.optional) continue
   const dir = new URL(`../${path}/`, import.meta.url)
