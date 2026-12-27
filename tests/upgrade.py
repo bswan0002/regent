@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import time
 from scratch import config, git, home, package_script, read, repo, run
