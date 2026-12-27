@@ -1,6 +1,6 @@
 # Config files
 
-Regent reads TOML files from its config directory, `~/.config/regent-blood`. It reads them on every use, so an edit takes effect on the next command. An unknown key is an error.
+Regent reads TOML files from its config directory, `~/.config/regent`. It reads them on every use, so an edit takes effect on the next command. An unknown key is an error.
 
 | File                                          | What it holds                       | What a mistake in it stops             |
 | --------------------------------------------- | ----------------------------------- | -------------------------------------- |
@@ -72,7 +72,7 @@ In Rex, the command's `REX_BLOCK` is the origin block. Outside Rex, `origin` is 
 
 Commands run in order while you chat. Keep them short. Each gets two seconds and up to 4 KiB per output stream. A failure leaves chat usable. If commands pile up, the TUI skips new pairs and tells you. A forced exit can prevent cleanup.
 
-For example, to zoom a Rex pane and undo just that visit's zoom, save this script as `~/.config/regent-blood/chat-zoom.sh` and make it executable. It runs one Lua script with `rex do` and leaves an existing zoom alone.
+For example, to zoom a Rex pane and undo just that visit's zoom, save this script as `~/.config/regent/chat-zoom.sh` and make it executable. It runs one Lua script with `rex do` and leaves an existing zoom alone.
 
 ```toml
 [tui]
@@ -298,6 +298,8 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | `attach`          | `false`                                                              | Whether a new Thread opens straight in its TUI, as `regent create --attach` does                                                                                                                                                     |
 | `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name                                                                                         |
 | `instructions`    | none                                                                 | Standing instructions, sent with the Thread's first prompt, a Message or one you type                                                                                                                                                |
+| `instructions_file` | none                                                                 | A file that holds the `instructions`. [Set one or the other](#instructions-file)                                                                                                                                                     |
+| `workspace`       | none                                                                 | A [command that makes the Thread's directory](#workspace-command)                                                                                                                                                                    |
 | `parent`          | `creator`                                                            | The parent of a Thread an agent creates from the role without naming one: `creator`, the agent itself, or `none`. With `none`, stopping or archiving the agent leaves the Thread alone. A Thread you create has no parent either way |
 | `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the create doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                                                                               |
 
@@ -318,30 +320,20 @@ The built-in `general` role sets `isolation = "shared"`. A global `general.toml`
 
 A create may override `harness`, `model`, `effort`, `permission_mode`, `isolation`, `layout`, and `attach` on any role, whether you or an agent runs it.
 
-### Markdown roles {#markdown-roles}
+### Instructions in a file {#instructions-file}
 
-A role can also be a Markdown file, in `$REGENT_HOME/roles` (`~/.regent-blood/roles` by default) or in the nearest `.regent/roles` of the project. If both have a file for the role, Regent reads only yours. The text below the settings is the role's `instructions`:
+Long instructions are easier to write as Markdown. Name the file in the role:
 
-```markdown
----
-description: Implements one ticket in its own worktree.
-harness: claude
-model: opus
-isolation: isolated
-reply: creator, human
-args: --add-dir ../shared
-env: EXAMPLE=1
----
-Open a pull request and answer with its URL.
+```toml
+harness = "codex"
+instructions_file = "roles/reviewer.md"
 ```
 
-It takes the keys of a role file except `[hooks]`, with these differences:
+The path is absolute, `~/`, or relative to the config directory. The whole file is text for the agent, so settings in it have no effect. Regent reads it as it reads the role, so an edit reaches the role's existing Threads.
 
-- `args`, `layout`, and `reply` are words with spaces between them. `reply` also takes commas.
-- `args` and `env` stand on their own, without a `[launch]` table. `env` takes one `NAME=value`: write a line for each variable.
-- `workspace` is a shell command that makes the Thread's directory and prints it on its last line. `--isolation` replaces it.
+### A workspace command {#workspace-command}
 
-A TOML role of the same name, global or in the project file, overrides it key by key.
+`workspace` is a shell command that makes the Thread's directory and prints it on its last line. `--isolation` on a create replaces it. For most projects, `isolation = "isolated"` and the project's [`[workspace]`](#workspaces) table are enough.
 
 ## Layouts
 
@@ -405,8 +397,9 @@ An agent's child gets the mode the role says, as yours does, even one broader th
 
 | Variable | Default | What it sets |
 | --- | --- | --- |
-| `REGENT_HOME` | `~/.regent-blood` | Where the [daemon](glossary.md#daemon) keeps its state |
-| `REGENT_CONFIG_DIR` | `$REGENT_HOME/config` if you set `REGENT_HOME`, else `$XDG_CONFIG_HOME/regent-blood`, else `~/.config/regent-blood` | The config directory |
+| `REGENT_STATE_DIR` | `$REGENT_HOME`, else `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the [daemon](glossary.md#daemon) keeps its state. `REGENT_HOME` wins over it |
+| `REGENT_HOME` | none | One directory for the state, with the config directory at `config` in it. Use it for a scratch Regent, and unset `REGENT_CONFIG_DIR`, which an agent's shell has |
+| `REGENT_CONFIG_DIR` | `$REGENT_HOME/config` if you set `REGENT_HOME`, else `$XDG_CONFIG_HOME/regent`, else `~/.config/regent` | The config directory |
 | `REGENT_DAEMON_IDLE_SECONDS` | `600` | How long an idle daemon stays, in seconds. `0` keeps it running |
 | `REGENT_REX` | `rex` on `PATH`, then in `~/.local/bin`, then the CLI inside `~/Applications/Rex.app` or `/Applications/Rex.app` | The Rex program |
 | `REGENT_INSTALL_DIR` | `~/.local/share/regent-blood`, or where the running build is if `regent upgrade` made it | Where `regent upgrade` keeps its builds |

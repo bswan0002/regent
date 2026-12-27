@@ -57,11 +57,12 @@ run("project","add",str(root),"--name","desk")
 proj = config/"projects/desk.toml"
 proj.write_text(proj.read_text() + '\n[roles.reviewer]\nmodel="test"\n')
 (config/"roles").mkdir(exist_ok=True)
-(config/"roles/reviewer.toml").write_text('harness="claude"\n')
-markdown = root/".regent/roles/reviewer.md"
-markdown.parent.mkdir(parents=True)
+markdown = config/"roles/reviewer.md"
+(config/"roles/reviewer.toml").write_text('harness="claude"\ninstructions_file="roles/reviewer.md"\n')
 markdown.write_text("Review it.\n")
 agent = read("new","worker","-r","reviewer",cwd=root)["id"]
+# Regent cannot read it now, and the person can still open it to fix it.
+markdown.write_bytes(b"\xff")
 with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor") as t:
     t.expect("worker")
     assert b"113;154;195" in t.raw, t.raw[:420]
@@ -89,7 +90,7 @@ with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor
     t.send("\x1b","Search")
     t.send("\x1b","Fleet")
     for label,path in [("edit global config",settings),("edit project config",proj),
-                       ("edit role definition",proj),("edit global role",config/"roles/reviewer.toml"),("edit markdown role",markdown),
+                       ("edit role definition",proj),("edit global role",config/"roles/reviewer.toml"),("edit role instructions",markdown),
                        ("edit workspace",root/".regent.toml"),("open config directory",config)]:
         count = 0 if not out.exists() else len(out.read_text().splitlines())
         screens = t.raw.count(b"\x1b[?1049h")
