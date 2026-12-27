@@ -48,9 +48,10 @@ Mail     send ask answer summarize fail cancel requests wait run inbox
 Use regent COMMAND --help for arguments. A built-in wins over regent-<name>
 on PATH. Custom commands receive the remaining arguments and the terminal.
 
-The daemon stores state in $$REGENT_HOME (default ~/.regent-blood). Config is
-under $$REGENT_CONFIG_DIR (default ~/.config/regent-blood, or $$REGENT_HOME/config
-when REGENT_HOME is set). A Thread accepts a name, project:name, :name or id.
+State is in ~/.local/state/regent and config in ~/.config/regent, or under
+$$XDG_STATE_HOME and $$XDG_CONFIG_HOME. REGENT_STATE_DIR and REGENT_CONFIG_DIR
+move one of them. REGENT_HOME moves state, and config to its config directory.
+A Thread accepts a name, project:name, :name or id.
 """
 
 priv const GLOBAL: str = "-h, --help    -v, --version    --wizard    --completions SHELL    --log-level LEVEL"

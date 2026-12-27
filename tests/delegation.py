@@ -103,7 +103,7 @@ subprocess.Popen(request["command"], cwd=request["cwd"], start_new_session=True,
 # The shipped roles name their layouts in the default configuration directory.
 for owner in {home, Path(os.environ["HOME"])}:
     (owner / ".config").mkdir(exist_ok=True)
-    (owner / ".config/regent-blood").symlink_to(config)
+    (owner / ".config/regent").symlink_to(config)
 for name in ("float", "float-minimized"):
     program(config / f"layouts/{name}.sh", pane)
 (config / "config.toml").write_text('[layouts]\ndesk = "layouts/float.sh"\n')

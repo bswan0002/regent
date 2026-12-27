@@ -178,11 +178,20 @@ pub fn plugin_differs(folder: str, root: str) -> str needs { std.sys.Fs } {
     ""
 }
 
-/// Claude loads the plugin of the build at `root`, and not the same files somewhere else.
-pub fn plugin_current(folder: str, root: str) -> bool needs { std.sys.Fs } {
-    let .Ok(real) = try std.sys.Fs.resolve(folder) else { return false }
-    let .Ok(own) = try std.sys.Fs.resolve("$root/plugins/regent") else { return false }
-    real == own
+/// Claude loads the whole plugin of the build at `root`, and will load the next one's: not the same
+/// files somewhere else, nor a managed build past the link that an upgrade moves.
+pub fn plugin_current(folder: str, root: str) -> bool needs { std.sys.Host } {
+    if !plugin_differs(folder, root).is_empty() { return false }
+    let own = "$root/plugins/regent"
+    let market = marketplace_of(root)
+    if market == root { return same_place(folder, own) }
+    // The directory of the link may itself be reached in several ways.
+    folder.ends_with("/current/plugins/regent") && same_place(folder, own) &&
+        same_place("$folder/../../..", "$market/..")
+}
+
+priv fn same_place(a: str, b: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.resolve(a)) is .Ok(x) && (try std.sys.Fs.resolve(b)) is .Ok(y) && x == y
 }
 
 priv fn allowed_channel(raw: str) -> bool {
@@ -241,7 +250,7 @@ priv fn Report.plugin(mut report: Report, data: Machine, projects: Vec<str>) nee
         report.add("claude-plugin", "ok", "Claude reads Regent at $folder")
     } else {
         let file = plugin_differs(folder, root)
-        let what = if file.is_empty() { "which an upgrade of this build does not change" } else { "where $file is missing or not this build's" }
+        let what = if file.is_empty() { "which an upgrade does not change" } else { "where $file is missing or not this build's" }
         report.add("claude-plugin", "warn", "Claude reads Regent at $folder, $what",
             "Run regent init, or claude plugin marketplace add '${marketplace_of(root)}'. Then restart Claude Code.")
     }

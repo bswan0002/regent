@@ -68,8 +68,7 @@ pub fn completed(f: Fleet, response: Response) -> Response {
 priv fn spawn_worker(home: str, job: Job) -> u64 needs { std.sys.Host } fails { std.sys.IoError } {
     let cmd = captured([program()?, "_worker"])
     let env = ["${v.0}=${v.1}" for v in std.sys.Env.vars() if !v.0.starts_with("REGENT_")]
-    env.push("REGENT_HOME=$home")
-    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+    for pair in store_env(home) { env.push(pair.clone()) }
     env.push("REGENT_WORK_ID=${job.id}")
     env.push("REGENT_WORK_KEY=${job.run}")
     cmd.env = .Some(move env)

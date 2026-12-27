@@ -25,9 +25,9 @@ commit = git(source, "rev-parse", "HEAD")
 assert profile.parent == home.parent and home in managed.parents
 
 
-def install(*args, fail=False):
+def install(*args, directory="", fail=False):
     # The agent that installs may belong to the Regent that is replaced.
-    env = dict(os.environ, REGENT_THREAD_ID="0123", REGENT_RUN="4567", REGENT_AGENT="lead")
+    env = dict(os.environ, REGENT_THREAD_ID="0123", REGENT_RUN="4567", REGENT_AGENT="lead", REGENT_INSTALL_DIR=directory)
     done = subprocess.run([scripts / "install.sh", *args], cwd=home, env=env, text=True, capture_output=True, timeout=30)
     assert bool(done.returncode) == fail, done
     return done.stderr if fail else done.stdout
@@ -57,6 +57,51 @@ assert str(live.resolve()) in health(link, "claude-host")["summary"]
 (home / "moved").rename(source)
 subprocess.run([link, "daemon", "stop"], cwd=home, check=True, stdout=subprocess.DEVNULL)
 
+# A home-relative directory means the same to the script as to the program, spaces and all.
+where = home / "elsewhere"
+install(str(where), directory="~/my builds")
+assert Path(os.readlink(where / "regent")) == profile / "my builds/current/regent"
+assert subprocess.check_output([where / "regent", "--version"], text=True, cwd=home).startswith("regent ")
+
+# A command that somebody else installs during the build stays too.
+building = (scripts / "build.sh").read_text()
+(scripts / "build.sh").write_text(building + f"mkdir -p '{home}/raced' && echo mine > '{home}/raced/regent'\n")
+assert "refusing" in install(str(home / "raced"), fail=True)
+assert (home / "raced/regent").read_text() == "mine\n"
+(scripts / "build.sh").write_text(building)
+
+# A directory of something else that also keeps versions is not Regent's.
+foreign = home / "foreign"
+(foreign / "versions").mkdir(parents=True)
+(foreign / "restart.json").write_text("mine")
+foreign.chmod(0o700)
+assert "not Regent's" in install(str(home / "unused"), directory=str(foreign), fail=True)
+assert (foreign / "restart.json").read_text() == "mine" and not (home / "unused/regent").exists()
+
+# Claude at one build's own directory works today, and the next upgrade would not reach it.
+claude = Path(os.environ["CLAUDE_CONFIG_DIR"])
+(claude / "plugins").mkdir(parents=True)
+(claude / "settings.json").write_text(json.dumps(dict(enabledPlugins={"regent@regent": True})))
+(claude / "plugins/installed_plugins.json").write_text(json.dumps(dict(plugins={"regent@regent": [
+    dict(scope="user", installPath=str(claude / "plugins/cache"))]})))
+
+
+def marketplace(path):
+    (claude / "plugins/known_marketplaces.json").write_text(json.dumps(dict(regent=dict(
+        source=dict(source="directory", path=str(path)), installLocation=str(path)))))
+
+
+marketplace(live.resolve())
+pinned = health(link, "claude-plugin")
+assert pinned["status"] == "warn" and f"{live}'" in pinned["fix"], pinned
+marketplace(live)
+assert health(link, "claude-plugin")["status"] == "ok"
+part = live / "plugins/regent/.mcp.json"
+part.rename(home / "part")
+assert ".mcp.json" in health(link, "claude-plugin")["summary"]
+(home / "part").rename(part)
+subprocess.run([link, "daemon", "stop"], cwd=home, check=True, stdout=subprocess.DEVNULL)
+
 # Another program with that name stays, and nothing is built first.
 (source / "built").unlink()
 for path in (home / "other", home / "linked"):
@@ -73,7 +118,7 @@ link.unlink()
 node = "versions/83eeed60ff73/lib/node_modules/regent"
 old = managed / node
 (old / "bin").mkdir(parents=True)
-(old / "bin/regent.js").write_text("node")
+(old / "bin/regent.js").write_text("#!/bin/sh\necho node\n")
 (managed / "versions/83eeed60ff73/.install-complete").write_text("8"*40 + "\n")
 (managed / "source.git").mkdir()
 shutil.copytree(Path(__file__).resolve().parents[1] / ".claude-plugin", old / ".claude-plugin")
@@ -81,16 +126,15 @@ shutil.copytree(Path(__file__).resolve().parents[1] / ".claude-plugin", old / ".
 (old / "plugins/regent/hooks/launch.sh").write_text("exec node channel")
 live.symlink_to(node)
 link.symlink_to(live / "bin/regent.js")
-claude = Path(os.environ["CLAUDE_CONFIG_DIR"])
-(claude / "plugins").mkdir(parents=True)
-(claude / "settings.json").write_text(json.dumps(dict(enabledPlugins={"regent@regent": True})))
-(claude / "plugins/installed_plugins.json").write_text(json.dumps(dict(plugins={"regent@regent": [
-    dict(scope="user", installPath=str(claude / "plugins/cache"))]})))
-(claude / "plugins/known_marketplaces.json").write_text(json.dumps(dict(regent=dict(
-    source=dict(source="directory", path=str(live)), installLocation=str(live)))))
 stale = health(cli, "claude-plugin")
 assert stale["status"] == "warn" and "band.tsx" not in stale["summary"] and str(live) in stale["summary"], stale
 assert "earlier Regent" in health(cli, "install")["summary"], health(cli, "install")
+
+# An upgrade of the Node Regent locks with its pid. This one says the same to it.
+lock = managed / "upgrade.lock"
+lock.write_text(f"{os.getpid()}\n")
+assert "another upgrade" in install(fail=True) and os.readlink(live) == node
+lock.write_text("99999999\n")
 
 # A build that cannot start puts the Node one back.
 (scripts / "package.sh").write_text(package_script() + "printf '#!/bin/sh\\nexit 2\\n' > \"$1/regent\"\n")
@@ -101,7 +145,13 @@ git(source, "reset", "--hard", commit)
 
 said = install()
 installed(link)
-assert f"ln -sfn {node} {managed}/current" in said, said
+assert lock.read_text().strip().isdigit() and lock.read_text() != "99999999\n"
+# The way back that it prints works, and so does coming here again.
+back = said.split("Go back with:\n")[1].split("\nInstalled")[0]
+subprocess.run(["sh", "-ec", back], cwd=home, check=True, env=dict(os.environ, PATH=f"{link.parent}:{os.environ['PATH']}"))
+assert link.read_text() == "#!/bin/sh\necho node\n" and os.readlink(live) == node
+install()
+installed(link)
 # Claude followed the link: its plugin is this build's, and Regent ran no Claude command.
 assert health(link, "claude-plugin")["status"] == "ok", health(link, "claude-plugin")
 subprocess.run([link, "daemon", "stop"], cwd=home, check=True, stdout=subprocess.DEVNULL)

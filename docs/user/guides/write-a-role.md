@@ -4,7 +4,7 @@ Capture how a kind of agent should work, so that you and your agents can start o
 
 ## 1. Create the role file
 
-A global role is one file in the `roles` directory of Regent's config directory. Every [project](../reference/glossary.md#project) sees it. Create `~/.config/regent-blood/roles/reviewer.toml`:
+A global role is one file in the `roles` directory of Regent's config directory. Every [project](../reference/glossary.md#project) sees it. Create `~/.config/regent/roles/reviewer.toml`:
 
 ```toml
 description = "Reviews a change and reports problems. Edits nothing."
@@ -70,13 +70,13 @@ general (default)
   …
 
 reviewer: Reviews a change and reports problems. Edits nothing.
-  harness          claude                    global (/Users/you/.config/regent-blood/roles/reviewer.toml)
-  model            opus                      global (/Users/you/.config/regent-blood/roles/reviewer.toml)
-  effort           high                      global (/Users/you/.config/regent-blood/roles/reviewer.toml)
-  permission_mode  manual                    global (/Users/you/.config/regent-blood/roles/reviewer.toml)
-  isolation        shared                    global (/Users/you/.config/regent-blood/roles/reviewer.toml)
+  harness          claude                    global (/Users/you/.config/regent/roles/reviewer.toml)
+  model            opus                      global (/Users/you/.config/regent/roles/reviewer.toml)
+  effort           high                      global (/Users/you/.config/regent/roles/reviewer.toml)
+  permission_mode  manual                    global (/Users/you/.config/regent/roles/reviewer.toml)
+  isolation        shared                    global (/Users/you/.config/regent/roles/reviewer.toml)
   layout           (the project's)           -
-  instructions     "Review the change you are given. Read the code and run the t"…  global (/Users/you/.config/regent-blood/roles/reviewer.toml)
+  instructions     "Review the change you are given. Read the code and run the t"…  global (/Users/you/.config/regent/roles/reviewer.toml)
 ```
 
 Each line shows a field, its value, and the file it came from. A field in parentheses is one the role leaves out.
@@ -85,14 +85,14 @@ If the role has a mistake, `regent roles` lists it under `Disabled:` with the fi
 
 ```text
 Disabled:
-  reviewer: /Users/you/.config/regent-blood/roles/reviewer.toml.permission_mode: choose from auto manual acceptEdits plan dontAsk bypassPermissions
+  reviewer: /Users/you/.config/regent/roles/reviewer.toml.permission_mode: choose from auto manual acceptEdits plan dontAsk bypassPermissions
 ```
 
 Fix the file and run `regent roles` again. Regent reads role files on every use, so you never restart anything.
 
 ## 5. Change it for one project
 
-To change a field for one project only, add a `[roles.reviewer]` table to that project's file, `~/.config/regent-blood/projects/<name>.toml`:
+To change a field for one project only, add a `[roles.reviewer]` table to that project's file, `~/.config/regent/projects/<name>.toml`:
 
 ```toml
 [roles.reviewer]

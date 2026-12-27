@@ -16,7 +16,7 @@ npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
 Then [set up your first project](/get-started/first-thread) with `regent init`. If you use Claude Code, it also installs Regent's plugin for it.
 
 ::: warning If you used version 0.12 or earlier
-Run the earlier version's `regent daemon stop` first. This version replaces the earlier `regent` command and starts fresh. It doesn't read the earlier version's Threads or settings, and leaves both where they are.
+Run the earlier version's `regent daemon stop` first. This version replaces the earlier `regent` command and reads the same settings. It starts with no Threads, and leaves the earlier ones where they are.
 :::
 
 ## Upgrade
@@ -65,7 +65,7 @@ npm uninstall -g regent
 
 If you ran `regent upgrade`, run `regent uninstall --yes` before the last command. It removes the builds. Then delete the `regent` link you made to them.
 
-Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.regent-blood` and `~/.config/regent-blood`, or the directories you set in `REGENT_HOME` and `REGENT_CONFIG_DIR`.
+Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.local/state/regent` and `~/.config/regent`, or the directories you set in `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR`.
 
 ## Work on Regent itself
 

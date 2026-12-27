@@ -5,6 +5,7 @@ namespace regent
 // The Node Regent, up to 0.12, kept its builds in the same directory. They stay,
 // as going back to it is only a change of the link.
 priv const NODE_ROOT: str = "/lib/node_modules/regent"
+priv const INSTALL_MARK: str = ".regent-install"
 priv const DEFAULT_REPO: str = "https://github.com/bswan0002/regent.git"
 
 @derive(std.Json)
@@ -66,10 +67,25 @@ priv fn owned_dir(dir: str, create: bool) needs { std.sys.Fs } fails { Fault, st
     }
     let st = std.sys.Fs.lstat(dir)?
     if !(st.kind is .Dir) || st.mode & 0o022 != 0 { fail Fault { text: "refusing an unsafe install directory $dir" } }
+    let mark = "$dir/$INSTALL_MARK"
+    let node: Option<Live> = try live_build(dir)
+    if create && !std.sys.Fs.exists(mark)? && (std.sys.Fs.list(dir)?.is_empty() || (node is .Some(live) && live.node())) {
+        std.sys.Fs.close(std.sys.Fs.open(mark, .CreateNew)?)?
+    }
+    if !((try std.sys.Fs.lstat(mark)) is .Ok(file) && file.kind is .File) { fail Fault { text: "$dir is not Regent's: it has other files and no $INSTALL_MARK" } }
     let versions = "$dir/versions"
-    if create && std.sys.Fs.list(dir)?.is_empty() { std.sys.Fs.create_dir_mode(versions, 0o700)? }
-    let .Ok(builds) = try std.sys.Fs.lstat(versions) else { fail Fault { text: "$dir holds something other than Regent's builds" } }
-    if !(builds.kind is .Dir) { fail Fault { text: "expected a real directory at $versions" } }
+    if create && !std.sys.Fs.exists(versions)? { std.sys.Fs.create_dir_mode(versions, 0o700)? }
+    if !(std.sys.Fs.lstat(versions)?.kind is .Dir) { fail Fault { text: "expected a real directory at $versions" } }
+}
+
+/// The Node Regent holds this file by the pids in it, and gives way to a live one. Say ours there too.
+priv fn claim_lock(path: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    for word in small_file(path, 256).split("\n") {
+        let pid = std.num.parse_u64(word.trim()) ?? 0
+        if pid == 0 || pid > 0x7fffffff { continue }
+        if (try std.sys.Process.kill(pid, 0)) is .Ok(_) { fail Fault { text: "another upgrade is running as process $pid, from $path" } }
+    }
+    std.sys.write_text(path, "${std.sys.Process.pid()}\n")?
 }
 
 /// What `current` names. The Node Regent's builds have a short id and a path below it.
@@ -166,7 +182,7 @@ priv fn build_version(tmp: str, dir: str, repo: str, ref: str, mut out: Upgrade)
     env.push("REGENT_HOME=$tmp/check")
     let _ = run_script(Script { cwd: src, args: ["/bin/sh", "scripts/package.sh", dest.clone()], env, timeout_ms: 900000, limit: 4194304 })?
     if !(std.sys.Fs.lstat(dest)?.kind is .Dir) { fail Fault { text: "missing build output" } }
-    for file in ["regent", "regent.version", "adapters/claude.mjs", "adapters/pi.ts", ".claude-plugin/marketplace.json", "plugins/regent/hooks/launch.sh"] {
+    for file in ["regent", "regent.version", "adapters/claude.mjs", "adapters/pi.ts", ".claude-plugin/marketplace.json", "plugins/regent/.mcp.json", "plugins/regent/hooks/launch.sh"] {
         if !(std.sys.Fs.lstat("$dest/$file")?.kind is .File) { fail Fault { text: "build did not produce $file" } }
     }
     std.sys.Fs.write_atomic("$dest/.install-complete", out.to)?
@@ -294,6 +310,7 @@ pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std
         std.sys.IoError { kind: .WouldBlock, .. } => fail Fault { text: "another upgrade is running" }
         _ => ?
     }
+    claim_lock("$dir/upgrade.lock")?
     let current = live_build(dir)?
     if remove { return uninstall(home, dir, current, json)? }
     let repo = args.get("--repo") ?? DEFAULT_REPO
@@ -329,7 +346,7 @@ pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std
         if !out.skipped.is_empty() { say(out.skipped)? }
         if !out.error.is_empty() { std.sys.Stdio.eprintln(out.error) }
         if out.reverted { say("Restored ${current.id}")? }
-        else if current.node() { say("Kept the earlier Regent. Go back with ln -sfn ${current.link} $dir/current")? }
+        else if current.node() { say("Kept the earlier Regent in $dir/${current.link}")? }
         else if !current.id.is_empty() && out.to != current.id { say("Rollback with regent upgrade ${current.id}")? }
     }
     if out.error.is_empty() { 0 } else { 1 }
