@@ -23,6 +23,9 @@ jobs:
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      # Where Blood keeps the build's store. Empty is its default, which a new checkout never reuses.
+      BLOOD_DB: ${{ matrix.part == 'e2e' && '/home/runner/.cache/blood-store' || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       # What Blood fetched and compiled, which it stores by the hash of what went in. A branch saves it
@@ -38,16 +41,17 @@ jobs:
         with:
           path: &blood |
             ~/.cache/blood
-            ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
+            ${{ env.BLOOD_DB }}
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
           restore-keys: ${{ steps.key.outputs.key }}
       # Start from nothing after a restore that broke off, as Blood refuses half a store. A branch also
       # does at 800 MB: its cache starts at 480, and a large change adds 20 to 80.
       - run: |
-          size=$(du -scm ~/.cache/blood .blood/store-main 2> /dev/null | tail -n 1 | cut -f 1)
+          rm -rf ~/.cache/blood/v1/ws # The store of the checkout that saved this.
+          size=$(du -scm ~/.cache/blood ~/.cache/blood-store 2> /dev/null | tail -n 1 | cut -f 1)
           if [ -z "${{ steps.cache.outputs.cache-matched-key }}" ] ||
             { [ "${{ github.event_name }}" = push ] && [ "$size" -ge 800 ]; }; then
-            rm -rf ~/.cache/blood .blood/store-main
+            rm -rf ~/.cache/blood ~/.cache/blood-store
           fi
       - run: scripts/check.sh ${{ matrix.part }}
         env:
