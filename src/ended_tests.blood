@@ -131,7 +131,8 @@ test "a steer that a stop cancelled stays cancelled while its host closes" {
         f.pulse("a", Pulse { ack: 2, number: 3, op: "final", id: f.message(first)?.receipt, text: "done" })?
         f.pulse("a", Pulse { ack: 2, number: 4, op: "gone" })?
         assert f.message(note)?.state is .Cancelled && f.message(first)?.state is .Cancelled
-        f.typed(mut f.agent("a")?)?
+        let a = f.agent("a")?
+        f.typed(mut a)?
         assert f.claim("a")?.is_empty()
     }
 }
