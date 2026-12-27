@@ -129,8 +129,8 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     left.send("X","Archive leaf?")
     run("set",ids["third"],"--parent",leaf)
     left.send("yy","Archive leaf and the Thread below it?")
-    left.send("n")
-    left.check(lambda t: "Archive leaf" not in t.text)
+    # What is typed until just after a changed question is drawn is dropped, so `n` may need another press.
+    left.check(lambda t: left.send("n") or "Archive leaf" not in t.text)
     left.send("X","Archive leaf and the Thread below it?")
     # Another one in its place is another question, though it reads the same.
     run("set",ids["third"],"--no-parent")
