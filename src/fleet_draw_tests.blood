@@ -115,6 +115,15 @@ test "a working Thread says what it does in words, whole or cut with a mark befo
     rows[3].activity = "Bash {\"command\":\"${"run the whole suite again and ".repeat(7)}…"
     assert activity_words(rows[1].activity, "/work") == "Bash: grep -rn needle …/src/parser.ts /etc/hosts"
     assert activity_words("Working on {braces}", "/") == "Working on {braces}" && activity_words("mcp__regent__regent_threads {}", "/") == "regent_threads"
+    // What each harness really sends: Codex's plain text, spaced JSON, and an input cut in a path.
+    assert activity_words("command cd /work && cat /Users/someone/Dev/project/a.ts /work/b.ts", "/work") == "command: cat …/project/a.ts b.ts"
+    assert activity_words("fileChange /work/src/a.ts, /Users/someone/Dev/project/b.ts", "/work") == "fileChange: src/a.ts, …/project/b.ts"
+    assert activity_words("Read { \"file_path\": \"/work/src/a\" }", "/work") == "Read: src/a"
+    assert activity_words("Read {\"file_path\":\"/Users/someone/Dev/project/src/partial…", "/work") == "Read: …/src/partial…"
+    assert activity_words("Bash {\"command\":\"echo hello…", "/work") == "Bash: echo hello…"
+    // Only a path in the Thread's own directory is relative to it.
+    assert activity_words("Read {\"file_path\":\"/tmp/work/notes.txt\"}", "/work") == "Read: /tmp/work/notes.txt"
+    assert activity_words("Bash {\"command\":\"diff é/work/a --to=/work/b\"}", "/work") == "Bash: diff é/work/a --to=b"
     for width in [60u64, 100, 178] {
         let app = view(rows, width, 24)
         let u = app.screen()

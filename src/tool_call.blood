@@ -103,6 +103,21 @@ priv fn telling_line(text: str) -> str {
     ""
 }
 
+/// The text with the paths in `dir` relative to it. A longer path that only holds the same words stays.
+priv fn relative_to(text: str, dir: str) -> str {
+    if dir.is_empty() { return text.clone() }
+    let prefix = "$dir/"
+    let out = ""
+    let from = 0u64
+    while (try text.find_from(prefix,from)) is .Ok(at) {
+        let starts = at == 0 || std.bytes.of_str(" \t\"'`=:,;(<>|&").contains(text.byte(at-1))
+        out.push(text[from..if starts { at } else { at+prefix.len() }])
+        from = at+prefix.len()
+    }
+    out.push(text[from..])
+    out
+}
+
 /// A tool call on one line for a person: the tool, and what it does or works on. Never raw JSON.
 pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
     let name = tool.clone()
@@ -116,10 +131,12 @@ pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
     if !input.trim().starts_with("{") { what = telling_line(input) }
     else {
         for key in TELLING {
-            if input_text(input,key) is .Some((text,_)) { what = telling_line(text) }
+            if input_text(input,key) is .Some((text,whole)) {
+                what = telling_line(text)
+                if !whole && !what.is_empty() { what.push("…") }
+            }
             if !what.is_empty() { break }
         }
     }
-    if !dir.is_empty() { what = what.replace("$dir/","") }
-    (name,what)
+    (name,relative_to(what,dir))
 }
