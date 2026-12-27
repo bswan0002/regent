@@ -252,9 +252,9 @@ priv fn App.reason(app: App, id: str) -> str {
 }
 
 /// One content row of the list: a group's title, a blank row, or a match.
-pub struct PaletteLine {
-    pub title: str = ""
-    pub choice: Option<Choice> = .None
+priv struct PaletteLine {
+    title: str = ""
+    choice: Option<Choice> = .None
 }
 
 /// What Enter or a click does.
@@ -272,11 +272,11 @@ pub struct PalettePlan {
     /// Offers the new results, at the right of the query. No row of the list ever moves for them.
     pub offer: str
     /// The list from its first visible line, and the row of that line.
-    pub lines: Vec<PaletteLine> = []
-    pub from: u64
-    /// The rows the list has. None on a screen of one row.
-    pub room: u64
-    pub footer: Option<u64>
+    priv lines: Vec<PaletteLine> = []
+    priv from: u64
+    /// The rows that the list has.
+    priv room: u64
+    priv footer: Option<u64>
     /// The row of the selection, when that is in sight.
     pub chosen: Option<u64> = .None
 }
@@ -288,10 +288,12 @@ pub fn Palette.plan(p: Palette, cols: u64, rows: u64) -> PalettePlan {
     let footer: Option<u64> = if d.height >= 7 { .Some(d.room - 1) } else { .None }
     let from = if gap { 2u64 } else { 1u64 }
     let below = if roomy { 2u64 } else if footer.is_some() { 1u64 } else { 0u64 }
-    let room = offset(d.room, from + below)
+    // In fewer columns no name can be told from another, so there is no list to choose from.
+    let room = if d.inner < 8 { 0u64 } else { offset(d.room, from + below) }
     // Each line of the whole list: a title, or the index of a match.
     let all: Vec<(str, Option<u64>)> = []
-    let at = 0u64
+    // While the offer is selected, the first match is in sight.
+    let at = 1u64
     for i in 0..p.matches.len() {
         if i == 0 || p.matches[i].group != p.matches[i - 1].group {
             if i > 0 && roomy { all.push(("", .None)) }
@@ -307,7 +309,10 @@ pub fn Palette.plan(p: Palette, cols: u64, rows: u64) -> PalettePlan {
     let v = PalettePlan { dialog: d, offer, from, room, footer }
     if p.at is .None && !v.offer.is_empty() { v.chosen = .Some(0) }
     let first = std.num.min(offset(at, room / 2), offset(all.len(), room))
-    for (title, match_at) in all.slice(first, std.num.min(all.len(), first + room)) {
+    let last = std.num.min(all.len(), first + room)
+    // A title at the end would have no result under it.
+    while last > first && all[last - 1].1 is .None { last -= 1 }
+    for (title, match_at) in all.slice(first, last) {
         if match_at.is_some() && match_at == p.at { v.chosen = .Some(from + v.lines.len()) }
         v.lines.push(PaletteLine { title: title.clone(), choice: if match_at is .Some(i) { .Some(p.matches[i].clone()) } else { .None } })
     }
@@ -335,9 +340,10 @@ pub fn PalettePlan.hit(v: PalettePlan, x: u64, y: u64) -> Option<u64> {
     if x < from || x >= to || v.pick(row).is_none() { .None } else { .Some(row) }
 }
 
-/// The plan of what is on the screen now, or none when the palette is not.
+/// The palette as the next frame shows it. None while it is not open or not drawn, and after a
+/// resize until the first frame at the new size.
 pub fn App.palette_plan(app: App) -> Option<PalettePlan> {
-    if app.menu.kind != "palette" || !app.legible() { .None } else { .Some(app.palette.plan(app.width, app.lines)) }
+    if app.menu.kind != "palette" || app.resized || !app.legible() { .None } else { .Some(app.palette.plan(app.width, app.lines)) }
 }
 
 pub fn App.draw_palette(app: App, mut u: terminal.Screen) {
@@ -428,20 +434,17 @@ priv fn App.choose(mut app: App, pick: Pick) needs { std.sys.Host } fails { std.
 pub fn App.palette_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
     if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) { app.menu = Panel {}; return }
     if code == terminal.KEY_TAB { app.palette.all = !app.palette.all; app.palette.search(); return }
-    // A key answers to the keys before it, drawn or not: a name and Enter may come in one read.
-    let .Some(v) = app.palette_plan() else { return }
-    if code == terminal.KEY_ENTER && mods == 0 {
-        if v.chosen is .Some(row) && v.pick(row) is .Some(pick) { app.choose(pick)? }
-        return
-    }
-    if code == terminal.KEY_UP { app.palette.step(v, 1, true) }
-    else if code == terminal.KEY_DOWN { app.palette.step(v, 1, false) }
-    else if code == terminal.KEY_PAGE_UP { app.palette.step(v, v.room, true) }
-    else if code == terminal.KEY_PAGE_DOWN { app.palette.step(v, v.room, false) }
-    else {
+    let enter = code == terminal.KEY_ENTER && mods == 0
+    let up = code == terminal.KEY_UP || code == terminal.KEY_PAGE_UP
+    if !enter && !up && code != terminal.KEY_DOWN && code != terminal.KEY_PAGE_DOWN {
         app.palette.query.edit(code, mods, false)
         app.palette.search()
+        return
     }
+    // A key answers to the keys before it, drawn or not: a name and Enter may come in one read.
+    let .Some(v) = app.palette_plan() else { return }
+    if !enter { app.palette.step(v, if code == terminal.KEY_UP || code == terminal.KEY_DOWN { 1 } else { v.room }, up) }
+    else if v.chosen is .Some(row) && v.pick(row) is .Some(pick) { app.choose(pick)? }
 }
 
 /// New results are offered above the list, so going up from the first match reaches them.
@@ -457,7 +460,8 @@ priv fn Palette.step(mut p: Palette, v: PalettePlan, by: u64, up: bool) {
 }
 
 pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    if (kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN) && app.palette_plan() is .Some(v) { app.palette.step(v, 1, kind == terminal.MOUSE_SCROLL_UP) }
+    let .Some(next) = app.palette_plan() else { return }
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { app.palette.step(next, 1, kind == terminal.MOUSE_SCROLL_UP) }
     if kind != terminal.MOUSE_PRESS || button != 0 { return }
     let .Some(v) = app.palette.shown else { return }
     if !v.dialog.holds(x, y) { app.menu = Panel {}; return }
