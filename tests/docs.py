@@ -1,7 +1,8 @@
 """python3 tests/docs.py build/regent     Checks docs/commands.md against the binary's own help.
 
 Every command and option in the help needs its place in the reference, and the reverse. Links in the
-user docs must lead somewhere. Help never opens a home or starts a daemon."""
+docs, AGENTS.md and our own skills must lead somewhere, and Claude Code must see every skill. Help never
+opens a home or starts a daemon."""
 import os, re, subprocess, sys
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +45,10 @@ def anchors(path):
 
 
 pages = ["README.md"] + sorted(f"docs/{p}" for p in os.listdir(os.path.join(root, "docs")) if p.endswith(".md"))
+# Blood's skill is a copy, and names files of its own repository.
+found = {d: set(os.listdir(os.path.join(root, d, "skills"))) for d in (".agents", ".claude")}
+problems += [f"{s}: a skill must be in .agents/skills and linked from .claude/skills" for s in sorted(found[".agents"] ^ found[".claude"])]
+pages += ["AGENTS.md"] + [f".claude/skills/{s}/SKILL.md" for s in sorted(found[".agents"] & found[".claude"] - {"blood"})]
 for page in pages:
     for link in re.findall(r"\]\(([^)\s]+)\)", text(page)):
         if re.match(r"\w+:", link):
