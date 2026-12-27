@@ -47,7 +47,7 @@ export default function (pi) {
     child.stdout.setEncoding("utf8").on("data", (chunk) => (out += chunk));
     child.stdin.on("error", () => {});
     child.stdin.end(input);
-    const done = new Promise((resolve) => {
+    const done = new Promise<string>((resolve) => {
       child.on("error", () => resolve(""));
       child.on("close", () => resolve(out));
     });

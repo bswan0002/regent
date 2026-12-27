@@ -1,12 +1,12 @@
 #!/bin/sh
-# Puts the pinned Blood compiler in $BLOOD_ROOT (default: .blood/toolchain here) and prints its path.
+# Puts the pinned Blood compiler in $BLOOD_ROOT (default: a cache for every checkout) and prints its path.
 # A `blood` of that version on PATH is used as it is. The archive must match the checksum below.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 version=$(cat "$here/.blood-version")
 if [ "$(blood --version 2> /dev/null | grep -o '[0-9][0-9.]*' | head -n 1)" = "$version" ]; then command -v blood; exit; fi
 
-root=${BLOOD_ROOT:-$here/.blood/toolchain}/$version
+root=${BLOOD_ROOT:-$("$here/scripts/cache.sh")/blood}/$version
 if [ -x "$root/blood" ]; then echo "$root/blood"; exit; fi
 case $(uname -sm) in
   "Darwin arm64") host=macos-arm64 sum=092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7 ;;
@@ -22,5 +22,6 @@ if command -v sha256sum > /dev/null; then got=$(sha256sum "$tmp/blood.tar.gz"); 
 if [ "${got%% *}" != "$sum" ]; then echo "Blood's archive does not match its checksum" >&2; exit 1; fi
 mkdir "$tmp/blood"
 tar -xzf "$tmp/blood.tar.gz" -C "$tmp/blood"
-mv "$tmp/blood" "$root"
+# Another checkout may have been quicker. Then this fails, as its `blood` is in the way.
+mv "$tmp/blood" "$root" 2> /dev/null || [ -x "$root/blood" ]
 echo "$root/blood"

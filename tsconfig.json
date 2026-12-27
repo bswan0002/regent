@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "module": "nodenext",
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "strict": false,
+    "target": "esnext",
+    "types": ["node"]
+  },
+  "include": ["adapters", "scripts/*.mjs"]
+}

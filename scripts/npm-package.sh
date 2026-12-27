@@ -40,7 +40,7 @@ if [ -n "$program" ]; then
   stamp "$host"
 else
   ZIG=$(scripts/zig.sh)
-  export ZIG ZIG_GLOBAL_CACHE_DIR="$PWD/.blood/zig/cache"
+  export ZIG ZIG_GLOBAL_CACHE_DIR="${ZIG%/*/*/*}/cache"
   scripts/dependencies.sh
   for pair in darwin-arm64=arm64-apple-macosx15.0 linux-x64=x86_64-unknown-linux-gnu linux-arm64=aarch64-unknown-linux-gnu; do
     mkdir "$package/${pair%%=*}"

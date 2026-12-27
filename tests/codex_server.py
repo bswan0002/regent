@@ -2,7 +2,8 @@
 
 The test appends JSON lines to `$CODEX_HOME/say`: {"send": MESSAGE} goes to the
 client as it is, and {"answer": METHOD, ...} changes how that request is answered,
-where {"hold": true} leaves it unanswered and "then" is the answer to later ones. Every message from the client is a line
+where {"hold": true} leaves it unanswered and "then" is the answer to later ones. {"pause": SECONDS} says nothing for
+a while. Every message from the client is a line
 in `$CODEX_HOME/heard`. `$CODEX_HOME/told` is how much of `say` it has carried out.
 """
 import base64
@@ -84,7 +85,9 @@ def serve(path):
             while (line := lines.readline()).endswith("\n"):
                 said = lines.tell()
                 order = json.loads(line)
-                if "send" in order:
+                if "pause" in order:
+                    time.sleep(order["pause"])
+                elif "send" in order:
                     client.sendall(frame(json.dumps(order["send"])))
                 else:
                     answers[order.pop("answer")] = order

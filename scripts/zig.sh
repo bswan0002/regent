@@ -1,8 +1,8 @@
 #!/bin/sh
-# Puts a pinned Zig in .blood/zig and prints its path. scripts/link.sh links with it.
+# Puts a pinned Zig in the cache of scripts/cache.sh and prints its path. scripts/link.sh links with it.
 set -eu
 version=0.17.1
-root=$(cd "$(dirname "$0")/.." && pwd)/.blood/zig/$version
+root=$("$(dirname "$0")/cache.sh")/zig/$version
 if [ -x "$root/ziglang/zig" ]; then echo "$root/ziglang/zig"; exit; fi
 # From PyPI, which asks no one to mirror it for CI.
 case $(uname -sm) in
@@ -18,6 +18,7 @@ trap 'rm -rf "$tmp"' EXIT
 curl -fsSL "https://files.pythonhosted.org/packages/$url" -o "$tmp/zig.zip"
 if command -v sha256sum > /dev/null; then got=$(sha256sum "$tmp/zig.zip"); else got=$(shasum -a 256 "$tmp/zig.zip"); fi
 if [ "${got%% *}" != "$sum" ]; then echo "Zig's archive does not match its checksum" >&2; exit 1; fi
-unzip -q "$tmp/zig.zip" -d "$tmp/zig"
-mv "$tmp/zig" "$root"
+unzip -q "$tmp/zig.zip" -d "$tmp/ziglang"
+# Another checkout may have been quicker. Then this fails, as its `ziglang` is in the way.
+mv "$tmp/ziglang" "$root" 2> /dev/null || [ -x "$root/ziglang/zig" ]
 echo "$root/ziglang/zig"

@@ -1,9 +1,10 @@
 #!/bin/sh
-# Blood's --frozen verifies cached provenance receipts. A clean runner
-# needs the ordinary fetch first. Never build with a rewritten lockfile.
+# Fetches the Blood packages of package.lock, unless they are here. --frozen only verifies them, so
+# a new checkout needs the ordinary fetch first. Never build with a rewritten lockfile.
 set -eu
 cd "$(dirname "$0")/.."
 blood=$(scripts/blood.sh)
+if "$blood" pkg fetch --frozen > /dev/null 2>&1; then exit; fi
 saved=$(mktemp "${TMPDIR:-/tmp}/regent-lock.XXXXXX")
 trap 'rm -f "$saved"' EXIT
 cp package.lock "$saved"
