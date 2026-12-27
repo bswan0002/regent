@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from scratch import home
+from scratch import gone, home, until
 
 script = Path(__file__).resolve().parents[1] / "scripts/land.sh"
 bin_dir = home / "bin"
@@ -25,22 +25,21 @@ def out(value):
 if args[:3] == ["pr", "view", "7"]:
     out(pr)
 elif args[:2] == ["api", "--paginate"]:
-    assert args[2] == "repos/{owner}/{repo}/pulls/7/files", args
+    assert args[2:] == ["--slurp", "repos/{owner}/{repo}/pulls/7/files"], args
     assert pr["state"] == "MERGED"
     if pr["files"] == "hang":
-        import time
-        time.sleep(60)
+        # A child of gh that lives on keeps its output open.
+        child = subprocess.Popen(["/bin/sleep", "60"])
+        (home / "child").write_text(str(child.pid))
+        child.wait()
     if pr["files"] == "error":
         sys.exit("HTTP 502")
-    # gh runs the filter on each page.
-    for page in pr["files"]:
-        subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps(page), text=True, check=True)
+    print(json.dumps(pr["files"]))
 elif args[:2] == ["pr", "list"]:
     if pr["others"] == "error":
         sys.exit("HTTP 502")
     fields = args[args.index("--json") + 1].split(",")
-    others = [{k: other[k] for k in fields} for other in pr["others"]]
-    subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps(others), text=True, check=True)
+    print(json.dumps([{k: other[k] for k in fields} for other in pr["others"]]))
 elif args[0] == "api":
     assert args[1] == "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=tested", args
     pr["polls"] += 1
@@ -130,19 +129,28 @@ def other(number, *paths, total=None):
                 files=[dict(path=path) for path in paths])
 
 
-files = [[dict(filename="src/a.blood"), dict(filename='odd "\\(1)", name')], [dict(filename="new", previous_filename="old")]]
+files = [[dict(filename="src/a.blood"), dict(filename="b\n  #1 c")], [dict(filename="new", previous_filename="old")]]
 for start in ([passed], []):
     code, said, *_ = land(*start, **({} if start else merged), files=files, others=[
-        other(7, "src/a.blood"), other(8, "src/a.blood.md", "a.blood"), other(9, "README.md", "src/a.blood"),
-        other(10, "old", 'odd "\\(1)", name'), other(11, "x", total=101)])
+        other(7, "src/a.blood"), other(8, "src/a.blood.md", "a.blood", "b"), other(9, "README.md", "src/a.blood", total=101),
+        other(10, "old", "b\n  #1 c"), other(11, "x", total=101)])
     assert code == 0 and said.splitlines() == [
         "merged squashed", "open pull requests that change the same files:", "  #9 branch-9: src/a.blood",
-        '  #10 branch-10: old, odd "\\(1)", name', "  #11 branch-11:  (looked at 1 of its 101 files)"], said
+        '  #10 branch-10: old, "b\\n  #1 c"',
+        "open pull requests too large to compare in full:", "  #11 branch-11: none of the first 1 of 101 files"], said
 many = [f"f{n}" for n in range(8)]
 assert land(**merged, files=[[dict(filename=name) for name in many]], others=[other(9, *many)])[1].endswith(
     "  #9 branch-9: f0, f1, f2, f3, f4 and 3 more")
 unknown = "merged squashed\ncould not look for open pull requests that change the same files"
 for pr in (dict(files="error"), dict(files="hang"), dict(others="error")):
     assert land(**merged, **pr)[:2] == (0, unknown), pr
+until(lambda: gone(int((home / "child").read_text())))
+# Whoever reads the output may stop at the first line.
+for pr in (dict(files=files, others=[other(9, "old")]), dict(files="error")):
+    land(**merged, **pr)
+    with subprocess.Popen([script, "7"], stdout=subprocess.PIPE, text=True) as early:
+        assert early.stdout.readline() == "merged squashed\n"
+        early.stdout.close()
+        assert early.wait(timeout=30) == 0, pr
 # What is not merged is not looked at.
 assert land(passed, options=["--check"], files="error")[1] == "Check passed on tested"

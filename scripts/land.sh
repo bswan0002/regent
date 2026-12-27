@@ -14,21 +14,42 @@ case $pr in "" | *[!0-9]*) echo "usage: scripts/land.sh [--check] PR [COMMIT], w
 commit=${2:-}
 stop() { echo "#$pr $*"; exit 1; }
 
-# What gh prints, or a failure after 10 seconds: a merge that is done must not wait for a notice.
-soon() { python3 -c 'import subprocess, sys; subprocess.run(["gh", *sys.argv[1:]], timeout=10, check=True)' "$@" 2> /dev/null; }
-# A renamed file counts under its old name too. GitHub lists only 100 files of each open pull request here.
+# A notice about a merge that is done, so nothing in it fails or holds up the landing.
 overlaps() {
-  mine=$(soon api --paginate "repos/{owner}/{repo}/pulls/$pr/files" -q '.[] | .filename, .previous_filename // empty') &&
-    found=$(export pr mine; soon pr list --state open --limit 100 --json number,headRefName,changedFiles,files -q '
-      ($ENV.mine | split("\n")) as $mine | .[] | select("\(.number)" != $ENV.pr)
-      | [.files[].path | select(IN($mine[]))] as $both | (.files | length) as $seen
-      | select($both != [] or .changedFiles > $seen)
-      | "  #\(.number) \(.headRefName): \($both[:5] | join(", "))"
-        + if ($both | length) > 5 then " and \(($both | length) - 5) more" else "" end
-        + if .changedFiles > $seen then " (looked at \($seen) of its \(.changedFiles) files)" else "" end') ||
-    { echo "could not look for open pull requests that change the same files"; return; }
-  [ -z "$found" ] || printf 'open pull requests that change the same files:\n%s\n' "$found"
-}
+  trap '' PIPE
+  python3 - "$pr" <<'END' || echo "could not look for open pull requests that change the same files"
+import json, os, signal, subprocess, sys
+
+def gh(*args):
+    # In a group of its own, as a child that outlives gh would hold the pipe open.
+    with subprocess.Popen(["gh", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, start_new_session=True) as run:
+        try:
+            out = run.communicate(timeout=10)[0]
+        except BaseException:
+            os.killpg(run.pid, signal.SIGKILL)
+            raise
+    return json.loads(out) if run.returncode == 0 else sys.exit(1)
+
+pr = sys.argv[1]
+pages = gh("api", "--paginate", "--slurp", f"repos/{{owner}}/{{repo}}/pulls/{pr}/files")
+# A renamed file counts under its old name too.
+mine = {file.get(name) for page in pages for file in page for name in ("filename", "previous_filename")}
+same, unsure = [], []
+for other in gh("pr", "list", "--state", "open", "--limit", "1000", "--json", "number,headRefName,changedFiles,files"):
+    name, paths = f"  #{other['number']} {other['headRefName']}: ", [file["path"] for file in other["files"]]
+    both = [path if path.isprintable() else json.dumps(path) for path in paths if path in mine]
+    if str(other["number"]) == pr:
+        continue
+    if both:
+        same.append(name + ", ".join(both[:5]) + (f" and {len(both) - 5} more" if len(both) > 5 else ""))
+    elif other["changedFiles"] > len(paths):  # GitHub lists only the first 100 here.
+        unsure.append(name + f"none of the first {len(paths)} of {other['changedFiles']} files")
+if same:
+    print("open pull requests that change the same files:", *same, sep="\n")
+if unsure:
+    print("open pull requests too large to compare in full:", *unsure, sep="\n")
+END
+} 2> /dev/null
 
 began=$(date +%s) waited=0 asked=
 while [ $waited -lt 1800 ]; do
