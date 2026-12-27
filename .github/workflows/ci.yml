@@ -13,7 +13,7 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Linux only. A Mac runs the same checks before a change lands: see the deliver skill.
+# Linux only. A Mac runs scripts/check.sh before a change lands: see the deliver skill.
 jobs:
   test:
     strategy:
@@ -83,8 +83,8 @@ jobs:
           npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.358
           claude plugin test plugins/regent
 
-  # Branch protection requires a check of this name, and scripts/land.sh waits for it. It needs every
-  # other job, and passes only when each succeeded: a skipped or cancelled one is a failure.
+  # Branch protection requires a check of this name. It needs every other job, and passes only when
+  # each succeeded: a skipped or cancelled one is a failure. scripts/land.sh reads the whole run.
   Check:
     needs: [test, node]
     if: always()
