@@ -1,9 +1,13 @@
 """Use from e2e.sh, which supplies an empty private store for each scenario."""
+import contextlib
 import json
 import os
 from pathlib import Path
 import shlex
+import socket
 import subprocess
+import tempfile
+import threading
 import time
 
 home = Path(os.environ["REGENT_HOME"])
@@ -36,6 +40,45 @@ def until(fn, seconds=8):
             return value
         time.sleep(.08)
     raise AssertionError(f"condition did not hold within {seconds}s")
+
+
+@contextlib.contextmanager
+def relay(before):
+    """A REGENT_HOME whose calls reach this store's daemon once `before` has seen their words.
+    What `before` does lands after the caller's last look and ahead of its call."""
+    locator, done = home / "endpoint", threading.Event()
+    endpoint = locator.read_text() if locator.exists() else str(home / "api.sock")
+
+    def forward(listener):
+        while not done.is_set():
+            try:
+                client, _ = listener.accept()
+            except socket.timeout:
+                continue
+            with client:
+                request = client.makefile("rb").readline()
+                if not request:
+                    continue
+                before(json.loads(request)["words"])
+                with socket.socket(socket.AF_UNIX) as daemon:
+                    daemon.connect(endpoint)
+                    daemon.sendall(request)
+                    reply = daemon.makefile("rb").readline()
+                with contextlib.suppress(BrokenPipeError):
+                    client.sendall(reply)
+
+    # Short, as a socket's path has a limit.
+    with tempfile.TemporaryDirectory(prefix="rgt-relay-", dir="/tmp") as name, socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(name + "/api.sock")
+        listener.listen()
+        listener.settimeout(.1)
+        worker = threading.Thread(target=forward, args=(listener,), daemon=True)
+        worker.start()
+        try:
+            yield name
+        finally:
+            done.set()
+            worker.join(timeout=2)
 
 
 def gone(pid):

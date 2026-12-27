@@ -271,6 +271,7 @@ test_reminders() { python3 "$here/mail.py" reminders || fail reminders; }
 test_gates() { python3 "$here/mail.py" gates || fail gates; }
 test_responder() { python3 "$here/mail.py" responder || fail responder; }
 test_archive_guard() { python3 "$here/mail.py" archive_guard || fail archive_guard; }
+test_archive_confirmed() { python3 "$here/mail.py" archive_confirmed || fail archive_confirmed; }
 test_moves() { python3 "$here/mail.py" moves || fail moves; }
 test_command_or_task() { python3 "$here/mail.py" commands || fail "a command where a harness is named"; }
 test_history() { python3 "$here/history.py" history || fail history; }
