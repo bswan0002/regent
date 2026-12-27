@@ -671,10 +671,10 @@ def check_warm(harness):
             r("daemon", "restart")
             assert approval()[0]["id"] == item["id"]
             with Tui(cwd=project, executable=REGENT, variables=env) as t:
-                # The tree's row and the selected Thread's details each say which call waits. Spacing is free.
-                t.check(lambda ui: re.search(r"■ pilot +!1\b.*\bWrite: .*parity-proof\.txt", ui.text)
-                        and re.search(r"^ *pilot +■ needs approval\b", ui.text, re.M)
-                        and "■ 1 approval" in ui.lines[0])
+                # The tree's row says which call waits. The details and the header say that one does.
+                t.check(lambda ui: re.search(r"■ +pilot +!1•? +Write: +(\S*/)?parity-proof\.txt(?!\S)", ui.text)
+                        and re.search(r"^ *pilot +■ +needs approval\b", ui.text, re.M)
+                        and re.search(r"■ +1 approval\b", ui.lines[0]))
             r("send", "pilot", "PARITY_STEER", "--mode", "steer")
             until(lambda: not show()["pending"])
             time.sleep(.3)
