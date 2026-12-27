@@ -24,6 +24,23 @@ def out(value):
     subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps({k: value[k] for k in keep}), text=True, check=True)
 if args[:3] == ["pr", "view", "7"]:
     out(pr)
+elif args[:2] == ["api", "--paginate"]:
+    assert args[2] == "repos/{owner}/{repo}/pulls/7/files", args
+    assert pr["state"] == "MERGED"
+    if pr["files"] == "hang":
+        import time
+        time.sleep(60)
+    if pr["files"] == "error":
+        sys.exit("HTTP 502")
+    # gh runs the filter on each page.
+    for page in pr["files"]:
+        subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps(page), text=True, check=True)
+elif args[:2] == ["pr", "list"]:
+    if pr["others"] == "error":
+        sys.exit("HTTP 502")
+    fields = args[args.index("--json") + 1].split(",")
+    others = [{k: other[k] for k in fields} for other in pr["others"]]
+    subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps(others), text=True, check=True)
 elif args[0] == "api":
     assert args[1] == "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=tested", args
     pr["polls"] += 1
@@ -56,7 +73,8 @@ def land(*runs, options=(), commit=(), rate=1, **pr):
     (home / "clock").write_text("1000\n")
     (home / "rate").write_text(f"{rate}\n")
     (home / "pr").write_text(json.dumps(dict(dict(
-        number=7, state="OPEN", headRefOid="tested", mergeCommit=None, isDraft=False, polls=0, runs=runs or [None]), **pr)))
+        number=7, state="OPEN", headRefOid="tested", mergeCommit=None, isDraft=False, polls=0, runs=runs or [None],
+        files=[[]], others=[]), **pr)))
     done = subprocess.run([script, *options, "7", *commit], stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=60)
     after = json.loads((home / "pr").read_text())
@@ -104,3 +122,27 @@ assert land(passed, isDraft=True)[::2] == (1, "OPEN")
 # A merge that GitHub reports without its commit is not one to report.
 code, said, *_ = land(state="MERGED")
 assert code == 1 and "merged" not in said, said
+
+
+# Once it is merged, it names who else changes the same files. No answer to that makes the merge a failure.
+def other(number, *paths, total=None):
+    return dict(number=number, headRefName=f"branch-{number}", changedFiles=total or len(paths),
+                files=[dict(path=path) for path in paths])
+
+
+files = [[dict(filename="src/a.blood"), dict(filename='odd "\\(1)", name')], [dict(filename="new", previous_filename="old")]]
+for start in ([passed], []):
+    code, said, *_ = land(*start, **({} if start else merged), files=files, others=[
+        other(7, "src/a.blood"), other(8, "src/a.blood.md", "a.blood"), other(9, "README.md", "src/a.blood"),
+        other(10, "old", 'odd "\\(1)", name'), other(11, "x", total=101)])
+    assert code == 0 and said.splitlines() == [
+        "merged squashed", "open pull requests that change the same files:", "  #9 branch-9: src/a.blood",
+        '  #10 branch-10: old, odd "\\(1)", name', "  #11 branch-11:  (looked at 1 of its 101 files)"], said
+many = [f"f{n}" for n in range(8)]
+assert land(**merged, files=[[dict(filename=name) for name in many]], others=[other(9, *many)])[1].endswith(
+    "  #9 branch-9: f0, f1, f2, f3, f4 and 3 more")
+unknown = "merged squashed\ncould not look for open pull requests that change the same files"
+for pr in (dict(files="error"), dict(files="hang"), dict(others="error")):
+    assert land(**merged, **pr)[:2] == (0, unknown), pr
+# What is not merged is not looked at.
+assert land(passed, options=["--check"], files="error")[1] == "Check passed on tested"
