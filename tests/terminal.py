@@ -92,13 +92,14 @@ class Tui:
         return Style(bg=self.pen.bg)
 
     def put(self, x, text, style):
-        """Draw on the current row from column x. A wide character that loses its right half goes."""
-        row = self.cells[self.y]
-        if x and unicodedata.east_asian_width(row[x-1]) in "WF":
-            row[x-1] = " "
-        for x, part in enumerate(text[:self.w-x], x):
-            row[x] = part
-            self.styles[self.y][x] = style
+        """Draw on the current row from column x. A wide character that loses one half loses the other."""
+        row, styles = self.cells[self.y], self.styles[self.y]
+        end = min(self.w, x+len(text))
+        for left, other in ((x-1, x-1), (end-1, end)):
+            if 0 <= left and other < self.w and unicodedata.east_asian_width(row[left]) in "WF":
+                row[other], styles[other] = " ", self.blank
+        row[x:end] = text[:end-x]
+        styles[x:end] = [style] * (end-x)
 
     def style(self, x, y):
         return self.styles[y][x]

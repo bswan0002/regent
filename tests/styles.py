@@ -43,5 +43,7 @@ with Tui(cols=130, rows=16, cwd=home) as t:
     t.parse(b"\x1b[3;1Hab\x1b[3;1H\x1b[1;3")
     t.parse("1m界\x1b[0mc".encode())
     assert t.lines[2] == "界 c" and t.styles[2][:3] == [Style(fg=1, bold=True)] * 2 + [plain]
-    t.parse(b"\x1b[3;2HX")
-    assert t.lines[2] == " Xc", t.lines[2]
+    # It goes as a whole when something is drawn over either half.
+    for column, shown in ((2, " Xc"), (1, "X c")):
+        t.parse(f"\x1b[3;1H\x1b[4;41m界\x1b[3;{column}H\x1b[0mX".encode())
+        assert t.lines[2] == shown and set(t.styles[2][:3]) == {plain}, (t.lines[2], t.styles[2][:3])
