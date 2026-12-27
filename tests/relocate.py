@@ -170,9 +170,9 @@ with relay(move_first) as through, Tui("--project","team","--ascii",REGENT_HOME=
     t.check(lambda t: any(line.startswith("> ` . below") for line in t.lines))
     t.send("kX","Archive top and the Thread below it?")
     t.send("y","Changed. Archive top and the 2 Threads below it?")
-    # The `y` typed while the daemon answered was to the first question.
-    t.send("n")
-    t.check(lambda t: "Archive top" not in t.text)
+    # The `y` typed while the daemon answered was to the first question. What is typed until just after
+    # the client has drawn the new one is dropped too, so `n` may need another press.
+    t.check(lambda t: t.send("n") or "Archive top" not in t.text)
     assert len(seen) == 1 and not any(read("show",id)["archived"] for id in [top,below,ids["third"]])
     t.send("X","Archive top and the 2 Threads below it?")
     t.send("y")
