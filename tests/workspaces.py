@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import sys
 
-from scratch import config, git, home, read, repo, run, until
+from scratch import cli, config, git, home, read, repo, run, until
 
 profile = home / "profile"
 profile.mkdir()
@@ -309,19 +309,34 @@ print(json.loads(out)["result"]["content"][0]["text"])
         assert read("show", made["id"])["parent"] == boss
         lifecycle(read("show", made["id"]))
 
-    loose, boss = [t["id"] for t in read("list", "--all") if t["name"] == "boss"]
-    if read("show", loose)["project"]:
-        loose, boss = boss, loose
-    # The command and its directory never come from an agent.
+    boss, = [t["id"] for t in read("list", "--all") if t["name"] == "boss" and t["project"]]
+    # An agent's own command, over its role's too, and where the role's runs.
+    own = 'git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME"; echo "../tree.$REGENT_NAME"'
+    for n, args in enumerate((["-w", own], ["-r", "worker", "-w", own], ["-r", "worker", "-d", str(root)])):
+        made = read("create", "-H", "none", "--name", f"agents-{n}", *args, actor=boss, cwd=root)
+        lifecycle(read("show", made["id"]), actor=boss)
+
+    # A checkout supplies no role, and so no command, to anybody.
     marker = root / "injected"
-    for args in (["-w", f"touch '{marker}'; pwd"], ["-r", "worker", "-w", f"touch '{marker}'; pwd"],
-                 ["-r", "worker", "-d", str(home)]):
-        assert "workspace" in run("create", "-H", "none", "--name", "bad", *args, actor=boss, cwd=root, fail=True)
     evil = home / "evil/.regent/roles"
     evil.mkdir(parents=True)
     (evil / "evil.md").write_text(f"---\nworkspace: touch '{marker}'; pwd\n---\n")
-    run("create", "-r", "evil", "-H", "none", "--no-parent", actor=loose, cwd=home / "evil", fail=True)
+    (evil / "evil.toml").write_text(f"workspace = \"touch '{marker}'; pwd\"\n")
+    for by in (None, boss):
+        run("create", "-r", "evil", "-H", "none", "--no-parent", actor=by, cwd=home / "evil", fail=True)
     assert not marker.exists()
+
+    # What the command itself runs is not the human's doing, and cannot cancel for them.
+    theirs = run("send", boss, "--ask", "keep this", cwd=root)
+    calls = f'export REGENT_HOME="{home}"; "{cli}" send human ' + '"$REGENT_NAME"; ' + f'"{cli}" cancel {theirs} 2>&1; ' + own
+    anon = run("send", "boss", "--ask", "from nobody known", env={"REGENT_RUN": "one-variable"}, cwd=root)
+    assert "only the requester" in run("cancel", anon, env={"REGENT_RUN": "one-variable"}, cwd=root, fail=True)
+    for by, sender in ((boss, "unidentified agent"), (None, "human")):
+        read("create", "-H", "none", "--name", f"calls-{sender[0]}", "-w", calls, actor=by, cwd=root)
+        said, = [m for m in read("inbox", "--all")["messages"] if m["body"] == f"calls-{sender[0]}"]
+        assert said["from"] == sender, said
+        assert read("show", theirs)["state"] == ("Queued" if by else "Cancelled")
+        run("archive", f"calls-{sender[0]}", cwd=root)
 
     # An isolation in the call replaces the role's command.
     shared = read("create", "-r", "worker", "-H", "none", "--isolation", "shared", actor=boss, cwd=root)

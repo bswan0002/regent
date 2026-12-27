@@ -197,13 +197,11 @@ pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
     p.add("archive-view", if app.inbox { "Toggle read Messages  a" } else { "Toggle archived Threads  a" }, "show hide", "")
     p.add("refresh", "Refresh pull requests  R", "github", "")
     if app.offline { p.add("retry", "Reconnect to the daemon  r", "retry lost", "") }
-    if app.call.actor == HUMAN {
-        p.add("settings", "Settings", "preferences", "")
-        p.add("open-pref", "Setting   Enter opens", "return key chat attach", "")
-        p.add("click-pref", "Setting   Click", "mouse", "")
-        p.add("hint-pref", "Setting   Shortcut hints", "footer keys", "")
-        app.config_files(mut p)
-    }
+    p.add("settings", "Settings", "preferences", "")
+    p.add("open-pref", "Setting   Enter opens", "return key chat attach", "")
+    p.add("click-pref", "Setting   Click", "mouse", "")
+    p.add("hint-pref", "Setting   Shortcut hints", "footer keys", "")
+    app.config_files(mut p)
     p.add("keys", "Keyboard shortcuts  ?", "help bindings", "")
     p.add("quit", "Quit  q", "exit close", "")
     for t in app.frame.rows {

@@ -2,6 +2,7 @@
 import concurrent.futures
 import json
 import sys
+from pathlib import Path
 from scratch import config, home, read, run, until
 
 settings = config / "config.toml"
@@ -38,25 +39,43 @@ if hook == "gate":
     (home / "opened").touch()
 if hook == "check":
     regent("inbox")
-    regent("budget", thread["id"], "--reset", fail=True)
-    regent("set", thread["id"], "--permission-mode", "auto", fail=True)
-    for verb in ["deny", "approve", "answer"]:
-        regent(verb, "a", fail=True)
-    for words in ["cancel a", "read a", "seen a", "workspace rm kept", "init --yes --no-plugin", "project add .",
-                  "project rename p q", "project rm p", "daemon stop", "daemon restart", "history child --native",
-                  "attach child --here", "create --here --name taken", "uninstall --yes"]:
+    # What ends a loop of hooks, and a stop that would wait for this hook.
+    for words in [f"budget {thread['id']} --reset", f"set {thread['id']} --wake-budget 99",
+                  f"set {thread['id']} --wake-budget=99", "daemon stop"]:
         p = subprocess.run(["regent", *words.split()], capture_output=True, text=True, timeout=6)
-        assert p.returncode and "a hook" in p.stdout + p.stderr, (words, p.stdout, p.stderr)
-    for words in ["project list", "daemon status", "rename kept moved", "archive moved", f"unarchive {os.environ['KEPT']}"]:
-        regent(*words.split())
+        assert p.returncode and "a hook cannot" in p.stdout + p.stderr, (words, p.stdout, p.stderr)
+    # The owner of a Request still decides who may cancel it.
+    p = subprocess.run(["regent", "cancel", os.environ["THEIRS"]], capture_output=True, text=True, timeout=6)
+    assert p.returncode and "only the requester" in p.stderr, p.stderr
+    regent("cancel", regent("send", thread["id"], "--ask", "withdrawn").strip())
+    place = home / "code"
+    place.mkdir()
+    for words in ["project list", "daemon status", "rename kept moved", "archive moved", f"unarchive {os.environ['KEPT']}",
+                  f"project add {place} --name p", "project rename p q", "project rm q", f"init {place} --yes --no-plugin --name again",
+                  f"read {os.environ['MAIL']}", f"answer {os.environ['ASKED']} yes",
+                  f"set {thread['id']} --effort high", f"history {thread['id']} --native"]:
+        p = subprocess.run(["regent", *words.split()], capture_output=True, text=True, timeout=6)
+        # init also reports on this machine's harnesses.
+        assert not p.returncode or words.startswith("init") and "a hook" not in p.stderr, (words, p.stdout, p.stderr)
+    regent("ask", "may I")
+    assert regent("run", "--", "echo", "ran").strip()
     regent("send", thread["id"], "from hook")
-    regent("create", "--name", "too-wide", "-H", "none", "--permission-mode", "auto", fail=True)
+    regent("create", "--name", "wide", "-H", "none", "--permission-mode", "auto")
     regent("create", "--name", "capped", "-H", "none")
+    made = home / "made"
+    regent("create", "--name", "raw", "-H", "none", "-w", f"mkdir -p '{made}'; echo '{made}'")
+    regent("create", "--name", "placed", "-d", str(place), "--", "cat")
+    pid = json.loads(regent("daemon", "status", "--json"))["pid"]
+    regent("daemon", "restart")
+    assert json.loads(regent("daemon", "status", "--json"))["pid"] != pid
     (home / "checks-passed").touch()
 if hook == "free":
     regent("create", "--name", "uncapped", "-H", "none", "--permission-mode", "auto")
 if hook == "error" and not (home / "fixed").exists():
     sys.exit(7)
+if hook == "again":
+    regent("budget", thread["id"], "--reset", fail=True)
+    regent("send", thread["id"], "--ask", "again")
 if hook == "loop":
     regent("create", "--role", "recursive", "-H", "none")
 ''')
@@ -132,19 +151,32 @@ overrides = "fixture"
 def permissions():
     parent = read("create", "-H", "none", "--name", "parent")
     run("send", "human", "unread", actor=parent["id"])
+    mail = run("send", "human", "marked", actor=parent["id"])
+    asked = run("ask", "ready?", actor=parent["id"])
+    theirs = run("send", "parent", "--ask", "keep this")
     (roles / "limited.toml").write_text('permission_mode="manual"\n[hooks.post-create]\ncheck="fixture"\n')
     (roles / "human.toml").write_text('permission_mode="manual"\n[hooks.post-create]\nfree="fixture"\n')
     kept = read("new", "kept", "-H", "none")["id"]
-    script.write_text(script.read_text().replace("os.environ['KEPT']", repr(kept)))
+    text = script.read_text()
+    for name, value in {"KEPT": kept, "MAIL": mail, "ASKED": asked, "THEIRS": theirs}.items():
+        text = text.replace(f"os.environ['{name}']", repr(value)).replace(f'os.environ["{name}"]', repr(value))
+    script.write_text(text)
     child = read("create", "-r", "limited", "-H", "none", "--name", "child", actor=parent["id"])
-    until(lambda: idle(child["id"]))
+    until(lambda: idle(child["id"]), 20)
     assert (home / "checks-passed").exists(), read("show", child["id"])["hooks"]
     a = read("show", "capped")
     assert a["creator"] == "hook:check" and a["permission"] == "manual"
     moved = read("show", kept)
     assert moved["name"] == "moved" and not moved["archived"]
-    assert "taken" not in [t["name"] for t in read("list")]
-    assert "unread" in run("inbox")
+    assert read("show", "wide")["permission"] == "auto"
+    assert read("show", "raw")["dir"] == str(home / "made")
+    placed = read("show", "placed")
+    assert placed["harness"] == "exec" and placed["dir"] == str(home / "code"), placed
+    question = read("show", asked)
+    assert question["answered_by"] == "hook:check" and question["reply"] == "yes", question
+    assert read("show", theirs)["state"] == "Queued"
+    inbox = run("inbox")
+    assert "unread" in inbox and "marked" not in inbox and "may I" in inbox, inbox
     assert "from hook" in run("next", child["id"])
     assert read("show", "child")["budget"] == 19
     run("create", "-r", "human", "-H", "none", "--name", "direct")
@@ -209,6 +241,50 @@ def chain():
     assert len(read("list")) == 10
 
 
+def names():
+    """Two hooks of one name. Neither may cancel what the other sent."""
+    for role in ("one", "two"):
+        path = config / f"{role}.sh"
+        path.write_text(f"""#!/bin/sh
+cat > /dev/null
+[ {role} = one ] || regent cancel "$(cat "$REGENT_HOME/sent")" > "$REGENT_HOME/refused" 2>&1 && regent send target --ask {role} > "$REGENT_HOME/sent"
+echo $? > "$REGENT_HOME/{role}"
+""")
+        path.chmod(0o700)
+        (roles / f"{role}.toml").write_text(f"[hooks.post-create]\ncheck='./{role}.sh'\n")
+    run("new", "target", "-H", "none")
+    for role in ("one", "two"):
+        run("new", role, "-r", role, "-H", "none")
+        until(lambda: idle(role))
+    assert "only the requester" in (home / "refused").read_text(), (home / "refused").read_text()
+    assert read("show", (home / "sent").read_text().strip())["state"] == "Queued"
+
+
+def stopping():
+    """The emergency channel asks no daemon, so the refusal cannot be the daemon's."""
+    pid = read("daemon", "status")["pid"]
+    locator = home / "endpoint"
+    sock = Path(locator.read_text()) if locator.exists() else home / "api.sock"
+    aside = sock.with_suffix(".aside")
+    sock.rename(aside)
+    try:
+        assert "a hook cannot stop" in run("daemon", "stop", env={"REGENT_HOOK_CREDENTIAL": "gone:dead"}, fail=True)
+    finally:
+        aside.rename(sock)
+    assert read("daemon", "status")["pid"] == pid
+
+
+def budget():
+    """A hook that starts the turn that runs it. Each turn is a new chain, so only the wake budget ends it."""
+    (roles / "echo.toml").write_text("[hooks.post-request-end]\nagain='fixture'\n")
+    run("new", "one", "-r", "echo", "--wake-budget", "3", "--", "cat")
+    run("send", "one", "--ask", "first")
+    until(lambda: read("budget", "one")["held"], 20)
+    until(lambda: idle("one"))
+    assert read("budget", "one")["left"] == 0 and len(seen("again")) == 4, len(seen("again"))
+    assert {e["depth"] for e in seen("again")} == {0}
+
+
 def modes():
     settings.write_text("""[hooks.post-attach]
 attached='fixture'
@@ -248,4 +324,4 @@ def timeouts():
 
 
 {"timeouts": timeouts, "layers": layers, "permissions": permissions, "prestart": prestart, "failures": failures,
- "chain": chain, "modes": modes}[sys.argv[1]]()
+ "chain": chain, "budget": budget, "names": names, "stopping": stopping, "modes": modes}[sys.argv[1]]()
