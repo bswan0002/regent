@@ -217,7 +217,8 @@ priv fn NativePage.from_claude(mut p: NativePage, s: NativeSource, row: std.json
         if row.bool_or("closesQuietTurn", false)? && native_content(m)? == "No response requested." { return }
         if content.kind()? is .Str { return p.append(s, "$key:0", at, "text", content.as_str()?) }
         let hidden: Vec<str> = []
-        if row.opt_field("hostHiddenToolUseIds")? is .Some(ids) && ids.kind()? is .Array {
+        if row.opt_field("hostHiddenToolUseIds")? is .Some(found) && found.kind()? is .Array {
+            let ids = found
             while ids.next_elem()? is .Some(id) { hidden.push(id.as_str()?) }
         }
         let n = 0u64

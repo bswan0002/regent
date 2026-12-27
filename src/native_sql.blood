@@ -40,7 +40,8 @@ priv fn NativePage.open_message(mut page: NativePage, s: NativeSource, id: str, 
     }
     if kind != "assistant" { return false }
     let parts = false
-    if body.opt_field("content")? is .Some(content) && content.kind()? is .Array {
+    if body.opt_field("content")? is .Some(found) && found.kind()? is .Array {
+        let content = found
         while content.next_elem()? is .Some(row) {
             parts = true
             page.open_part(s, id, at, row)?

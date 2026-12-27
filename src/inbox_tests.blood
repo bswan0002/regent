@@ -1745,7 +1745,8 @@ test "a Thread whose last turn was interrupted is cut off until one ends by itse
     let sub = ask(mut f, "a", "b", false)?
     f.halt("a", HUMAN, "enough", false)?
     assert !f.message(sub)?.state.is_open() && turn_state_of(f, "a")? == "cut-off"
-    f.typed(mut f.agent("a")?)?
+    let a = f.agent("a")?
+    f.typed(mut a)?
     ask(mut f, HUMAN, "a", false)?
     f.claim("a")?
     f.settle("a", true, "done")?

@@ -117,7 +117,8 @@ priv fn picked(c: std.json.Cursor, keys: [str]) -> str fails { std.json.Bad } {
 
 priv fn changed_files(item: std.json.Cursor) -> Vec<str> fails { std.json.Bad } {
     let out: Vec<str> = []
-    if item.opt_field("changes")? is .Some(changes) {
+    if item.opt_field("changes")? is .Some(found) {
+        let changes = found
         while changes.next_elem()? is .Some(change) { out.push(change.str_or("path", "")?) }
     }
     out
@@ -182,7 +183,8 @@ priv fn codex_ask(method: str, p: std.json.Cursor, files: Map<str, str>, child: 
         "item/tool/requestUserInput" => {
             let asked: Vec<str> = []
             let answers = ""
-            if p.opt_field("questions")? is .Some(questions) {
+            if p.opt_field("questions")? is .Some(found) {
+                let questions = found
                 while questions.next_elem()? is .Some(q) {
                     asked.push(q.str_or("question", "")?)
                     let id = q.str_or("id", "")?
@@ -408,7 +410,10 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
             x.request(fd, "thread/backgroundTerminals/list", "{\"threadId\":${j(x.thread)}}", "clean")?
         } else if op == "thread/backgroundTerminals/list" {
             let left = 0u64
-            if c.opt_field("result")? is .Some(r) && r.opt_field("data")? is .Some(rows) { while rows.next_elem()? is .Some(_) { left += 1 } }
+            if c.opt_field("result")? is .Some(r) && r.opt_field("data")? is .Some(found) {
+                let rows = found
+                while rows.next_elem()? is .Some(_) { left += 1 }
+            }
             if left > 0 && sent.key == "clean" { let _ = link.send("activity", "", "$left background terminal(s) still run after the interruption", "")? }
             if (left > 0) != x.background {
                 x.background = left > 0
@@ -534,7 +539,8 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
                 x.answer = e.str_or("message", "Codex turn failed")?
                 if e.opt_field("codexErrorInfo")? is .Some(info) {
                     if info.kind()? is .Str { signal = info.as_str()? }
-                    if info.kind()? is .Object && info.next_field()? is .Some(field) { signal = std.sys.decode_utf8_lossy(field.key_raw.to_vec()) }
+                    let fields = info
+                    if info.kind()? is .Object && fields.next_field()? is .Some(field) { signal = std.sys.decode_utf8_lossy(field.key_raw.to_vec()) }
                     if x.limits.exhausted(info)? {
                         op = "limit"
                         if x.limits.reset() <= now_ms() {
