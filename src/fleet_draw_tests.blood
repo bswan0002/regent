@@ -137,6 +137,60 @@ test "a working Thread says what it does in words, whole or cut with a mark befo
     }
 }
 
+test "a narrow row cuts the name and drops the pull request before any other badge" {
+    let rows: Vec<Status> = [thread("a-lead-with-a-very-long-name-indeed", "", 0, "waiting", "Land the fix"), thread("kid", "a-lead-with-a-very-long-name-indeed", 1, "approval", "x")]
+    rows[0].pulls = [Pull { url: "https://github.com/o/r/pull/1234", repo: "o/r", number: 1234, state: "open" }]
+    rows[0].mode = "attached"
+    rows[0].held = 2
+    rows[1].attention = 2
+    for width in [28u64, 34, 50] {
+        let app = view(rows, width, 24)
+        app.ascii = true
+        app.folded.push(rows[0].id.clone())
+        app.rebuild()
+        let line = row_text(app.screen(), 3, 0, width)
+        assert line.starts_with("> ~ a-lead") && line.contains("… +1 @ !2 =2") && !line.contains("#1234")
+    }
+}
+
+test "a Thread that is held up looks and reads unlike an idle one" {
+    let rows: Vec<Status> = [thread("a", "", 0, "queued", ""), thread("b", "", 0, "paused", ""), thread("c", "", 0, "blocked", ""), thread("d", "", 0, "idle", ""), thread("e", "", 0, "idle", "The whole task")]
+    rows[0].open = 3
+    rows[2].activity = "The login expired"
+    rows[4].summary = "Its summary"
+    let app = view(rows, 80, 24)
+    let u = app.screen()
+    assert row_text(u, 3, 0, 18) == "▌ ◔ a  3 queued   " && row_text(u, 4, 0, 18) == "  ‖ b  paused     "
+    assert row_text(u, 5, 0, 24) == "  ⊘ c  The login expired" && row_text(u, 6, 0, 18) == "  ○ d             "
+    assert row_text(u, 7, 0, 18) == "  ○ e  Its summary"
+}
+
+test "the footer offers only what the row and the scope take" {
+    let app = view([thread("lead", "", 0, "idle", "")].to_vec(), 178, 16)
+    assert app.foot().contains("Enter chat  o attach") && app.foot().contains("p all projects") && app.foot().contains("ctrl+p commands")
+    app.frame.scope = ""
+    assert !app.foot().contains("p all projects")
+    app.frame.rows[0].harness = "none"
+    assert app.foot().contains("Enter chat") && !app.foot().contains("attach")
+    app.frame.rows[0].harness = "claude"
+    app.frame.rows[0].state = "archived"
+    assert !app.foot().contains("attach")
+    // A move takes every key, so nothing offers the palette, and no click opens it.
+    app.moving.mode = "keyboard"
+    assert app.foot().contains("Enter move") && !app.foot().contains("ctrl+p") && app.palette_span() == (0, 0)
+}
+
+test "a long branch comes after what needs the user" {
+    let app = view([thread("lead", "", 0, "approval", "Land the fix")].to_vec(), 120, 11)
+    app.frame.rows[0].branch = "feature/${"a-very-long-branch-name-".repeat(9)}"
+    app.frame.rows[0].attention = 1
+    app.frame.alerts = [Alert { id: "x", key: "x", kind: "approval", thread: "lead", summary: "Bash: ls", how: "", created: 1 }]
+    app.rebuild()
+    let u = app.screen()
+    let seen = std.text.join([row_text(u, y, app.list_width() + 1, 120) for y in 0..11], "\n")
+    assert seen.contains("Needs you") && seen.contains("Bash: ls")
+}
+
 /// Three Threads, with `kid` under `lead`, and the palette's entries for them.
 priv fn overlays(cols: u64, rows: u64) -> App {
     let threads: Vec<Status> = [thread("lead", "", 0, "idle", ""), thread("kid", "lead", 1, "idle", ""), thread("a-thread-with-a-very-long-name", "", 0, "idle", "")]
@@ -211,57 +265,4 @@ test "every overlay fits a screen of any size" {
             assert app.screen().grid.cols == cols
         }
     }
-
-test "a narrow row cuts the name and drops the pull request before any other badge" {
-    let rows: Vec<Status> = [thread("a-lead-with-a-very-long-name-indeed", "", 0, "waiting", "Land the fix"), thread("kid", "a-lead-with-a-very-long-name-indeed", 1, "approval", "x")]
-    rows[0].pulls = [Pull { url: "https://github.com/o/r/pull/1234", repo: "o/r", number: 1234, state: "open" }]
-    rows[0].mode = "attached"
-    rows[0].held = 2
-    rows[1].attention = 2
-    for width in [28u64, 34, 50] {
-        let app = view(rows, width, 24)
-        app.ascii = true
-        app.folded.push(rows[0].id.clone())
-        app.rebuild()
-        let line = row_text(app.screen(), 3, 0, width)
-        assert line.starts_with("> ~ a-lead") && line.contains("… +1 @ !2 =2") && !line.contains("#1234")
-    }
-}
-
-test "a Thread that is held up looks and reads unlike an idle one" {
-    let rows: Vec<Status> = [thread("a", "", 0, "queued", ""), thread("b", "", 0, "paused", ""), thread("c", "", 0, "blocked", ""), thread("d", "", 0, "idle", ""), thread("e", "", 0, "idle", "The whole task")]
-    rows[0].open = 3
-    rows[2].activity = "The login expired"
-    rows[4].summary = "Its summary"
-    let app = view(rows, 80, 24)
-    let u = app.screen()
-    assert row_text(u, 3, 0, 18) == "▌ ◔ a  3 queued   " && row_text(u, 4, 0, 18) == "  ‖ b  paused     "
-    assert row_text(u, 5, 0, 24) == "  ⊘ c  The login expired" && row_text(u, 6, 0, 18) == "  ○ d             "
-    assert row_text(u, 7, 0, 18) == "  ○ e  Its summary"
-}
-
-test "the footer offers only what the row and the scope take" {
-    let app = view([thread("lead", "", 0, "idle", "")].to_vec(), 178, 16)
-    assert app.foot().contains("Enter chat  o attach") && app.foot().contains("p all projects") && app.foot().contains("ctrl+p commands")
-    app.frame.scope = ""
-    assert !app.foot().contains("p all projects")
-    app.frame.rows[0].harness = "none"
-    assert app.foot().contains("Enter chat") && !app.foot().contains("attach")
-    app.frame.rows[0].harness = "claude"
-    app.frame.rows[0].state = "archived"
-    assert !app.foot().contains("attach")
-    // A move takes every key, so nothing offers the palette, and no click opens it.
-    app.moving.mode = "keyboard"
-    assert app.foot().contains("Enter move") && !app.foot().contains("ctrl+p") && app.palette_span() == (0, 0)
-}
-
-test "a long branch comes after what needs the user" {
-    let app = view([thread("lead", "", 0, "approval", "Land the fix")].to_vec(), 120, 11)
-    app.frame.rows[0].branch = "feature/${"a-very-long-branch-name-".repeat(9)}"
-    app.frame.rows[0].attention = 1
-    app.frame.alerts = [Alert { id: "x", key: "x", kind: "approval", thread: "lead", summary: "Bash: ls", how: "", created: 1 }]
-    app.rebuild()
-    let u = app.screen()
-    let seen = std.text.join([row_text(u, y, app.list_width() + 1, 120) for y in 0..11], "\n")
-    assert seen.contains("Needs you") && seen.contains("Bash: ls")
 }
