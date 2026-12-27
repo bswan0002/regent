@@ -79,27 +79,36 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 
 The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, asks you to select a visible row first, so you never act on a row you can't see.
 
-Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Drag a Thread to [move it](#move-a-thread). Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Refresh pull requests, Move Thread or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc to close. On Open in >, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
+Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Drag a Thread to [move it](#move-a-thread). Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Refresh pull requests, Move Thread or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
 ## 3. Find a Thread or run a command
 
 Press Ctrl+P in the tree, the Inbox tab or chat, or click `ctrl+p commands` at the bottom right.
 
 ```text
- Search  ▏
- demo    Tab scope    > commands    Esc close
- > Waiting    reviewer-1    demo    approval
-   Recent    general-1    demo    working
-   Commands    Open Inbox  i
-   Commands    Chat    lead  C
-   Commands    Archive…    lead  X
+╭─ demo ───────────────────────────────────────────────────────╮
+│ ›  Find a Thread or command                                  │
+│                                                              │
+│ Waiting for you                                              │
+│ ■ reviewer-1  needs approval                                 │
+│                                                              │
+│ Recent                                                       │
+│ ● general-1                                                  │
+│                                                              │
+│ Commands                                                     │
+│ Open Inbox                                                 i │
+│ Chat  lead                                                 C │
+│ Archive…  lead                                             X │
+│                                                              │
+│ Enter open  Tab all projects  > commands  Esc close          │
+╰──────────────────────────────────────────────────────────────╯
 ```
 
 With nothing typed, it lists the Threads waiting for you, approvals first, then the ones you visited, then the commands that apply now with their keys. Type to search, folded children included. It starts in this project each time. Press Tab to search every project, and again to come back. Start with `>` to search commands only.
 
-Enter or a click opens the Thread as [Enter does in the tree](../reference/config.md#tui), or runs the command. Going to another Thread keeps the draft you were writing. Esc or Ctrl+P closes the list.
+Enter or a click opens the Thread as [Enter does in the tree](../reference/config.md#tui), or runs the command. Going to another Thread keeps the draft you were writing. Esc, Ctrl+P, or a click beside the list closes it.
 
-If another Thread starts waiting for you while the list is open, nothing moves. Choose `Show 1 new results` at the end of the list to add it.
+If another Thread starts waiting for you while the list is open, nothing moves. Choose `Show 1 new result`, above the list, to add it. From the first row, press ↑.
 
 ### Change a setting
 
@@ -189,7 +198,7 @@ Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layo
 
 ### Act from the menu
 
-Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in >, Refresh pull requests, Move Thread, and Archive. An archived Thread offers Unarchive and Chat. Move with ↑ ↓, open Open in > with →, run an item with Enter or a click, and close the menu with Esc. Open in > lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Refresh pull requests, Move Thread, and Archive. An archived Thread offers Unarchive and Chat. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
 Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
 
@@ -269,8 +278,8 @@ Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer sho
 `r` and `d` open a line to type in:
 
 ```text
- Reply to lead > Merged. Retry band-dots now, and archive the reviewer when it's done.▏
- Enter send   Esc cancel
+ Reply to lead › Merged. Retry band-dots now, and archive the reviewer when it's done.█
+ Enter send  Esc cancel
 ```
 
 Enter sends it, and Esc closes it without sending anything. While it's open, every other key, `q` included, is text, and pasted text never acts as a key. The status line then says `Sent`, or why it failed.
