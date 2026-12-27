@@ -82,6 +82,15 @@ try:
         lock.close()
     # A socket that it left behind stops nobody.
     assert run(env, "list", "--all", "--json") == "[]"
+    # On Linux an older daemon can start beside ours. A restart then leaves ours up, and a stop still works.
+    (store / "daemon.sock").unlink()
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(str(store / "daemon.sock"))
+        server.listen()
+        pid = json.loads(run(env, "daemon", "status", "--json"))["pid"]
+        assert "older Regent" in run(env, "daemon", "restart", fail=True)
+        assert json.loads(run(env, "daemon", "status", "--json"))["pid"] == pid
+        run(env, "daemon", "stop")
 finally:
     for env in used:
         subprocess.run([cli, "daemon", "stop"], cwd=env["HOME"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)

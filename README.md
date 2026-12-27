@@ -68,6 +68,7 @@ A Thread can run any command, so you can see how messages work before you spend 
 
 ```sh
 export REGENT_HOME=$(mktemp -d)/store
+unset REGENT_CONFIG_DIR        # an agent's shell has it, and it would win
 regent new shout -- tr a-z A-Z             # the message is the command's stdin
 regent send shout "hello" --wait           # HELLO
 regent run -- sh -c 'sleep 2; echo built'  # returns an id at once
@@ -257,7 +258,7 @@ scripts/build.sh                 # build/regent
 scripts/check.sh                 # everything that CI runs, which is on Linux only
 ```
 
-Set `REGENT_HOME` to a scratch directory before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
+Set `REGENT_HOME` to a scratch directory and unset `REGENT_CONFIG_DIR` before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
 
 ### Cut a release
 

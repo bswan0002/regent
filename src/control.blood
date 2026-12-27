@@ -156,6 +156,7 @@ pub fn daemon_command(home: str, words: [str], automatic: bool = false) -> u8 ne
     std.sys.Fs.lock(gate, .Exclusive)?
     call.words = ["daemon", action.clone()]
     call.input = std.json.encode(Preflight { storage: STORAGE, build: current_build(), downgrade: args.has("--downgrade"), automatic })
+    if action == "restart" { refuse_older_daemon(home)? }
     let old = Service {}
     let reason = ""
     let deadline = now_ms() + 15_000
