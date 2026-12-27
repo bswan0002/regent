@@ -148,7 +148,9 @@ pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) n
     if app.over.clone() is .Press(p) { app.press_mouse(p, kind, y)?; return }
     if app.over.clone() is .Drag(d) { app.drag_mouse(d, kind, y)?; return }
     let press = kind == terminal.MOUSE_PRESS
-    if !app.legible() || (press && !(app.shown is .Now) && !(app.over is .Closed)) { return }
+    if !app.legible() { return }
+    // The palette judges a click by the plan that it drew.
+    if press && !(app.shown is .Now || app.over is .Closed || app.over is .Palette) { return }
     let wheel: Option<u32> = if kind == terminal.MOUSE_SCROLL_UP { .Some(terminal.KEY_UP) } else if kind == terminal.MOUSE_SCROLL_DOWN { .Some(terminal.KEY_DOWN) } else { .None }
     // These two follow the pointer while it does something too.
     let follows = app.over is .Palette || app.over is .Settings(_)

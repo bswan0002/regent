@@ -338,7 +338,7 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)
             if n < 0 { app.quit = true; break }
             screen.keys_from_host(h)
-            // Keys typed after a resize were not aimed at the frame above.
+            // Keys and clicks after a resize were not aimed at the frame above.
             let sized = h.size()
             if sized.ws_col.to_u64() != app.width || sized.ws_row.to_u64() != app.lines { app.outdated() }
             loop {
