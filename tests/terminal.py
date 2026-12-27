@@ -91,6 +91,15 @@ class Tui:
         """The style of an erased cell, which keeps the background in use."""
         return Style(bg=self.pen.bg)
 
+    def put(self, x, text, style):
+        """Draw on the current row from column x. A wide character that loses its right half goes."""
+        row = self.cells[self.y]
+        if x and unicodedata.east_asian_width(row[x-1]) in "WF":
+            row[x-1] = " "
+        for x, part in enumerate(text[:self.w-x], x):
+            row[x] = part
+            self.styles[self.y][x] = style
+
     def style(self, x, y):
         return self.styles[y][x]
 
@@ -137,9 +146,8 @@ class Tui:
                 elif op == "J" and p[0] == 2:
                     self.clear()
                 elif op in "KX" and 0 <= self.y < self.h:
-                    for x in range(max(0, self.x), min(self.w, self.x+a) if op == "X" else self.w):
-                        self.cells[self.y][x] = " "
-                        self.styles[self.y][x] = self.blank
+                    if 0 <= self.x < self.w:
+                        self.put(self.x, " " * (a if op == "X" else self.w), self.blank)
                 continue
             i += 1
             if ch == "\r":
@@ -150,11 +158,10 @@ class Tui:
                 self.x = max(0, self.x-1)
             elif ch >= " " and not unicodedata.combining(ch):
                 # A wide character covers the next cell too.
-                for part in ch + " " * (unicodedata.east_asian_width(ch) in "WF"):
-                    if 0 <= self.x < self.w and 0 <= self.y < self.h:
-                        self.cells[self.y][self.x] = part
-                        self.styles[self.y][self.x] = self.pen
-                    self.x += 1
+                shown = ch + " " * (unicodedata.east_asian_width(ch) in "WF")
+                if 0 <= self.x < self.w and 0 <= self.y < self.h:
+                    self.put(self.x, shown, self.pen)
+                self.x += len(shown)
 
     @property
     def lines(self):

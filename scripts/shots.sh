@@ -6,8 +6,8 @@
 # Replaces build/shots with a PNG and a text file for each, and an index.html that shows them all.
 set -eu
 cd "$(dirname "$0")/.."
-pillow=13.0.0
-# The library is compiled for one version of Python.
+# The library is compiled for one version of Python, and the latest one leaves out the Python of macOS.
+pillow=$(python3 -c 'import sys; print("13.0.0" if sys.version_info >= (3, 11) else "11.3.0")')
 lib=$(scripts/cache.sh)/pillow-$pillow-$(python3 -c 'import sys; print(sys.implementation.cache_tag)')
 if [ ! -d "$lib" ]; then
   python3 -m pip install -q --disable-pip-version-check --only-binary :all: --target "$lib.$$" "pillow==$pillow"

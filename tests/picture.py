@@ -9,8 +9,9 @@ PAGE, TEXT = (0x1e, 0x22, 0x29), (0xd7, 0xda, 0xe0)
 ANSI = [tuple(bytes.fromhex(c)) for c in (
     "3f4451 e05561 8cc265 d18f52 4aa5f0 c162de 42b3c2 d7dae0 "
     "6b7384 ff616e a5e075 f0a45d 4dc4ff de73ff 4cd1e0 ffffff").split()]
-# Regular and bold with the box drawing of the page: macOS, then Linux.
-FONTS = [("Menlo.ttc", 0, "Menlo.ttc", 1), ("DejaVuSansMono.ttf", 0, "DejaVuSansMono-Bold.ttf", 0)]
+# Regular, bold, italic and both, with the box drawing of the page: macOS, then Linux.
+FONTS = [[("Menlo.ttc", face) for face in range(4)],
+         [(f"DejaVuSansMono{face}.ttf", 0) for face in ("", "-Bold", "-Oblique", "-BoldOblique")]]
 # For the symbols that those lack, as many as there are. Only a Nerd Font has the mark of a pull request.
 SYMBOLS = ["Apple Symbols.ttf", "STIXTwoMath.otf", "DejaVuSans.ttf", "SymbolsNerdFontMono-Regular.ttf",
            "JetBrainsMonoNLNerdFontMono-Regular.ttf"]
@@ -41,16 +42,17 @@ def has(face, text):
     return bytes(face.getmask(text)) != bytes(face.getmask("\uffff"))
 
 
-regular, bold = next(((font(*pair[:2]), font(*pair[2:])) for pair in FONTS if font(*pair[:2])), (None, None))
-if not regular or not bold:
+faces = next((found for found in ([font(*face) for face in faces] for faces in FONTS) if found[0]), None)
+if not faces:
     raise SystemExit("no font to draw with: install DejaVu Sans Mono (fonts-dejavu)")
+regular = faces[0]
 symbols = [face for face in map(font, SYMBOLS) if face]
 WIDTH, HEIGHT = round(regular.getlength("M")), sum(regular.getmetrics())
 
 
 @functools.cache
-def face_for(text, heavy):
-    first = bold if heavy else regular
+def face_for(text, bold, italic):
+    first = faces[bold + 2 * italic] or faces[bold] or regular
     return next((face for face in [first, *symbols] if has(face, text)), first)
 
 
@@ -69,7 +71,8 @@ def draw(tui, path):
         if style.dim:
             ink = tuple((a + b) // 2 for a, b in zip(ink, back))
         if text != " ":
-            pen.text((x * WIDTH, y * HEIGHT + regular.getmetrics()[0]), text, font=face_for(text, style.bold), fill=ink, anchor="ls")
+            pen.text((x * WIDTH, y * HEIGHT + regular.getmetrics()[0]), text, anchor="ls", fill=ink,
+                     font=face_for(text, style.bold, style.italic))
         if style.underline:
             pen.line([x * WIDTH, (y + 1) * HEIGHT - 2, (x + 1) * WIDTH - 1, (y + 1) * HEIGHT - 2], fill=ink)
     image.save(path)

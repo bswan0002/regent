@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import socket
 import socketserver
 import sys
@@ -15,14 +16,14 @@ import time
 from scratch import home, read, repo, run, until
 from terminal import Tui
 
-# What the page shows when the scene is ready, the keys that open it, and the arguments of `regent tui`.
+# A pattern that the page has when the scene is ready, also on a small screen, the keys that open it, and the arguments of `regent tui`.
 SCENES = {
-    "fleet-sparse": ("lead", [], []),
-    "fleet": ("band-dots", ["j"] * 4, []),
-    "palette": ("Commands", ["\x10"], []),
-    "palette-filtered": ("role definition", ["\x10", "edit"], []),
-    "inbox": ("For you", ["i"], ["--all"]),
-    "chat": ("Run the parser tests again", ["\x10", "parser", "\r"], []),
+    "fleet-sparse": ("▌.* lead", [], []),
+    "fleet": ("▌.* fix-peek-scroll", ["j"] * 4, []),
+    "palette": ("Find a Thread", ["\x10"], []),
+    "palette-filtered": ("› edit", ["\x10", "edit"], []),
+    "inbox": ("▌ ».*lead", ["i"], ["--all"]),
+    "chat": ("running", ["\x10", "parser", "\r"], []),
 }
 sizes = [a for a in sys.argv[1:] if re.fullmatch(r"[1-9]\d*x[1-9]\d*", a)]
 names = [a for a in sys.argv[1:] if a not in sizes] or list(SCENES)
@@ -68,7 +69,7 @@ def look(asked):
         for key in keys:
             t.rest(.3)
             t.send(key)
-        t.expect(ready)
+        t.check(lambda t: re.search(ready, t.text))
         t.rest()
         frame = t.text, t.styles
         if out:
@@ -107,6 +108,8 @@ def bash(command, about, **more):
     return dict(tool="Bash", input=dict(command=command, description=about, timeout=400000), **more)
 
 
+# End in order when terminated, which removes the directory below.
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
 front = tempfile.TemporaryDirectory(dir="/tmp", prefix="regent-shots.")
 server = socketserver.ThreadingUnixStreamServer(f"{front.name}/api.sock", Still)
 server.daemon_threads = True

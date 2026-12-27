@@ -22,16 +22,18 @@ run("send", "human", "look at this", actor=kid)
 with Tui(cols=130, rows=16, cwd=home) as t:
     t.expect("1 new")
     t.rest()
-    tint = t.style(1, 3).bg
-    assert t.lines[3].startswith("▌") and isinstance(tint, tuple), t.text
+    lead, kid = t.at("○ lead")[1], t.at("○ kid")[1]
+    tint = t.style(1, lead).bg
+    assert t.lines[lead].startswith("▌") and isinstance(tint, tuple), t.text
     # The tint covers the gaps of the selected row and no other row.
-    list_width = t.lines[3].index("│")
-    assert {t.style(x, 3).bg for x in range(1, list_width)} == {tint}, t.text
-    assert {t.style(x, 4).bg for x in range(list_width)} == {None}, t.text
+    list_width = t.lines[lead].index("│")
+    assert {t.style(x, lead).bg for x in range(1, list_width)} == {tint}, t.text
+    assert {t.style(x, kid).bg for x in range(list_width)} == {None}, t.text
     title = t.lines[0].index("Regent")
     rule = t.style(0, 1)
     assert t.style(title, 0).bold and not rule.bold and rule.fg == 8, (t.style(title, 0), rule)
     # What moves takes its style along, and what is erased has none.
+    t.parse(b"\x1b[4;1H\x1b[K\x1b[7mmoved\x1b[0m")
     row = t.lines[3], t.styles[3]
     t.parse(b"\x1b[1;5r\x1b[S")
     assert (t.lines[2], t.styles[2]) == row and set(t.styles[4]) == {plain}
@@ -41,3 +43,5 @@ with Tui(cols=130, rows=16, cwd=home) as t:
     t.parse(b"\x1b[3;1Hab\x1b[3;1H\x1b[1;3")
     t.parse("1m界\x1b[0mc".encode())
     assert t.lines[2] == "界 c" and t.styles[2][:3] == [Style(fg=1, bold=True)] * 2 + [plain]
+    t.parse(b"\x1b[3;2HX")
+    assert t.lines[2] == " Xc", t.lines[2]
