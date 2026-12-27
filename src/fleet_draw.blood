@@ -6,14 +6,16 @@ pub fn put(mut screen: terminal.Screen, x: u64, y: u64, text: str, color: u8, se
     if y >= screen.rows.to_u64() || x >= screen.cols.to_u64() { return x }
     let style = terminal.Style {
         fg: if color == 255 { .Default } else { .Ansi { idx: color } }
-        bg: .Default
-        attr: if selected { terminal.ATTR_REVERSE } else { terminal.ATTR_NONE }
+        bg: if selected { selection() } else { .Default }
+        attr: terminal.ATTR_NONE
     }
     let safe = terminal.sanitize(text.replace("\n", " "))
     terminal.put_str_clipped(mut screen.grid, x, y, screen.cols.to_u64() - x, safe, style)
 }
 
+/// A whole row: whatever was on it goes, and a selection tints all of it.
 pub fn paint(mut screen: terminal.Screen, y: u64, text: str, color: u8, selected: bool) {
+    let _ = put(mut screen, 0, y, " ".repeat(screen.cols.to_u64()), TEXT, selected)
     let _ = put(mut screen, 0, y, text, color, selected)
 }
 
@@ -27,119 +29,290 @@ pub fn linked(mut g: terminal.Grid, start: u64, end: u64, row: u64, url: str) {
     }
 }
 
-/// What needs the user on this row, and whether any of it is new.
-priv fn App.put_badge(app: App, mut u: terminal.Screen, r: ViewRow, x: u64, y: u64, selected: bool) -> u64 {
-    let (count, new) = r.badge(app.ascii)
-    let end = put(mut u, x, y, count, if app.offline { 8 } else if r.approval { 1 } else { 3 }, selected)
-    put(mut u, end, y, new, if app.offline { 8 } else { 6 }, selected)
+/// Rules frame the list unless the screen is so short that the rows are worth more.
+pub fn App.ruled(app: App) -> bool { app.lines >= 14 }
+
+/// The screen row of the first list row, and how many list rows there are. Between the list and
+/// the footer is the row for the status, which the lower rule shares.
+pub fn App.list_top(app: App) -> u64 { if app.ruled() { 2 } else { 1 } }
+pub fn App.list_rows(app: App) -> u64 {
+    let strip = app.strip()
+    std.num.max(1u64, offset(app.lines, app.list_top() + 2 + strip + if app.ruled() && strip > 0 { 1 } else { 0 }))
+}
+
+/// The columns of the list. The divider and the pane come after them.
+pub fn App.list_width(app: App) -> u64 { if app.pane() > 0 { app.width - app.pane() - 1 } else { app.width } }
+
+/// The list row under a screen row, if one is drawn there.
+pub fn App.row_at(app: App, y: u64) -> Option<u64> {
+    let i = app.scroll.top + offset(y, app.list_top())
+    if y < app.list_top() || y >= app.list_top() + app.height || i >= app.rows.len() { .None } else { .Some(i) }
+}
+
+/// Where the columns after a row's text start and how wide each is. All rows share them.
+struct Columns {
+    names: u64 = 0
+    /// The columns before the age, the harness and the role.
+    text: u64 = 0
+    role: u64 = 0
+    harness: u64 = 0
+    age: u64 = 4
+}
+
+const HARNESS_FROM: u64 = 90
+const ROLE_FROM: u64 = 110
+/// Text shorter than this says nothing.
+const TEXT_MIN: u64 = 14
+
+priv fn Columns.after(c: Columns) -> u64 {
+    2 + c.age + if c.harness > 0 { c.harness + 2 } else { 0 } + if c.role > 0 { c.role + 2 } else { 0 }
+}
+
+/// What a Thread is doing, or else what it was asked, or else what holds it up.
+priv fn doing(t: Status) -> str {
+    if !t.activity.is_empty() { return activity_words(t.activity, t.dir) }
+    let asked = t.asked()
+    if !asked.is_empty() { return asked }
+    match t.turn_state {
+        "queued" => "${t.open} queued"
+        "idle" | "working" | "archived" => ""
+        _ => state_word(t.turn_state)
+    }
+}
+
+priv fn App.columns(app: App) -> Columns {
+    let c = Columns {}
+    let room = offset(app.list_width(), 1)
+    let texts = app.inbox
+    for r in app.rows {
+        if app.inbox { if !r.heading { c.names = std.num.max(c.names, text_cols(r.label)) }; continue }
+        let .Some(t) = app.frame.thread(r.thread) else { continue }
+        if app.list_width() >= HARNESS_FROM { c.harness = std.num.max(c.harness, text_cols(t.harness)) }
+        if app.list_width() >= ROLE_FROM { c.role = std.num.max(c.role, text_cols(t.role)) }
+        c.names = std.num.max(c.names, cols(app.name_parts(r, t, false, std.u64.MAX)))
+        if !doing(t).is_empty() { texts = true }
+    }
+    // With nothing to read between them, the facts stay beside the names and not across a gulf.
+    c.text = offset(room, c.after())
+    if !texts { c.text = std.num.min(c.text, c.names + 2) }
+    c
+}
+
+/// The bar beside the selection, or what a move does with this row.
+priv fn App.mark(app: App, r: ViewRow, selected: bool) -> Part {
+    let m = app.moving
+    if !m.mode.is_empty() && m.mode != "press" {
+        if m.id == r.key { return strong(if app.ascii { "=" } else { "≡" }, ACCENT) }
+        if m.over == r.key && !m.error.is_empty() { return strong(if app.ascii { "X" } else { "✗" }, ERR) }
+        if m.place.before == r.key { return strong(if app.ascii { "^" } else { "↑" }, ACCENT) }
+        if m.place.parent == r.key { return strong(if app.ascii { ">" } else { "▸" }, ACCENT) }
+    }
+    if selected { ink(if app.ascii { ">" } else { "▌" }, ACCENT) } else { ink(" ", TEXT) }
+}
+
+/// A name cut shorter than this no longer says which Thread it is.
+const NAME_MIN: u64 = 6
+
+/// A Thread as its row leads with it: how it hangs in the tree, its state, its name and its badges.
+/// Without room for all of it, the pull requests go and then the name is cut, but no other badge.
+priv fn App.name_parts(app: App, r: ViewRow, t: Status, selected: bool, room: u64) -> Vec<Part> {
+    let gone = t.state == "archived"
+    let start = [ink(if app.ascii { ascii_guide(r.guide) } else { r.guide }, MUTED), ink("${ui_mark(t, app.ascii)} ", state_color(t.turn_state))]
+    let badges: Vec<Part> = []
+    if r.collapsed && r.children > 0 { badges.push(ink(" +${r.children}", MUTED)) }
+    if attached_mark(t.mode, app.ascii) is .Some(mark) { badges.push(ink(" ", TEXT)); badges.push(mark) }
+    // Counts what a fold hides too, so folding never hides a request for input.
+    for part in r.badge(app.ascii) { badges.push(part.clone()) }
+    if t.held > 0 { badges.push(ink(" ${held_mark(app.ascii)}${t.held}", WARN)) }
+    let left = offset(room, cols(start) + cols(badges))
+    let name = if text_cols(t.name) <= left { t.name.clone() } else { ui.tokens.fit(t.name, std.num.max(left, NAME_MIN), .Right) }
+    let out = together(start, [Part { text: name.clone(), color: if gone { MUTED } else { TEXT }, bold: !gone && (selected || r.attention > 0) }])
+    let used = text_cols(name)
+    for p in t.pulls {
+        let pull = together([ink(" ", TEXT)], pull_badge(p, app.ascii))
+        used += cols(pull)
+        if used > left { break }
+        out = together(out, pull)
+    }
+    together(out, badges)
+}
+
+/// Lays a row out: its lead, its text up to the shared columns, and those.
+priv fn lay(lead: Vec<Part>, text: str, c: Columns, facts: Vec<Part>, room: u64) -> Vec<Part> {
+    let age = text_cols(facts[facts.len() - 1].text)
+    let out = fitted(lead, room)
+    let used = cols(out)
+    if used > c.text {
+        // No room for the columns. The age stays while it fits.
+        if used + 2 + age <= room { out.push(ink(" ".repeat(room - used - age), TEXT)); out.push(facts[facts.len() - 1].clone()) }
+        return out
+    }
+    let body = if used + 2 + TEXT_MIN > c.text { "" } else { ui.tokens.fit(terminal.sanitize(text.replace("\n", " ")), c.text - used - 2, .Right) }
+    if !body.is_empty() { out.push(ink("  $body", MUTED)) }
+    out.push(ink(" ".repeat(c.text - cols(out)), TEXT))
+    together(out, facts)
+}
+
+/// A fact in its column: two spaces, then the words, against either edge.
+priv fn cell(text: str, width: u64, right: bool) -> Part {
+    let pad = " ".repeat(offset(width, text_cols(text)))
+    ink(if right { "  $pad$text" } else { "  $text$pad" }, MUTED)
+}
+
+priv fn App.thread_row(app: App, r: ViewRow, t: Status, c: Columns, selected: bool) -> Vec<Part> {
+    let facts: Vec<Part> = []
+    if c.role > 0 { facts.push(cell(t.role, c.role, false)) }
+    if c.harness > 0 { facts.push(cell(t.harness, c.harness, false)) }
+    facts.push(cell(ui_age(app.frame.now, if t.started == 0 { t.last } else { t.started }), c.age, true))
+    let room = offset(app.list_width(), 1)
+    let lead = together([app.mark(r, selected), ink(" ", TEXT)], app.name_parts(r, t, selected, offset(room, 2)))
+    lay(lead, doing(t), c, facts, room)
+}
+
+priv fn App.project_row(app: App, r: ViewRow, selected: bool) -> Vec<Part> {
+    let fold = if r.collapsed { if app.ascii { "+ " } else { "▸ " } } else if app.ascii { "- " } else { "▾ " }
+    let out: Vec<Part> = [app.mark(r, selected), ink(fold, MUTED), strong(r.label, ACCENT), ink("  ${r.children}", MUTED)]
+    if r.working > 0 { out.push(ink("  ${state_mark("working", app.ascii)}${r.working}", OK)) }
+    else if r.attention > 0 { out.push(ink(" ", TEXT)) }
+    fitted(together(out, r.badge(app.ascii)), offset(app.list_width(), 1))
 }
 
 /// A group's title and counts, or an item: its mark, its Thread, its text and its age.
-priv fn App.item_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, mark: str, selected: bool) {
+priv fn App.item_row(app: App, r: ViewRow, c: Columns, selected: bool) -> Vec<Part> {
     if r.heading {
         let dot = if app.ascii { " - " } else { " · " }
-        let x = put(mut u, 0, y, " ${r.label}$dot${r.children}", if app.offline { 8 } else { 255 }, false)
-        if r.news > 0 { let _ = put(mut u, x, y, "$dot${r.news} new", if app.offline { 8 } else { 6 }, false) }
-        return
+        let title: Vec<Part> = [strong(" ${r.label}", TEXT), ink("$dot${r.children}", MUTED)]
+        if r.news > 0 { title.push(ink(dot, MUTED)); title.push(strong("${r.news} new", ACCENT)) }
+        return title
     }
-    let .Some(a) = app.frame.item(r.key) else { return }
-    let quiet = app.offline || a.resolved > 0
+    let .Some(a) = app.frame.item(r.key) else { return [] }
+    let quiet = a.resolved > 0
     let (glyph, color) = item_mark(a.kind, app.ascii)
-    let x = put(mut u, 0, y, "$mark ", if quiet { 8 } else { 6 }, selected)
-    x = put(mut u, x, y, glyph, if quiet { 8 } else { color }, selected)
-    x = put(mut u, x, y, if r.fresh { new_mark(app.ascii) } else { " " }, if quiet { 8 } else { 6 }, selected)
-    let names = 0u64
-    for each in app.rows { if !each.heading { names = std.num.max(names, text_cols(each.label)) } }
-    let age = ui_age(app.frame.now, a.created)
-    let room = offset(if app.pane() > 0 { app.width - app.pane() - 1 } else { app.width }, 1)
-    let name = " ${r.label}${" ".repeat(names - text_cols(r.label))}  "
-    let taken = x + text_cols(name) + std.num.max(text_cols(age), 3) + 2
-    // Too narrow for the text: the name, and its age if that fits.
-    let text = if taken + 4 > room { "" } else { ui.tokens.fit(terminal.sanitize(a.summary.replace("\n", " ")), room - taken, .Right) }
-    let line = if text.is_empty() { ui.tokens.fit("$name$age", offset(room, x), .Right) }
-        else { "$name$text${" ".repeat(room - x - text_cols(name) - text_cols(text) - text_cols(age))}$age" }
-    let _ = put(mut u, x, y, line, if quiet { 8 } else { 255 }, selected)
+    let lead: Vec<Part> = [app.mark(r, selected), ink(" ", TEXT), strong(glyph, if quiet { MUTED } else { color }),
+        strong(if r.fresh { new_mark(app.ascii) } else { " " }, ACCENT),
+        Part { text: " ${r.label}${" ".repeat(c.names - text_cols(r.label))}", color: if quiet { MUTED } else { TEXT }, bold: !quiet && (selected || r.fresh) }]
+    lay(lead, a.summary, c, [cell(ui_age(app.frame.now, a.created), c.age, true)].to_vec(), offset(app.list_width(), 1))
 }
 
-priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selected: bool) {
-    let mark = if selected { if app.ascii { ">" } else { "▌" } } else { " " }
-    if !app.moving.mode.is_empty() {
-        if app.moving.id == r.key { mark = if app.ascii { "=" } else { "≡" } }
-        else if app.moving.over == r.key && !app.moving.error.is_empty() { mark = "X" }
-        else if app.moving.place.before == r.key { mark = if app.ascii { "^" } else { "↑" } }
-        else if app.moving.place.parent == r.key { mark = if app.ascii { ">" } else { "▸" } }
+priv fn App.draw_rows(app: App, mut u: terminal.Screen) {
+    let c = app.columns()
+    for i in app.scroll.top..std.num.min(app.rows.len(), app.scroll.top + app.height) {
+        let r = app.rows[i]
+        let y = i - app.scroll.top + app.list_top()
+        let selected = !app.scroll.stale && r.key == app.scroll.key
+        let line = if app.inbox { app.item_row(r, c, selected) }
+            else if app.frame.thread(r.thread) is .Some(t) { app.thread_row(r, t, c, selected) }
+            else { app.project_row(r, selected) }
+        let _ = put_line(mut u, 0, y, app.list_width(), line)
+        if selected { tint(mut u.grid, y, 0, app.list_width(), selection()) }
     }
-    if app.inbox {
-        app.item_line(mut u, r, y, mark, selected)
-        return
-    }
-    let fold = if r.children == 0 { " " } else if r.collapsed { "+" } else { "-" }
-    if r.thread.is_empty() {
-        let x = put(mut u, 0, y, "$mark$fold ${r.label}  (${r.children})", if app.offline { 8 } else { 6 }, selected)
-        let _ = app.put_badge(mut u, r, x, y, selected)
-        return
-    }
-    let .Some(row) = app.frame.thread(r.thread) else { return }
-    let pad = ""
-    for i in 0..std.num.min(row.depth, 24u64) { pad = "$pad  " }
-    let status = ui_mark(row, app.ascii)
-    let count = if r.collapsed { " [+${r.children}]" } else { "" }
-    let shade: u8 = if app.offline || row.state == "archived" { 8 } else if r.attention > 0 { 3 } else { 255 }
-    let x = put(mut u, 0, y, "$mark $pad$fold$status ${row.name}$count${ui_attached(row, app.ascii)}", shade, selected)
-    // Counts what a fold hides too, so folding never hides a request for input.
-    x = app.put_badge(mut u, r, x, y, selected)
-    for p in row.pulls {
-        let parts = ui_badge(p, app.ascii).split(" ")
-        x = put(mut u, x, y, "  ${parts[0]} ", shade, selected)
-        let start = x
-        x = put(mut u, x, y, parts[1], if app.offline { 8 } else { 4 }, selected)
-        if (try link_url(p.url)) is .Ok(_) { linked(mut u.grid, start, x, y, p.url) }
-    }
-    let age = ui_age(app.frame.now, if row.started == 0 { row.last } else { row.started })
-    let detail = if !row.activity.is_empty() { row.activity.clone() } else { row.first_line.clone() }
-    let pending = if row.open > 0 { " +${row.open}" } else { "" }
-    let mode = if row.mode == "headless" { "" } else { " ${row.mode}" }
-    let _ = put(mut u, x, y, "   ${row.turn_state}$mode$pending   ${row.harness}   ${row.serving}  $age  $detail", shade, selected)
+}
+
+/// What to do when there is nothing to list.
+priv fn App.draw_empty(app: App, mut u: terminal.Screen) {
+    let scope = app.scope()
+    let lines: Vec<Vec<Part>> = if app.inbox { [[strong("   Inbox clear", TEXT)], [ink("   Nothing needs you.", MUTED)]] }
+        else {
+            [[strong(if scope.is_empty() { "   No Threads yet" } else { "   No Threads in $scope yet" }, TEXT)],
+                [ink("   Start one with ", MUTED), ink("regent create", TEXT)]]
+        }
+    if !app.inbox && !scope.is_empty() { lines.push([ink("   or press ", MUTED), strong("p", ACCENT), ink(" to see every project.", MUTED)]) }
+    for i in 0..std.num.min(lines.len(), app.height) { let _ = put_line(mut u, 0, app.list_top() + i, app.width, lines[i]) }
 }
 
 /// Offer only what the selected item takes, and an allow only for a whole call.
-priv fn App.item_hint(app: App) -> str {
+priv fn App.item_hints(app: App) -> Vec<Hint> {
     let kind = if app.current() is .Some(r) && app.frame.item(r.key) is .Some(a) && a.resolved == 0 { a.kind.clone() } else { "" }
+    let chat = hint("C", "Chat", 2)
     match kind {
-        "approval" => if app.view.whole { "y/Y allow  d deny  r reply" } else { "C review in Chat  d deny  r reply" }
-        "question" => "r answer  C Chat"
-        "message" => "r reply  x read  C Chat"
-        "budget" => "b reset  r message  C Chat"
-        "" => "Enter open"
-        _ => "r message  C Chat"
+        "approval" => if app.view.whole { [hint("y/Y", "allow once / for the session", 0).or("allow"), hint("d", "deny", 0), hint("r", "reply", 1)] }
+            else { [hint("C", "review in Chat", 0), hint("d", "deny", 0), hint("r", "reply", 1)] }
+        "question" => [hint("r", "answer", 0), chat]
+        "message" => [hint("r", "reply", 0), hint("x", "mark read", 1).or("read"), chat]
+        "budget" => [hint("b", "reset budget", 0).or("reset"), hint("r", "message", 1), chat]
+        "" => if app.current() is .Some(_) { [hint("Enter", "open", 0)] } else { [] }
+        _ => [hint("r", "message", 0), chat]
     }
+}
+
+/// The keys that do something for the selected row, then the ones that always do.
+priv fn App.tree_hints(app: App) -> Vec<Hint> {
+    let out: Vec<Hint> = []
+    let waiting = app.frame.open_items(app.scope()).len()
+    if app.current() is .Some(r) {
+        if r.thread.is_empty() { out.push(hint("Enter", if r.collapsed { "unfold" } else { "fold" }, 0)) }
+        else if app.frame.thread(r.thread) is .Some(t) {
+            let native = if t.state == "archived" || !has_tui(t.harness) { "" } else if t.mode == "attached" { "focus" } else { "attach" }
+            let opens = if app.prefs.open == "chat" { "chat" } else { native }
+            if !opens.is_empty() { out.push(hint("Enter", opens, 0)) }
+            if opens != native && !native.is_empty() { out.push(hint("o", native, 2)) }
+            if !app.frame.waits_on(t.id).is_empty() { out.push(hint("c", "cancel wait", 3).or("cancel")) }
+            out.push(hint("m", "menu", 4))
+        }
+    }
+    out.push(if waiting > 0 { hint("i", "inbox $waiting", 0) } else { hint("i", "inbox", 5) })
+    if waiting > 0 { out.push(hint("n", "next needing you", 1).or("next !")) }
+    if !app.explicit.is_empty() || !app.frame.scope.is_empty() { out.push(hint("p", if app.all { "this project" } else { "all projects" }, 6).or("scope")) }
+    out.push(hint("?", "help", 3))
+    out.push(hint("q", "quit", 7))
+    out
+}
+
+priv fn App.hints(app: App) -> Vec<Hint> {
+    if app.offline { return [hint("r", "retry now", 0), hint("q", "quit", 0)] }
+    if app.moving.mode == "drag" { return [hint("Tab", if app.moving.reparent { "reorder" } else { "reparent" }, 0), hint("release", "drop", 1), hint("Esc", "cancel", 0)] }
+    if !app.moving.mode.is_empty() && app.moving.mode != "press" { return [hint("Enter", "move", 0), hint("arrows", "place", 1), hint("Esc", "cancel", 0)] }
+    if !app.inbox { return app.tree_hints() }
+    let out = app.item_hints()
+    for h in [hint("i", "tree", 1), hint("a", if app.read { "hide read" } else { "show read" }, 5).or("read"), hint("?", "help", 3), hint("q", "quit", 7)] { out.push(h.clone()) }
+    out
+}
+
+const PALETTE: str = "ctrl+p"
+
+/// Where the footer offers the palette: against the right edge, and only its key when narrow.
+/// Nowhere during a move, which takes every key.
+pub fn App.palette_span(app: App) -> (u64, u64) {
+    let wide = app.width >= 60
+    let size = text_cols(PALETTE) + if wide { text_cols(" commands") } else { 0 }
+    if !app.prefs.hints || app.width < 30 || !(app.moving.mode.is_empty() || app.moving.mode == "press") { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
+}
+
+priv fn App.draw_footer(app: App, mut u: terminal.Screen) {
+    let y = app.lines - 1
+    let (from, to) = app.palette_span()
+    if app.prefs.hints || !app.moving.mode.is_empty() {
+        let _ = put_line(mut u, 1, y, app.width, fit_hints(app.hints(), offset(if to > 0 { from - 2 } else { app.width - 1 }, 1)))
+    }
+    if to > 0 { let _ = put_line(mut u, from, y, to, [strong(PALETTE, ACCENT), ink(" commands", MUTED)]) }
+}
+
+/// What just happened, set into the lower rule.
+priv fn App.draw_status(app: App, mut u: terminal.Screen) {
+    let y = app.lines - 2
+    if app.ruled() { rule(mut u, y, if app.pane() > 0 { app.list_width() } else { 0 }, false, app.ascii) }
+    let (text, color) = if app.offline { ("Lost connection. Retrying. Press r to retry now.", WARN) }
+        else if !app.moving.mode.is_empty() && app.moving.mode != "press" { (app.move_hint().trim(), WARN) }
+        else if !app.notice.is_empty() { (app.notice.clone(), TEXT) }
+        else if app.scroll.stale { ("Selection changed. Choose a row.", WARN) }
+        else { ("", TEXT) }
+    if text.is_empty() { return }
+    let _ = put_line(mut u, if app.ruled() { 1 } else { 0 }, y, app.width, [ink(" ${ui.tokens.fit(text.replace("\n", " "), offset(app.width, 4), .Middle)} ", color)])
 }
 
 pub fn App.draw(mut app: App, mut u: terminal.Screen) {
     terminal.clear(mut u.grid)
     app.view = Preview {}
     if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
-    let h = u.rows.to_u64()
-    if h < 3 { paint(mut u, 0, " Regent  q quit", 6, false); return }
+    if u.rows < 3 { let _ = put_line(mut u, 0, 0, app.width, [strong(" Regent", ACCENT), ink("  q quit", MUTED)]); return }
     app.draw_header(mut u)
-    if app.rows.is_empty() {
-        paint(mut u, 1, if app.inbox { " Inbox clear" } else { " No Threads here. Use regent create to start one." }, 8, false)
-    }
-    for i in app.scroll.top..std.num.min(app.rows.len(), app.scroll.top + app.height) {
-        let row = app.rows[i]
-        app.row_line(mut u, row, i - app.scroll.top + 1, !app.scroll.stale && row.key == app.scroll.key)
-    }
+    if app.ruled() { rule(mut u, 1, if app.pane() > 0 { app.list_width() } else { 0 }, true, app.ascii) }
+    if app.rows.is_empty() { app.draw_empty(mut u) } else { app.draw_rows(mut u) }
     app.draw_detail(mut u)
-    let hint = if app.inbox { " i tree  ${app.item_hint()}  a history  ? help" }
-        else { " i inbox  n attention  p project  Enter chat  o attach  m menu  ? help  q quit" }
-    if app.offline { paint(mut u, h-2, " Lost connection. Retrying. Press r to retry now.", 3, false) }
-    else if !app.moving.mode.is_empty() && app.moving.mode != "press" {
-        paint(mut u, h-2, app.move_hint(), 3, true)
-        hint = if app.moving.mode == "drag" { "Tab switch reorder / reparent   release to drop" } else { "arrows place   Enter move   Esc cancel" }
-    }
-    else if !app.notice.is_empty() { paint(mut u, h-2, ui.tokens.fit(" ${app.notice}", app.width, .Middle), 3, false) }
-    else if app.scroll.stale { paint(mut u, h-2, " Selection changed. Choose a row.", 3, false) }
-    if app.prefs.hints || !app.moving.mode.is_empty() { paint(mut u, h-1, " ctrl+p commands  $hint", 6, false) }
+    // The last frame stays, and looks like the past.
+    if app.offline { fade(mut u.grid) }
+    app.draw_status(mut u)
+    app.draw_footer(mut u)
     app.draw_overlay(mut u)
     app.draw_hover(mut u.grid)
 }

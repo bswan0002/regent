@@ -232,27 +232,3 @@ pub fn App.handle_settings(mut app: App, event: terminal.Event) needs { std.sys.
         app.settings_key(terminal.KEY_ENTER, 0)
     }
 }
-
-pub fn Preferences.ink(p: Preferences, role: str, fallback: u8) -> terminal.Color {
-    if p.colors.lookup(role) is .Some(v) { return v }
-    if fallback == 255 { .Default } else { .Ansi { idx: fallback } }
-}
-
-pub fn Preferences.theme(p: Preferences, mut g: terminal.Grid) {
-    if p.colors.is_empty() { return }
-    let accent = p.ink("accent", 6)
-    let muted = p.ink("muted", 8)
-    let link = p.ink("link", 4)
-    let info = p.ink("info", 5)
-    let selected = p.colors.lookup("selection")
-    for i in 0..g.cols*g.rows {
-        let b = g.next_b.get(i)
-        let fg = terminal.unpack_fg(b)
-        let bg = terminal.unpack_bg(b)
-        if fg is .Ansi { idx } {
-            if idx == 6 { fg = accent } else if idx == 8 { fg = muted } else if idx == 4 { fg = link } else if idx == 5 { fg = info }
-        }
-        if selected is .Some(c) && terminal.unpack_attr(g.next_a.get(i)).bits & terminal.ATTR_REVERSE.bits != 0 { fg = c }
-        g.next_b.set(i, terminal.pack_cell_b(fg, bg))
-    }
-}

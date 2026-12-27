@@ -8,40 +8,43 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
 
 ```text
  Regent · demo   Fleet  Inbox 1 · 1 new                      ● 1 working  ◐ 1 waiting  ■ 1 approval
- - demo  (3) !1•
-▌ -◐ lead   waiting   claude   m5  3s  Ship the date parser.
-     ● general-1   working   claude   m1  3s  Add tests for the date parser in src/dates.ts.
-     ■ reviewer-1 !1•   approval   claude   m2  3s  Review the date parser tests
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▾ demo  3  ●1 !1•
+▌ ◐ lead  Ship the date parser.                                                      claude    3s
+  ├ ● general-1  Add tests for the date parser in src/dates.ts.                      claude    3s
+  └ ■ reviewer-1 !1•  Review the date parser tests                                   claude    3s
 …
- lead  waiting  headless   general · claude · sonnet · auto · 4s
- m5 · 4s   Ship the date parser.
- 20 wakes left   0 held   0 queued
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ lead  ◐ waiting  headless  general · claude · sonnet · auto
+ from you · 4s · m5  Ship the date parser.
+ 20 wakes left · created 4s ago
  /Users/you/code/demo
-
- ctrl+p commands   i inbox  n attention  p project  Enter chat  o attach  m menu  ? help  q quit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Enter chat  o attach  m menu  i inbox 1  n next !  p scope  ? help  q quit         ctrl+p commands
 ```
 
 The header names the project shown and counts its Threads by state, such as `● 2 working  ■ 1 approval`. Idle Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item), then the ones that are new to you: `Inbox 4 · 1 new` is four open items, one of which you have yet to see. See [Read your inbox](#_7-read-your-inbox).
 
-Each project is a tree under a heading, such as `- demo  (3) !1`: its Threads and its open attention items. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/creating-threads.md#a-create-sets-a-parent). The tree updates live.
+Each project is a tree under a heading, such as `▾ demo  3  ●1 !1`: its Threads, how many of them are working, and its open attention items. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/creating-threads.md#a-create-sets-a-parent). The tree updates live.
 
 Each row leads with what you need most, so it reads at any width:
 
 | Part          | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Mark | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` stopped or cut off, `■` blocked on an [approval](../reference/glossary.md#approval), or `□` archived. Each state has its own shape, so you can tell them apart without colour |
-| Name | The Thread's name, in the warning colour when it needs you, then `[+3]` when three children are folded away |
+| Mark | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◔` queued, `‖` paused, `⊘` blocked, `◌` stopped or cut off, `■` waiting for an [approval](../reference/glossary.md#approval), or `□` archived. Each state has its own shape, so you can tell them apart without colour |
+| Name | The Thread's name, in bold when it needs you or is selected |
 | Pull requests | On a Thread with its own [workspace](../reference/glossary.md#workspace), its branch's pull request on GitHub or a GitHub Enterprise host: a glyph for its state (open, draft, merged, or closed), then `#12`. Cmd-click `#12` to open it in your browser. Its shared children don't repeat it. A Thread [linked](compose-workflows.md#show-the-pull-request-it-reviews) to a pull request with `regent pr link` shows that one instead, wherever it works, and updates it when that Thread ends a turn. A branch's updates when a Thread in the workspace ends a turn, often while the pull request is open and active, less often once it is quiet or closed, never once it is merged, and at once on `R`, or on Refresh pull requests in its menu. With `--ascii`, the state is a letter instead: `O`, `D`, `M`, or `C`, for a terminal without a Nerd Font |
-| Badges | `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), and `!2•` when one of them is new to you |
-| Request | The state, the harness, and the id of the Request the Thread works on, then how long ago it started and the tool the Thread runs now. Between tools, it shows what the Request asks: its [summary](./compose-workflows.md#_8-summarize-each-task), or its first line when it has none |
+| Badges | `+3` three children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), `!2•` when one of them is new to you, and `⏸2` two Messages that a spent Wake budget holds |
+| Request | The tool the Thread runs now and what it works on, such as `Bash: Run the parser tests`. Between tools, what its Request asks: its [summary](./compose-workflows.md#_8-summarize-each-task), or its first line when it has none |
+| Role, harness, age | Its role and harness where the list is wide enough, then how long ago its Request started, or its last turn |
 
-A row that doesn't fit is cut at the right edge, so the mark, name, and badges always show first.
+In a narrow pane, the role goes first, then the harness, the Request, and the pull requests. A long name is cut before a badge goes.
 
 Every Thread stays in the tree until you archive it, even after it replies. A collapsed Thread counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The selected row explains itself. In a pane at least 120 columns wide, a column on the right shows the Thread's state, mode, role, harness, model, and permission mode. Below those, it shows only what is present: each attention item, with how to resolve it; each pending wait, with what it runs, how long it has run, and its timeout; the Request it serves; its branch; and each pull request, with its repo, state, and whole URL. Last come what is left of its Wake budget, the [Messages](../reference/glossary.md#message) the budget holds, and the directory it works in. In a narrower pane, a strip under the tree shows as much of this as fits, what needs you first. In a pane shorter than eight rows, the tree keeps the room and the detail goes. Moving the selection leaves Messages unread. Chat marks the Messages you see read. Press `a` in the Inbox tab to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
+The selected row explains itself. In a pane at least 120 columns wide and 11 rows tall, a column on the right shows the Thread's state, mode, role, harness, model, and permission mode. Below those, it shows only what is present: each attention item, with how to resolve it; each pending wait, with what it runs, how long it has run, and its timeout; the Request it serves, with who sent it; its branch; and each pull request, with its repo, state, and whole URL. Last come what is left of its Wake budget, the [Messages](../reference/glossary.md#message) the budget holds, and the directory it works in. In a narrower pane, a strip under the tree shows as much of this as fits, what needs you first. In a pane shorter than eight rows, the tree keeps the room and the detail goes. Moving the selection leaves Messages unread. Chat marks the Messages you see read. Press `a` in the Inbox tab to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
 
-The footer shows the main keys, and `ctrl+p commands` at its left [finds a Thread or runs a command](#_3-find-a-thread-or-run-a-command). [Turn hints off](#change-a-setting) to hide both. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the keys that act on the selected row, as many as fit, and `ctrl+p commands` at its right [finds a Thread or runs a command](#_3-find-a-thread-or-run-a-command). [Turn hints off](#change-a-setting) to hide both. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 A project with no Threads yet says how to start one with `regent create`.
 
@@ -80,7 +83,7 @@ Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch
 
 ## 3. Find a Thread or run a command
 
-Press Ctrl+P in the tree, the Inbox tab or chat, or click `ctrl+p commands` at the bottom left.
+Press Ctrl+P in the tree, the Inbox tab or chat, or click `ctrl+p commands` at the bottom right.
 
 ```text
  Search  ▏
@@ -196,7 +199,7 @@ Drag a Thread's row to change its order among its siblings. The Threads below it
 
 Press Tab while you drag to change its [parent](../reference/glossary.md#parent) instead. Let go anywhere on a Thread's row to put it inside that Thread, last, or on its project's heading or under the tree to give it no parent. Tab again goes back to reordering, without moving the pointer.
 
-The status line says which you're doing, what letting go would do, and that Esc cancels. `≡` marks the Thread you hold and `▸` the parent it would have. `X` marks a row that can't take it: one in another project, or, when you change the parent, one below it or archived. Rest on a folded Thread to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click. Each drag starts as a reorder.
+The status line says which you're doing, what letting go would do, and that Esc cancels. `≡` marks the Thread you hold and `▸` the parent it would have. `✗` marks a row that can't take it: one in another project, or, when you change the parent, one below it or archived. Rest on a folded Thread to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click. Each drag starts as a reorder.
 
 With the keys, press `M`, or choose Move Thread in the menu or Ctrl+P. Use ↑ ↓ to go through the places, ← and → to go a level out or in, and Enter to move it there.
 
@@ -230,6 +233,7 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
 
 ```text
  Regent · demo   Fleet  Inbox 4 · 1 new                              1 Message · 2 to answer · 1 problem
+──────────────────────────────────────────────────────────────────────────────────────────────────────
  For you · 3 · 1 new
   ■  reviewer-1  Bash: {"command":"vp test run test/dates.test.ts"}                                 1m
   ?  general-1   Should the parser accept two-digit years?                                         30s
@@ -237,10 +241,11 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
  Problems · 1
   ✗  band-dots   claude exited 1                                                                   20m
 …
- lead   message   2m   open inbox
+──────────────────────────────────────────────────────────────────────────────────────────────────────
+ » lead  message · 2m   open inbox
  The date parser tests pass. Ready for you to merge.
-
- ctrl+p commands   i tree  r reply  x read  C Chat  a history  ? help
+──────────────────────────────────────────────────────────────────────────────────────────────────────
+ r reply  x mark read  C Chat  i tree  a show read  ? help  q quit                     ctrl+p commands
 ```
 
 Select an item to see its details beside the list or underneath it. Check the command and its working directory before you allow a call. If the details are cut off, press `C` to review the call in chat. `y` and `Y` work only while the whole call is in view.

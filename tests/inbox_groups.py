@@ -29,6 +29,7 @@ def on(t, text):
 def pick(t, name):
     """Move to a Thread in the tree. A click would open its Chat."""
     t.send("g")
+    t.check(lambda s: on(s, "Unscoped"))
     for _ in range(6):
         t.pump(.1)
         if on(t, f" {name}"):
@@ -43,12 +44,12 @@ with Tui(cols=130, rows=24, cwd=home) as t:
     pick(t, "lead")
     t.send("i")
     t.check(lambda s: on(s, "the oldest from lead"))
-    rows = [line.split("│")[0].strip() for line in t.lines[1:-2] if line.split("│")[0].strip()]
+    rows = [line.split("│")[0].strip() for line in t.lines[2:-2] if line.split("│")[0].strip()]
     assert rows[0].startswith("For you · 3 · ") and rows[4].startswith("Problems · 1"), rows
     assert ["which way?" in rows[1], "asked by other" in rows[2], "the oldest from lead" in rows[3]] == [True] * 3, rows
     assert rows[1].startswith("?") and rows[3].startswith("▌ »•") and "⏸" in rows[5], rows
     # Each age ends at the same column, beside the details.
-    assert len({len(line.split("│")[0].rstrip()) for line in t.lines[2:5]}) == 1, t.text
+    assert len({len(line.split("│")[0].rstrip()) for line in t.lines[3:6]}) == 1, t.text
     # Nobody has rested on the problem or either question.
     assert rows[0] == "For you · 3 · 3 new" and rows[4] == "Problems · 1 · 1 new", rows
 
@@ -121,4 +122,4 @@ with Tui(cols=130, rows=24, cwd=home) as t:
 with Tui("--ascii", cols=100, rows=20, cwd=home) as t:
     t.expect("limited")
     t.send("i", "For you - 2")
-    assert not any(ord(c) > 127 for line in t.lines[1:7] for c in line), t.text
+    assert not any(ord(c) > 127 for line in t.lines[1:8] for c in line), t.text

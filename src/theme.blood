@@ -1,0 +1,173 @@
+namespace regent
+
+// What a colour says. Every view draws with these numbers, and `Preferences.theme`
+// alone turns them into the terminal's own bright colours or the user's. Text that
+// matters takes TEXT, what explains it MUTED, and ACCENT only the focus and the keys.
+pub const ERR: u8 = 1
+pub const OK: u8 = 2
+pub const WARN: u8 = 3
+pub const LINK: u8 = 4
+pub const INFO: u8 = 5
+pub const ACCENT: u8 = 6
+pub const MUTED: u8 = 8
+pub const MERGED: u8 = 13
+pub const TEXT: u8 = 255
+
+/// The selected row's tint. State colours stay readable on it, which inverse video loses.
+pub fn selection() -> terminal.Color { .Rgb { r: 0x2c, g: 0x31, b: 0x3a } }
+
+/// Fainter, for what a click would act on.
+pub fn hovering() -> terminal.Color { .Rgb { r: 0x23, g: 0x27, b: 0x2e } }
+
+/// Tints the cells from `from` up to `to`, whatever is drawn on them and in the gaps between.
+pub fn tint(mut g: terminal.Grid, y: u64, from: u64, to: u64, color: terminal.Color) {
+    if y >= g.rows { return }
+    for i in y * g.cols + from..y * g.cols + std.num.min(to, g.cols) {
+        g.next_b.set(i, terminal.pack_cell_b(terminal.unpack_fg(g.next_b.get(i)), color))
+    }
+}
+
+/// Mutes all that is drawn.
+pub fn fade(mut g: terminal.Grid) {
+    for i in 0..g.cols * g.rows {
+        let b = g.next_b.get(i)
+        g.next_b.set(i, terminal.pack_cell_b(.Ansi { idx: MUTED }, terminal.unpack_bg(b)))
+    }
+}
+
+/// The user's colour for `role`, or one of the numbers above.
+pub fn Preferences.ink(p: Preferences, role: str, fallback: u8) -> terminal.Color {
+    p.colors.lookup(role) ?? (if fallback == TEXT { .Default } else { .Ansi { idx: fallback } })
+}
+
+/// Runs last, on the finished frame.
+pub fn Preferences.theme(p: Preferences, mut g: terminal.Grid) {
+    // By role number. The rest are drawn as they are.
+    let inks: [terminal.Color; 9] = [
+        .Ansi { idx: 0 }, .Ansi { idx: 9 }, .Ansi { idx: 10 }, .Ansi { idx: 11 },
+        p.ink("link", 12), p.ink("info", 14), p.ink("accent", 12),
+        .Ansi { idx: 7 }, p.ink("muted", 8)
+    ]
+    let selected = p.colors.lookup("selection") ?? selection()
+    let hovered = p.colors.lookup("hover") ?? hovering()
+    for i in 0..g.cols * g.rows {
+        let b = g.next_b.get(i)
+        let fg = terminal.unpack_fg(b)
+        let bg = terminal.unpack_bg(b)
+        if fg is .Ansi { idx } && idx < 9 { fg = inks[idx.to_u64()] }
+        if bg == selection() { bg = selected } else if bg == hovering() { bg = hovered }
+        g.next_b.set(i, terminal.pack_cell_b(fg, bg))
+    }
+}
+
+/// One run of a line in one style. A line is a list of them, so that it can be measured
+/// and fitted before any of it is drawn, and a click can find what is drawn.
+pub struct Part {
+    pub text: str
+    pub color: u8 = 255
+    pub bold: bool = false
+    pub underline: bool = false
+    /// The view that a click here opens.
+    pub tab: str = ""
+    pub url: str = ""
+}
+
+pub fn ink(text: str, color: u8) -> Part { Part { text: text.clone(), color } }
+pub fn strong(text: str, color: u8) -> Part { Part { text: text.clone(), color, bold: true } }
+
+pub fn cols(parts: [Part]) -> u64 {
+    let n = 0u64
+    for p in parts { n += text_cols(p.text) }
+    n
+}
+
+pub fn together(a: [Part], b: [Part]) -> Vec<Part> {
+    let out = a.to_vec()
+    for p in b { out.push(p.clone()) }
+    out
+}
+
+/// The line in at most `width` columns. One that is cut says so.
+pub fn fitted(parts: [Part], width: u64) -> Vec<Part> {
+    if cols(parts) <= width { return parts.to_vec() }
+    let out: Vec<Part> = []
+    let left = width
+    for p in parts {
+        let cut = p.clone()
+        // Leaves room for the mark even when the next part begins the overflow.
+        if text_cols(p.text) >= left { cut.text = ui.tokens.fit("${p.text} ", left, .Right); out.push(cut); break }
+        left -= text_cols(p.text)
+        out.push(cut)
+    }
+    out
+}
+
+/// Draws a line from `x` and stops before `end`. Returns the column after it.
+pub fn put_line(mut screen: terminal.Screen, x: u64, y: u64, end: u64, parts: [Part]) -> u64 {
+    let limit = std.num.min(end, screen.cols.to_u64())
+    if y >= screen.rows.to_u64() { return x }
+    let at = x
+    for p in parts {
+        if at >= limit { break }
+        let attr = if p.bold { terminal.ATTR_BOLD } else { terminal.ATTR_NONE }
+        if p.underline { attr = terminal.attr_with(attr, terminal.ATTR_UNDERLINE) }
+        let style = terminal.Style { fg: if p.color == TEXT { .Default } else { .Ansi { idx: p.color } }, bg: .Default, attr }
+        let from = at
+        at = terminal.put_str_clipped(mut screen.grid, at, y, limit - at, terminal.sanitize(p.text.replace("\n", " ")), style)
+        if !p.url.is_empty() { linked(mut screen.grid, from, at, y, p.url) }
+    }
+    at
+}
+
+/// A rule across the screen. It meets a divider in column `split`, which goes `down` from it or up.
+pub fn rule(mut screen: terminal.Screen, y: u64, split: u64, down: bool, ascii: bool) {
+    let width = screen.cols.to_u64()
+    let line = if ascii { "-" } else { "─" }
+    if split == 0 || split >= width { let _ = put(mut screen, 0, y, line.repeat(width), MUTED, false); return }
+    let joint = if ascii { "+" } else if down { "┬" } else { "┴" }
+    let _ = put(mut screen, 0, y, "${line.repeat(split)}$joint${line.repeat(width - split - 1)}", MUTED, false)
+}
+
+/// What a key does here. The lowest `rank` is the last to go when a footer is narrow.
+pub struct Hint {
+    pub key: str
+    pub label: str
+    pub short: str = ""
+    pub rank: u64 = 1
+}
+
+pub fn hint(key: str, label: str, rank: u64) -> Hint { Hint { key: key.clone(), label: label.clone(), rank } }
+
+pub fn Hint.or(h: Hint, short: str) -> Hint { Hint { key: h.key.clone(), label: h.label.clone(), rank: h.rank, short: short.clone() } }
+
+priv fn hint_line(hints: [Hint], short: bool, bare: bool) -> Vec<Part> {
+    let out: Vec<Part> = []
+    for h in hints {
+        if !out.is_empty() { out.push(ink(if bare { " " } else { "  " }, TEXT)) }
+        out.push(strong(h.key, ACCENT))
+        if !bare { out.push(ink(" ${if short && !h.short.is_empty() { h.short } else { h.label }}", MUTED)) }
+    }
+    out
+}
+
+priv fn drop_last(mut hints: Vec<Hint>) {
+    let at = 0u64
+    for i in 0..hints.len() { if hints[i].rank >= hints[at].rank { at = i } }
+    hints = [hints[i].clone() for i in 0..hints.len() if i != at]
+}
+
+/// The hints that fit, each whole: with their labels, then short labels, then without the least
+/// important, then as keys alone. Nothing in a footer is ever cut.
+pub fn fit_hints(hints: [Hint], width: u64) -> Vec<Part> {
+    let full = hint_line(hints, false, false)
+    if cols(full) <= width { return full }
+    let kept = hints.to_vec()
+    loop {
+        let short = hint_line(kept, true, false)
+        if cols(short) <= width { return short }
+        if !(kept.any { h => h.rank > 1 }) { break }
+        drop_last(mut kept)
+    }
+    while !kept.is_empty() && cols(hint_line(kept, true, true)) > width { drop_last(mut kept) }
+    hint_line(kept, true, true)
+}
