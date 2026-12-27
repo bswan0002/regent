@@ -37,20 +37,33 @@ def picks(message):
     return [(m["kind"],m["target"]) for m in message["mentions"]]
 
 
+def pane(t):
+    """The rows without the margin, and which of them names the draft below it."""
+    margin = 2 if t.w >= 50 else 1
+    lines = [line[margin:] for line in t.lines]
+    return lines, max((i for i,line in enumerate(lines) if line.startswith(("Message ","Answer ","Reply to "))),default=None)
+
+
 def draft(t):
-    y = max((i for i,line in enumerate(t.lines) if line.startswith("> ")),default=None)
-    if y is None:
+    lines, edge = pane(t)
+    if edge is None:
         return None  # another view covers the Chat
+    assert lines[edge+1].startswith("› ") or not lines[edge+1], t.text
     # A wide character covers two cells of the fixture's grid.
-    return t.lines[y][2:].replace("▏","").replace("界 ","界").rstrip()
+    return lines[edge+1][2:].replace("▏","").replace("界 ","界").rstrip()
+
+
+def listed(t):
+    lines, edge = pane(t)
+    return lines[1:edge]
 
 
 def rows(t):
-    return [line[2:].split("  ")[0].strip() for line in t.lines[1:] if line[:3] in ("› @","  @","› /","  /")]
+    return [line[2:].split("  ")[0].strip() for line in listed(t) if line[:3] in ("› @","  @","› /","  /")]
 
 
 def chosen(t):
-    return next((line[2:].split("  ")[0].strip() for line in t.lines if line.startswith("› ")),"")
+    return next((line[2:].split("  ")[0].strip() for line in listed(t) if line.startswith("› ")),"")
 
 
 def choose(t, typed, row):
@@ -72,7 +85,7 @@ def sent(t, name, n):
 def chat(t, name):
     line = next(i for i,line in enumerate(t.lines) if i and f" {name}   " in line)
     t.send("g"+"j"*(line-1)+"C","Message")
-    assert t.lines[0].strip().startswith(name+" "), t.text
+    assert name+" " in t.lines[0], t.text
 
 
 project = repo(home/"project")
@@ -257,7 +270,7 @@ for line in sys.stdin:
         choose(t,"@twin","@twin")
         t.check(lambda t: "/one/SKILL.md" in t.text and "/two/SKILL.md" in t.text)
         t.send(DOWN)
-        t.check(lambda t: any(line.startswith("› ") and "/two/" in line for line in t.lines))
+        t.check(lambda t: any(line.startswith("› ") and "/two/" in line for line in listed(t)))
         t.send("\r")
         is_draft(t,"@twin")
         assert sent(t,"skilled",2)["mentions"][0]["path"] == "/two/SKILL.md"
@@ -279,7 +292,7 @@ sys.exit(3)
         chat(t,"plain")
         t.send("/","Keyboard shortcuts")
         assert [r.split()[0] for r in rows(t)] == ["/keys","/settings","/attach"], t.text
-        t.send("s\t","> /settings")
+        t.send("s\t","› /settings▏")
         assert "Enter run" in t.text and not messages("plain")
         t.send("\r","Settings")
         t.send(ESC)

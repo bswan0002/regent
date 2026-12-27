@@ -1,0 +1,135 @@
+namespace regent
+
+/// What a driver sends as the text of a `tool-end` when the call failed.
+pub const TOOL_FAILED: str = "tool failed"
+
+// The first of these that a call has says best what it does.
+const TELLING: [str; 17] = [
+    "description", "command", "file_path", "notebook_path", "path", "pattern", "query", "url", "skill",
+    "to", "name", "question", "summary", "title", "subject", "prompt", "reason"
+]
+
+/// The end of the JSON string that opens at `at`, past its quote, or None when the text stops first.
+priv fn string_end(raw: str, at: u64) -> Option<u64> {
+    let i = at+1
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '"' { return .Some(i+1) }
+        i += if b == '\\' { 2 } else { 1 }
+    }
+    .None
+}
+
+/// The end of the JSON value that starts at `at`, or None when the text stops first.
+priv fn value_end(raw: str, at: u64) -> Option<u64> {
+    let i = at
+    let depth = 0u64
+    while i < raw.len() {
+        let b = raw.byte(i)
+        if b == '"' {
+            let .Some(end) = string_end(raw,i) else { return .None }
+            i = end
+            if depth == 0 { return .Some(i) }
+            continue
+        }
+        if b == '{' || b == '[' { depth += 1 }
+        else if b == '}' || b == ']' || b == ',' {
+            if depth == 0 { return .Some(i) }
+            if b != ',' { depth -= 1; if depth == 0 { return .Some(i+1) } }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn past_space(raw: str, at: u64) -> u64 {
+    let i = at
+    while i < raw.len() && (raw.byte(i) == ' ' || raw.byte(i) == '\n' || raw.byte(i) == '\r' || raw.byte(i) == '\t') { i += 1 }
+    i
+}
+
+/// A string of which only the start is left, up to where it still decodes.
+priv fn cut_string(raw: str) -> str {
+    let end = raw.len()
+    if raw.ends_with("…") { end -= "…".len() }
+    // An escape is at most a pair of `\uXXXX`, and a character at most four bytes.
+    for _ in 0..16 {
+        if end == 0 { break }
+        if raw.is_char_boundary(end) && (try std.json.decode<str>("${raw[0..end]}\"")) is .Ok(s) && !s.ends_with("\u{fffd}") { return s }
+        end -= 1
+    }
+    ""
+}
+
+/// One member of a call's input as text, and whether all of it is there. History and a Thread's
+/// activity keep only the start of a long input, so this reads what there is.
+pub fn input_text(raw: str, key: str) -> Option<(str,bool)> {
+    let i = past_space(raw,0)
+    if i >= raw.len() || raw.byte(i) != '{' { return .None }
+    i += 1
+    while true {
+        i = past_space(raw,i)
+        if i >= raw.len() || raw.byte(i) != '"' { return .None }
+        let .Some(named) = string_end(raw,i) else { return .None }
+        let found = raw[i+1..named-1] == key
+        i = past_space(raw,named)
+        if i >= raw.len() || raw.byte(i) != ':' { return .None }
+        i = past_space(raw,i+1)
+        if i >= raw.len() { return .None }
+        let end = value_end(raw,i)
+        if found {
+            if raw.byte(i) == '"' {
+                let .Some(to) = end else { return .Some((cut_string(raw[i..].clone()),false)) }
+                return if (try std.json.decode<str>(raw[i..to].clone())) is .Ok(s) { .Some((s,true)) } else { .None }
+            }
+            // A command given as its arguments.
+            if end is .Some(to) && raw.byte(i) == '[' && (try std.json.decode<Vec<str>>(raw[i..to].clone())) is .Ok(words) {
+                return .Some((std.text.join(words," "),true))
+            }
+            return .None
+        }
+        let .Some(to) = end else { return .None }
+        i = past_space(raw,to)
+        if i >= raw.len() || raw.byte(i) != ',' { return .None }
+        i += 1
+    }
+    .None
+}
+
+/// The first line that says something. Going to a directory first says little.
+priv fn telling_line(text: str) -> str {
+    for line in text.split("\n") {
+        let said = line.trim().clone()
+        if said.starts_with("cd ") && (try said.find(" && ")) is .Ok(at) { said = said[at+4..].trim().clone() }
+        if !said.is_empty() { return said }
+    }
+    ""
+}
+
+/// A tool call on one line for a person: the tool, and what it does or works on. Never raw JSON.
+pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
+    let name = tool.clone()
+    if tool.starts_with("mcp__") && (try tool.find_from("__",5)) is .Ok(at) {
+        let server = tool[5..at].clone()
+        name = tool[at+2..].clone()
+        // Many servers name their tools after themselves, as Regent does.
+        if !name.starts_with(server) { name = "$server $name" }
+    }
+    let what = ""
+    if !input.trim().starts_with("{") { what = telling_line(input) }
+    else {
+        for key in TELLING {
+            if input_text(input,key) is .Some((text,_)) { what = telling_line(text) }
+            if !what.is_empty() { break }
+        }
+    }
+    if !dir.is_empty() { what = what.replace("$dir/","") }
+    (name,what)
+}
+
+/// The words of a Message that a call of Regent's own tools sends, and whether that is all of them.
+pub fn sent_by(tool: str, input: str) -> Option<(str,bool)> {
+    let key = if tool.ends_with("regent_send") { "body" } else if tool.ends_with("regent_ask") { "question" }
+        else if tool.ends_with("regent_answer") { "answer" } else { return .None }
+    input_text(input,key)
+}

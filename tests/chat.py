@@ -31,9 +31,9 @@ with Tui(rows=16,cwd=home) as t:
     assert "**Result**" not in t.text and b"https://example.org/test" in t.raw
     until(lambda: read("show",mid)["state"] == "Done")
     y = next(i for i,line in enumerate(t.lines) if "Result details" in line)
-    t.mouse(0,y)
-    t.mouse(6,y,32)
-    t.mouse(6,y,release=True)
+    t.mouse(2,y)
+    t.mouse(8,y,32)
+    t.mouse(8,y,release=True)
     t.send("\x07","Copied selection")
     assert b64encode(b"Result") in t.raw
     t.send("\x14","Mouse off")
@@ -60,7 +60,7 @@ with Tui(rows=16,cwd=home) as t:
     t.send("partial", "partial")
     q = run("ask","choose fruit",actor="pilot")
     t.expect("Tab next")
-    assert "partial" in t.lines[-2] and "Message" in t.lines[-3]
+    assert "partial" in t.lines[-3] and "Message" in t.lines[-4]
     t.send("\t","Answer "+q)
     t.send("pear", "pear")
     t.send("\t","partial")

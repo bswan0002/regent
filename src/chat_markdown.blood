@@ -16,6 +16,8 @@ pub struct ChatLine {
     pub receipt: str = ""
     pub role: str = ""
     pub spans: Vec<InkSpan> = []
+    /// The bytes at the start that are a bar or an indent. A selection leaves them out.
+    pub skip: u64 = 0
 }
 
 pub fn wrapped(s: str, width: u64) -> Vec<str> {
@@ -33,10 +35,22 @@ pub fn wrapped(s: str, width: u64) -> Vec<str> {
     out
 }
 
-priv fn ChatLine.rich(mut line: ChatLine, text: str, role: str, url: str) {
+/// Add text in a role. Several words combine, as "human bold" does.
+pub fn ChatLine.rich(mut line: ChatLine, text: str, role: str, url: str) {
     let start = line.text.len()
     line.text.push(text)
-    if !role.is_empty() { line.spans.push(InkSpan { start, end: line.text.len(), role: role.clone(), url: url.clone() }) }
+    if !role.is_empty() && !text.is_empty() { line.spans.push(InkSpan { start, end: line.text.len(), role: role.clone(), url: url.clone() }) }
+}
+
+/// Add a line that has spans of its own, all of it in one more role.
+pub fn ChatLine.join(mut line: ChatLine, part: ChatLine, role: str) {
+    let at = 0u64
+    for s in part.spans {
+        line.rich(part.text[at..s.start].clone(),role,"")
+        line.rich(part.text[s.start..s.end].clone(),if role.is_empty() { s.role.clone() } else { "${s.role} $role" },s.url)
+        at = s.end
+    }
+    line.rich(part.text[at..].clone(),role,"")
 }
 
 pub fn inline_markdown(text: str) -> ChatLine {
@@ -51,7 +65,8 @@ pub fn inline_markdown(text: str) -> ChatLine {
         let from = at + token.len()
         if !token.is_empty() && (try text[from..].find(token)) is .Ok(n) && n > 0 {
             line.rich(text[plain..at].clone(), "", "")
-            line.rich(text[from..from+n].clone(), if b == 96 { "code" } else if token == "*" { "italic" } else { "bold" }, "")
+            if b == 96 { line.rich(text[from..from+n].clone(), "code", "") }
+            else { line.join(inline_markdown(text[from..from+n].clone()), if token == "*" { "italic" } else { "bold" }) }
             at = from + n + token.len()
             plain = at
             continue
@@ -72,14 +87,20 @@ pub fn inline_markdown(text: str) -> ChatLine {
     line
 }
 
-priv fn wrap_rich(mut out: Vec<ChatLine>, line: ChatLine, width: u64, prefix: str) {
-    let available = std.num.max(1u64, offset(width,text_cols(prefix)))
+/// What stands before a wrapped line. A bar goes on every row, a list's mark on the first.
+priv struct Lead { first: str = "", rest: str = "", bar: bool = false }
+
+priv fn wrap_rich(mut out: Vec<ChatLine>, line: ChatLine, width: u64, lead: Lead) {
+    let available = std.num.max(1u64, offset(width,text_cols(lead.first)))
     let start = 0u64
-    if line.text.is_empty() { out.push(ChatLine { text: prefix.clone() }); return }
-    while start < line.text.len() {
+    let first = true
+    while first || start < line.text.len() {
         let br = ui.tokens.wrap_break(line.text, start, line.text.len(), available)
-        let end = if br.end <= start { grapheme_step(line.text, start) } else { br.end }
+        let end = if br.end <= start && !line.text.is_empty() { grapheme_step(line.text, start) } else { br.end }
+        let prefix = if first { lead.first.clone() } else { lead.rest.clone() }
         let piece = ChatLine { text: "$prefix${line.text[start..end]}", role: line.role.clone() }
+        if lead.bar || !first { piece.skip = prefix.len() }
+        if !prefix.trim().is_empty() { piece.spans.push(InkSpan { start: 0, end: prefix.len(), role: if lead.bar { "muted" } else { "list" } }) }
         for span in line.spans {
             if span.start >= end || span.end <= start { continue }
             let left = prefix.len()+offset(span.start,start)
@@ -87,6 +108,7 @@ priv fn wrap_rich(mut out: Vec<ChatLine>, line: ChatLine, width: u64, prefix: st
             piece.spans.push(InkSpan { start: left, end: right, role: span.role.clone(), url: span.url.clone() })
         }
         out.push(piece)
+        first = false
         start = std.num.max(end,br.next)
     }
 }
@@ -108,105 +130,223 @@ priv fn delimiter(text: str) -> bool {
     true
 }
 
-priv fn spaces(n: u64) -> str {
-    let out = ""
-    for i in 0..n { out.push(" ") }
-    out
+/// How wide each column can be, or none where they cannot stand side by side. A column starts at its
+/// longest word, then the narrowest grows first, so that a long text never breaks a short name.
+priv fn column_widths(rows: Vec<Vec<ChatLine>>, count: u64, width: u64) -> Vec<u64> {
+    if width < 4*count+1 { return [] }
+    let inside = width-3*count-1
+    let whole: Vec<u64> = [1u64 for _ in 0..count]
+    let sizes: Vec<u64> = [1u64 for _ in 0..count]
+    for row in rows {
+        for i in 0..row.len() {
+            whole[i] = std.num.max(whole[i],text_cols(row[i].text))
+            for word in row[i].text.split(" ") { sizes[i] = std.num.max(sizes[i],std.num.min(30u64,text_cols(word))) }
+        }
+    }
+    let used = 0u64
+    for n in sizes { used += n }
+    if used > inside {
+        used = 0
+        for i in 0..count { sizes[i] = std.num.min(16u64,sizes[i]); used += sizes[i] }
+    }
+    if used > inside { return [] }
+    while used < inside {
+        let next = count
+        for i in 0..count { if sizes[i] < whole[i] && (next == count || sizes[i] < sizes[next]) { next = i } }
+        if next == count { break }
+        sizes[next] += 1
+        used += 1
+    }
+    sizes
 }
 
-priv fn table_row(mut out: Vec<ChatLine>, headers: [str], cells: [str], width: u64, heading: bool) {
-    let n = headers.len()
-    if n == 0 { return }
-    if width < 11*n-3 {
-        if heading { return }
-        for i in 0..n {
-            let value = if i < cells.len() { cells[i].clone() } else { "" }
-            wrap_rich(mut out, inline_markdown("**${headers[i]}**  $value"), width, "")
+priv fn table_rule(sizes: [u64], left: str, middle: str, right: str) -> ChatLine {
+    ChatLine { text: "$left${std.text.join(["─".repeat(n+2) for n in sizes],middle)}$right", role: "muted" }
+}
+
+/// The first row is the heading.
+priv fn draw_table(mut out: Vec<ChatLine>, source: Vec<Vec<str>>, width: u64) {
+    let count = source[0].len()
+    let rows: Vec<Vec<ChatLine>> = []
+    for i in 0..source.len() {
+        let row: Vec<ChatLine> = []
+        for k in 0..count {
+            let cell = ChatLine {}
+            cell.join(inline_markdown(source[i].get_cloned(k) ?? ""),if i == 0 { "bold" } else { "" })
+            row.push(cell)
         }
-        out.push(ChatLine {})
+        rows.push(row)
+    }
+    let sizes = column_widths(rows,count,width)
+    if sizes.is_empty() {
+        for i in 1..rows.len() {
+            for k in 0..count {
+                let line = rows[0][k].clone()
+                line.rich("  ","","")
+                line.join(rows[i][k],"")
+                wrap_rich(mut out,line,width,Lead {})
+            }
+            if i+1 < rows.len() { out.push(ChatLine {}) }
+        }
         return
     }
-    let w = (width - 3*(n-1))/n
-    let cols: Vec<Vec<str>> = []
-    let count = 1u64
-    for i in 0..n {
-        let text = if i < cells.len() { inline_markdown(cells[i]).text } else { "" }
-        let parts = wrapped(text,w)
-        count = std.num.max(count,parts.len())
-        cols.push(parts)
-    }
-    for k in 0..count {
-        let values: Vec<str> = []
-        for i in 0..n {
-            let value = cols[i].get_cloned(k) ?? ""
-            let pad = if i+1 == n { "" } else { spaces(offset(w,text_cols(value))) }
-            values.push("$value$pad")
+    let drawn: Vec<Vec<ChatLine>> = []
+    let tall = false
+    for i in 0..rows.len() {
+        let parts: Vec<Vec<ChatLine>> = []
+        let height = 1u64
+        for k in 0..count {
+            let part: Vec<ChatLine> = []
+            wrap_rich(mut part,rows[i][k],sizes[k],Lead {})
+            height = std.num.max(height,part.len())
+            parts.push(part)
         }
-        out.push(ChatLine { text: std.text.join(values," │ "), role: if heading { "heading" } else { "" } })
+        if i > 0 && height > 1 { tall = true }
+        let lines: Vec<ChatLine> = []
+        for y in 0..height {
+            let line = ChatLine {}
+            for k in 0..count {
+                let part = parts[k].get_cloned(y) ?? ChatLine {}
+                line.rich(if k == 0 { "│ " } else { " │ " },"muted","")
+                line.join(part,"")
+                line.rich(" ".repeat(offset(sizes[k],text_cols(part.text))),"","")
+            }
+            line.rich(" │","muted","")
+            lines.push(line)
+        }
+        drawn.push(lines)
     }
+    out.push(table_rule(sizes,"┌","┬","┐"))
+    for i in 0..drawn.len() {
+        // One line per row reads well without a rule between them.
+        if i == 1 || (i > 1 && tall) { out.push(table_rule(sizes,"├","┼","┤")) }
+        for line in drawn[i] { out.push(line.clone()) }
+    }
+    out.push(table_rule(sizes,"└","┴","┘"))
+}
+
+/// Prose wider than this is hard to read. Tables and code take the whole width.
+const PROSE: u64 = 100
+
+priv fn is_rule(line: str) -> bool {
+    let marks = line.trim().replace(" ","")
+    marks.len() >= 3 && (marks.replace("-","").is_empty() || marks.replace("*","").is_empty() || marks.replace("_","").is_empty())
+}
+
+/// The bytes of a list item's mark with the space after it, or 0. A number is content, so it stays.
+priv fn list_mark(line: str) -> u64 {
+    if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ") { return 2 }
+    let i = 0u64
+    while i < line.len() && i < 9 && std.text.is_ascii_digit(line.byte(i)) { i += 1 }
+    if i > 0 && i+1 < line.len() && (line.byte(i) == '.' || line.byte(i) == ')') && line.byte(i+1) == ' ' { i+2 } else { 0 }
 }
 
 pub fn chat_blocks(text: str, width: u64, markdown: bool) -> Vec<ChatLine> {
     let lines = clean_input(text,true).split("\n")
     let out: Vec<ChatLine> = []
+    if markdown { draw_blocks(mut out,lines,width,0) }
+    else { for line in lines { wrap_rich(mut out,ChatLine { text: line.clone() },std.num.min(PROSE,width),Lead {}) } }
+    out
+}
+
+priv fn draw_blocks(mut out: Vec<ChatLine>, lines: Vec<str>, width: u64, depth: u64) {
+    let prose = std.num.min(PROSE,width)
+    let code = Lead { first: "│ ", rest: "│ ", bar: true }
     let fence = ""
     let pos = 0u64
     while pos < lines.len() {
         let line = lines[pos].clone()
+        let said = line.trim().clone()
         pos += 1
-        if !markdown { wrap_rich(mut out, ChatLine { text: line }, width, ""); continue }
         if !fence.is_empty() {
-            if line.trim().starts_with(fence) { fence = "" }
-            else { wrap_rich(mut out, ChatLine { text: line, role: "code" }, width, "") }
+            if said.starts_with(fence) { fence = "" }
+            else { wrap_rich(mut out,ChatLine { text: line },width,code) }
             continue
         }
-        if line.trim().starts_with("~~~") || line.trim().starts_with("\u{60}\u{60}\u{60}") {
-            fence = line.trim()[0..3].clone()
+        if said.starts_with("~~~") || said.starts_with("\u{60}\u{60}\u{60}") {
+            fence = said[0..3].clone()
+            let language = said[3..].trim().clone()
+            if !language.is_empty() { wrap_rich(mut out,ChatLine { text: language, role: "muted" },width,code) }
             continue
         }
+        let gap = out.is_empty() || out[out.len()-1].text.is_empty()
+        if said.is_empty() { if !gap { out.push(ChatLine {}) }; continue }
         if line.contains("|") && pos < lines.len() && delimiter(lines[pos]) {
-            let headers = cells_in(line)
-            if headers.len() == cells_in(lines[pos]).len() {
+            let source: Vec<Vec<str>> = [cells_in(line)]
+            if source[0].len() == cells_in(lines[pos]).len() {
                 pos += 1
-                table_row(mut out, headers, headers, width, true)
-                while pos < lines.len() && lines[pos].contains("|") {
-                    table_row(mut out, headers, cells_in(lines[pos]), width, false)
-                    pos += 1
-                }
+                while pos < lines.len() && lines[pos].contains("|") { source.push(cells_in(lines[pos])); pos += 1 }
+                draw_table(mut out,source,width)
                 continue
             }
         }
-        let role = ""
-        let prefix = ""
+        if is_rule(line) { out.push(ChatLine { text: "─".repeat(prose), role: "muted" }); continue }
         if line.starts_with("#") {
-            let heading = 0u64
-            while heading < line.len() && line.byte(heading) == '#' { heading += 1 }
-            if heading <= 6 && heading < line.len() && line.byte(heading) == ' ' {
-                line = line[heading+1..].clone()
-                role = "heading"
+            let level = 0u64
+            while level < line.len() && line.byte(level) == '#' { level += 1 }
+            if level <= 6 && level < line.len() && line.byte(level) == ' ' {
+                if !gap { out.push(ChatLine {}) }
+                let heading = ChatLine {}
+                heading.join(inline_markdown(line[level+1..].trim().clone()),if level < 3 { "heading underline" } else { "heading" })
+                wrap_rich(mut out,heading,prose,Lead {})
+                continue
             }
-        } else if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ") {
-            line = line[2..].clone()
-            prefix = "• "
-        } else if line.starts_with("> ") { prefix = "│ "; line = line[2..].clone(); role = "muted" }
-        let rendered = inline_markdown(line)
-        rendered.role = role
-        wrap_rich(mut out, rendered, std.num.min(94u64,width), prefix)
+        }
+        if line.starts_with(">") && depth < 4 && width >= 4 {
+            let inside: Vec<str> = []
+            pos -= 1
+            while pos < lines.len() && lines[pos].starts_with(">") {
+                inside.push(lines[pos][if lines[pos].starts_with("> ") { 2u64 } else { 1u64 }..].clone())
+                pos += 1
+            }
+            let quoted: Vec<ChatLine> = []
+            draw_blocks(mut quoted,inside,width-2,depth+1)
+            for q in quoted {
+                let row = ChatLine {}
+                row.rich("│ ","muted","")
+                row.skip = row.text.len()+q.skip
+                row.join(q,q.role)
+                out.push(row)
+            }
+            continue
+        }
+        let indent = std.num.min(offset(line.len(),line.trim_start().len()),width/4)
+        let item = line.trim_start().clone()
+        let mark = list_mark(item)
+        let lead = Lead { first: " ".repeat(indent), rest: " ".repeat(indent) }
+        if mark > 0 {
+            lead.first.push(if mark == 2 { "• " } else { item[0..mark].clone() })
+            lead.rest.push(" ".repeat(mark))
+        }
+        wrap_rich(mut out,inline_markdown(item[mark..].clone()),prose,lead)
     }
-    out
+    if !out.is_empty() && out[out.len()-1].text.is_empty() { let _ = out.pop() catch { std.NotFound { .. } => ChatLine {} } }
 }
 
-test "chat keeps code and human prompts literal and wraps table cells" {
-    let text = "# Head\n- **hello** [web](https://example.org)\n~~~\n**code**\n~~~"
+test "chat keeps code and human prompts literal" {
+    let text = "# Head\n- **hello** [web](https://example.org)\n~~~ts\n**code**\n~~~"
     let formatted = chat_blocks(text, 70, true)
-    assert formatted[0].text == "Head" && formatted[0].role == "heading"
-    assert formatted[1].text == "• hello web" && formatted[1].spans.len() == 2
-    assert formatted[2].text == "**code**"
+    assert formatted[0].text == "Head" && formatted[0].spans[0].role == "heading underline"
+    assert formatted[1].text == "• hello web" && ([s.role.clone() for s in formatted[1].spans] == ["list","bold","link"])
+    assert formatted[2].text == "│ ts" && formatted[3].text == "│ **code**"
+    // A copied line of code is only the code.
+    assert formatted[3].text[formatted[3].skip..] == "**code**"
     assert chat_blocks(text, 70, false)[0].text == "# Head"
+}
+
+test "a wrapped list item hangs under its text and a quote keeps its bar" {
+    let rows = [r.text.clone() for r in chat_blocks("- one two three\n  - `four` five\n10. six seven\n\n\n> eight nine ten",10,true)]
+    assert rows == ["• one two","  three","  • four","    five","10. six","    seven","","│ eight","│ nine ten"]
+    let marked = chat_blocks("**`a` b**",10,true)[0]
+    assert marked.text == "a b" && marked.spans[0].role == "code bold" && marked.spans[1].role == "bold"
+}
+
+test "a table sizes its columns to their text, or labels each value where they cannot stand" {
     let table = "| Name | State |\n|---|---|\n| Andy | ready to start |\n| イヌ | done |"
-    let wide = chat_blocks(table, 24, true)
-    let small = chat_blocks(table, 16, true)
-    assert wide[0].text.contains("│") && wide.len() > 3
-    assert small[0].text == "Name  Andy"
-    for row in small { assert text_cols(row.text) <= 16 }
+    assert ([r.text.clone() for r in chat_blocks(table,40,true)]) == [
+        "┌──────┬────────────────┐", "│ Name │ State          │", "├──────┼────────────────┤",
+        "│ Andy │ ready to start │", "│ イヌ │ done           │", "└──────┴────────────────┘"
+    ]
+    for width in 1..40u64 { for row in chat_blocks(table,width,true) { assert text_cols(row.text) <= std.num.max(2u64,width) } }
+    assert chat_blocks(table,11,true)[0].text == "Name  Andy"
 }

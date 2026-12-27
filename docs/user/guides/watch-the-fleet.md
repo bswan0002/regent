@@ -133,7 +133,7 @@ Click a Thread or press Enter. You can do the same on an Inbox item that names a
 
 You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
 
-What agents write is formatted, whether it's a live reply, saved history or a report from another Thread. Your own prompts, code and command output stay as written. A `┃` bar marks what was sent to the Thread, labelled with who sent it. The Thread's own replies have no bar, and its tools are indented. In a very narrow pane, the labels stand alone.
+What agents write is formatted, whether it's a live reply, saved history or a report from another Thread. Your own prompts, code and command output stay as written. A `┃` bar marks what was sent to the Thread, labelled with who sent it. The Thread's own replies have no bar. Each tool call takes one indented line that says what it does, with `✓`, `✗ failed` or `◌ running`. `regent history` shows the whole call. In a very narrow pane, the labels stand alone.
 
 While the Thread works, a spinner and `Working` appear right above the composer, even while you read earlier turns. In a very short pane, only the title shows it. `◐ Waiting` at the bottom left means the Thread waits for something to come back. It says what for when that's your answer or a single command. In a narrow pane, errors and keys take its place.
 

@@ -133,7 +133,7 @@ def open_chat(t, name="first"):
 
 def rows(t):
     """The picker's, without the composer under them."""
-    return "\n".join(t.lines[:-3])
+    return "\n".join(t.lines[:-4])
 
 
 def leave_chat(t):

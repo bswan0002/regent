@@ -16,12 +16,12 @@ with Tui(rows=14, cols=72, cwd=home) as t:
     t.send("C","number 89")
     assert read("show",first)["state"] == "Queued"
     t.send("\x1b[5~","Jump to latest")
-    anchor = t.lines[1]
+    anchor = t.lines[2]
     mid = run("send","human","bottom-visible",actor="reader")
     t.send("q","q▏")
-    assert anchor == t.lines[1] and read("show",mid)["state"] == "Queued"
+    assert anchor == t.lines[2] and read("show",mid)["state"] == "Queued"
     t.resize(36,16)
-    t.check(lambda v: v.lines[1] and anchor.startswith(v.lines[1][:12]))
+    t.check(lambda v: v.lines[2] and anchor.strip().startswith(v.lines[2].strip()[:12]))
     for _ in range(36):
         t.mouse(8,2,64)
         t.send("\x1b[5~")

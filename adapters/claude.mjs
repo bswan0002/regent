@@ -205,7 +205,7 @@ async function observe(query) {
         for (const part of msg.message.content) {
           if (part.type !== "tool_result") continue
           if (wakeups.delete(part.tool_use_id)) emit("scheduled", "", "", String(msg.tool_use_result?.scheduledFor || 0))
-          emit("tool-end", "tool complete", part.tool_use_id)
+          emit("tool-end", part.is_error ? "tool failed" : "tool complete", part.tool_use_id)
         }
       }
       if (msg.type === "result") {

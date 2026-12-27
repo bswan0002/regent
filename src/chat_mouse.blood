@@ -16,6 +16,13 @@ pub fn ChatSelection.range(s: ChatSelection, row: u64, width: u64) -> (u64,u64) 
     else { (if row == s.line { s.end } else { 0 }, if row == s.anchor { s.start } else { width }) }
 }
 
+/// The bytes of a row that are selected, without the bar or indent in front of its text.
+pub fn Chat.marked(chat: Chat, row: u64) -> (u64,u64) {
+    let line = chat.log.lines[row]
+    let (a,b) = chat.select.range(row,line.text.len())
+    (std.num.max(a,std.num.min(b,line.skip)),b)
+}
+
 pub fn Chat.selection(chat: Chat) -> str {
     let sel = chat.select
     if sel.area != "history" { return chat.drafts.active.box.current.selected() }
@@ -23,9 +30,8 @@ pub fn Chat.selection(chat: Chat) -> str {
     let last = std.num.max(sel.line, sel.anchor)
     if last >= chat.log.lines.len() { return "" }
     for i in std.num.min(sel.line,sel.anchor)..last+1 {
-        let line = chat.log.lines[i].text
-        let (a,b) = sel.range(i,line.len())
-        result.push(line[a..b].clone())
+        let (a,b) = chat.marked(i)
+        result.push(chat.log.lines[i].text[a..b].clone())
     }
     std.text.join(result,"\n")
 }
@@ -47,22 +53,24 @@ pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs 
     if press {
         app.chat.select = ChatSelection {}
         if app.list_click(y)? { return }
+        if y == 0 && x < app.margin()+2 { app.leave_chat(); return }
         if !app.chat.log.follow && y+1 == app.lines { app.chat.log.follow = true; return }
     } else if !app.chat.select.dragging || (kind != terminal.MOUSE_DRAG && kind != terminal.MOUSE_RELEASE) { return }
     if kind == terminal.MOUSE_RELEASE { app.chat.select.dragging = false }
-    if y >= app.chat.input_row && y+1 < app.lines && app.chat.editable() && (press || app.chat.select.area == "input") {
+    if y >= app.chat.input_row && y < app.chat.input_end && app.chat.editable() && (press || app.chat.select.area == "input") {
         let index = y - app.chat.input_row + app.chat.input_top
         let .Some(line) = app.chat.input.get_cloned(index) else { return }
-        let at = line.offset + byte_at_column(line.text,offset(x,2))
+        let at = line.offset + byte_at_column(line.text,offset(x,app.margin()+2))
         if press { app.chat.select = ChatSelection { area: "input", dragging: true } }
         app.chat.drafts.active.box.goto(at,!press)
         app.chat.track("other")
         return
     }
-    if y < 1 || y > app.chat.shown || (!press && app.chat.select.area != "history") { return }
-    let row = app.chat.log.top + y-1
+    let top = app.chat.log_row
+    if y < top || y >= top+app.chat.shown || (!press && app.chat.select.area != "history") { return }
+    let row = app.chat.log.top + y-top
     let .Some(line) = app.chat.log.lines.get_cloned(row) else { return }
-    let at = byte_at_column(line.text,x)
+    let at = byte_at_column(line.text,offset(x,app.margin()))
     if press { app.chat.select = ChatSelection { area: "history", anchor: row, start: at, dragging: true } }
     app.chat.select.line = row
     app.chat.select.end = at

@@ -110,7 +110,7 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | `heading`   | Headings in chat                                                                |
 | `code`      | Inline code in chat                                                             |
 | `link`      | Links in chat, which are also underlined                                        |
-| `list`      | Accepted, but has no effect yet                                                |
+| `list`      | The marks of lists in chat                                                     |
 | `info`      | Status: waiting, running, unread and questions                                  |
 | `muted`     | Tool calls, times, hints, borders and other detail                              |
 | `selection` | The background of the selected row or text                                      |

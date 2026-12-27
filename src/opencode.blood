@@ -306,7 +306,7 @@ priv fn OpenCode.event(mut x: OpenCode, mut link: Link, line: str) needs { std.s
         }
         "session.tool.success" | "session.tool.failed" => {
             let id = data.str_or("id", "")?
-            let _ = link.send("tool-end", id, x.tools.lookup(id) ?? "tool", event)?
+            let _ = link.send("tool-end", id, if event == "session.tool.failed" { TOOL_FAILED } else { x.tools.lookup(id) ?? "tool" }, event)?
             let _ = x.tools.remove(id)
         }
         _ => ()
