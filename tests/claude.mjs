@@ -2,6 +2,7 @@
 // asynchronous input stream, interrupts, and canUseTool callback.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { execFile, spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
 
 export function query({ prompt, options }) {
   const session = options.resume || options.sessionId
@@ -88,9 +89,8 @@ export function query({ prompt, options }) {
       }
       // Plays the steps in `calls`: text, and tools that succeed, fail or stay open. `finish-calls` ends it.
       if (text.includes("scripted fixture")) {
-        let n = 0
         for (const step of JSON.parse(readFileSync(home + "/calls", "utf8"))) {
-          const id = "call-" + n++
+          const id = "call-" + randomUUID()
           const part = step.tool ? { type: "tool_use", name: step.tool, id, input: step.input || {} } : { type: "text", text: step.text }
           emit({ type: "assistant", message: { content: [part] } })
           if (step.sh && !await recorded(id)) { finish(id + " never came on record", true); continue turns }
