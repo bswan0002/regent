@@ -173,11 +173,15 @@ pub fn sent_by(tool: str, input: str) -> Option<SentMessage> {
 pub fn SentMessage.is(s: SentMessage, e: Entry, f: FleetFrame, project: str) -> bool {
     if e.detail != s.kind { return false }
     if !s.to.is_empty() && s.to != e.source {
-        if e.source == HUMAN { if s.to != "human" { return false } }
+        if e.source == HUMAN || s.to == "human" { return e.source == HUMAN && s.to == "human" && s.says(e.text) }
         else if f.thread(e.source) is .Some(t) {
             let to = if s.to.contains(":") { s.to.clone() } else { "$project:${s.to}" }
             if to != "${t.project}:${t.name}" { return false }
         }
     }
-    if s.whole { e.text.trim() == s.body.trim() } else { !s.body.is_empty() && e.text.starts_with(s.body) }
+    s.says(e.text)
+}
+
+priv fn SentMessage.says(s: SentMessage, text: str) -> bool {
+    if s.whole { text.trim() == s.body.trim() } else { !s.body.is_empty() && text.starts_with(s.body) }
 }

@@ -36,6 +36,14 @@ test "an input that was cut short still says what is left of it" {
         out.source = id.clone()
         assert said.is(out,f,project) == same
     }
+    // One that is gone could be anyone but the human.
+    out.source = "gone"
+    assert said.is(out,f,"regent")
+    said.to = "human"
+    assert !said.is(out,f,"regent")
+    out.source = HUMAN.clone()
+    assert said.is(out,f,"regent")
+    said.to = "lead"
     out.source = "t2"
     for kind in ["question","request"] { out.detail = kind.clone(); assert !said.is(out,f,"regent") }
     assert sent_by("Bash",whole) is .None

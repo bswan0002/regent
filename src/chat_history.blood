@@ -118,7 +118,7 @@ priv fn ChatHistory.title(log: ChatHistory, who: str, role: str, about: str, sta
     let line = ChatLine {}
     let said = if state == "done" || state == "read" || state == "sent" || state.is_empty() { "" } else { "  $state" }
     let width = offset(log.width,if role != "speaker" && log.width >= 24 { 2 } else { 0 })
-    line.rich(ui.tokens.fit(who,std.num.max(4u64,offset(width,text_cols(said))),.Right),"$role bold","")
+    line.rich(ui.tokens.fit(who,std.num.max(1u64,offset(width,text_cols(said))),.Right),"$role bold","")
     let room = offset(width,text_cols(line.text)+text_cols(said)+2)
     if !about.is_empty() && room >= 4 { line.rich("  ${ui.tokens.fit(about,room,.Right)}","muted","") }
     let shade = match state { "failed" => "err", "cancelled" | "interrupted" | "crashed" | "unknown" | "unread" | "dropped" => "warn", _ => "muted" }

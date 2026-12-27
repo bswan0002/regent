@@ -93,7 +93,7 @@ test "no row is wider than the pane, and a failure shows at any width" {
     let log = log_of([
         entry("tool", "c", "mcp__github__create_pull_request_with_reviewers", 1, ""), entry("tool-end", "c", TOOL_FAILED, 2, ""),
         entry("approval", "", "nobody answered before the harness gave up on it", 3, "expired"),
-        entry("out", "a-thread-with-a-long-name", "hello", 4, "queued"), entry("in", "sender", "hello", 5, "failed"),
+        entry("out", "a-thread-with-a-long-name", "hello", 4, "queued"), entry("in", "sender", "hello", 5, "failed"), entry("in", "sender", "hello", 7, "cancelled"),
         entry("out", HUMAN, "hello", 6, "done"),
     ])
     log.rows[4].detail = "request"
