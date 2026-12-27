@@ -5,7 +5,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 stamp=.blood/regent-lock
-if [ -d .blood/pkgs ] && cat .blood-version package.blood package.lock | cmp -s - "$stamp"; then exit; fi
+if cat .blood-version package.blood package.lock | cmp -s - "$stamp"; then exit; fi
 blood=$(scripts/blood.sh)
 saved=$(mktemp "${TMPDIR:-/tmp}/regent-lock.XXXXXX")
 trap 'rm -f "$saved"' EXIT
@@ -13,4 +13,5 @@ cp package.lock "$saved"
 "$blood" pkg fetch
 cmp "$saved" package.lock || { echo "blood pkg fetch changed package.lock" >&2; exit 1; }
 "$blood" pkg fetch --frozen
+mkdir -p .blood
 cat .blood-version package.blood package.lock > "$stamp"

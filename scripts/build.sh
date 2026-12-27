@@ -7,8 +7,9 @@ case ${1:-} in "" | --dev) ;; *) echo "usage: scripts/build.sh [--dev]" >&2; exi
 cd "$(dirname "$0")/.."
 blood=$(scripts/blood.sh)
 scripts/dependencies.sh
-# A checkout's program finds the Claude Agent SDK here. scripts/assets.sh gives a package its own.
-if [ -e .git ]; then scripts/modules.sh; fi
+# A checkout's program finds the Claude Agent SDK here. What `regent upgrade` builds has a version, and
+# scripts/assets.sh gives it its own.
+if [ -z "${REGENT_BUILD_VERSION:-}" ]; then scripts/modules.sh; fi
 mkdir -p build
 "$blood" build "$@" -o build/regent
 # An exported source tree may be given a release version.

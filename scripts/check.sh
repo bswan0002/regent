@@ -1,5 +1,6 @@
 #!/bin/sh
-# Everything CI runs. The parts that do not depend on each other run side by side.
+# What CI runs, which also builds the docs site and runs `claude plugin test`. Parts that do not depend on
+# each other run side by side.
 #   scripts/check.sh              all of it, one checkout at a time on a Mac
 #   scripts/check.sh quick        what takes seconds: whitespace, types, lint, dead code, adapters, licenses
 #   scripts/check.sh code         the same, the unit tests and the crash test
@@ -13,7 +14,7 @@ case $part in all | quick | code | e2e) ;; *) echo "usage: scripts/check.sh [qui
 if [ "$part" = all ] && [ -z "${REGENT_CHECK_LOCKED:-}" ] && command -v lockf > /dev/null; then
   lock=$(scripts/cache.sh)/check.lock
   lockf -ks -t 0 "$lock" true || echo "waiting for the check of another checkout" >&2
-  REGENT_CHECK_LOCKED=1 exec lockf -k "$lock" "$0"
+  REGENT_CHECK_LOCKED=1 exec lockf -k "$lock" scripts/check.sh
 fi
 
 # Blood's advice, most of it on its own packages, fails nothing. Leave it to `blood lint`.
@@ -25,13 +26,13 @@ lint() {
 # Blood also lists what its own packages do not use, and the helpers that only tests use.
 dead() {
   found=$("$blood" lint --dead 2>&1) || :
-  case $found in *"definitions with no live caller"* | *"dead: 0"*) ;; *) printf '%s\n' "$found" >&2; return 1 ;; esac
+  case $found in *"total: "*" dead ("*) ;; *) printf '%s\n' "$found" >&2; return 1 ;; esac
   found=$(printf '%s\n' "$found" | awk '/^only tests use it/ { exit } $2 ~ /^src\//')
   if [ -n "$found" ]; then printf 'nothing uses:\n%s\n' "$found" >&2; return 1; fi
 }
-# Blood has no formatter yet, so this is all that is checked of the layout.
 quick() {
-  git diff --check HEAD || return 1
+  # Blood has no formatter yet, so this is all that is checked of the layout.
+  if git grep --untracked -nIE '[[:blank:]]+$' >&2; then echo "trailing whitespace" >&2; return 1; fi
   { node_modules/.bin/tsc -p . && node scripts/licenses.mjs; } & adapters=$!
   status=0
   if "$blood" check; then
@@ -47,7 +48,7 @@ e2e() { scripts/build.sh && tests/e2e.sh build/regent; }
 
 blood=$(scripts/blood.sh)
 scripts/dependencies.sh
-scripts/modules.sh
+scripts/modules.sh --dev
 if [ "$part" != all ]; then "$part"; exit; fi
 code & code=$!
 status=0

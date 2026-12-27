@@ -22,6 +22,6 @@ if command -v sha256sum > /dev/null; then got=$(sha256sum "$tmp/blood.tar.gz"); 
 if [ "${got%% *}" != "$sum" ]; then echo "Blood's archive does not match its checksum" >&2; exit 1; fi
 mkdir "$tmp/blood"
 tar -xzf "$tmp/blood.tar.gz" -C "$tmp/blood"
-# Another checkout may have been quicker.
-[ -x "$root/blood" ] || mv "$tmp/blood" "$root"
+# Another checkout may have been quicker. Then this fails, as its `blood` is in the way.
+mv "$tmp/blood" "$root" 2> /dev/null || [ -x "$root/blood" ]
 echo "$root/blood"

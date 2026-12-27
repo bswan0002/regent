@@ -7,7 +7,7 @@ description: "Find the cause of a bug through a reproduction that goes red. Use 
 
 Before any theory, find **one command that goes red on this bug**, and run it. It shows the symptom that was reported, not a nearby one, gives the same verdict each time, and takes seconds. With it, the cause is a search. Without it, reading code is guessing. In rough order:
 
-1. A test: `$(scripts/blood.sh) test -k TEXT`, or `tests/e2e.sh build/regent NAME`.
+1. A test: `scripts/test.sh NAME`, for a unit or an end-to-end test.
 2. The built `regent` in a scratch `REGENT_HOME`, with a stand-in harness from `tests/`.
 3. For message order and crashes, random workflows: `$(scripts/blood.sh) test --seeds 3000 -k "after a crash"`.
 4. The same input to an old build and a new one, or `git bisect run`.

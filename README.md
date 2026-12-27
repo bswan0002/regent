@@ -257,10 +257,10 @@ You need Clang 16 or later, Node 20 or later with npm, Python 3, and macOS 15 on
 | Command | What it does |
 | --- | --- |
 | `scripts/build.sh` | builds `build/regent` as a release has it. `--dev` optimizes less and is quicker |
-| `scripts/test.sh NAME...` | runs an end-to-end test by name, such as `codex_driver`, or the unit tests of a file, such as `src/inbox.blood`, or the ones with NAME in their name. Without a name, runs all unit tests |
+| `scripts/test.sh NAME...` | runs an end-to-end test by name, such as `codex_driver`, or the unit tests of a file, such as `src/inbox.blood`, or the ones with NAME in their name. Without a name, it runs all unit tests |
 | `scripts/check.sh quick` | checks whitespace, types, lint, dead code, the adapters, and licenses, in seconds |
 | `scripts/check.sh` | runs everything that CI runs, which is on Linux only. On a Mac, checkouts take turns |
-| `scripts/package.sh` | builds the npm package of a release and tries it |
+| `scripts/package.sh` | builds the npm package of a release and tries it. Needs Apple silicon or Linux on x86-64, and `unzip` |
 
 To run the quick check before each commit in one worktree, use its `pre-commit` hook. It checks the files as they are, also what you did not stage.
 

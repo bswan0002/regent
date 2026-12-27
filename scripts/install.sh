@@ -12,6 +12,7 @@ if [ -e "$bin/regent" ] || [ -L "$bin/regent" ]; then
 fi
 cd "$(dirname "$0")/.."
 commit=$(git rev-parse --verify HEAD)
+scripts/dependencies.sh
 scripts/build.sh
 REGENT_INSTALL_DIR="$bin/.regent-builds" build/regent upgrade --no-restart --repo "$PWD" "$commit"
 if [ ! -L "$bin/regent" ]; then ln -s "$link" "$bin/regent"; fi
