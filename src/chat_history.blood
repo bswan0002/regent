@@ -45,7 +45,7 @@ pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status,
         log.refreshed = 0
         log.dirty = true
     }
-    if call.actor != HUMAN || t.harness == "none" || t.harness == "exec" { return }
+    if t.harness == "none" || t.harness == "exec" { return }
     if previous && log.saved.before == 0 { return }
     // Files and databases can outlive a process. Refresh the active end of
     // a saved session without resetting the cursor below a reader's feet.

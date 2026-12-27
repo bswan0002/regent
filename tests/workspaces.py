@@ -313,19 +313,12 @@ print(json.loads(out)["result"]["content"][0]["text"])
         assert read("show", made["id"])["parent"] == boss
         lifecycle(read("show", made["id"]))
 
-    loose, boss = [t["id"] for t in read("list", "--all") if t["name"] == "boss"]
-    if read("show", loose)["project"]:
-        loose, boss = boss, loose
-    # The command and its directory never come from an agent.
-    marker = root / "injected"
-    for args in (["-w", f"touch '{marker}'; pwd"], ["-r", "worker", "-w", f"touch '{marker}'; pwd"],
-                 ["-r", "worker", "-d", str(home)]):
-        assert "workspace" in run("create", "-H", "none", "--name", "bad", *args, actor=boss, cwd=root, fail=True)
-    evil = home / "evil/.regent/roles"
-    evil.mkdir(parents=True)
-    (evil / "evil.md").write_text(f"---\nworkspace: touch '{marker}'; pwd\n---\n")
-    run("create", "-r", "evil", "-H", "none", "--no-parent", actor=loose, cwd=home / "evil", fail=True)
-    assert not marker.exists()
+    boss, = [t["id"] for t in read("list", "--all") if t["name"] == "boss" and t["project"]]
+    # An agent's own command, over its role's too, and where the role's runs.
+    own = 'git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME"; echo "../tree.$REGENT_NAME"'
+    for n, args in enumerate((["-w", own], ["-r", "worker", "-w", own], ["-r", "worker", "-d", str(root)])):
+        made = read("create", "-H", "none", "--name", f"agents-{n}", *args, actor=boss, cwd=root)
+        lifecycle(read("show", made["id"]), actor=boss)
 
     # An isolation in the call replaces the role's command.
     shared = read("create", "-r", "worker", "-H", "none", "--isolation", "shared", actor=boss, cwd=root)

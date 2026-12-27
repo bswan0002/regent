@@ -195,6 +195,7 @@ test_hook_permissions() { python3 "$here/hooks.py" permissions || fail "hook per
 test_hook_prestart() { python3 "$here/hooks.py" prestart || fail "hook prestart"; }
 test_hook_failures() { python3 "$here/hooks.py" failures || fail "hook failures"; }
 test_hook_chain() { python3 "$here/hooks.py" chain || fail "hook chain"; }
+test_hook_budget() { python3 "$here/hooks.py" budget || fail "hook budget"; }
 test_hook_modes() { python3 "$here/hooks.py" modes || fail "hook modes"; }
 
 test_pull_requests() { python3 "$here/pulls.py" || fail "pull request discovery"; }

@@ -54,7 +54,8 @@ assert read("daemon", "status")["build"].startswith(one[:12])
 assert not run("upgrade", "--keep", "0", fail=True).startswith("Built")
 assert "unexpected" in run("upgrade", "--repo", str(source), "--", "--bad", fail=True)
 assert "no commit" in run("upgrade", "--repo", str(source), "missing", fail=True)
-assert "human" in run("uninstall", fail=True)
+assert "--yes" in run("uninstall", fail=True)
+assert "unidentified" in run("uninstall", "--yes", env={"REGENT_RUN": "one-variable"}, fail=True)
 assert "in use" in run("uninstall", "-y", fail=True)
 assert current() == one
 
@@ -132,7 +133,13 @@ finally:
     aside.rename(sock)
 assert (versions/two).is_dir()
 run("daemon", "stop")
-removed = read("uninstall", "--yes")
+# An agent may remove them too, while its daemon and host run from elsewhere.
+stale = {"REGENT_THREAD_ID": read("show", "switcher")["id"], "REGENT_RUN": "dead"}
+assert "expired launch" in run("uninstall", "--yes", env=stale, fail=True)
+assert (versions/two).is_dir()
+run("new", "remover", "--", "/bin/sh", "-c",
+    f'cat >/dev/null; REGENT_INSTALL_DIR={shlex.quote(str(install))} "$REGENT_CLI" uninstall --yes --json')
+removed = json.loads(run("send", "remover", "remove them", "--wait", timeout=24))
 assert two in removed["removed"] and three in removed["removed"]
 assert (versions/foreign/"keep").exists() and not active.exists()
 assert (home/"regent.db").exists() and config.is_dir()

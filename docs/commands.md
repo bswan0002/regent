@@ -67,13 +67,20 @@ The reason goes to stderr. With `--json`, it goes to stdout as an object with an
 
 An agent can run the same commands as you, and a command knows which Thread it runs in. A message from an agent's shell comes from that agent.
 
-An agent can do what you can, within its harness's permissions, with three exceptions. Only you can run `uninstall`, pass `--workspace` to `create` or `new`, and open the configuration files from the Fleet. An agent can still edit those files with its harness's own tools.
+An agent or a hook can do what you can. For an agent, its harness decides what it may run. To set who does what in a workflow, write it in the [role's](configuration.md#roles) instructions.
 
-A hook can use fewer commands, because nobody reads what it does:
+These differences remain:
 
-- It can use `create`, `send`, `rename`, `stop`, `archive`, `unarchive`, `attach`, `detach`, `summarize`, and `pr`.
-- It can read with `list`, `show`, `inbox`, `roles`, `requests`, `wait`, `hooks`, `history`, `peek`, `log`, `budget`, `doctor`, `project list`, and `daemon status`.
-- It cannot use `--here`, `budget --reset`, or `history --native`.
+- An agent proves which launch it is. A launch that has ended is refused. A caller that carries only part of an agent's identity acts as an "unidentified agent", and cannot change the installed builds.
+- An agent or a hook can cancel a Request that it sent, that it gets the Reply of, or whose Thread it created. You can cancel any.
+- What an agent creates counts against `max_live_children` and `max_child_depth`.
+- An agent or a hook needs `--force` to close a TUI that you opened or typed in.
+- A hook cannot use `budget --reset` or `set --wake-budget`, because the Wake budget is what ends a loop of hooks.
+- A hook cannot use `daemon stop`, because the daemon waits for running hooks before it stops.
+- A Thread that a hook creates gets a permission mode no broader than that of the Thread whose event ran the hook, unless the hook passes `--permission-mode`.
+- Only you can pick a skill, a file, or a directory with `@` in a Chat. A picked skill starts as if you typed it, also one that its harness keeps agents from starting.
+
+Regent runs the command after `--`, `run`, and `--workspace` outside the harness of the agent that asked, and so outside its sandbox.
 
 ### Your own commands
 

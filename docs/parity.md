@@ -131,7 +131,7 @@ The code for every gap is on this branch. "Open" says what is still missing befo
 
 ## Deliberate differences
 
-Each is a choice of this version and not a gap, except the limits on agents in the next table, which Ben has not decided yet.
+Each is a choice of this version and not a gap.
 
 | Where | pinned main | This version |
 | --- | --- | --- |
@@ -147,13 +147,7 @@ Each is a choice of this version and not a gap, except the limits on agents in t
 | T4, Inbox groups | A blank line between groups when everything fits | No blank line |
 | H9, P11 | | After a channel server restarts, Regent does not send its message again by itself, and later messages wait behind it. `regent detach` recovers without a repeat. `doctor --fix` sends it again when there is no trace of it, so Claude can do that work twice, although Regent records one answer |
 
-These limits on agents are **provisional**. The lead of this work set them, and Ben has not decided. Everywhere else an agent can do what the human can.
-
-| An agent cannot | pinned main | What it can do here |
-| --- | --- | --- |
-| Pass its own `--workspace` command | Chooses with `--isolation` only | Use `--isolation`, or a role that has a `workspace` command |
-| Run `regent uninstall` | Has no such command | |
-| Open the config editor from the Fleet | Can | Edit the files with its own tools |
+Agents and hooks can do what the human can. [Callers](commands.md#callers) lists what still differs, and [design.md](design.md#who-is-calling) says why. Main refuses a hook more: it lists the commands that a hook may use.
 
 Main ships these, and this branch does not:
 

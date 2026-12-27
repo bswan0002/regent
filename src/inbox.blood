@@ -1001,7 +1001,6 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
 }
 
 pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails { Fault } {
-    if by.starts_with("hook:") { fail Fault { text: "hooks cannot answer approvals" } }
     for id in f.agents.keys_view().to_vec() {
         let a = f.agent(id)?
         for p in a.approvals.clone() {

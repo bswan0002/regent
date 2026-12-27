@@ -114,10 +114,9 @@ priv fn rank(mode: str) -> u64 {
     match mode { "manual" | "default" => 1, "acceptEdits" => 2, "auto" => 3, "bypassPermissions" => 4, _ => 0 }
 }
 
-pub fn capped(mode: str, cap: str, explicit: bool) -> str fails { Fault } {
-    if cap.is_empty() || mode == cap || rank(mode) < rank(cap) { return mode.clone() }
-    if explicit { fail Fault { text: "$mode is broader than this hook's $cap permission" } }
-    cap.clone()
+/// The mode of a Thread that a hook creates without naming one: no broader than `cap`.
+pub fn capped(mode: str, cap: str) -> str {
+    if cap.is_empty() || rank(mode) < rank(cap) { mode.clone() } else { cap.clone() }
 }
 
 pub fn Fleet.hook_actor(f: Fleet, c: Call) -> Principal fails { Fault } {
@@ -127,28 +126,10 @@ pub fn Fleet.hook_actor(f: Fleet, c: Call) -> Principal fails { Fault } {
     job.principal.clone()
 }
 
-/// An agent may do what the human can: its harness decides what it may run. A hook may not answer
-/// for the human, lift a guardrail, change settings or take a terminal, so what it may run is listed.
-pub fn guard_hook(cmd: str, words: [str]) fails { Fault } {
-    let known = ["create", "send", "list", "ls", "show", "inbox", "roles", "stop", "rename", "archive", "unarchive", "attach", "detach", "requests", "_wait", "hooks", "history", "peek", "log", "budget", "pr", "summarize", "doctor"].any { s => s == cmd }
-    let reads = cmd == "project" && !words.is_empty() && words[0] == "list"
-    if !(known || reads) || (cmd == "budget" && words.to_vec().contains("--reset")) || option_given(words, "--here") {
-        fail Fault { text: "a hook cannot use $cmd here" }
-    }
-}
-
-test "a hook keeps main's limits" {
-    for cmd in ["rename", "unarchive", "archive", "stop", "create", "send", "attach", "detach", "doctor"] { guard_hook(cmd, ["x"])? }
-    guard_hook("project", ["list"])?
-    guard_hook("budget", ["x"])?
-    guard_hook("send", ["x", "--", "--here"])?
-    for cmd in ["cancel", "approve", "deny", "answer", "reply", "seen", "read", "set", "workspace", "_native", "_seize", "run", "new"] {
-        assert (try guard_hook(cmd, ["x"])).is_err()
-    }
-    for line in ["project add", "project rename", "project rm", "project", "budget x --reset", "attach x --here", "create --here"] {
-        let words = line.split(" ")
-        assert (try guard_hook(words[0], words[1..])).is_err()
-    }
+/// A hook may run what the human and an agent can, except lift a wake budget. Its messages start a new
+/// chain at each turn, so only the budget ends a hook that wakes the Thread that runs it.
+pub fn lift_budget(actor: str) fails { Fault } {
+    if actor.starts_with("hook:") { fail Fault { text: "a hook cannot lift a wake budget, which is what ends a loop of hooks" } }
 }
 
 priv fn hook_payload(f: Fleet, plan: HookPlan) -> str fails { Fault } {
@@ -253,11 +234,9 @@ pub fn run_hook(home: str, job: Job) -> Response needs { std.sys.Host } fails { 
     result("")
 }
 
-test "a hook steps down inherited permissions and cannot cross incomparable modes" {
-    assert capped("auto", "manual", false)? == "manual"
-    assert capped("auto", "", true)? == "auto"
-    assert capped("manual", "auto", true)? == "manual"
-    assert (try capped("plan", "dontAsk", true)).is_err()
-    assert (try capped("dontAsk", "plan", true)).is_err()
-    assert (try capped("bypassPermissions", "auto", true)).is_err()
+test "a hook's Thread steps down to the mode of the Thread that ran it" {
+    assert capped("auto", "manual") == "manual"
+    assert capped("auto", "") == "auto"
+    assert capped("manual", "auto") == "manual"
+    assert capped("plan", "dontAsk") == "dontAsk"
 }

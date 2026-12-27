@@ -31,9 +31,11 @@ pub struct SlashView {
     pub runs: str = ""
 }
 
-pub fn slash_commands(t: Status, human: bool) -> Vec<SlashCommand> {
-    let all = [SlashCommand { name: "keys", title: "Keyboard shortcuts", aliases: ["help", "shortcuts", "bindings"] }]
-    if human { all.push(SlashCommand { name: "settings", title: "Settings", aliases: ["preferences", "config", "options"] }) }
+pub fn slash_commands(t: Status) -> Vec<SlashCommand> {
+    let all = [
+        SlashCommand { name: "keys", title: "Keyboard shortcuts", aliases: ["help", "shortcuts", "bindings"] }
+        SlashCommand { name: "settings", title: "Settings", aliases: ["preferences", "config", "options"] }
+    ]
     if t.state != "archived" {
         let title = if t.mode == "attached" { "Focus native TUI" } else { "Attach native TUI" }
         all.push(SlashCommand { name: "attach", title, aliases: ["open", "tui", "focus", "terminal"] })

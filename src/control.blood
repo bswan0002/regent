@@ -81,7 +81,8 @@ pub fn manage(mut db: bsqlite.Database, mut f: Fleet, base: Service, c: Call, mu
         if c.words.contains("--json") { return result(std.json.encode(s)) }
         return result(status_text(s))
     }
-    if c.actor.starts_with("hook:") { return problem("a hook cannot stop or restart the daemon") }
+    // A stop waits for running hooks, so one that asked for it would wait for itself.
+    if c.actor.starts_with("hook:") && c.words[1] == "stop" { return problem("a hook cannot stop the daemon, which waits for the hook to end") }
     // A stop closes the launch of the agent that asked, and it may still be waiting for the end.
     if !f.draining { let _ = f.actor(c) catch { Fault { text } => return problem(text) } }
     if c.words[1] == "restart" {
@@ -149,7 +150,6 @@ pub fn daemon_command(home: str, words: [str], automatic: bool = false) -> u8 ne
         if json { call.words.push("--json") }
         return report(rpc(home, call)?, json)?
     }
-    if call.actor.starts_with("hook:") { return report(problem("a hook cannot stop or restart the daemon"), json)? }
     // A watcher reconnecting in the gap must not win the restart with its own build.
     let gate = std.sys.Fs.open("$home/start.lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move gate)

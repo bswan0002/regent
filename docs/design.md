@@ -99,9 +99,18 @@ Agents use the same API as the human, through the CLI or eleven tools, so there 
 
 This keeps the record honest when a shell outlives its turn or a harness starts another one. It is not a security boundary. Every process runs as the same user and can read the database.
 
-An agent can do what the human can. Its harness already decides what it may run, and a second gate in Regent would only stop work that the human allowed. The exceptions are few. An agent cannot pass a workspace command of its own, because Regent would run it outside every harness. It also cannot uninstall Regent, or open the configuration files in an editor from the Fleet. These limits are provisional: the owner has not decided on them. The Node Regent has no `uninstall` command, and its Fleet lets an agent open the editor.
+An agent or a hook can do what the human can. An agent's harness already decides what it may run, and a hook is a program that the user configured, which could drop its credential and call Regent as the human. A second gate in Regent would only stop work that the human allowed. Who should do what in a workflow is for a role's instructions to say.
 
-A hook has nobody in front of it, so what it may run is a list. It cannot answer for the human, reset a budget, change settings, or take over a terminal.
+The few differences each protect something other than authority:
+
+- **Identity.** A launch token that has ended is refused, and each action keeps the name of its caller. An unidentified agent cannot change the installed builds.
+- **Ownership.** A Request is cancelled by its sender, a recipient, the creator of its Thread, or the human.
+- **Loops.** Agents have limits on children and depth. A hook cannot lift a Wake budget: the depth of a hook chain starts again at each turn, so nothing else ends a hook that wakes its own Thread.
+- **Deadlock.** The daemon waits for running hooks before it stops, so a hook that asked it to stop would wait for itself.
+- **The person at the screen.** An agent needs `--force` to close a TUI that the human uses, and what an agent sees in the Fleet is not marked as read by the human.
+- **The harness's own rules.** A skill picked in Chat starts as if the human typed it. Some skills allow only that, so an agent's Message cannot carry one.
+
+Regent starts a workspace command from the daemon, as it does a command Thread or `run`. None of them is inside the sandbox of the agent that asked. So the choice is whether that sandbox lets the agent reach Regent at all.
 
 ## Harnesses
 
@@ -136,7 +145,7 @@ A layout decides where a TUI opens. It is a program that receives JSON and runs 
 
 `regent tui` is a client like any other. It asks the daemon for a snapshot and draws it. It holds only what belongs to one person at one screen, such as folds, drafts, and the cursor. Chat reads the harness's session record beside Regent's own history, so it also shows what you typed in the native TUI.
 
-An attention item is a thing that only a human can move: a question, an approval, a failure, or a silence that lasts too long. It resolves by itself when its cause ends. "Seen" stops the item from asking for attention. "Read" belongs to mail, and only the human can set it.
+An attention item is a thing that only a human can move: a question, an approval, a failure, or a silence that lasts too long. It resolves by itself when its cause ends. "Seen" stops the item from asking for attention. "Read" belongs to mail. The Fleet sets it only when the human is the one looking.
 
 ## Outside Blood
 
