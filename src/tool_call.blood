@@ -164,14 +164,20 @@ pub fn sent_by(tool: str, input: str) -> Option<SentMessage> {
     let (kind,key) = if tool.ends_with("regent_send") { ("note","body") } else if tool.ends_with("regent_ask") { ("question","question") }
         else if tool.ends_with("regent_answer") { ("reply","answer") } else { return .None }
     let .Some((body,whole)) = input_text(input,key) else { return .None }
-    // A Thread of another project is named `project:name`.
-    let to = if input_text(input,"to") is .Some((text,true)) { let parts = text.split(":"); parts[parts.len()-1].clone() } else { "" }
+    let to = if input_text(input,"to") is .Some((text,true)) { text } else { "" }
     .Some(SentMessage { kind, to, body, whole })
 }
 
-/// Whether `e`, which went to the Thread `name`, is that Message.
-pub fn SentMessage.is(s: SentMessage, e: Entry, name: str) -> bool {
-    if (e.detail == "question" || e.detail == "reply" || s.kind != "note") && e.detail != s.kind { return false }
-    if !s.to.is_empty() && s.to != name && s.to != e.source { return false }
+/// Whether `e` is that Message, sent from a Thread of `project`. Another project's Thread is named
+/// `project:name`, and the frame may no longer have a Thread that is gone.
+pub fn SentMessage.is(s: SentMessage, e: Entry, f: FleetFrame, project: str) -> bool {
+    if e.detail != s.kind { return false }
+    if !s.to.is_empty() && s.to != e.source {
+        if e.source == HUMAN { if s.to != "human" { return false } }
+        else if f.thread(e.source) is .Some(t) {
+            let to = if s.to.contains(":") { s.to.clone() } else { "$project:${s.to}" }
+            if to != "${t.project}:${t.name}" { return false }
+        }
+    }
     if s.whole { e.text.trim() == s.body.trim() } else { !s.body.is_empty() && e.text.starts_with(s.body) }
 }

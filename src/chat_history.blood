@@ -116,13 +116,15 @@ priv fn ChatHistory.gap(mut log: ChatHistory) {
 /// Who speaks, and in passing what it is and when. The usual end of a Message goes without saying.
 priv fn ChatHistory.title(log: ChatHistory, who: str, role: str, about: str, state: str, at: u64) -> ChatLine {
     let line = ChatLine {}
-    line.rich(who,"$role bold","")
-    let room = offset(log.width,text_cols(who)+text_cols(state)+4)
+    let said = if state == "done" || state == "read" || state == "sent" || state.is_empty() { "" } else { "  $state" }
+    let width = offset(log.width,if role != "speaker" && log.width >= 24 { 2 } else { 0 })
+    line.rich(ui.tokens.fit(who,std.num.max(4u64,offset(width,text_cols(said))),.Right),"$role bold","")
+    let room = offset(width,text_cols(line.text)+text_cols(said)+2)
     if !about.is_empty() && room >= 4 { line.rich("  ${ui.tokens.fit(about,room,.Right)}","muted","") }
     let shade = match state { "failed" => "err", "cancelled" | "interrupted" | "crashed" | "unknown" | "unread" | "dropped" => "warn", _ => "muted" }
-    if !state.is_empty() && state != "done" && state != "read" && state != "sent" { line.rich("  $state",shade,"") }
+    line.rich(said,shade,"")
     let time = log.clocks.lookup(at) ?? ""
-    if !time.is_empty() && text_cols(line.text)+text_cols(time)+4 <= log.width { line.rich("  $time","muted","") }
+    if !time.is_empty() && text_cols(line.text)+text_cols(time)+2 <= width { line.rich("  $time","muted","") }
     line
 }
 
@@ -162,7 +164,13 @@ priv fn ChatHistory.call_row(log: ChatHistory, e: Entry, dir: str, end: str) -> 
     let line = ChatLine {}
     let (name,what) = tool_call(e.text,if e.status == "native" { "" } else { e.detail.clone() },dir)
     line.rich(if log.width >= 24 { "  ↳ " } else { "↳ " },"muted","")
-    let mark = match end { "done" => "  ✓", "failed" => "  ✗ failed", "running" => "  ◌ running", _ => "" }
+    let words = log.width >= 20
+    let mark = match end {
+        "done" => "  ✓"
+        "failed" => if words { "  ✗ failed" } else { "  ✗" }
+        "running" => if words { "  ◌ running" } else { "  ◌" }
+        _ => ""
+    }
     let most = std.num.max(1u64,offset(log.width,text_cols(line.text)+text_cols(mark)))
     line.rich(ui.tokens.fit(terminal.sanitize(name),most,.Middle),if end == "failed" { "err" } else { "" },"")
     let room = offset(log.width,text_cols(line.text)+text_cols(mark)+2)
@@ -265,7 +273,7 @@ pub fn ChatHistory.layout(mut log: ChatHistory, f: FleetFrame, t: Status, width:
                 // The Message it sent has a row of its own, which can come before this one.
                 if end != "failed" && sent_by(e.text, e.detail) is .Some(said) {
                     let at = sent.len()
-                    for i in 0..sent.len() { if said.is(sent[i], f.name(sent[i].source)) { at = i; break } }
+                    for i in 0..sent.len() { if said.is(sent[i], f, t.project) { at = i; break } }
                     if at < sent.len() { sent = [sent[i].clone() for i in 0..sent.len() if i != at]; continue }
                 }
                 line = log.call_row(e, t.dir, end)

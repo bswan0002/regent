@@ -85,7 +85,7 @@ test "a failed send stays in sight whatever was sent with the same words" {
     ])
     for i in [0u64,2] { log.rows[i].detail = "{\"to\":\"b\",\"body\":\"OK\"}" }
     log.rows[5].detail = "{\"to\":\"c\",\"body\":\"OK\"}"
-    log.layout(FleetFrame {},thread_row("a","","idle"),60,20)
+    log.layout(FleetFrame { rows: [thread_row("b","","idle")] },thread_row("a","","idle"),60,20)
     assert drawn(log) == ["  ↳ regent_send  b  ✗ failed", "", "a  → b  queued", "OK", "", "  ↳ regent_send  c  ✓", "", "a  → b  queued", "OK"]
 }
 
@@ -93,12 +93,16 @@ test "no row is wider than the pane, and a failure shows at any width" {
     let log = log_of([
         entry("tool", "c", "mcp__github__create_pull_request_with_reviewers", 1, ""), entry("tool-end", "c", TOOL_FAILED, 2, ""),
         entry("approval", "", "nobody answered before the harness gave up on it", 3, "expired"),
-        entry("out", "a-thread-with-a-long-name", "hello", 4, "queued"),
+        entry("out", "a-thread-with-a-long-name", "hello", 4, "queued"), entry("in", "sender", "hello", 5, "failed"),
+        entry("out", HUMAN, "hello", 6, "done"),
     ])
-    for width in 16..70u64 {
+    log.rows[4].detail = "request"
+    log.rows[4].message = "m1234"
+    for width in 12..70u64 {
         log.layout(FleetFrame {},thread_row("a","","idle"),width,20)
         for line in log.lines { assert text_cols(line.text) <= width }
-        assert log.lines[0].text.ends_with("✗ failed")
+        if width >= 24 { assert drawn(log).any { s => s.starts_with("┃ sender") && s.contains("failed") } && drawn(log).any { s => s.starts_with("a  → You") } }
+        assert log.lines[0].text.ends_with(if width < 20 { "✗" } else { "✗ failed" })
     }
 }
 

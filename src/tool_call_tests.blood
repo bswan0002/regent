@@ -29,9 +29,14 @@ test "an input that was cut short still says what is left of it" {
         assert !all && body.starts_with(text)
     }
     let .Some(said) = sent_by("mcp__regent__regent_send",whole) else { assert false; return }
-    let out = Entry { thread: "a", event: "out", source: "t1", text: body.clone(), detail: "note" }
-    assert said.is(out,"lead") && !said.is(out,"other")
-    out.detail = "question"
-    assert !said.is(out,"lead")
+    let out = Entry { thread: "a", event: "out", source: "lead", text: body.clone(), detail: "note" }
+    let f = FleetFrame { rows: [thread_row("t1","","idle"),thread_row("lead","","idle")] }
+    f.rows[1].id = "t2"
+    for (id,project,same) in [("t2","regent",true),("t2","other",false),("t1","regent",false),(HUMAN,"regent",false)] {
+        out.source = id.clone()
+        assert said.is(out,f,project) == same
+    }
+    out.source = "t2"
+    for kind in ["question","request"] { out.detail = kind.clone(); assert !said.is(out,f,"regent") }
     assert sent_by("Bash",whole) is .None
 }
