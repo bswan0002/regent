@@ -100,10 +100,9 @@ priv fn App.columns(app: App) -> Columns {
 
 /// The bar beside the selection, or what a move does with this row.
 priv fn App.mark(app: App, r: ViewRow, selected: bool) -> Part {
-    let m = app.moving
-    if !m.mode.is_empty() && m.mode != "press" {
+    if app.over.moving() is .Some(m) {
         if m.id == r.key { return strong(if app.ascii { "=" } else { "≡" }, ACCENT) }
-        if m.over == r.key && !m.error.is_empty() { return strong(if app.ascii { "X" } else { "✗" }, ERR) }
+        if app.over is .Drag(d) && d.over == r.key && !d.error.is_empty() { return strong(if app.ascii { "X" } else { "✗" }, ERR) }
         if m.place.before == r.key { return strong(if app.ascii { "^" } else { "↑" }, ACCENT) }
         if m.place.parent == r.key { return strong(if app.ascii { ">" } else { "▸" }, ACCENT) }
     }
@@ -261,8 +260,8 @@ priv fn App.tree_hints(app: App) -> Vec<Hint> {
 
 priv fn App.hints(app: App) -> Vec<Hint> {
     if app.offline { return [hint("r", "retry now", 0), hint("q", "quit", 0)] }
-    if app.moving.mode == "drag" { return [hint("Tab", if app.moving.reparent { "reorder" } else { "reparent" }, 0), hint("release", "drop", 1), hint("Esc", "cancel", 0)] }
-    if !app.moving.mode.is_empty() && app.moving.mode != "press" { return [hint("Enter", "move", 0), hint("arrows", "place", 1), hint("Esc", "cancel", 0)] }
+    if app.over is .Drag(d) { return [hint("Tab", if d.reparent { "reorder" } else { "reparent" }, 0), hint("release", "drop", 1), hint("Esc", "cancel", 0)] }
+    if app.over.moving() is .Some(_) { return [hint("Enter", "move", 0), hint("arrows", "place", 1), hint("Esc", "cancel", 0)] }
     if !app.inbox { return app.tree_hints() }
     let out = app.item_hints()
     for h in [hint("i", "tree", 1), hint("a", if app.read { "hide read" } else { "show read" }, 5).or("read"), hint("?", "help", 3), hint("q", "quit", 7)] { out.push(h.clone()) }
@@ -276,14 +275,14 @@ const PALETTE: str = "ctrl+p"
 pub fn App.palette_span(app: App) -> (u64, u64) {
     let wide = app.width >= 60
     let size = text_cols(PALETTE) + if wide { text_cols(" commands") } else { 0 }
-    let busy = !app.compose.purpose.is_empty() || app.menu.kind == "archive"
-    if busy || !app.prefs.hints || app.width < 30 || !(app.moving.mode.is_empty() || app.moving.mode == "press") { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
+    let busy = app.over is .Reply(_) || app.over is .ArchiveQuestion(_) || app.over.moving().is_some()
+    if busy || !app.prefs.hints || app.width < 30 { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
 }
 
 priv fn App.draw_footer(app: App, mut u: terminal.Screen) {
     let y = app.lines - 1
     let (from, to) = app.palette_span()
-    if app.prefs.hints || !app.moving.mode.is_empty() {
+    if app.prefs.hints || app.over.moving().is_some() {
         let _ = put_line(mut u, 1, y, app.width, fit_hints(app.hints(), offset(if to > 0 { from - 2 } else { app.width - 1 }, 1)))
     }
     if to > 0 { let _ = put_line(mut u, from, y, to, [strong(PALETTE, ACCENT), ink(" commands", MUTED)]) }
@@ -294,7 +293,7 @@ priv fn App.draw_status(app: App, mut u: terminal.Screen) {
     let y = app.lines - 2
     if app.ruled() { rule(mut u, y, if app.pane() > 0 { app.list_width() } else { 0 }, false, app.ascii) }
     let (text, color) = if app.offline { ("Lost connection. Retrying. Press r to retry now.", WARN) }
-        else if !app.moving.mode.is_empty() && app.moving.mode != "press" { (app.move_hint().trim(), WARN) }
+        else if app.over.moving() is .Some(m) { (app.move_hint(m).trim(), WARN) }
         else if !app.notice.is_empty() { (app.notice.clone(), TEXT) }
         else if app.scroll.stale { ("Selection changed. Choose a row.", WARN) }
         else { ("", TEXT) }
@@ -302,14 +301,11 @@ priv fn App.draw_status(app: App, mut u: terminal.Screen) {
     let _ = put_line(mut u, if app.ruled() { 1 } else { 0 }, y, app.width, [ink(" ${ui.tokens.fit(text.replace("\n", " "), offset(app.width, 4), .Middle)} ", color)])
 }
 
-/// Whether the screen has room for a view and what is open over it. What is not drawn takes no answer.
-pub fn App.legible(app: App) -> bool { app.lines >= 3 || !app.chat.id.is_empty() }
-
 pub fn App.draw(mut app: App, mut u: terminal.Screen) {
     terminal.clear(mut u.grid)
     app.view = Preview {}
     if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
-    if !app.legible() { let _ = put_line(mut u, 0, 0, app.width, [strong(" Regent", ACCENT), ink("  q quit", MUTED)]); return }
+    if !app.legible() { let _ = put_line(mut u, 0, 0, app.width, [strong(" Regent", ACCENT), ink(if app.over is .Closed { "  q quit" } else { "  enlarge to go on" }, MUTED)]); return }
     app.draw_header(mut u)
     if app.ruled() { rule(mut u, 1, if app.pane() > 0 { app.list_width() } else { 0 }, true, app.ascii) }
     if app.rows.is_empty() { app.draw_empty(mut u) } else { app.draw_rows(mut u) }

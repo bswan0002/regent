@@ -220,12 +220,12 @@ pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
     }
     p.search()
     app.palette = p
-    app.menu = Panel { kind: "palette" }
+    app.open(.Palette)
     app.notice = ""
 }
 
 pub fn App.palette_tick(mut app: App) {
-    if app.menu.kind != "palette" { return }
+    if !(app.over is .Palette) { return }
     let p = app.palette
     let new: Vec<str> = []
     let known = [e.target.clone() for e in p.entries if e.group == "Waiting for you"]
@@ -358,36 +358,36 @@ priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
         if app.frame.item(id) is .None { app.notice = "Item no longer available"; return }
         app.focus(id)
     }
-    app.menu = Panel {}
+    app.close()
     if (["view","next","reply","budget","read","scope","archive-view","move","archive","menu"].any { op => op == c.action }) { app.leave_chat() }
     match c.action {
         "open" | "chat" => { app.open_tree(id); app.open_thread(id,"",if c.action == "open" { "enter" } else { "chat" })? }
-        "settings" | "open-pref" => app.open_settings(0)
-        "click-pref" => app.open_settings(1)
-        "hint-pref" => app.open_settings(2)
+        "settings" | "open-pref" => app.open_settings(SettingsPage {})
+        "click-pref" => app.open_settings(SettingsPage { at: 1 })
+        "hint-pref" => app.open_settings(SettingsPage { at: 2 })
         "edit" => app.edit = app.palette.files[c.file].clone()
         "view" => app.switch_view()
         "menu" => app.menu_for(id)
         "attach" => { app.visit(id); let _ = app.command(["attach", id])? }
         "archive" => app.ask_archive(id)
-        "move" => { app.open_tree(id); app.begin_move(id, "keyboard", 0) }
+        "move" => { app.open_tree(id); app.begin_move(id) }
         "cancel" => { let _ = app.command(["cancel", id])? }
-        "next" => app.key('n', 0, false)?
-        "reply" => app.key('r', 0, false)?
-        "budget" => app.key('b', 0, false)?
-        "read" => app.key('x', 0, false)?
-        "scope" => app.key('p', 0, false)?
-        "archive-view" => app.key('a', 0, false)?
+        "next" => app.list_key('n')?
+        "reply" => app.list_key('r')?
+        "budget" => app.list_key('b')?
+        "read" => app.list_key('x')?
+        "scope" => app.list_key('p')?
+        "archive-view" => app.list_key('a')?
         "refresh" => app.refresh_pulls()?
         "retry" => app.retry = true
-        "keys" => app.menu = if app.chat.id.is_empty() { help_panel(app.ascii) } else { chat_keys(app.ascii) }
+        "keys" => app.open(.Help(if app.chat.id.is_empty() { fleet_keys(app.ascii) } else { chat_keys(app.ascii) }))
         "quit" => app.quit = true
         _ => ()
     }
 }
 
 pub fn App.palette_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
-    if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) { app.menu = Panel {}; return }
+    if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) { app.close(); return }
     if code == terminal.KEY_ENTER && mods == 0 { app.choose()?; return }
     if code == terminal.KEY_TAB { app.palette.all = !app.palette.all; app.palette.search(); return }
     let v = app.palette.view(app.width, app.lines)
@@ -415,7 +415,7 @@ pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) nee
     let v = app.palette.view(app.width, app.lines)
     if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { app.palette.step(v, 1, kind == terminal.MOUSE_SCROLL_UP) }
     if kind != terminal.MOUSE_PRESS || button != 0 { return }
-    if !v.dialog.holds(x, y) { app.menu = Panel {}; return }
+    if !v.dialog.holds(x, y) { app.close(); return }
     let .Some(at) = app.palette.hit(v, x, y) else { return }
     app.palette.at = at
     app.choose()?

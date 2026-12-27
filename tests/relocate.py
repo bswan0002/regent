@@ -107,7 +107,19 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     left.check(lambda t: "[ Cancel ]" in t.lines[-1] and "[ Move ]" in t.lines[-1])
     left.resize(104,24)
     left.check(lambda t: "[ Cancel ]" in t.text and "[ Move ]" in t.text)
+    # Move is chosen, but Enter answers nothing while there is no room to draw the question.
+    left.resize(104,2)
+    left.expect("enlarge to go on")
+    left.send("\r")
+    left.settle()
+    left.resize(104,24)
+    left.check(lambda t: "[ Cancel ]" in t.text and "[ Move ]" in t.text)
     left.dismiss("\x1b")
+    # The button came up in another window, so what comes next is no drop.
+    drag(left,3,5)
+    left.mouse(9,4,35)
+    left.check(lambda t: "release drop" not in t.text and "Move cancelled" in t.text)
+    left.mouse(9,5,release=True)
     parent("first","second")
     # The question to archive names what goes. When that changes, `y` asks again.
     leaf = read("new","leaf","--project","team","-H","none")["id"]

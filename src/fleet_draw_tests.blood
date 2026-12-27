@@ -1,6 +1,6 @@
 namespace regent
 
-priv fn thread(id: str, parent: str, depth: u64, state: str, request: str) -> Status {
+pub fn thread(id: str, parent: str, depth: u64, state: str, request: str) -> Status {
     Status {
         id: id.clone(), name: id.clone(), parent: parent.clone(), depth, project: "desk", turn_state: state.clone(), attention: 0,
         harness: "claude", state: "idle", mode: "headless", dir: "/work", serving: if request.is_empty() { "" } else { "m1" }, preview: "", session: "",
@@ -9,27 +9,27 @@ priv fn thread(id: str, parent: str, depth: u64, state: str, request: str) -> St
     }
 }
 
-priv fn view(rows: Vec<Status>, width: u64, lines: u64) -> App {
+pub fn view(rows: Vec<Status>, width: u64, lines: u64) -> App {
     let app = App { home: "", call: Call { words: [] }, frame: FleetFrame { now: 180_000, scope: "desk", rows: rows.clone() } }
     app.resize(width, lines)
     app
 }
 
-priv fn App.resize(mut app: App, width: u64, lines: u64) {
+pub fn App.resize(mut app: App, width: u64, lines: u64) {
     app.width = width
     app.lines = lines
     app.height = app.list_rows()
     app.rebuild()
 }
 
-priv fn App.screen(mut app: App) -> terminal.Screen {
+pub fn App.screen(mut app: App) -> terminal.Screen {
     let u = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, app.width.to_u16(), app.lines.to_u16())
     app.draw(mut u)
     app.prefs.theme(mut u.grid)
     u
 }
 
-priv fn row_text(u: terminal.Screen, y: u64, from: u64, to: u64) -> str {
+pub fn row_text(u: terminal.Screen, y: u64, from: u64, to: u64) -> str {
     let out = ""
     for x in from..to {
         let c = terminal.unpack_glyph(u.grid.next_a.get(y * u.grid.cols + x))
@@ -176,7 +176,8 @@ test "the footer offers only what the row and the scope take" {
     app.frame.rows[0].state = "archived"
     assert !app.foot().contains("attach")
     // A move takes every key, so nothing offers the palette, and no click opens it.
-    app.moving.mode = "keyboard"
+    app.frame.rows[0].state = "idle"
+    app.begin_move("lead")
     assert app.foot().contains("Enter move") && !app.foot().contains("ctrl+p") && app.palette_span() == (0, 0)
 }
 
@@ -205,7 +206,7 @@ priv fn overlays(cols: u64, rows: u64) -> App {
 
 test "one tint covers the whole row that the palette chose, and moves with it" {
     let app = overlays(178, 16)
-    app.menu = Panel { kind: "palette" }
+    app.over = .Palette
     let d = dialog(178, 16, 100)
     let last = 0u64
     for i in 0..app.palette.matches.len() {
@@ -221,7 +222,7 @@ test "one tint covers the whole row that the palette chose, and moves with it" {
 test "new results are offered on the search line, whatever the size" {
     for (cols, rows) in [(24u64, 6u64), (40, 11), (178, 16)] {
         let app = overlays(cols, rows)
-        app.menu = Panel { kind: "palette" }
+        app.over = .Palette
         app.palette.more = 2
         let d = dialog(cols, rows, 100)
         assert row_text(app.screen(), d.y(), d.x(), d.x() + d.inner).contains("2 new")
@@ -231,16 +232,16 @@ test "new results are offered on the search line, whatever the size" {
 test "a narrow pane keeps what is typed and what is chosen in sight" {
     for cols in [22u64, 24, 30, 40, 80] {
         let app = overlays(cols, 16)
-        app.menu = Panel { kind: "settings" }
+        app.over = .Settings(SettingsPage {})
         for (value, shown) in [("chat", "Chat"), ("attach", "Attach")] {
             app.prefs.open = value.clone()
             let u = app.screen()
             let chosen = [row_text(u, y, 0, cols) for y in 0..16 if background(u, dialog(cols, 16, 8).x(), y) == selection() && y > 3]
             assert std.text.join(chosen, "").contains(shown)
         }
-        app.menu = Panel {}
-        app.compose = Composer { purpose: "reply", thread: "a-thread-with-a-very-long-name" }
-        app.compose.box.insert("yes")
+        let c = Composer { purpose: "reply", thread: "a-thread-with-a-very-long-name" }
+        c.box.insert("yes")
+        app.over = .Reply(c)
         assert row_text(app.screen(), 14, 0, cols).contains("yes")
     }
 }
@@ -249,21 +250,14 @@ test "every overlay fits a screen of any size" {
     for cols in [1u64, 2, 3, 5, 11, 12, 23, 24, 40] {
         for rows in [1u64, 2, 4, 5, 12, 13, 24] {
             let app = overlays(cols, rows)
-            for kind in ["palette", "settings", "archive"] {
-                app.menu = Panel { kind: kind.clone(), target: "lead", title: "lead", lines: ["kid"] }
+            let m = Moving { id: "kid", original: TreeSlot { parent: "lead" }, place: TreeSlot {}, folds: [], scroll: app.scroll.clone() }
+            let items: Vec<str> = ["Chat", "Attach", "Open in"]
+            for over in [Overlay.Palette, .Settings(SettingsPage {}), .ArchiveQuestion(ArchiveQuestion { id: "lead", name: "lead", below: ["kid"] }), .Help(fleet_keys(false)),
+                .Menu(ThreadMenu { id: "lead", items: items.clone(), at: 2 }), .Menu(ThreadMenu { id: "lead", items, at: 2, layouts: ["tab", "float"] }),
+                .Place(m.clone()), .MoveQuestion(MoveQuestion { moving: m }), .Reply(Composer { purpose: "reply", thread: "lead" })] {
+                app.over = over.clone()
                 assert app.screen().grid.cols == cols
             }
-            app.menu = help_panel(false)
-            assert app.screen().grid.cols == cols
-            app.menu_for("lead")
-            app.menu.at = 2
-            assert app.screen().grid.cols == cols
-            app.menu.sub = ["tab", "float"]
-            assert app.screen().grid.cols == cols
-            app.menu = Panel {}
-            app.begin_move("kid", "confirm", 0)
-            app.moving.place = TreeSlot {}
-            assert app.screen().grid.cols == cols
         }
     }
 }
@@ -271,7 +265,7 @@ test "every overlay fits a screen of any size" {
 test "the question before an archive says how many Threads go, at any width" {
     for (cols, said) in [(178u64, "Archive a-thread-with-a-very-long-name and the Thread below it?"), (30, "Archive a-t"), (30, "+1?"), (24, "+1?"), (14, "a-t… +1?")] {
         let app = overlays(cols, 16)
-        app.menu = Panel { kind: "archive", target: "x", title: "a-thread-with-a-very-long-name", lines: ["kid"] }
+        app.over = .ArchiveQuestion(ArchiveQuestion { id: "x", name: "a-thread-with-a-very-long-name", below: ["kid"] })
         assert row_text(app.screen(), 14, 0, cols).contains(said) && app.foot().contains("y archive") && !app.foot().contains("ctrl+p")
     }
 }
@@ -280,6 +274,6 @@ test "the menu offers Open in only on its item" {
     let app = overlays(80, 24)
     app.menu_for("lead")
     assert !app.foot().contains("open in") && app.foot().contains("ctrl+p")
-    app.menu.at = 2
+    app.over = .Menu(ThreadMenu { id: "lead", items: ["Chat", "Attach", "Open in"], at: 2 })
     assert app.foot().contains("l open in")
 }

@@ -8,21 +8,39 @@ pub struct TreeSlot {
     pub before: str = ""
 }
 
+/// The button is down on a Thread's row.
+pub struct Press {
+    pub id: str
+    pub y: u64
+}
+
+/// A Thread and the place that it would get, with what cancelling puts back.
 pub struct Moving {
-    pub mode: str = ""
-    pub id: str = ""
-    pub original: TreeSlot = TreeSlot {}
-    pub place: TreeSlot = TreeSlot {}
-    pub accept: bool = false
-    pub reparent: bool = false
-    pub start: u64 = 0
+    pub id: str
+    pub original: TreeSlot
+    pub place: TreeSlot
+    pub folds: Vec<str>
+    pub scroll: Scroll
+}
+
+/// A move by the pointer.
+pub struct Dragging {
+    pub moving: Moving
     pub y: u64 = 0
+    /// The row under the pointer, and since when.
     pub over: str = ""
     pub since: u64 = 0
+    /// Into that row, and not beside it.
+    pub reparent: bool = false
     pub error: str = ""
-    pub folds: Vec<str> = []
-    pub scroll: Scroll = Scroll {}
-    /// The first line shown of the question.
+}
+
+/// Asked before a move to another parent. Cancel is chosen when it opens, so a held key or a stray
+/// Enter moves nothing.
+pub struct MoveQuestion {
+    pub moving: Moving
+    pub accept: bool = false
+    /// The first line shown.
     pub top: u64 = 0
 }
 
@@ -89,36 +107,45 @@ priv fn App.slot_out(app: App, t: Status, slot: TreeSlot) -> TreeSlot {
     app.frame.after_sibling(t, parent.parent, parent.id)
 }
 
-pub fn App.begin_move(mut app: App, id: str, mode: str, y: u64) {
-    let .Some(t) = app.frame.thread(id) else { return }
-    if t.state == "archived" { app.notice = "Unarchive before moving"; return }
+priv fn App.lift(mut app: App, id: str) -> Option<Moving> {
+    let .Some(t) = app.frame.thread(id) else { return .None }
+    if t.state == "archived" { app.notice = "Unarchive before moving"; return .None }
     let slot = app.frame.position(t)
-    app.moving = Moving {
-        id: id.clone(), mode: mode.clone(), original: slot.clone(), place: slot,
-        start: y, y, folds: app.folded.clone(), scroll: app.scroll.clone()
-    }
+    .Some(Moving { id: id.clone(), original: slot.clone(), place: slot, folds: app.folded.clone(), scroll: app.scroll.clone() })
+}
+
+/// Moves a Thread by the keys.
+pub fn App.begin_move(mut app: App, id: str) {
+    let .Some(m) = app.lift(id) else { return }
+    app.open(.Place(m))
     app.notice = ""
 }
 
-pub fn App.cancel_move(mut app: App, reason: str) {
-    app.scroll = app.moving.scroll.clone()
-    app.folded = app.moving.folds.clone()
-    app.moving = Moving {}
+pub fn App.cancel_move(mut app: App, m: Moving, reason: str) {
+    app.scroll = m.scroll.clone()
+    app.folded = m.folds.clone()
+    app.close()
     app.rebuild()
     app.notice = reason.clone()
 }
 
-pub fn App.drop(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
-    let m = app.moving.clone()
-    let .Some(t) = app.frame.thread(m.id) else { app.cancel_move("Thread disappeared"); return }
-    if !m.error.is_empty() { app.cancel_move(m.error); return }
-    if t.state == "archived" || app.frame.position(t) != m.original { app.cancel_move("Tree changed. Choose the move again."); return }
-    if m.place == m.original { app.cancel_move(""); return }
+/// The Thread that moves, or none when the move ended because the tree is no longer the one it began in.
+priv fn App.still_moves(mut app: App, m: Moving) -> Option<Status> {
+    let .Some(t) = app.frame.thread(m.id) else { app.cancel_move(m, "Thread disappeared"); return .None }
+    if t.state == "archived" || app.frame.position(t) != m.original { app.cancel_move(m, "Tree changed. Choose the move again."); return .None }
+    .Some(t)
+}
+
+/// Puts the Thread where it is, or asks first when its parent would change.
+priv fn App.drop(mut app: App, m: Moving) needs { std.sys.Host } fails { std.os.Errno } {
+    let .Some(t) = app.still_moves(m) else { return }
+    if m.place == m.original { app.cancel_move(m, ""); return }
+    if m.place.parent != t.parent { app.open(.MoveQuestion(MoveQuestion { moving: m.clone() })); return }
+    app.move_thread(m, t)?
+}
+
+priv fn App.move_thread(mut app: App, m: Moving, t: Status) needs { std.sys.Host } fails { std.os.Errno } {
     let place = m.place
-    if place.parent != t.parent {
-        if m.mode != "confirm" { app.moving.mode = "confirm"; app.moving.accept = false; return }
-        if !m.accept { app.cancel_move("Move cancelled"); return }
-    }
     let words: Vec<str> = ["set", t.id.clone(), "--from-parent=${t.parent}"]
     if place.parent.is_empty() { words.push("--no-parent") }
     else { words.push("--parent"); words.push(place.parent.clone()) }
@@ -127,45 +154,61 @@ pub fn App.drop(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
         let siblings = [id.clone() for id in app.frame.children(t.project, t.parent) if id != t.id]
         if !siblings.is_empty() { words.push("--after"); words.push(siblings[siblings.len()-1].clone()) }
     }
-    if !app.command(words)? { app.cancel_move(app.notice.clone()); return }
-    app.moving = Moving {}
+    if !app.command(words)? { app.cancel_move(m, app.notice.clone()); return }
+    app.close()
     app.folded = [k.clone() for k in app.folded if k != place.parent && k != "project/${t.project}"]
     app.notice = "Moved ${t.name}"
     app.follow = t.id.clone()
 }
 
-pub fn App.move_key(mut app: App, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
-    if code == terminal.KEY_ESCAPE || code == 'q' { app.cancel_move("Move cancelled"); return }
+/// Acts on the chosen answer, once the question that it answers is on the screen.
+priv fn App.answer_move(mut app: App, q: MoveQuestion) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline || !app.seen { return }
+    let .Some(t) = app.still_moves(q.moving) else { return }
+    if q.accept { app.move_thread(q.moving, t)? } else { app.cancel_move(q.moving, "Move cancelled") }
+}
+
+pub fn App.move_answer(mut app: App, move q: MoveQuestion, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
+    if code == terminal.KEY_ESCAPE || code == 'q' { app.cancel_move(q.moving, "Move cancelled"); return }
+    if code == terminal.KEY_ENTER { app.answer_move(q)?; return }
+    let next = q.clone()
+    // Counts from the first line shown, which a resize can have moved.
+    let furthest = app.move_view(q).1
+    let top = std.num.min(q.top, furthest)
+    if code == terminal.KEY_RIGHT || code == 'l' { next.accept = true }
+    if code == terminal.KEY_LEFT || code == 'h' { next.accept = false }
+    if code == terminal.KEY_TAB { next.accept = !q.accept }
+    if code == terminal.KEY_UP || code == 'k' { next.top = offset(top, 1) }
+    if code == terminal.KEY_DOWN || code == 'j' { next.top = std.num.min(top + 1, furthest) }
+    app.over = .MoveQuestion(next)
+}
+
+pub fn App.move_click(mut app: App, move q: MoveQuestion, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    let (d, _) = app.move_view(q)
+    if !d.holds(x, y) { if !app.offline { app.cancel_move(q.moving, "Move cancelled") }; return }
+    if y != d.y() + d.room - 1 { return }
+    for (_, accept, from, to) in q.buttons(d) {
+        if x >= from && x < to { app.answer_move(MoveQuestion { accept, ..q.clone() })?; return }
+    }
+}
+
+pub fn App.place_key(mut app: App, move m: Moving, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
+    if code == terminal.KEY_ESCAPE || code == 'q' { app.cancel_move(m, "Move cancelled"); return }
     if app.offline { return }
-    let m = app.moving.clone()
-    let .Some(t) = app.frame.thread(m.id) else { app.cancel_move("Thread disappeared"); return }
-    let right = code == terminal.KEY_RIGHT || code == 'l'
-    let left = code == terminal.KEY_LEFT || code == 'h'
-    if m.mode == "confirm" {
-        if right { app.moving.accept = true }
-        if left { app.moving.accept = false }
-        if code == terminal.KEY_TAB { app.moving.accept = !m.accept }
-        if code == terminal.KEY_UP || code == 'k' { app.moving.top = offset(m.top, 1) }
-        if code == terminal.KEY_DOWN || code == 'j' { app.moving.top = std.num.min(m.top + 1, app.move_view().1) }
-        if code == terminal.KEY_ENTER { app.drop()? }
-        return
-    }
-    if m.mode == "drag" {
-        if code == terminal.KEY_TAB { app.moving.reparent = !m.reparent; app.drag_target(m.y) }
-        return
-    }
-    if code == terminal.KEY_ENTER { app.drop()?; return }
+    let .Some(t) = app.frame.thread(m.id) else { app.cancel_move(m, "Thread disappeared"); return }
+    if code == terminal.KEY_ENTER { app.drop(m)?; return }
     let slots = app.places(t)
     let i = 0u64
     while i < slots.len() && slots[i] != m.place { i += 1 }
-    if i == slots.len() { app.cancel_move("Tree changed. Choose the move again."); return }
+    if i == slots.len() { app.cancel_move(m, "Tree changed. Choose the move again."); return }
     if code == terminal.KEY_DOWN || code == 'j' { i += 1 }
     if code == terminal.KEY_UP || code == 'k' { i = offset(i, 1) }
     if code == terminal.KEY_PAGE_DOWN { i += app.height }
     if code == terminal.KEY_PAGE_UP { i = offset(i, app.height) }
     if code == terminal.KEY_HOME || code == 'g' { i = 0 }
     if code == terminal.KEY_END || code == 'G' { i = slots.len() - 1 }
-    let place = if right { app.slot_in(t, m.place) } else if left { app.slot_out(t, m.place) }
+    let place = if code == terminal.KEY_RIGHT || code == 'l' { app.slot_in(t, m.place) }
+        else if code == terminal.KEY_LEFT || code == 'h' { app.slot_out(t, m.place) }
         else { slots[std.num.min(i, slots.len()-1)].clone() }
     let target = if !place.before.is_empty() { place.before.clone() } else { place.parent.clone() }
     if target.is_empty() { app.scroll.top = offset(app.rows.len(), app.height) }
@@ -176,29 +219,30 @@ pub fn App.move_key(mut app: App, code: u32) needs { std.sys.Host } fails { std.
             if k >= app.scroll.top + app.height { app.scroll.top = offset(k+1, app.height) }
         }
     }
-    app.moving.place = place
+    app.over = .Place(Moving { place, ..m })
 }
 
-pub fn App.drag_target(mut app: App, y: u64) {
-    let .Some(t) = app.frame.thread(app.moving.id) else { app.cancel_move("Thread disappeared"); return }
-    let from = app.moving.scroll.index(app.rows) ?? app.rows.len()
+/// The drag with the pointer at `y`, over what is there now.
+priv fn App.dragged(app: App, old: Dragging, t: Status, y: u64) -> Dragging {
+    let d = old.clone()
+    let from = d.moving.scroll.index(app.rows) ?? app.rows.len()
     let at = app.scroll.top + offset(y, app.list_top())
     let row = app.rows.get_cloned(at) ?? ViewRow { key: "", project: t.project.clone() }
-    if app.moving.over != row.key || app.moving.y != y { app.moving.since = app.frame.now }
-    app.moving.y = y
-    app.moving.over = row.key.clone()
-    app.moving.place = app.moving.original.clone()
-    app.moving.error = ""
-    if row.project != t.project { app.moving.error = "Choose a row in the same project"; return }
-    if app.moving.reparent {
-        if app.frame.below(row.thread, t.id) { app.moving.error = "Cannot move under itself or a descendant"; return }
+    if d.over != row.key || d.y != y { d.since = app.frame.now }
+    d.y = y
+    d.over = row.key.clone()
+    d.moving.place = d.moving.original.clone()
+    d.error = ""
+    if row.project != t.project { d.error = "Choose a row in the same project"; return d }
+    if d.reparent {
+        if app.frame.below(row.thread, t.id) { d.error = "Cannot move under itself or a descendant"; return d }
         if app.frame.thread(row.thread) is .Some(parent) {
-            if parent.state == "archived" { app.moving.error = "Cannot move under an archived Thread"; return }
+            if parent.state == "archived" { d.error = "Cannot move under an archived Thread"; return d }
         }
-        app.moving.place = TreeSlot { parent: row.thread.clone() }
-        return
+        d.moving.place = TreeSlot { parent: row.thread.clone() }
+        return d
     }
-    if app.frame.below(row.thread, t.id) { return }
+    if app.frame.below(row.thread, t.id) { return d }
     let candidate = ""
     for i in 0..app.rows.len() {
         let .Some(sibling) = app.frame.thread(app.rows[i].thread) else { continue }
@@ -207,32 +251,74 @@ pub fn App.drag_target(mut app: App, y: u64) {
         if at > from && i > from && i <= at { candidate = sibling.id.clone() }
     }
     if !candidate.is_empty() {
-        app.moving.place = if at < from { TreeSlot { parent: t.parent.clone(), before: candidate } }
+        d.moving.place = if at < from { TreeSlot { parent: t.parent.clone(), before: candidate } }
             else { app.frame.after_sibling(t, t.parent, candidate) }
     }
+    d
+}
+
+/// Follows the pointer while the button is down, also when only the tree moved.
+priv fn App.drag_to(mut app: App, d: Dragging, y: u64) {
+    let .Some(t) = app.frame.thread(d.moving.id) else { app.cancel_move(d.moving, "Thread disappeared"); return }
+    app.over = .Drag(app.dragged(d, t, y))
+}
+
+pub fn App.drag_key(mut app: App, move d: Dragging, code: u32) {
+    if code == terminal.KEY_ESCAPE || code == 'q' { app.cancel_move(d.moving, "Move cancelled"); return }
+    if code == terminal.KEY_TAB && !app.offline { app.drag_to(Dragging { reparent: !d.reparent, ..d }, d.y) }
 }
 
 pub fn App.drag_tick(mut app: App) {
-    if app.moving.mode != "drag" { return }
-    let y = app.moving.y
+    let .Drag(start) = app.over.clone() else { return }
+    let y = start.y
     if y < app.list_top() { app.scroll.top = offset(app.scroll.top, 1) }
     if y >= app.list_top() + app.height { app.scroll.top = std.num.min(offset(app.rows.len(), app.height), app.scroll.top + 1) }
-    app.drag_target(y)
-    if app.frame.now < app.moving.since + 550 { return }
-    let key = app.moving.over.clone()
-    if app.folded.contains(key) && app.moving.error.is_empty() {
-        app.folded = [id.clone() for id in app.folded if id != key]
-        app.rebuild()
-        app.drag_target(y)
+    app.drag_to(start, y)
+    let .Drag(d) = app.over.clone() else { return }
+    if app.frame.now < d.since + 550 || !app.folded.contains(d.over) || !d.error.is_empty() { return }
+    app.folded = [id.clone() for id in app.folded if id != d.over]
+    app.rebuild()
+    app.drag_to(d, y)
+}
+
+/// A pointer that moves or presses with no button down says that the release went to another window.
+priv fn released(kind: u8) -> bool { kind == terminal.MOUSE_MOVE || kind == terminal.MOUSE_PRESS }
+
+pub fn App.press_mouse(mut app: App, p: Press, kind: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if released(kind) { app.close(); return }
+    if kind == terminal.MOUSE_DRAG && y != p.y && !app.offline {
+        app.close()
+        let .Some(m) = app.lift(p.id) else { return }
+        app.notice = ""
+        app.drag_to(Dragging { moving: m, y: p.y }, y)
+        return
     }
+    if kind != terminal.MOUSE_RELEASE { return }
+    app.close()
+    if app.offline || !app.legible() { return }
+    let .Some(row) = app.current() else { return }
+    if row.thread == p.id && app.row_at(y) == app.scroll.index(app.rows) { app.open_thread(row.thread, row.key, "click")? }
+}
+
+pub fn App.drag_mouse(mut app: App, d: Dragging, kind: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if released(kind) { app.cancel_move(d.moving, "Move cancelled"); return }
+    if kind != terminal.MOUSE_DRAG && kind != terminal.MOUSE_RELEASE { return }
+    if app.offline || !app.legible() {
+        if kind == terminal.MOUSE_RELEASE { app.cancel_move(d.moving, "Move cancelled") }
+        return
+    }
+    app.drag_to(d, y)
+    if kind != terminal.MOUSE_RELEASE { return }
+    let .Drag(end) = app.over.clone() else { return }
+    if end.error.is_empty() { app.drop(end.moving)? } else { app.cancel_move(end.moving, end.error) }
 }
 
 /// What letting go or Enter would do.
-pub fn App.move_hint(app: App) -> str {
-    let m = app.moving
-    if !m.error.is_empty() { return m.error.clone() }
+pub fn App.move_hint(app: App, m: Moving) -> str {
     let what = app.frame.name(m.id)
-    if m.place == m.original { return "${if m.reparent { "Reparent" } else { "Move" }} $what: leave it where it is" }
+    let verb = if app.over is .Drag(d) && d.reparent { "Reparent" } else { "Move" }
+    if app.over is .Drag(d) && !d.error.is_empty() { return d.error.clone() }
+    if m.place == m.original { return "$verb $what: leave it where it is" }
     let gap = if m.place.before.is_empty() { "last" } else { "before ${app.frame.name(m.place.before)}" }
     if m.place.parent == m.original.parent { return "Move $what $gap" }
     "Move $what ${if m.place.parent.is_empty() { "to the project root" } else { "inside ${app.frame.name(m.place.parent)}" }}, $gap…"
@@ -259,8 +345,7 @@ priv fn any_of(names: [str]) -> str {
 }
 
 /// What another parent changes: who can stop or archive the Thread, and who answers it.
-priv fn App.move_lines(app: App, width: u64) -> Vec<Vec<Part>> {
-    let m = app.moving
+priv fn App.move_lines(app: App, m: Moving, width: u64) -> Vec<Vec<Part>> {
     let f = app.frame
     let name = f.name(m.id)
     let below = f.descendants(m.id).len()
@@ -290,65 +375,37 @@ priv fn App.move_lines(app: App, width: u64) -> Vec<Vec<Part>> {
 }
 
 /// The question's dialog, and how far its text scrolls.
-priv fn App.move_view(app: App) -> (Dialog, u64) {
-    let n = app.move_lines(dialog(app.width, app.lines, 1).inner).len()
+priv fn App.move_view(app: App, q: MoveQuestion) -> (Dialog, u64) {
+    let n = app.move_lines(q.moving, dialog(app.width, app.lines, 1).inner).len()
     let d = dialog(app.width, app.lines, n + 2)
     (d, offset(n, offset(d.room, 2)))
 }
 
 /// The answers on the last row, each with the columns it covers. Without room for both, only the chosen one is there.
-priv fn App.move_buttons(app: App, d: Dialog) -> Vec<(str, bool, u64, u64)> {
+priv fn MoveQuestion.buttons(q: MoveQuestion, d: Dialog) -> Vec<(str, bool, u64, u64)> {
     let out: Vec<(str, bool, u64, u64)> = []
     let (x, end) = (d.x(), d.x() + d.inner)
     for (label, accept) in [("[ Cancel ]", false), ("[ Move ]", true)] {
-        if d.inner < 20 && accept != app.moving.accept { continue }
+        if d.inner < 20 && accept != q.accept { continue }
         out.push((label.clone(), accept, x, std.num.min(end, x + text_cols(label))))
         x += text_cols(label) + 2
     }
     out
 }
 
-/// Cancel is chosen when it opens, so a held key or a stray Enter moves nothing.
-pub fn App.draw_move(app: App, mut u: terminal.Screen) {
-    let (d, furthest) = app.move_view()
-    let m = app.moving
+pub fn App.draw_move(app: App, q: MoveQuestion, mut u: terminal.Screen) {
+    let (d, furthest) = app.move_view(q)
     d.open(mut u, "Move Thread?", app.ascii)
-    let lines = app.move_lines(d.inner)
-    let first = std.num.min(m.top, furthest)
+    let lines = app.move_lines(q.moving, d.inner)
+    let first = std.num.min(q.top, furthest)
     for i in 0..std.num.min(lines.len(), offset(d.room, 2)) { d.line(mut u, i, lines[first + i], []) }
     if furthest > 0 && d.room > 1 { d.line(mut u, d.room - 2, [ink("${if app.ascii { "up/down" } else { "↑↓" }} read the rest", MUTED)], []) }
     let y = d.y() + d.room - 1
-    for (label, accept, from, to) in app.move_buttons(d) {
-        let chosen = accept == m.accept
+    for (label, accept, from, to) in q.buttons(d) {
+        let chosen = accept == q.accept
         let _ = put_line(mut u, from, y, to, [Part { text: label.clone(), color: if chosen { ACCENT } else { MUTED }, bold: chosen }])
         if chosen { tint(mut u.grid, y, from, to, selection()) }
     }
     // On a screen as low as the dialog, the answers need the last row.
     if y + 1 < app.lines { app.draw_keys(mut u, [hint("arrows", "choose", 1), hint("Enter", "confirm", 0), hint("Esc", "cancel", 0)]) }
-}
-
-pub fn App.move_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    if kind != terminal.MOUSE_PRESS || button != 0 { return }
-    let (d, _) = app.move_view()
-    if !d.holds(x, y) { app.cancel_move("Move cancelled"); return }
-    if y != d.y() + d.room - 1 { return }
-    for (_, accept, from, to) in app.move_buttons(d) {
-        if x >= from && x < to { app.moving.accept = accept; app.drop()?; return }
-    }
-}
-
-pub fn App.drag_mouse(mut app: App, kind: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    if kind != terminal.MOUSE_DRAG && kind != terminal.MOUSE_RELEASE { return }
-    if app.moving.mode == "press" && y != app.moving.start { app.moving.mode = "drag" }
-    if app.moving.mode == "drag" {
-        app.drag_target(y)
-        if kind == terminal.MOUSE_RELEASE { app.drop()? }
-    } else if kind == terminal.MOUSE_RELEASE {
-        let id = app.moving.id.clone()
-        app.moving = Moving {}
-        let .Some(row) = app.current() else { return }
-        if row.thread == id && app.row_at(y) == app.scroll.index(app.rows) {
-            app.open_thread(row.thread, row.key, "click")?
-        }
-    }
 }

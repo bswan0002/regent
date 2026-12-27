@@ -1,0 +1,149 @@
+namespace regent
+
+/// What is open over the view. There is one at a time, and it alone gets the keys, the pointer and
+/// what is pasted. `Closed` leaves them to the view: Chat when it shows a Thread, or else the list.
+pub enum Overlay {
+    Closed
+    /// The button went down on a Thread's row. It is a click until the pointer leaves the row.
+    Press(Press)
+    /// A Thread on its way to another place, by the keys or by the pointer.
+    Place(Moving)
+    Drag(Dragging)
+    MoveQuestion(MoveQuestion)
+    ArchiveQuestion(ArchiveQuestion)
+    /// The line that answers an Inbox item.
+    Reply(Composer)
+    Menu(ThreadMenu)
+    /// Its content is `App.palette`, to which Settings returns.
+    Palette
+    Settings(SettingsPage)
+    Help(HelpPage)
+}
+
+/// The only way from one overlay to another. What opens has not been on the screen yet.
+pub fn App.open(mut app: App, next: Overlay) {
+    app.over = next.clone()
+    app.seen = false
+}
+
+pub fn App.close(mut app: App) { app.open(.Closed) }
+
+/// Whether it hides the view, so that nothing in the view counts as seen.
+pub fn Overlay.covers(o: Overlay) -> bool {
+    match o {
+        .Closed | .Press(_) | .Place(_) | .Drag(_) | .MoveQuestion(_) | .Reply(_) => false
+        .ArchiveQuestion(_) | .Menu(_) | .Palette | .Settings(_) | .Help(_) => true
+    }
+}
+
+/// The move that the tree shows, also behind its question.
+pub fn Overlay.moving(o: Overlay) -> Option<Moving> {
+    match o {
+        .Place(m) => .Some(m.clone())
+        .Drag(d) => .Some(d.moving.clone())
+        .MoveQuestion(q) => .Some(q.moving.clone())
+        _ => .None
+    }
+}
+
+/// Whether the screen has room for a view and what is open over it. What is not drawn takes no answer.
+pub fn App.legible(app: App) -> bool { app.lines >= 3 || !app.chat.id.is_empty() }
+
+/// The terminal has another size than the last frame. What comes next was not aimed at that frame.
+pub fn App.outdated(mut app: App) {
+    app.view = Preview {}
+    app.hover = .None
+    app.seen = false
+}
+
+pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
+    match app.over {
+        .Closed | .Press(_) | .Place(_) | .Drag(_) => ()
+        .MoveQuestion(q) => app.draw_move(q, mut u)
+        .ArchiveQuestion(q) => app.draw_archive(q, mut u)
+        .Reply(c) => app.draw_inbox_edit(c, mut u)
+        .Menu(m) => app.draw_menu(m, mut u)
+        .Palette => app.draw_palette(mut u)
+        .Settings(p) => app.draw_settings(p, mut u)
+        .Help(h) => app.draw_help(h, mut u)
+    }
+}
+
+pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    let ctrl = mods & terminal.MOD_CTRL != 0
+    let quits = ctrl && code == 'c'
+    app.hover = .None
+    // The screen names `q` only when nothing is open that it would lose.
+    if !app.legible() { if quits || (code == 'q' && app.over is .Closed) { app.quit = true }; return }
+    // Where text is typed, every key has its own meaning.
+    if app.over.clone() is .Reply(c) { app.reply_key(c, code, mods, repeat)?; return }
+    if app.over is .Closed && !app.chat.id.is_empty() { app.chat_key(code, mods, repeat)?; return }
+    if quits { app.quit = true; return }
+    if mods & (terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return }
+    if repeat && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != 'j' && code != 'k' { return }
+    if app.over is .Palette { app.palette_key(code, mods)?; return }
+    if ctrl {
+        if code != 'p' { return }
+        match app.over.clone() {
+            .Closed | .Menu(_) | .Help(_) => app.palette_start(false)
+            .Settings(p) => app.leave_settings(p)
+            _ => ()
+        }
+        return
+    }
+    match app.over.clone() {
+        .Press(_) => {
+            // The key wins over the click that has not ended.
+            app.close()
+            if code != terminal.KEY_ESCAPE && code != 'q' { app.list_key(code)? }
+        }
+        .Place(m) => app.place_key(m, code)?
+        .Drag(d) => app.drag_key(d, code)
+        .MoveQuestion(q) => app.move_answer(q, code)?
+        .ArchiveQuestion(q) => app.archive_answer(q, code)?
+        .Menu(m) => app.menu_key(m, code)?
+        .Settings(p) => app.settings_key(p, code)
+        .Help(h) => app.help_key(h, code)
+        _ => app.list_key(code)?
+    }
+}
+
+pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    // A button that went down comes up, whatever happened to the screen or the daemon since.
+    if app.over.clone() is .Press(p) { app.press_mouse(p, kind, y)?; return }
+    if app.over.clone() is .Drag(d) { app.drag_mouse(d, kind, y)?; return }
+    if !app.legible() { return }
+    let press = kind == terminal.MOUSE_PRESS
+    let wheel: Option<u32> = if kind == terminal.MOUSE_SCROLL_UP { .Some(terminal.KEY_UP) } else if kind == terminal.MOUSE_SCROLL_DOWN { .Some(terminal.KEY_DOWN) } else { .None }
+    // These two follow the pointer while it does something too.
+    let follows = app.over is .Palette || app.over is .Settings(_)
+    app.hover = if follows || kind == terminal.MOUSE_MOVE { .Some((x, y)) } else { .None }
+    match app.over.clone() {
+        .Closed => if app.chat.id.is_empty() { app.list_mouse(kind, button, x, y, mods)? } else { app.chat_mouse(kind, button, x, y)? }
+        .Palette => app.palette_mouse(kind, button, x, y)?
+        .Settings(p) => if press && button == 0 { app.settings_click(p, x, y) }
+        .MoveQuestion(q) => if press && button == 0 { app.move_click(q, x, y)? }
+        .Menu(m) => if wheel is .Some(code) { app.menu_key(m, code)? } else if press { app.menu_click(m, button, x, y)? }
+        .Help(h) => if wheel is .Some(code) { app.help_key(h, code) }
+        _ => ()
+    }
+}
+
+pub fn App.paste(mut app: App, text: str) {
+    if !app.legible() { return }
+    match app.over.clone() {
+        .Palette => { app.palette.query.insert(clean_input(text, false)); app.palette.search() }
+        .Reply(c) => {
+            if !c.receipt.is_empty() { return }
+            let next = c.clone()
+            next.box.insert(clean_input(text, false))
+            app.over = .Reply(next)
+        }
+        .Closed => {
+            if app.chat.id.is_empty() || !app.chat.editable() || !app.chat.drafts.active.receipt.is_empty() { return }
+            app.chat.drafts.active.box.insert(clean_input(text, true))
+            app.chat.track("paste")
+        }
+        _ => ()
+    }
+}

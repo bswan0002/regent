@@ -77,7 +77,7 @@ pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs 
     app.chat.select.end = at
 }
 
-pub fn chat_keys(ascii: bool) -> Panel {
+pub fn chat_keys(ascii: bool) -> HelpPage {
     let out: Vec<HelpKey> = []
     help_group(mut out, "Read", ascii, [
         ("Pg↑↓", "scroll, or the wheel"), ("Ctrl+L", "latest, or Ctrl+End"), ("Ctrl+R", "retry failed Messages, or reconnect"),
@@ -91,7 +91,7 @@ pub fn chat_keys(ascii: bool) -> Panel {
     help_group(mut out, "Edit", ascii, [
         ("Ctrl+Z", "undo, Ctrl+Y redo"), ("Shift+arrows", "select"), ("Ctrl+G", "copy the selection"),
         ("Ctrl+A", "start, Ctrl+E end"), ("Ctrl+U", "cut to start, Ctrl+K to end")])
-    Panel { kind: "help", title: "Chat keys", keys: out }
+    HelpPage { title: "Chat keys", keys: out }
 }
 
 test "chat selection is directional and counts whole graphemes" {

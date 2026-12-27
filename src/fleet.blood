@@ -26,10 +26,8 @@ pub struct App {
     pub retry: bool = false
     pub quit: bool = false
     pub pending: Vec<Call> = []
-    pub moving: Moving = Moving {}
     pub follow: str = ""
     pub clipboard: str = ""
-    pub compose: Composer = Composer {}
     pub edit: EditFile = EditFile {}
     pub editors: Vec<i32> = []
     pub files: Vec<(i32, EditFile)> = []
@@ -40,7 +38,9 @@ pub struct App {
     pub shelf: Vec<Drafts> = []
     pub palette: Palette = Palette {}
     pub recent: Vec<str> = []
-    pub menu: Panel = Panel {}
+    pub over: Overlay = Overlay.Closed
+    /// Whether the frame on the screen shows what is open now. A question takes no answer before that.
+    pub seen: bool = false
     pub view: Preview = Preview {}
     pub rest: Rest = Rest {}
     pub reported: u64 = 0
@@ -143,9 +143,9 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
     }
 }
 
-priv fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    app.menu.shown = app.legible()
-    if app.offline || !app.menu.kind.is_empty() || app.call.actor != HUMAN { app.rest = Rest {}; return }
+pub fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    app.seen = app.legible()
+    if app.offline || app.over.covers() || app.call.actor != HUMAN { app.rest = Rest {}; return }
     if !app.chat.id.is_empty() { app.present_chat()?; return }
     app.rest_on(now)?
 }
@@ -190,21 +190,10 @@ pub fn App.change_view(mut app: App) {
     app.scroll.arrived = false
 }
 
-pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.Host } fails { std.os.Errno } {
-    let ctrl = mods & terminal.MOD_CTRL != 0
-    app.hover = .None
-    if !app.compose.purpose.is_empty() { app.inbox_edit(code, mods, repeat)?; return }
-    if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_key(code, mods, repeat)?; return }
-    if ctrl && code == 'c' { app.quit = true; return }
-    if mods & (terminal.MOD_ALT | terminal.MOD_SUPER) != 0 { return }
-    if repeat && code != terminal.KEY_UP && code != terminal.KEY_DOWN && code != 'j' && code != 'k' { return }
-    if !app.moving.mode.is_empty() { if !ctrl { app.move_key(code)? }; return }
-    if app.menu.kind == "palette" { app.palette_key(code, mods)?; return }
-    if ctrl && code == 'p' && app.menu.kind != "archive" { app.palette_start(false); return }
-    if !app.menu.kind.is_empty() { app.menu_key(code, mods)?; return }
-    if ctrl { return }
+/// A key in the tree or the Inbox.
+pub fn App.list_key(mut app: App, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
     if code == 'q' || code == terminal.KEY_ESCAPE { app.quit = true; return }
-    if code == '?' { app.menu = help_panel(app.ascii); return }
+    if code == '?' { app.open(.Help(fleet_keys(app.ascii))); return }
     if app.offline { if code == 'r' { app.retry = true }; return }
     app.notice = ""
     if code == 'p' {
@@ -327,11 +316,10 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             screen.keys_from_host(h)
             // Keys typed after a resize were not aimed at the frame above.
             let sized = h.size()
-            if sized.ws_col != screen.cols || sized.ws_row != screen.rows { app.view = Preview {} }
+            if sized.ws_col != screen.cols || sized.ws_row != screen.rows { app.outdated() }
             loop {
                 let event = screen.read_event(buf[0..n.to_u64()])
                 if event is .None { break }
-                if app.menu.kind == "settings" { app.handle_settings(event); continue }
                 if event is .Key { code, mods, kind, .. } && kind != terminal.KEY_RELEASE {
                     // The library maps CR and LF to Enter. A literal LF is
                     // Ctrl+J on legacy terminals and must never submit text.
