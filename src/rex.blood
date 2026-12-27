@@ -4,13 +4,17 @@ namespace regent
 /// one an open pane looks closed, so its TUI would be closed too.
 pub const REX_MINIMUM: str = "0.1.0-preview.25"
 
+/// The CLI inside the app bundle is in its server helper. Contents/MacOS/Rex is
+/// the app itself, which a case-insensitive disk also finds as .../MacOS/rex.
+pub const REX_IN_BUNDLE: str = "Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
+
 pub fn rex_program() -> str needs { std.sys.Env, std.sys.Fs } {
     if std.sys.Env.var_non_empty("REGENT_REX") is .Some(program) { return program }
     let user = std.sys.Env.var_non_empty("HOME") ?? ""
     let dirs = (std.sys.Env.var("PATH") ?? "").split(":")
     dirs.push("$user/.local/bin")
-    dirs.push("/Applications/Rex.app/Contents/MacOS")
-    dirs.push("$user/Applications/Rex.app/Contents/MacOS")
+    dirs.push("$user/Applications/$REX_IN_BUNDLE")
+    dirs.push("/Applications/$REX_IN_BUNDLE")
     for dir in dirs {
         if !dir.starts_with("/") { continue }
         let path = "$dir/rex"

@@ -272,7 +272,7 @@ The program receives one line of JSON on stdin with `thread`, `project`, `harnes
 | `REGENT_HOME` | `~/.regent-blood` | where state lives |
 | `REGENT_CONFIG_DIR` | see above | where configuration lives |
 | `REGENT_DAEMON_IDLE_SECONDS` | `600` | how long an idle daemon stays. `0` is forever. |
-| `REGENT_REX` | `rex` on `PATH` | the Rex program |
+| `REGENT_REX` | `rex` on `PATH`, then in `~/.local/bin`, then the CLI inside `~/Applications/Rex.app` or `/Applications/Rex.app` | the Rex program |
 | `REGENT_INSTALL_DIR` | the directory of the running build | where `regent upgrade` keeps builds |
 
 The daemon keeps the environment of the command that started it. After you change one of these, run `regent daemon restart`.

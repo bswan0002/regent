@@ -202,6 +202,7 @@ test_pull_requests() { python3 "$here/pulls.py" || fail "pull request discovery"
 test_block_watcher() { python3 "$here/layouts.py" watcher || fail watcher; }
 test_layouts() { python3 "$here/layouts.py" layouts || fail layouts; }
 test_layout_paths() { python3 "$here/layouts.py" project_paths || fail "layouts of a project"; }
+test_rex_bundle() { python3 "$here/layouts.py" bundle || fail "the rex CLI in an app bundle"; }
 test_layout_old_rex() { python3 "$here/layouts.py" old_rex || fail "layouts with an old Rex"; }
 test_pane_first() { python3 "$here/layouts.py" pane || fail pane; }
 test_layout_timeout() {
@@ -680,6 +681,9 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   export REGENT_CONFIG_DIR="$REGENT_HOME/config"
   export CLAUDE_CONFIG_DIR="$REGENT_HOME/.claude" CODEX_HOME="$REGENT_HOME/.codex"
   export PI_CODING_AGENT_DIR="$REGENT_HOME/.pi" XDG_DATA_HOME="$REGENT_HOME/data"
+  # Rex is found in /Applications too, which a test must never start. A test that
+  # looks for Rex unsets this and gives it a fake in its own HOME.
+  export REGENT_REX="$HOME/no-rex"
   trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
   "test_$t" > "$root/$t.out" 2>&1
   took=$(($(date +%s) - began))s
