@@ -27,7 +27,7 @@ def row(t, name):
 def drag(t, a, b):
     t.mouse(9,a)
     t.mouse(8,b,32)
-    t.expect("Tab switch")
+    t.expect("release drop")
 
 
 with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
@@ -37,8 +37,8 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     drag(left,a,b)
     left.mouse(7,b,release=True)
     order("second","first","third")
-    right.check(lambda t: "second" in t.lines[2])
-    left.check(lambda t: "second" in t.lines[2])
+    right.check(lambda t: "second" in t.lines[3])
+    left.check(lambda t: "second" in t.lines[3])
     # A reorder across projects is invalid even if the other row is a root.
     b = row(left,"cross")
     drag(left,row(left,"first"),b)
@@ -53,27 +53,27 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     right.send("Ml\r","[Cancel]")
     right.send("\x1b[C\r","Moved first")
     parent("first","second")
-    left.check(lambda t:"-." in t.lines[2])
-    left.send("gj ","[+1]")
+    left.check(lambda t:"` . first" in t.lines[4])
+    left.send("gj ","second +1")
     # Holding a drag over a folded row unfolds it.
     drag(left,row(left,"third"),row(left,"second"))
     left.send("\t","Reparent")
     left.expect("first")
-    left.mouse(7,2,release=True)
+    left.mouse(7,3,release=True)
     left.expect("[Cancel]")
     left.send("l\r","Moved third")
     parent("third","second")
     order("second","first","third")
     # A parent may not be dropped inside a descendant.
-    drag(left,2,3)
+    drag(left,3,4)
     left.send("\t","descendant")
-    left.mouse(8,3,release=True)
+    left.mouse(8,4,release=True)
     left.expect("descendant")
     parent("second","")
     # A concurrent move while the confirmation is visible must not be undone.
     right.send("gjjMh\r","[Cancel]")
     run("set",ids["first"],"--parent",ids["third"])
-    right.check(lambda t: "third" in t.lines[3])
+    right.check(lambda t: "third" in t.lines[4])
     right.send("l\r","Tree changed")
     parent("first","third")
     assert "has moved" in run("set",ids["first"],"--from-parent="+ids["second"],"--no-parent",fail=True)
@@ -83,7 +83,7 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     right.send("Mgj\x1b","Move cancelled")
     parent("first","second")
     # Going last is explicit, even with an unchanged parent.
-    left.check(lambda t: "third" in t.lines[3] and t.lines[4].index(". first") == t.lines[3].index(". third") if ". first" in t.lines[4] and ". third" in t.lines[3] else False)
+    left.check(lambda t: "+ . third" in t.lines[4] and "` . first" in t.lines[5])
     left.send("gjjMG","last under root")
     left.send("\r","[Cancel]")
     left.send("l\r","Moved third")
@@ -92,7 +92,7 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     for i in range(24):
         run("new",f"more{i}","--project","team","-H","none")
     left.expect("more0")
-    drag(left,2,19)
+    drag(left,3,19)
     left.check(lambda t:"more18" in t.text)
     left.send("\x1b","Move cancelled")
     left.expect("second")

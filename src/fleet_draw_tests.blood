@@ -1,0 +1,192 @@
+namespace regent
+
+priv fn thread(id: str, parent: str, depth: u64, state: str, request: str) -> Status {
+    Status {
+        id: id.clone(), name: id.clone(), parent: parent.clone(), depth, project: "desk", turn_state: state.clone(), attention: 0,
+        harness: "claude", state: "idle", mode: "headless", dir: "/work", serving: if request.is_empty() { "" } else { "m1" }, preview: "", session: "",
+        first_line: request.clone(), started: if request.is_empty() { 0 } else { 60_000 }, role: "worker", held: 0, last: 0, created: 60_000, effort: "", permission: "",
+        open: 0, budget: 5, pulls: [], approvals: [], activity: "", model: "", from: "a"
+    }
+}
+
+priv fn view(rows: Vec<Status>, width: u64, lines: u64) -> App {
+    let app = App { home: "", call: Call { words: [] }, frame: FleetFrame { now: 180_000, scope: "desk", rows: rows.clone() } }
+    app.resize(width, lines)
+    app
+}
+
+priv fn App.resize(mut app: App, width: u64, lines: u64) {
+    app.width = width
+    app.lines = lines
+    app.height = app.list_rows()
+    app.rebuild()
+}
+
+priv fn App.screen(mut app: App) -> terminal.Screen {
+    let u = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, app.width.to_u16(), app.lines.to_u16())
+    app.draw(mut u)
+    app.prefs.theme(mut u.grid)
+    u
+}
+
+priv fn row_text(u: terminal.Screen, y: u64, from: u64, to: u64) -> str {
+    let out = ""
+    for x in from..to {
+        let c = terminal.unpack_glyph(u.grid.next_a.get(y * u.grid.cols + x))
+        std.text.push_char(mut out, std.text.Char(if c == 0 { 32 } else { c }))
+    }
+    out
+}
+
+priv fn App.foot(mut app: App) -> str { row_text(app.screen(), app.lines - 1, 0, app.width) }
+
+priv fn spelled(parts: [Part]) -> str { std.text.join([p.text.clone() for p in parts], "") }
+
+priv fn background(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_bg(u.grid.next_b.get(y * u.grid.cols + x)) }
+priv fn colour(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_fg(u.grid.next_b.get(y * u.grid.cols + x)) }
+
+test "the selection is one tint across the list, over which a state keeps its colour" {
+    let app = view([thread("lead", "", 0, "working", "")].to_vec(), 178, 16)
+    let u = app.screen()
+    assert row_text(u, 3, 0, 24) == "▌ ● lead  worker  claude"
+    for x in 0..178 { assert (background(u, x, 3) == selection()) == (x < app.list_width()) }
+    assert colour(u, 0, 3) == .Ansi { idx: 12 } && colour(u, 2, 3) == .Ansi { idx: 10 } && colour(u, 4, 3) is .Default
+    app.prefs.colors.insert("selection", .Rgb { r: 1, g: 2, b: 3 })
+    app.prefs.colors.insert("accent", .Rgb { r: 4, g: 5, b: 6 })
+    u = app.screen()
+    assert background(u, 60, 3) == .Rgb { r: 1, g: 2, b: 3 } && colour(u, 0, 3) == .Rgb { r: 4, g: 5, b: 6 }
+}
+
+test "facts stay by the names until there is text to read, and then line up at the edge" {
+    let rows: Vec<Status> = [thread("lead", "", 0, "idle", ""), thread("kid", "lead", 1, "idle", ""), thread("grandkid", "kid", 2, "idle", ""), thread("last", "lead", 1, "idle", "")]
+    let app = view(rows, 100, 24)
+    let u = app.screen()
+    assert row_text(u, 4, 0, 25) == "  ├ ○ kid         claude "
+    assert row_text(u, 5, 0, 25) == "  │ └ ○ grandkid  claude "
+    assert row_text(u, 6, 0, 25) == "  └ ○ last        claude "
+    app.frame.rows[1].first_line = "Fix the footer ${"and the header ".repeat(9)}"
+    app.frame.rows[1].started = 60_000
+    app.rebuild()
+    u = app.screen()
+    assert row_text(u, 4, 0, 24) == "  ├ ○ kid  Fix the foote" && row_text(u, 4, 84, 99) == "…  claude    2m"
+    assert row_text(u, 5, 87, 93) == "claude"
+}
+
+test "a footer's hints are whole at every width, and what matters most goes last" {
+    let hints = [hint("Enter", "chat", 0), hint("o", "attach", 2), hint("n", "next needing you", 1).or("next !"), hint("q", "quit", 7)]
+    assert spelled(fit_hints(hints, 50)) == "Enter chat  o attach  n next needing you  q quit"
+    assert spelled(fit_hints(hints, 40)) == "Enter chat  o attach  n next !  q quit"
+    assert spelled(fit_hints(hints, 30)) == "Enter chat  o attach  n next !"
+    assert spelled(fit_hints(hints, 20)) == "Enter chat  n next !"
+    assert spelled(fit_hints(hints, 19)) == "Enter n" && spelled(fit_hints(hints, 6)) == "Enter" && spelled(fit_hints(hints, 3)) == ""
+}
+
+test "every size draws, with a click on the row that is drawn there" {
+    let rows: Vec<Status> = [thread("lead", "", 0, "approval", "a request that is long enough to be cut"), thread("kid", "lead", 1, "working", ""), thread("a-name-that-is-longer-than-most", "kid", 2, "waiting", "do it")]
+    rows[0].pulls = [Pull { url: "https://github.com/o/r/pull/7", repo: "o/r", number: 7, state: "open" }]
+    rows[1].mode = "attached"
+    rows[2].held = 2
+    for ascii in [false, true] {
+        for width in [1u64, 5, 14, 24, 40, 59, 60, 80, 90, 119, 120, 140, 178, 240] {
+            for lines in 1..32 {
+                let app = view(rows, width, lines)
+                app.ascii = ascii
+                let u = app.screen()
+                if lines < 3 { continue }
+                let last = app.list_top() + app.height - 1
+                assert app.row_at(app.list_top()) == .Some(app.scroll.top)
+                assert app.row_at(app.list_top() - 1) is .None && app.row_at(last + 1) is .None
+                if width >= 40 && lines >= 4 {
+                    let y = app.list_top() + (app.scroll.index(app.rows) ?? 0) - app.scroll.top
+                    assert background(u, 0, y) == selection() && background(u, app.list_width() - 1, y) == selection()
+                }
+                app.inbox = true
+                app.rebuild()
+                let _ = app.screen()
+            }
+        }
+    }
+}
+
+test "a working Thread says what it does in words, whole or cut with a mark before the divider" {
+    let rows: Vec<Status> = [thread("lead", "", 0, "waiting", "Land the fix"), thread("one", "lead", 1, "working", "x"), thread("two", "lead", 1, "working", "x"), thread("three", "lead", 1, "working", "x")]
+    rows[1].activity = "Bash {\"command\":\"cd /work && grep -rn needle /Users/someone/Dev/project/packages/core/src/parser.ts /etc/hosts\"}"
+    rows[2].activity = "Read {\"file_path\":\"/work/src/deep/parser.ts\",\"limit\":20}"
+    rows[3].activity = "Bash {\"command\":\"${"run the whole suite again and ".repeat(7)}…"
+    assert activity_words(rows[1].activity, "/work") == "Bash: grep -rn needle …/src/parser.ts /etc/hosts"
+    assert activity_words("Working on {braces}", "/") == "Working on {braces}" && activity_words("mcp__regent__regent_threads {}", "/") == "regent_threads"
+    // What each harness really sends: Codex's plain text, spaced JSON, and an input cut in a path.
+    assert activity_words("command cd /work && cat /Users/someone/Dev/project/a.ts /work/b.ts", "/work") == "command: cat …/project/a.ts b.ts"
+    assert activity_words("fileChange /work/src/a.ts, /Users/someone/Dev/project/b.ts", "/work") == "fileChange: src/a.ts, …/project/b.ts"
+    assert activity_words("Read { \"file_path\": \"/work/src/a\" }", "/work") == "Read: src/a"
+    assert activity_words("Read {\"file_path\":\"/Users/someone/Dev/project/src/partial…", "/work") == "Read: …/src/partial…"
+    assert activity_words("Bash {\"command\":\"echo hello…", "/work") == "Bash: echo hello…"
+    // Only a path in the Thread's own directory is relative to it.
+    assert activity_words("Read {\"file_path\":\"/tmp/work/notes.txt\"}", "/work") == "Read: /tmp/work/notes.txt"
+    assert activity_words("Bash {\"command\":\"diff é/work/a --to=/work/b\"}", "/work") == "Bash: diff é/work/a --to=b"
+    for width in [60u64, 100, 178] {
+        let app = view(rows, width, 24)
+        let u = app.screen()
+        for y in 2..2 + app.height { assert !row_text(u, y, 0, app.list_width()).contains("{") }
+        assert row_text(u, 5, 0, 42) == "  ├ ● two  Read: src/deep/parser.ts       "
+        assert row_text(u, 6, 0, 38) == "  └ ● three  Bash: run the whole suite"
+        // Its end is marked, and there is a gap before the age and the divider.
+        let age = app.list_width() - 5
+        assert row_text(u, 6, age, app.list_width()) == "  2m "
+        assert row_text(u, 6, 0, app.list_width()).contains("…  ")
+    }
+}
+
+test "a narrow row cuts the name and drops the pull request before any other badge" {
+    let rows: Vec<Status> = [thread("a-lead-with-a-very-long-name-indeed", "", 0, "waiting", "Land the fix"), thread("kid", "a-lead-with-a-very-long-name-indeed", 1, "approval", "x")]
+    rows[0].pulls = [Pull { url: "https://github.com/o/r/pull/1234", repo: "o/r", number: 1234, state: "open" }]
+    rows[0].mode = "attached"
+    rows[0].held = 2
+    rows[1].attention = 2
+    for width in [28u64, 34, 50] {
+        let app = view(rows, width, 24)
+        app.ascii = true
+        app.folded.push(rows[0].id.clone())
+        app.rebuild()
+        let line = row_text(app.screen(), 3, 0, width)
+        assert line.starts_with("> ~ a-lead") && line.contains("… +1 @ !2 =2") && !line.contains("#1234")
+    }
+}
+
+test "a Thread that is held up looks and reads unlike an idle one" {
+    let rows: Vec<Status> = [thread("a", "", 0, "queued", ""), thread("b", "", 0, "paused", ""), thread("c", "", 0, "blocked", ""), thread("d", "", 0, "idle", ""), thread("e", "", 0, "idle", "The whole task")]
+    rows[0].open = 3
+    rows[2].activity = "The login expired"
+    rows[4].summary = "Its summary"
+    let app = view(rows, 80, 24)
+    let u = app.screen()
+    assert row_text(u, 3, 0, 18) == "▌ ◔ a  3 queued   " && row_text(u, 4, 0, 18) == "  ‖ b  paused     "
+    assert row_text(u, 5, 0, 24) == "  ⊘ c  The login expired" && row_text(u, 6, 0, 18) == "  ○ d             "
+    assert row_text(u, 7, 0, 18) == "  ○ e  Its summary"
+}
+
+test "the footer offers only what the row and the scope take" {
+    let app = view([thread("lead", "", 0, "idle", "")].to_vec(), 178, 16)
+    assert app.foot().contains("Enter chat  o attach") && app.foot().contains("p all projects") && app.foot().contains("ctrl+p commands")
+    app.frame.scope = ""
+    assert !app.foot().contains("p all projects")
+    app.frame.rows[0].harness = "none"
+    assert app.foot().contains("Enter chat") && !app.foot().contains("attach")
+    app.frame.rows[0].harness = "claude"
+    app.frame.rows[0].state = "archived"
+    assert !app.foot().contains("attach")
+    // A move takes every key, so nothing offers the palette, and no click opens it.
+    app.moving.mode = "keyboard"
+    assert app.foot().contains("Enter move") && !app.foot().contains("ctrl+p") && app.palette_span() == (0, 0)
+}
+
+test "a long branch comes after what needs the user" {
+    let app = view([thread("lead", "", 0, "approval", "Land the fix")].to_vec(), 120, 11)
+    app.frame.rows[0].branch = "feature/${"a-very-long-branch-name-".repeat(9)}"
+    app.frame.rows[0].attention = 1
+    app.frame.alerts = [Alert { id: "x", key: "x", kind: "approval", thread: "lead", summary: "Bash: ls", how: "", created: 1 }]
+    app.rebuild()
+    let u = app.screen()
+    let seen = std.text.join([row_text(u, y, app.list_width() + 1, 120) for y in 0..11], "\n")
+    assert seen.contains("Needs you") && seen.contains("Bash: ls")
+}

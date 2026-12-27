@@ -38,11 +38,11 @@ def y(t, name):
 with Tui(cols=140, rows=30, cwd=root) as t:
     t.expect("branched")
     t.check(lambda s: any(line.startswith("lead") for line in pane(s)))
-    t.expect("1 waits")
+    t.expect("1 wait ")
     assert any(" of 90m" in line for line in pane(t)), t.text
     t.send("G")
     t.check(lambda s: any(line.startswith("branched") for line in pane(s)))
-    assert "⎇ topic/deep-branch-name" in pane(t), t.text
+    assert any("⎇ topic/deep-branch-name" in line for line in pane(t)), t.text
     joined = "".join(pane(t))
     assert url in joined, joined
     # Each piece of a broken URL links to the whole of it.
@@ -54,7 +54,7 @@ with Tui(cols=140, rows=30, cwd=root) as t:
     t.check(lambda s: pane(s))
     # The pane is not part of the list, so a click there selects nothing.
     t.send("g")
-    t.check(lambda s: any(line.startswith("lead") for line in pane(s)) or "▌" in s.lines[1])
+    t.check(lambda s: any(line.startswith("lead") for line in pane(s)) or "▌" in s.lines[2])
     t.click(130, y(t, "branched"))
     t.pump(.4)
     assert "branched" not in pane(t)[0], t.text
@@ -67,8 +67,7 @@ with Tui(cols=140, rows=30, cwd=root) as t:
     t.click(0, y(t, "grandkid"))
     t.send("\x1b")
     t.check(lambda s: any(line.startswith("grandkid") for line in pane(s)))
-    assert '! Bash: {"command":"true"}' in pane(t), t.text
-    assert any(line.startswith("approve approval-") for line in pane(t)), t.text
+    t.check(lambda s: '! Bash: {"command":"true"}' in pane(s) and any(line.startswith("approve approval-") for line in pane(s)))
     t.resize(104, 24)
     t.expect('! Bash: {"command":"true"}')
     t.expect("C review in Chat")

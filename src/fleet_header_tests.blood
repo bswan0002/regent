@@ -12,6 +12,8 @@ priv fn question(id: str, thread: str, seen: u64) -> Alert {
     Alert { id: id.clone(), key: id.clone(), kind: "question", thread: thread.clone(), summary: "", how: "", seen }
 }
 
+priv fn marks(r: ViewRow, ascii: bool) -> str { line(r.badge(ascii)) }
+
 priv fn line(parts: [Part]) -> str { std.text.join([p.text.clone() for p in parts], "") }
 
 priv fn sample(n: [u64], ascii: bool) -> Vec<Vec<Part>> {
@@ -73,12 +75,12 @@ test "a new item marks its Thread, the row that hides it and its project, until 
     let f = FleetFrame { rows: [thread_row("a", "", "idle"), thread_row("b", "a", "idle")], alerts: [question("1", "a", 5), question("2", "b", 0)] }
     let rows = tree_rows(f, "", [])
     assert rows[0].fresh && !rows[1].fresh && rows[2].fresh
-    assert rows[2].badge(false) == (" !1", "•") && rows[1].badge(false) == (" !1", "")
+    assert marks(rows[2], false) == " !1•" && marks(rows[1], false) == " !1"
     rows = tree_rows(f, "", ["a"])
-    assert rows.len() == 2 && rows[1].badge(false) == (" !2", "•") && rows[1].badge(true) == (" !2", "*")
+    assert rows.len() == 2 && marks(rows[1], false) == " !2•" && marks(rows[1], true) == " !2*"
     f.alerts[1].seen = 6
     rows = tree_rows(f, "", ["a"])
-    assert !rows[0].fresh && rows[1].badge(false) == (" !2", "")
+    assert !rows[0].fresh && marks(rows[1], false) == " !2"
 }
 
 priv fn an_item(id: str, kind: str, thread: str, created: u64, seen: u64) -> Alert {

@@ -104,7 +104,7 @@ pub fn App.draw_list(app: App, mut u: terminal.Screen) {
         }
         line.rich(" ".repeat(offset(w,text_cols(line.text))),"","")
         // Its own background parts the list from the conversation it covers.
-        let _ = app.draw_line(mut u,line,app.margin(),l.y+i,0,0,false,app.prefs.tint(if selected { SELECTED } else { LISTED }))
+        let _ = app.draw_line(mut u,line,app.margin(),l.y+i,0,0,false,if selected { selection() } else { hovering() })
     }
 }
 

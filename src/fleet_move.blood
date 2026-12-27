@@ -178,7 +178,7 @@ pub fn App.move_key(mut app: App, code: u32) needs { std.sys.Host } fails { std.
 pub fn App.drag_target(mut app: App, y: u64) {
     let .Some(t) = app.frame.thread(app.moving.id) else { app.cancel_move("Thread disappeared"); return }
     let from = app.moving.scroll.index(app.rows) ?? app.rows.len()
-    let at = if y == 0 { app.scroll.top } else { app.scroll.top + y - 1 }
+    let at = app.scroll.top + offset(y, app.list_top())
     let row = app.rows.get_cloned(at) ?? ViewRow { key: "", project: t.project.clone() }
     if app.moving.over != row.key || app.moving.y != y { app.moving.since = app.frame.now }
     app.moving.y = y
@@ -211,8 +211,8 @@ pub fn App.drag_target(mut app: App, y: u64) {
 pub fn App.drag_tick(mut app: App) {
     if app.moving.mode != "drag" { return }
     let y = app.moving.y
-    if y == 0 { app.scroll.top = offset(app.scroll.top, 1) }
-    if y > app.height { app.scroll.top = std.num.min(offset(app.rows.len(), app.height), app.scroll.top + 1) }
+    if y < app.list_top() { app.scroll.top = offset(app.scroll.top, 1) }
+    if y >= app.list_top() + app.height { app.scroll.top = std.num.min(offset(app.rows.len(), app.height), app.scroll.top + 1) }
     app.drag_target(y)
     if app.frame.now < app.moving.since + 550 { return }
     let key = app.moving.over.clone()
@@ -248,7 +248,7 @@ pub fn App.drag_mouse(mut app: App, kind: u8, y: u64) needs { std.sys.Host } fai
         let id = app.moving.id.clone()
         app.moving = Moving {}
         let .Some(row) = app.current() else { return }
-        if row.thread == id && y > 0 && app.scroll.top + y - 1 == (app.scroll.index(app.rows) ?? app.rows.len()) {
+        if row.thread == id && app.row_at(y) == app.scroll.index(app.rows) {
             app.open_thread(row.thread, row.key, "click")?
         }
     }

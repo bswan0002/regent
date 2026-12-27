@@ -83,8 +83,9 @@ def sent(t, name, n):
 
 
 def chat(t, name):
-    line = next(i for i,line in enumerate(t.lines) if i and f" {name}   " in line)
-    t.send("g"+"j"*(line-1)+"C","Message")
+    line = next(i for i,line in enumerate(t.lines) if i and f" {name} " in line)
+    # The first row of the tree is under the header and its rule.
+    t.send("g"+"j"*(line-2)+"C","Message")
     assert name+" " in t.lines[0], t.text
 
 

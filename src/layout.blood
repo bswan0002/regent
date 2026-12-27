@@ -63,10 +63,13 @@ priv fn resolve_layout(home: str, a: Agent, p: Project, args: Args) -> Layout ne
     layout
 }
 
+/// Whether a harness has a native TUI to attach.
+pub fn has_tui(harness: str) -> bool { harness != "exec" && harness != "none" }
+
 pub fn request_layout(home: str, f: Fleet, a: Agent, args: Args, actor: str, origin: str, job: str) -> Layout needs { std.sys.Host } fails { Fault, std.sys.IoError } {
     if args.has("--focus") && args.has("--no-focus") { fail Fault { text: "choose --focus or --no-focus" } }
     if args.has("--here") { fail Fault { text: "--here uses no layout" } }
-    if a.archived || a.harness == "exec" || a.harness == "none" { fail Fault { text: "${a.name} has no native TUI" } }
+    if a.archived || !has_tui(a.harness) { fail Fault { text: "${a.name} has no native TUI" } }
     let p = project_for(home, a.project, a.dir)?
     let l = resolve_layout(home, a, p, args)?
     if l.rex.is_empty() { l.rex = rex_program() }
