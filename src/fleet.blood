@@ -144,7 +144,7 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
 }
 
 priv fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    app.menu.shown = true
+    app.menu.shown = app.legible()
     if app.offline || !app.menu.kind.is_empty() || app.call.actor != HUMAN { app.rest = Rest {}; return }
     if !app.chat.id.is_empty() { app.present_chat()?; return }
     app.rest_on(now)?

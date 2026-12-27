@@ -229,14 +229,13 @@ pub fn App.palette_tick(mut app: App) {
     let p = app.palette
     let new: Vec<str> = []
     let known = [e.target.clone() for e in p.entries if e.group == "Waiting for you"]
-    let typed = p.query.current.text.trim()
     for a in app.frame.alerts {
         if a.resolved > 0 || known.contains(a.thread) || new.contains(a.thread) { continue }
         let .Some(t) = app.frame.thread(a.thread) else { continue }
         if !p.all && !p.scope.is_empty() && p.scope != t.project { continue }
         new.push(a.thread.clone())
     }
-    app.palette.more = if typed.is_empty() { new.len() } else { 0u64 }
+    app.palette.more = if p.query.current.text.is_empty() { new.len() } else { 0u64 }
 }
 
 /// The most urgent thing a Thread waits for, and how many more there are.
@@ -308,7 +307,7 @@ pub fn App.draw_palette(app: App, mut u: terminal.Screen) {
     let over: Option<u64> = if app.hover is .Some((x, y)) { p.hit(v, x, y) } else { .None }
     // New results are offered only while nothing is typed.
     let ask = if p.query.current.text.is_empty() { "Find a Thread or command" } else { "" }
-    let left: Vec<Part> = [strong("$prompt ", ACCENT), ink(ask, MUTED)]
+    let left: Vec<Part> = [strong(prompt, ACCENT), ink(" ", TEXT), ink(ask, MUTED)]
     d.line(mut u, 0, if v.news.is_empty() { left } else { fitted(left, offset(d.inner, text_cols(v.news) + 2)) }, [ink(v.news, MERGED)])
     let offer = d.x() + d.inner - text_cols(v.news)
     if p.at == p.matches.len() { tint(mut u.grid, d.y(), offer, d.x() + d.inner, selection()) }

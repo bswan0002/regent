@@ -132,7 +132,9 @@ priv fn App.archive_question(app: App, width: u64) -> str {
     let n = app.menu.lines.len()
     let rest = if n == 0 { "?" } else if n == 1 { " and the Thread below it?" } else { " and the $n Threads below it?" }
     if n > 0 && text_cols("Archive ${app.menu.title}$rest") > width { rest = " +$n?" }
-    "Archive ${ui.tokens.fit(app.menu.title, offset(width, 8 + text_cols(rest)), .Right)}$rest"
+    // The footer says `archive` too.
+    let verb = if width < 24 { "" } else { "Archive " }
+    "$verb${ui.tokens.fit(app.menu.title, offset(width, text_cols(verb) + text_cols(rest)), .Right)}$rest"
 }
 
 pub fn App.refresh_pulls(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
@@ -174,7 +176,7 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
     if kind == "archive" {
         if code == 'y' && app.menu.shown {
             // The answer is to the question that was read. When other Threads would go, ask again.
-            if app.frame.descendants(id) != app.menu.lines { app.ask_archive(id); return }
+            if app.frame.name(id) != app.menu.title || app.frame.descendants(id) != app.menu.lines { app.ask_archive(id); return }
             app.menu = Panel {}
             let _ = app.command(["archive", id])?
         }
@@ -247,6 +249,7 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
+    if !app.legible() { return }
     if app.menu.kind == "palette" { app.hover = .Some((x, y)); app.palette_mouse(kind, button, x, y)?; return }
     app.hover = if kind == terminal.MOUSE_MOVE { .Some((x, y)) } else { .None }
     if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_mouse(kind,button,x,y)?; return }

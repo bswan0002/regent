@@ -302,11 +302,14 @@ priv fn App.draw_status(app: App, mut u: terminal.Screen) {
     let _ = put_line(mut u, if app.ruled() { 1 } else { 0 }, y, app.width, [ink(" ${ui.tokens.fit(text.replace("\n", " "), offset(app.width, 4), .Middle)} ", color)])
 }
 
+/// Whether the screen has room for a view and what is open over it. What is not drawn takes no answer.
+pub fn App.legible(app: App) -> bool { app.lines >= 3 || !app.chat.id.is_empty() }
+
 pub fn App.draw(mut app: App, mut u: terminal.Screen) {
     terminal.clear(mut u.grid)
     app.view = Preview {}
     if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
-    if u.rows < 3 { let _ = put_line(mut u, 0, 0, app.width, [strong(" Regent", ACCENT), ink("  q quit", MUTED)]); return }
+    if !app.legible() { let _ = put_line(mut u, 0, 0, app.width, [strong(" Regent", ACCENT), ink("  q quit", MUTED)]); return }
     app.draw_header(mut u)
     if app.ruled() { rule(mut u, 1, if app.pane() > 0 { app.list_width() } else { 0 }, true, app.ascii) }
     if app.rows.is_empty() { app.draw_empty(mut u) } else { app.draw_rows(mut u) }
