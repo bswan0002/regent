@@ -329,21 +329,20 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             app.search_tick(mut find)
             let status = app.status_report()
             if !status.is_empty() { let _ = h.write(status) }
-            // Keys that waited for the daemon answered the question before this one.
-            if app.menu.changed && !app.menu.shown && app.legible() {
-                let early = h.read(h.now(), mut buf)
-                if early < 0 { app.quit = true; break }
-                if early > 0 {
-                    screen.keys_from_host(h)
-                    loop { if screen.read_event(buf[0..early.to_u64()]) is .None { break } }
-                    continue
-                }
-            }
             app.draw(mut screen)
             app.prefs.theme(mut screen.grid)
             rev += 1
             let bytes = screen.present(rev)
             if !h.show(mut screen, bytes) { app.quit = true; break }
+            // Keys typed before a question that replaces another was in sight answered the other one.
+            while app.menu.changed && !app.menu.shown && app.legible() && !app.quit {
+                let early = h.read(h.now(), mut buf)
+                if early < 0 { app.quit = true }
+                if early <= 0 { break }
+                screen.keys_from_host(h)
+                loop { if screen.read_event(buf[0..early.to_u64()]) is .None { break } }
+            }
+            if app.quit { break }
             app.presented(h.now())?
             let delay = if jobs.is_empty() && find.idle() { 250_000_000u64 } else { 30_000_000u64 }
             let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)

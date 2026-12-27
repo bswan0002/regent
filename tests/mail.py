@@ -325,8 +325,8 @@ def archive_guard():
                 assert wrapper.wait(6) == 0
                 assert not any(read("show", id)["archived"] for id in [parent, child, *late])
                 if keys == "y":
-                    t.send("y")
-                    until(lambda: all(read("show", id)["archived"] for id in [parent, child, *late]))
+                    # The client drops what is typed until just after it has drawn the question.
+                    until(lambda: t.send("y") or all(read("show", id)["archived"] for id in [parent, child, *late]))
                 else:
                     assert "Archive closes" not in t.text
                     run("archive", parent)
