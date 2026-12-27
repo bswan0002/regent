@@ -43,10 +43,9 @@ def until(fn, seconds=8):
 
 
 def recorded(thread, count):
-    """Waits until this many tool calls are in the Thread's history, which is later than the harness makes them."""
-    def calls():
-        return [e for e in read("history", thread, "--limit", "100")["rows"] if e["event"] == "tool"]
-    return until(lambda: len(calls()) >= count and calls())
+    """Waits until exactly this many tool calls are in the last 100 rows of the Thread's history.
+    That is later than the harness makes them."""
+    until(lambda: sum(e["event"] == "tool" for e in read("history", thread, "--limit", "100")["rows"]) == count)
 
 
 @contextlib.contextmanager
@@ -60,8 +59,8 @@ def relay(answer):
 
     def serve(client):
         request = client.makefile("rb").readline()
-        if not request:
-            return
+        if not request.endswith(b"\n"):
+            return  # The client went away before it had asked.
 
         def forward():
             with socket.socket(socket.AF_UNIX) as daemon:
@@ -71,11 +70,12 @@ def relay(answer):
 
         try:
             reply = answer(json.loads(request), forward)
+            data = json.dumps(reply).encode() + b"\n"
         except Exception as error:
             errors.append(error)
             return
         if reply is not None:
-            client.sendall(json.dumps(reply).encode() + b"\n")
+            client.sendall(data)
 
     def listen(listener):
         while not done.is_set():
@@ -98,9 +98,10 @@ def relay(answer):
             yield name
         finally:
             done.set()
-            worker.join(timeout=2)
+            worker.join(timeout=10)
             if errors:
                 raise errors[0]
+            assert not worker.is_alive(), "the relay still answers a call"
 
 
 def still(now):
