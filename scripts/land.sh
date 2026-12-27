@@ -4,8 +4,8 @@
 #   scripts/land.sh --check PR [COMMIT]    stops when CI has passed, and merges nothing
 # With COMMIT, a full hash, it refuses any other head: name the one you tested.
 #
-# It reads the newest CI run of that commit, whose last job, Check, needs all the others. The list of
-# checks would not do: it keeps an old pass until a rerun reports, and a branch may require none.
+# It reads this pull request's newest CI run of that commit, whose last job, Check, needs all the others.
+# The list of checks would not do: it keeps an old pass until a rerun reports, and a branch may require none.
 set -u
 only=; [ "${1:-}" != --check ] || { only=1; shift; }
 pr=${1:?usage: scripts/land.sh [--check] PR [COMMIT]}
@@ -14,8 +14,8 @@ stop() { echo "#$pr $*"; exit 1; }
 
 began=$(date +%s) waited=0 asked=
 while [ $waited -lt 1800 ]; do
-  if seen=$(gh pr view "$pr" --json state,headRefOid,mergeCommit -q '[.state, .headRefOid, .mergeCommit.oid // ""] | join(" ")' 2> /dev/null); then
-    read -r state head squashed <<END
+  if seen=$(gh pr view "$pr" --json number,state,headRefOid,mergeCommit -q '[.number, .state, .headRefOid, .mergeCommit.oid // ""] | join(" ")' 2> /dev/null); then
+    read -r number state head squashed <<END
 $seen
 END
     commit=${commit:-$head}
@@ -27,8 +27,9 @@ END
       esac
     fi
     if [ -z "$asked" ]; then
-      run=$(gh run list --workflow ci.yml --event pull_request --commit "$commit" --limit 1 --json status,conclusion \
-        -q '.[] | if .status == "completed" then .conclusion else "busy" end') || run=busy
+      run=$(gh api "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$commit" -q "
+        [.workflow_runs[] | select(any(.pull_requests[]; .number == $number))][0] // empty
+        | if .status == \"completed\" then .conclusion else \"busy\" end") || run=busy
       case $run in
         busy) ;;
         "") [ $waited -lt 300 ] || stop "has no CI run. Does it conflict with its base?" ;;

@@ -21,21 +21,23 @@ def save(**fields):
     (home / "pr").write_text(json.dumps(dict(pr, **fields)))
 def out(value):
     keep = args[args.index("--json") + 1].split(",")
-    value = [{k: v[k] for k in keep} for v in value] if isinstance(value, list) else {k: value[k] for k in keep}
-    subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps(value), text=True, check=True)
+    subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps({k: value[k] for k in keep}), text=True, check=True)
 if args[:3] == ["pr", "view", "7"]:
     out(pr)
-elif args[:2] == ["run", "list"]:
-    options = dict(zip(args[2::2], args[3::2]))
-    assert options["--workflow"] == "ci.yml" and options["--event"] == "pull_request" and options["--limit"] == "1", args
-    assert options["--commit"] == "tested", args
+elif args[0] == "api":
+    assert args[1] == "repos/{owner}/{repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=tested", args
     pr["polls"] += 1
     step = pr["runs"].pop(0) if len(pr["runs"]) > 1 else pr["runs"][0]
     if step == "error":
         save()
         sys.exit("HTTP 502")
     save(**(step[2] if step and len(step) > 2 else {}))
-    out([dict(status=step[0], conclusion=step[1])] if step else [])
+    # Newest first. The same commit is also the head of another pull request, where CI passed.
+    runs = [dict(status="completed", conclusion="success", pull_requests=[dict(number=8)])]
+    if step:
+        runs += [dict(status=step[0], conclusion=step[1], pull_requests=[dict(number=7)]),
+                 dict(status="completed", conclusion="success", pull_requests=[dict(number=7)])]
+    subprocess.run(["jq", "-r", args[args.index("-q") + 1]], input=json.dumps(dict(workflow_runs=runs)), text=True, check=True)
 else:
     assert args == ["pr", "merge", "7", "--squash", "--match-head-commit", "tested"], args
     if pr["headRefOid"] != "tested" or pr["isDraft"]:
@@ -54,7 +56,7 @@ def land(*runs, options=(), commit=(), rate=1, **pr):
     (home / "clock").write_text("1000\n")
     (home / "rate").write_text(f"{rate}\n")
     (home / "pr").write_text(json.dumps(dict(dict(
-        state="OPEN", headRefOid="tested", mergeCommit=None, isDraft=False, polls=0, runs=runs or [None]), **pr)))
+        number=7, state="OPEN", headRefOid="tested", mergeCommit=None, isDraft=False, polls=0, runs=runs or [None]), **pr)))
     done = subprocess.run([script, *options, "7", *commit], stdin=subprocess.DEVNULL,
                           capture_output=True, text=True, timeout=60)
     after = json.loads((home / "pr").read_text())
