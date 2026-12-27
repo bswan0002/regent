@@ -27,6 +27,10 @@ test "an input that was cut short still says what is left of it" {
         let .Some((text,all)) = input_text("${whole[0..at]}…","body") else { assert false; return }
         assert !all && body.starts_with(text)
     }
-    assert sent_by("mcp__regent__regent_send",whole) == .Some((body,true))
+    let .Some(said) = sent_by("mcp__regent__regent_send",whole) else { assert false; return }
+    let out = Entry { thread: "a", event: "out", source: "t1", text: body.clone(), detail: "note" }
+    assert said.is(out,"lead") && !said.is(out,"other")
+    out.detail = "question"
+    assert !said.is(out,"lead")
     assert sent_by("Bash",whole) is .None
 }

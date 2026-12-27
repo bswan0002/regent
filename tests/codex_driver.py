@@ -393,13 +393,13 @@ until(lambda: not waiting("late"))
 assert not [e for e in rows("approval") if e["status"] == "expired" and "late" in e["detail"]], rows("approval")
 assert pilot()["host"] == driver
 
-# A command that failed is on record as such.
-for call, how in (("ok", "completed"), ("bad", "failed")):
+# A command that failed, or that never ran, is on record as such.
+for call, how in (("ok", "completed"), ("bad", "failed"), ("no", "declined")):
     item = dict(type="commandExecution", id=call, command="ls")
     event("item/started", turnId=turn, item=dict(item, status="inProgress"))
     event("item/completed", turnId=turn, item=dict(item, status=how))
-until(lambda: len(rows("tool-end")) == 2)
-assert [(e["source"], e["text"]) for e in rows("tool-end")] == [("ok", "command"), ("bad", "tool failed")], rows("tool-end")
+until(lambda: len(rows("tool-end")) == 3)
+assert [(e["source"], e["text"]) for e in rows("tool-end")] == [("ok", "command"), ("bad", "tool failed"), ("no", "tool failed")], rows("tool-end")
 
 # A failed turn keeps the error that Codex gave up on.
 event("error", turnId=turn, willRetry=True, error=dict(message="again", codexErrorInfo=None))

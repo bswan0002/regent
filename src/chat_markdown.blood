@@ -91,13 +91,12 @@ pub fn inline_markdown(text: str) -> ChatLine {
 priv struct Lead { first: str = "", rest: str = "", bar: bool = false }
 
 priv fn wrap_rich(mut out: Vec<ChatLine>, line: ChatLine, width: u64, lead: Lead) {
-    let available = std.num.max(1u64, offset(width,text_cols(lead.first)))
     let start = 0u64
     let first = true
     while first || start < line.text.len() {
-        let br = ui.tokens.wrap_break(line.text, start, line.text.len(), available)
-        let end = if br.end <= start && !line.text.is_empty() { grapheme_step(line.text, start) } else { br.end }
         let prefix = if first { lead.first.clone() } else { lead.rest.clone() }
+        let br = ui.tokens.wrap_break(line.text, start, line.text.len(), std.num.max(1u64, offset(width,text_cols(prefix))))
+        let end = if br.end <= start && !line.text.is_empty() { grapheme_step(line.text, start) } else { br.end }
         let piece = ChatLine { text: "$prefix${line.text[start..end]}", role: line.role.clone() }
         if lead.bar || !first { piece.skip = prefix.len() }
         if !prefix.trim().is_empty() { piece.spans.push(InkSpan { start: 0, end: prefix.len(), role: if lead.bar { "muted" } else { "list" } }) }

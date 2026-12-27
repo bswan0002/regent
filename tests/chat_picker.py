@@ -39,7 +39,7 @@ def picks(message):
 
 def pane(t):
     """The rows without the margin, and which of them names the draft below it."""
-    margin = 2 if t.w >= 50 else 1
+    margin = max(t.lines[0].find("‹"),0)
     lines = [line[margin:] for line in t.lines]
     return lines, max((i for i,line in enumerate(lines) if line.startswith(("Message ","Answer ","Reply to "))),default=None)
 

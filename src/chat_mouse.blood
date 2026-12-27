@@ -20,7 +20,9 @@ pub fn ChatSelection.range(s: ChatSelection, row: u64, width: u64) -> (u64,u64) 
 pub fn Chat.marked(chat: Chat, row: u64) -> (u64,u64) {
     let line = chat.log.lines[row]
     let (a,b) = chat.select.range(row,line.text.len())
-    (std.num.max(a,std.num.min(b,line.skip)),b)
+    // The row may be shorter than when the selection was made.
+    let end = line.text.floor_char_boundary(std.num.min(b,line.text.len()))
+    (line.text.floor_char_boundary(std.num.min(end,std.num.max(a,line.skip))),end)
 }
 
 pub fn Chat.selection(chat: Chat) -> str {
@@ -53,7 +55,6 @@ pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs 
     if press {
         app.chat.select = ChatSelection {}
         if app.list_click(y)? { return }
-        if y == 0 && x < app.margin()+2 { app.leave_chat(); return }
         if !app.chat.log.follow && y+1 == app.lines { app.chat.log.follow = true; return }
     } else if !app.chat.select.dragging || (kind != terminal.MOUSE_DRAG && kind != terminal.MOUSE_RELEASE) { return }
     if kind == terminal.MOUSE_RELEASE { app.chat.select.dragging = false }
@@ -98,4 +99,13 @@ test "chat selection is directional and counts whole graphemes" {
     assert chat.selection() == "b\n界\nxy"
     chat.select = ChatSelection { area: "history", anchor: 1, start: 0, line: 1, end: 3 }
     assert chat.selection() == "界"
+}
+
+test "a selection outlives neither its row nor a character that is now cut" {
+    let chat = Chat {}
+    chat.log.lines = [ChatLine { text: "界", skip: 0 }]
+    chat.select = ChatSelection { area: "history", anchor: 0, start: 1, line: 0, end: 40 }
+    assert chat.selection() == "界"
+    chat.select.start = 30
+    assert chat.selection() == ""
 }

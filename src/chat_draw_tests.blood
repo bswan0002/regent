@@ -1,0 +1,16 @@
+namespace regent
+
+test "a narrow pane keeps the way to deny a call and the way out" {
+    let app = App { home: "", call: Call {} }
+    for width in 24..60u64 {
+        for from in ["y","PgUp"] {
+            let line = if from == "y" { choices([("y","once","ok"),("Y","session","warn"),("d","deny","err")],width) }
+                else { choices([("PgUp","read it all","accent"),("d","deny","err")],width) }
+            assert line.text.contains("d deny") && line.text.contains(from) && (width < 25 || text_cols(line.text) <= width)
+        }
+        app.width = width+2*app.margin()
+        app.chat.log.saved.warning = "Native history unavailable"
+        let foot = app.chat_footer(thread_row("a","","idle"))
+        assert foot.text.contains("Esc back   Ctrl+P") && text_cols(foot.text) <= app.chat_width()
+    }
+}

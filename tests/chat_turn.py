@@ -26,8 +26,8 @@ until(lambda: sum(e["event"] == "tool" for e in read("history","bot","--limit","
 
 
 def body(t):
-    """What the conversation says, without the margin."""
-    margin = 2 if t.w >= 50 else 1
+    """What the conversation says, without the margin that the title has as well."""
+    margin = t.lines[0].index("‹")
     return [line[margin:] for line in t.lines[2:]]
 
 
@@ -63,24 +63,32 @@ for cols, rows in [(178,50),(100,40),(178,16),(48,24)]:
             t.mouse(40,y,release=True)
             t.send("\x07","Copied selection")
             assert b64encode(b"Go: scripted fixture") in t.raw
-            # The arrow at the top goes back, as Esc does.
-            t.click(2,0)
-        else:
-            t.send(ESC)
+        t.send(ESC)
         t.expect("Fleet  Inbox")
 
-# When the turn ends nothing is left running.
-(home/"finish-calls").write_text("")
+# When the turn ends nothing is left running, and a selected row can become shorter.
+with Tui(cols=100,rows=40,cwd=home) as t:
+    t.expect("bot")
+    t.send("jC","◌ running")
+    y = next(i for i,line in enumerate(t.lines) if "◌ running" in line)
+    t.mouse(0,y)
+    t.mouse(90,y,32)
+    t.mouse(90,y,release=True)
+    (home/"finish-calls").write_text("")
+    t.expect("calls finished")
+    t.check(lambda t: "running" not in t.text)
+    t.send(ESC,"Fleet  Inbox")
 until(lambda: any(e["event"] == "turn" and e["status"] == "done" for e in read("history","bot","--limit","100")["rows"]))
 with Tui(cols=100,rows=40,cwd=home) as t:
     t.expect("bot")
     t.send("jC","calls finished")
     assert "running" not in t.text and "Working" not in t.text, t.text
-    assert "\x1b[48;2;44;49;58m".encode() not in t.raw
-    t.send("/","Enter send")
-    t.check(lambda t: b"48;2;44;49;58" in t.raw)
-    t.send(ESC+"")
-    t.check(lambda t: "Enter send   Tab" not in t.text)
+    # The list's row is tinted, not in inverse video.
+    before = len(t.raw)
+    t.send("/","/settings")
+    t.check(lambda t: b"48;2;44;49;58" in t.raw[before:])
+    t.send(ESC)
+    t.check(lambda t: "/settings" not in t.text)
     t.send("\x15")
-    t.pump(.3)
+    t.check(lambda t: "› ▏" in t.text)
     t.send(ESC,"Fleet  Inbox")

@@ -33,6 +33,7 @@ pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status,
     if previous || log.rows.is_empty() { log.older = page.more }
     if !page.rows.is_empty() {
         log.dirty = true
+        log.stamp(page.rows)
         if previous {
             let rows = page.rows.clone()
             for e in log.rows { rows.push(e.clone()) }
@@ -59,6 +60,7 @@ pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status,
     native = if previous { log.saved.preceded(native) } else { log.saved.refreshed(native, log.loaded) }
     if previous { log.loaded = true }
     if std.json.encode(native) != std.json.encode(log.saved) { log.dirty = true }
+    log.stamp(native.rows)
     log.saved = native
 }
 
@@ -97,11 +99,8 @@ priv fn clock(ms: u64) -> str needs { std.sys.Clock } {
     "${if hour%12 == 0 { 12 } else { hour%12 }}${t[13..16]} ${if hour < 12 { "AM" } else { "PM" }}"
 }
 
-pub fn ChatHistory.stamp(mut log: ChatHistory) needs { std.sys.Clock } {
-    if !log.dirty { return }
-    for rows in [log.rows.clone(),log.saved.rows.clone()] {
-        for e in rows { if e.at != 0 && !log.clocks.contains(e.at) { log.clocks.insert(e.at,clock(e.at)) } }
-    }
+priv fn ChatHistory.stamp(mut log: ChatHistory, rows: [Entry]) needs { std.sys.Clock } {
+    for e in rows { if e.at != 0 && !log.clocks.contains(e.at) { log.clocks.insert(e.at,clock(e.at)) } }
 }
 
 /// Part one entry from the next. The blank row belongs to the entry above it, so a reader stopped on
@@ -109,14 +108,17 @@ pub fn ChatHistory.stamp(mut log: ChatHistory) needs { std.sys.Clock } {
 priv fn ChatHistory.gap(mut log: ChatHistory) {
     if log.lines.is_empty() || log.lines[log.lines.len()-1].text.is_empty() { return }
     let last = log.lines[log.lines.len()-1]
-    log.lines.push(ChatLine { key: last.key.clone(), offset: last.offset+last.text.len()+1 })
+    // A title changes its length as its Message goes on, so it does not count.
+    let at = if last.offset == 0 { 1 } else { last.offset+last.text.len()+1 }
+    log.lines.push(ChatLine { key: last.key.clone(), offset: at })
 }
 
 /// Who speaks, and in passing what it is and when. The usual end of a Message goes without saying.
 priv fn ChatHistory.title(log: ChatHistory, who: str, role: str, about: str, state: str, at: u64) -> ChatLine {
     let line = ChatLine {}
     line.rich(who,"$role bold","")
-    if !about.is_empty() { line.rich("  $about","muted","") }
+    let room = offset(log.width,text_cols(who)+text_cols(state)+4)
+    if !about.is_empty() && room >= 4 { line.rich("  ${ui.tokens.fit(about,room,.Right)}","muted","") }
     let shade = match state { "failed" => "err", "cancelled" | "interrupted" | "crashed" | "unknown" | "unread" | "dropped" => "warn", _ => "muted" }
     if !state.is_empty() && state != "done" && state != "read" && state != "sent" { line.rich("  $state",shade,"") }
     let time = log.clocks.lookup(at) ?? ""
@@ -137,27 +139,32 @@ priv fn ChatHistory.block(mut log: ChatHistory, key: str, title: ChatLine, body:
         line.rich(mark,role,"")
         line.skip = line.text.len()+parts[i].skip
         line.join(parts[i],"")
-        column += parts[i].text.len()+1
+        column += if i == 0 { 1 } else { parts[i].text.len()+1 }
         log.lines.push(line)
-        if log.lines.len() >= 30000 { break }
     }
 }
 
-/// Something that happened, on one row. Rows of this kind stand together, apart from what was said.
-priv fn ChatHistory.event(mut log: ChatHistory, key: str, line: ChatLine, quiet: bool) {
+/// Something that happened. Rows of this kind stand together, apart from what was said.
+priv fn ChatHistory.event(mut log: ChatHistory, key: str, rows: [ChatLine], quiet: bool) {
     if !quiet { log.gap() }
-    let row = line.clone()
-    row.key = key.clone()
-    log.lines.push(row)
+    let column = 0u64
+    for r in rows {
+        let row = r.clone()
+        row.key = key.clone()
+        row.offset = column
+        column += r.text.len()+1
+        log.lines.push(row)
+    }
 }
 
-/// Cut what a call does, never its mark, to one row.
+/// One row. What the call does is cut first, then its name, and never how it ended.
 priv fn ChatHistory.call_row(log: ChatHistory, e: Entry, dir: str, end: str) -> ChatLine {
     let line = ChatLine {}
     let (name,what) = tool_call(e.text,if e.status == "native" { "" } else { e.detail.clone() },dir)
     line.rich(if log.width >= 24 { "  ↳ " } else { "↳ " },"muted","")
-    line.rich(terminal.sanitize(name),if end == "failed" { "err" } else { "" },"")
     let mark = match end { "done" => "  ✓", "failed" => "  ✗ failed", "running" => "  ◌ running", _ => "" }
+    let most = std.num.max(1u64,offset(log.width,text_cols(line.text)+text_cols(mark)))
+    line.rich(ui.tokens.fit(terminal.sanitize(name),most,.Middle),if end == "failed" { "err" } else { "" },"")
     let room = offset(log.width,text_cols(line.text)+text_cols(mark)+2)
     if !what.is_empty() && room >= 8 { line.rich("  ${ui.tokens.fit(terminal.sanitize(what),room,.Right)}","muted","") }
     line.rich(mark,match end { "done" => "ok", "failed" => "err", _ => "info" },"")
@@ -253,16 +260,14 @@ pub fn ChatHistory.layout(mut log: ChatHistory, f: FleetFrame, t: Status, width:
             }
             "user" => log.block(tag, log.title("You", "human", "", "", e.at), e.text, "human", false, "")
             "tool" => {
-                // The Message it sent has a row of its own, which can come before this one.
-                if sent_by(e.text, e.detail) is .Some((body,whole)) {
-                    let at = sent.len()
-                    for i in 0..sent.len() {
-                        if sent[i].seq != 0 && (if whole { sent[i].text.trim() == body.trim() } else { !body.is_empty() && sent[i].text.starts_with(body) }) { at = i; break }
-                    }
-                    if at < sent.len() { sent[at].seq = 0; continue }
-                }
                 let end = if ends.lookup(e.source) is .Some(ok) { if ok { "done" } else { "failed" } }
                     else if busy && e.seq > ended && e.status != "native" { "running" } else { "" }
+                // The Message it sent has a row of its own, which can come before this one.
+                if end != "failed" && sent_by(e.text, e.detail) is .Some(said) {
+                    let at = sent.len()
+                    for i in 0..sent.len() { if said.is(sent[i], f.name(sent[i].source)) { at = i; break } }
+                    if at < sent.len() { sent = [sent[i].clone() for i in 0..sent.len() if i != at]; continue }
+                }
                 line = log.call_row(e, t.dir, end)
             }
             "compaction" | "compact" => line.rich("· Context compacted", "muted", "")
@@ -274,7 +279,8 @@ pub fn ChatHistory.layout(mut log: ChatHistory, f: FleetFrame, t: Status, width:
         if !line.text.is_empty() {
             let rows: Vec<ChatLine> = []
             if e.event == "tool" { rows.push(line) } else { wrap_rich(mut rows, line, log.width, Lead { rest: "  " }) }
-            for row in rows { log.event(tag, row, quiet); quiet = true }
+            log.event(tag, rows, quiet)
+            quiet = true
         } else if log.lines.len() > before { quiet = false }
     }
     if !t.preview.is_empty() { log.block("preview", log.title(t.name, "speaker", "", "streaming", 0), t.preview, "speaker", true, "") }

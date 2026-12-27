@@ -65,3 +65,65 @@ test "a reader keeps their place on a blank row, and a narrow row keeps its mark
         assert log.top == top
     }
 }
+
+priv fn log_of(rows: Vec<Entry>) -> ChatHistory {
+    let log = ChatHistory {}
+    for i in 0..rows.len() {
+        let e = rows[i].clone()
+        e.seq = i+1
+        if e.event == "out" { e.detail = "note" }
+        log.rows.push(e)
+    }
+    log
+}
+
+test "a failed send stays in sight whatever was sent with the same words" {
+    let log = log_of([
+        entry("tool", "c1", "mcp__regent__regent_send", 1, ""), entry("tool-end", "c1", TOOL_FAILED, 2, ""),
+        entry("tool", "c2", "mcp__regent__regent_send", 3, ""), entry("out", "b", "OK", 4, "queued"), entry("tool-end", "c2", "tool complete", 5, ""),
+        entry("tool", "c3", "mcp__regent__regent_send", 6, ""), entry("out", "b", "OK", 7, "queued"), entry("tool-end", "c3", "tool complete", 8, ""),
+    ])
+    for i in [0u64,2] { log.rows[i].detail = "{\"to\":\"b\",\"body\":\"OK\"}" }
+    log.rows[5].detail = "{\"to\":\"c\",\"body\":\"OK\"}"
+    log.layout(FleetFrame {},thread_row("a","","idle"),60,20)
+    assert drawn(log) == ["  ↳ regent_send  b  ✗ failed", "", "a  → b  queued", "OK", "", "  ↳ regent_send  c  ✓", "", "a  → b  queued", "OK"]
+}
+
+test "no row is wider than the pane, and a failure shows at any width" {
+    let log = log_of([
+        entry("tool", "c", "mcp__github__create_pull_request_with_reviewers", 1, ""), entry("tool-end", "c", TOOL_FAILED, 2, ""),
+        entry("approval", "", "nobody answered before the harness gave up on it", 3, "expired"),
+        entry("out", "a-thread-with-a-long-name", "hello", 4, "queued"),
+    ])
+    for width in 16..70u64 {
+        log.layout(FleetFrame {},thread_row("a","","idle"),width,20)
+        for line in log.lines { assert text_cols(line.text) <= width }
+        assert log.lines[0].text.ends_with("✗ failed")
+    }
+}
+
+test "a reader stays put while a Message moves on and events wrap" {
+    let log = log_of([
+        entry("out", "b", "one\ntwo\nthree", 1, "queued"), entry("approval", "", "nobody answered before the harness gave up on it", 2, "expired"),
+        entry("user", "", "end", 3, ""),
+    ])
+    let t = thread_row("a","","idle")
+    log.layout(FleetFrame {},t,24,2)
+    log.follow = false
+    for top in 0..offset(log.lines.len(),2)+1 {
+        for state in ["done","queued"] {
+            log.top = top
+            log.rows[0].status = state.clone()
+            log.dirty = true
+            log.layout(FleetFrame {},t,24,2)
+            assert log.top == top
+        }
+    }
+}
+
+test "the latest Message shows after a very long history" {
+    let long = "x\n".repeat(15200)
+    let log = log_of([entry("user", "", long, 1, ""), entry("user", "", long, 2, ""), entry("user", "", "latest", 3, "")])
+    log.layout(FleetFrame {},thread_row("a","","idle"),60,20)
+    assert log.lines[log.lines.len()-1].text == "┃ latest"
+}

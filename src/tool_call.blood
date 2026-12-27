@@ -127,9 +127,26 @@ pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
     (name,what)
 }
 
-/// The words of a Message that a call of Regent's own tools sends, and whether that is all of them.
-pub fn sent_by(tool: str, input: str) -> Option<(str,bool)> {
-    let key = if tool.ends_with("regent_send") { "body" } else if tool.ends_with("regent_ask") { "question" }
-        else if tool.ends_with("regent_answer") { "answer" } else { return .None }
-    input_text(input,key)
+/// The Message that a call of one of Regent's own tools sends, as far as its input still says.
+pub struct SentMessage {
+    pub kind: str
+    pub to: str = ""
+    pub body: str
+    pub whole: bool
+}
+
+pub fn sent_by(tool: str, input: str) -> Option<SentMessage> {
+    let (kind,key) = if tool.ends_with("regent_send") { ("note","body") } else if tool.ends_with("regent_ask") { ("question","question") }
+        else if tool.ends_with("regent_answer") { ("reply","answer") } else { return .None }
+    let .Some((body,whole)) = input_text(input,key) else { return .None }
+    // A Thread of another project is named `project:name`.
+    let to = if input_text(input,"to") is .Some((text,true)) { let parts = text.split(":"); parts[parts.len()-1].clone() } else { "" }
+    .Some(SentMessage { kind, to, body, whole })
+}
+
+/// Whether `e`, which went to the Thread `name`, is that Message.
+pub fn SentMessage.is(s: SentMessage, e: Entry, name: str) -> bool {
+    if (e.detail == "question" || e.detail == "reply" || s.kind != "note") && e.detail != s.kind { return false }
+    if !s.to.is_empty() && s.to != name && s.to != e.source { return false }
+    if s.whole { e.text.trim() == s.body.trim() } else { !s.body.is_empty() && e.text.starts_with(s.body) }
 }

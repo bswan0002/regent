@@ -169,7 +169,6 @@ pub fn App.refresh_chat(mut app: App) needs { std.sys.Host } {
         Fault { text } => { app.notice = text; return }
         std.sys.IoError { .. } => { app.offline = true; return }
     }
-    app.chat.log.stamp()
     app.chat.paging = more
 }
 
