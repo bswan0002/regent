@@ -2,7 +2,9 @@ namespace regent
 
 // A managed build keeps its executable, plugin and adapters together. Only
 // one symlink moves. No operation here installs into PATH or edits a profile.
-priv const INSTALL_MARK: str = "regent-blood/1"
+// The Node Regent, up to 0.12, kept its builds in the same directory. They stay,
+// as going back to it is only a change of the link.
+priv const NODE_ROOT: str = "/lib/node_modules/regent"
 priv const DEFAULT_REPO: str = "https://github.com/bswan0002/regent.git"
 
 @derive(std.Json)
@@ -37,13 +39,13 @@ pub fn managed_root() -> str needs { std.sys.Host } fails { Fault, std.sys.IoErr
     }
     let .Some(user) = std.sys.Env.var_non_empty("HOME") else { fail Fault { text: "set REGENT_INSTALL_DIR to a private directory" } }
     let data = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? "$user/.local/share"
-    "$data/regent-blood"
+    "$data/regent"
 }
 
-pub fn marketplace_root() -> str needs { std.sys.Host } fails { std.sys.IoError } {
-    let path = assets()?
-    let root = managed_root() catch { Fault { .. } | std.sys.IoError { .. } => return path }
-    if (try std.sys.Fs.resolve("$root/current")) is .Ok(real) && real == path { "$root/current" } else { path }
+/// Where Claude should read the plugin of the build at `path`. A link that each upgrade moves, if there is one.
+pub fn marketplace_of(path: str) -> str needs { std.sys.Host } {
+    let root = managed_root() catch { Fault { .. } | std.sys.IoError { .. } => return path.clone() }
+    if (try std.sys.Fs.resolve("$root/current")) is .Ok(real) && real == path { "$root/current" } else { path.clone() }
 }
 
 priv fn complete(dir: str, id: str) -> bool needs { std.sys.Fs } {
@@ -53,7 +55,7 @@ priv fn complete(dir: str, id: str) -> bool needs { std.sys.Fs } {
     for path in ["$dir/regent", "$dir/.install-complete", "$dir/regent.version"] {
         if !((try std.sys.Fs.lstat(path)) is .Ok(file) && file.kind is .File) { return false }
     }
-    small_file("$dir/.install-complete", 120).trim() == "$INSTALL_MARK $id"
+    small_file("$dir/.install-complete", 120).trim() == id
 }
 
 priv fn owned_dir(dir: str, create: bool) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
@@ -64,36 +66,46 @@ priv fn owned_dir(dir: str, create: bool) needs { std.sys.Fs } fails { Fault, st
     }
     let st = std.sys.Fs.lstat(dir)?
     if !(st.kind is .Dir) || st.mode & 0o022 != 0 { fail Fault { text: "refusing an unsafe install directory $dir" } }
-    let mark = "$dir/.regent-blood"
-    if !std.sys.Fs.exists(mark)? && create && std.sys.Fs.list(dir)?.is_empty() {
-        let fd = std.sys.Fs.open(mark, .CreateNew)?
-        defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.write_all(fd, INSTALL_MARK)?
-    }
-    if small_file(mark, 128) != INSTALL_MARK { fail Fault { text: "$dir does not belong to Regent Blood" } }
     let versions = "$dir/versions"
-    if create && !std.sys.Fs.exists(versions)? { std.sys.Fs.create_dir_mode(versions, 0o700)? }
-    if !(std.sys.Fs.lstat(versions)?.kind is .Dir) { fail Fault { text: "expected a real directory at $versions" } }
+    if create && std.sys.Fs.list(dir)?.is_empty() { std.sys.Fs.create_dir_mode(versions, 0o700)? }
+    let .Ok(builds) = try std.sys.Fs.lstat(versions) else { fail Fault { text: "$dir holds something other than Regent's builds" } }
+    if !(builds.kind is .Dir) { fail Fault { text: "expected a real directory at $versions" } }
 }
 
-priv fn current_id(dir: str) -> str needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+/// What `current` names. The Node Regent's builds have a short id and a path below it.
+priv struct Live {
+    id: str = ""
+    link: str = ""
+}
+
+priv fn Live.node(live: Live) -> bool { live.link.ends_with(NODE_ROOT) }
+
+priv fn live_build(dir: str) -> Live needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
     let path = "$dir/current"
-    if !std.sys.Fs.exists(path)? { return "" }
-    let target = std.sys.Fs.read_link(path) catch { std.sys.IoError { .. } => fail Fault { text: "refusing to replace $path" } }
-    if !target.starts_with("versions/") || !complete("$dir/$target", target[9..]) {
-        fail Fault { text: "unknown or incomplete current link at $path" }
+    // Not `exists`, which says no to a link whose build is gone.
+    if (try std.sys.Fs.lstat(path)) is .Err(std.sys.IoError { kind: .NotFound, .. }) { return Live {} }
+    let link = std.sys.Fs.read_link(path) catch { std.sys.IoError { .. } => fail Fault { text: "refusing to replace $path" } }
+    let id = if link.starts_with("versions/") { link[9..].clone() } else { "" }
+    if id.ends_with(NODE_ROOT) {
+        id = id[0..id.len()-NODE_ROOT.len()].clone()
+        if hex_id(id) && std.sys.Fs.exists("$dir/$link")? { return Live { id, link } }
     }
-    target[9..].clone()
+    if !complete("$dir/$link", id) { fail Fault { text: "unknown or incomplete current link at $path" } }
+    Live { id, link }
+}
+
+priv fn point_current(dir: str, link: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno } {
+    let temp = "$dir/.current-${new_session("claude")?}"
+    std.sys.Fs.symlink(link, temp)?
+    defer std.sys.Fs.remove(temp) catch { std.sys.IoError { .. } => () }
+    std.sys.Fs.rename(temp, "$dir/current")?
 }
 
 priv fn stage_current(dir: str, id: str) needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, Fault } {
     let path = "$dir/versions/$id"
     if !complete(path, id) { fail Fault { text: "incomplete build $id" } }
-    let temp = "$dir/.current-${new_session("claude")?}"
-    std.sys.Fs.symlink("versions/$id", temp)?
-    defer std.sys.Fs.remove(temp) catch { std.sys.IoError { .. } => () }
     std.sys.Fs.write_atomic("$path/.last-used", "${now_ms()}")?
-    std.sys.Fs.rename(temp, "$dir/current")?
+    point_current(dir, "versions/$id")?
 }
 
 priv fn installed(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -147,7 +159,7 @@ priv fn build_version(tmp: str, dir: str, repo: str, ref: str, mut out: Upgrade)
     if complete(version, out.to) { return }
     if std.sys.Fs.exists(version)? { fail Fault { text: "refusing to replace incomplete $version" } }
     let _ = git_in(src, ["checkout", "--detach", "--quiet", out.commit.clone()])?
-    if !std.sys.Fs.exists("$src/scripts/package.sh")? { fail Fault { text: "$ref is missing scripts/package.sh, use a Blood build" } }
+    if !std.sys.Fs.exists("$src/scripts/package.sh")? { fail Fault { text: "$ref is missing scripts/package.sh. It is from before this Regent" } }
     let date = git_in(src, ["show", "-s", "--format=%ct", "HEAD"])?
     let env = [v.clone() for v in clean_env() if !v.starts_with("BLOOD_DB=") && !v.starts_with("BLOOD_ROOT=")]
     env.push("REGENT_BUILD_VERSION=${out.to[0..12]}@$date")
@@ -157,7 +169,7 @@ priv fn build_version(tmp: str, dir: str, repo: str, ref: str, mut out: Upgrade)
     for file in ["regent", "regent.version", "adapters/claude.mjs", "adapters/pi.ts", ".claude-plugin/marketplace.json", "plugins/regent/hooks/launch.sh"] {
         if !(std.sys.Fs.lstat("$dest/$file")?.kind is .File) { fail Fault { text: "build did not produce $file" } }
     }
-    std.sys.Fs.write_atomic("$dest/.install-complete", "$INSTALL_MARK ${out.to}")?
+    std.sys.Fs.write_atomic("$dest/.install-complete", out.to)?
     std.sys.Fs.rename(dest, version)?
     out.built = true
 }
@@ -239,7 +251,7 @@ priv fn prune(home: str, dir: str, keep: u64, mut out: Upgrade) needs { std.sys.
     }
 }
 
-priv fn uninstall(home: str, dir: str, current: str, json: bool) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+priv fn uninstall(home: str, dir: str, current: Live, json: bool) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     let .Some(active) = live_builds(home) else { fail Fault { text: "cannot verify active builds" } }
     let ids = installed(dir)?
     for id in ids {
@@ -247,13 +259,9 @@ priv fn uninstall(home: str, dir: str, current: str, json: bool) -> u8 needs { s
             fail Fault { text: "build $id is in use. Stop its daemon and close its terminals first." }
         }
     }
-    if !current.is_empty() { std.sys.Fs.remove("$dir/current")? }
+    if !current.id.is_empty() && !current.node() { std.sys.Fs.remove("$dir/current")? }
     for id in ids {
         if leased("$dir/versions/$id", true)? { fail Fault { text: "build $id came into use. Close it and retry." } }
-    }
-    if dir.ends_with("/.regent-builds") {
-        let link = "${std.path.parent(dir) ?? dir}/regent"
-        if (std.sys.Fs.read_link(link) ?? "") == ".regent-builds/current/regent" { std.sys.Fs.remove(link)? }
     }
     if json { say("{\"removed\":${std.json.encode(ids)},\"preserved\":${j(home)}}")? }
     else { say("Removed ${ids.len()} builds. State and configuration retained.")? }
@@ -286,17 +294,17 @@ pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std
         std.sys.IoError { kind: .WouldBlock, .. } => fail Fault { text: "another upgrade is running" }
         _ => ?
     }
-    let current = current_id(dir)?
+    let current = live_build(dir)?
     if remove { return uninstall(home, dir, current, json)? }
     let repo = args.get("--repo") ?? DEFAULT_REPO
     if !repo.starts_with("/") && !repo.contains(":") { repo = std.path.join(call.cwd, repo) }
     let ref = if args.rest.is_empty() { "main" } else { args.rest[0].clone() }
-    let out = Upgrade { from: current.clone() }
+    let out = Upgrade { from: current.id.clone() }
     let tmp = "$dir/.stage-${new_session("claude")?}"
     std.sys.Fs.create_dir_mode(tmp, 0o700)?
     defer std.sys.Fs.remove_tree(tmp) catch { std.sys.IoError { .. } => () }
     build_version(tmp, dir, repo, ref, mut out)?
-    if current_id(dir)? != current { fail Fault { text: "current moved during the build" } }
+    if live_build(dir)?.link != current.link { fail Fault { text: "current moved during the build" } }
     stage_current(dir, out.to)?
     if !args.has("--no-restart") {
         restart_build(home, dir, mut out) catch {
@@ -306,8 +314,8 @@ pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std
     }
     if !out.error.is_empty() {
         let changed = std.json.Cursor.new(out.restart)
-        if (try changed.field("current")) is .Err(_) && !current.is_empty() && current != out.to {
-            stage_current(dir, current)?
+        if (try changed.field("current")) is .Err(_) && !current.id.is_empty() && current.id != out.to {
+            point_current(dir, current.link)?
             out.reverted = true
         }
     } else {
@@ -320,8 +328,9 @@ pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std
         if !out.restart.is_empty() { say("Restart report $dir/restart.json")? }
         if !out.skipped.is_empty() { say(out.skipped)? }
         if !out.error.is_empty() { std.sys.Stdio.eprintln(out.error) }
-        if out.reverted { say("Restored $current")? }
-        else if !current.is_empty() && out.to != current { say("Rollback with regent upgrade $current")? }
+        if out.reverted { say("Restored ${current.id}")? }
+        else if current.node() { say("Kept the earlier Regent. Go back with ln -sfn ${current.link} $dir/current")? }
+        else if !current.id.is_empty() && out.to != current.id { say("Rollback with regent upgrade ${current.id}")? }
     }
     if out.error.is_empty() { 0 } else { 1 }
 }

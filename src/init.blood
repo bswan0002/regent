@@ -24,19 +24,24 @@ priv fn confirm(label: str) -> bool needs { std.sys.Stdio } fails { Fault, std.s
     }
 }
 
+/// Adding a marketplace again under its name moves it. Claude keeps the plugin installed, with its
+/// options and a choice to disable it, and names the previous source so that it can be put back.
 priv fn setup_plugin(home: str, interactive: bool) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
-    if !installed_plugin(claude_config()).is_empty() { return "present" }
-    let path = std.sys.Env.var("PATH") ?? ""
-    let claude = executable("claude", path)
+    let build = assets()?
+    let dir = claude_config()
+    let folder = plugin_folder(dir)
+    if !folder.is_empty() && plugin_current(folder, build) { return "present" }
+    let claude = executable("claude", std.sys.Env.var("PATH") ?? "")
     if claude.is_empty() { return "absent" }
-    if interactive && !confirm("Install the Regent plugin in Claude Code?")? { return "skipped" }
-    let root = marketplace_root()?
-    let env = clean_env()
-    for args in [[claude.clone(), "plugin", "marketplace", "add", root.clone()].to_vec(),
-                 [claude.clone(), "plugin", "install", "regent@regent"].to_vec()] {
-        let _ = run_script(Script { args: args.clone(), cwd: home.clone(), env: env.clone(), timeout_ms: 60000 })?
+    let question = if folder.is_empty() { "Install the Regent plugin in Claude Code?" } else { "Claude Code reads its Regent plugin at $folder. Use this build's?" }
+    if interactive && !confirm(question)? { return "skipped" }
+    let steps: Vec<Vec<str>> = [[claude.clone(), "plugin", "marketplace", "add", marketplace_of(build)].to_vec()]
+    if folder.is_empty() { steps.push([claude.clone(), "plugin", "install", "regent@regent"].to_vec()) }
+    for args in steps {
+        let _ = run_script(Script { args: args.clone(), cwd: home.clone(), env: clean_env(), timeout_ms: 60000 })?
     }
-    "installed"
+    if !plugin_current(plugin_folder(dir), build) { fail Fault { text: "Claude Code did not take the plugin at $build" } }
+    if folder.is_empty() { "installed" } else { "refreshed" }
 }
 
 priv fn project_choice(home: str, cwd: str, args: Args, interactive: bool) -> (str, str) needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {

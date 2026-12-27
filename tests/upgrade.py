@@ -3,10 +3,9 @@ import fcntl
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import time
-from scratch import cli, config, git, home, read, repo, run, until
+from scratch import config, git, home, package_script, read, repo, run
 
 source = repo(home / "private source")
 install = home / "private install"
@@ -14,19 +13,9 @@ os.environ.update(REGENT_INSTALL_DIR=str(install), REGENT_DAEMON_IDLE_SECONDS="9
 versions = install / "versions"
 active = install / "current"
 assert not install.exists() and home in install.parents
-root = Path(__file__).resolve().parents[1]
 (source / "scripts").mkdir()
 build = source / "scripts/package.sh"
-fixture = f"""set -eu
-test -z "${{REGENT_THREAD_ID:-}}${{REGENT_RUN:-}}${{REGENT_AGENT:-}}"
-root={shlex.quote(str(root))}
-mkdir -p "$1/adapters" "$1/.claude-plugin" "$1/plugins/regent/hooks"
-cp {shlex.quote(str(cli))} "$1/regent"
-echo "$REGENT_BUILD_VERSION" > "$1/regent.version"
-cp "$root"/adapters/claude.mjs "$root"/adapters/pi.ts "$1/adapters/"
-cp "$root"/.claude-plugin/marketplace.json "$1/.claude-plugin/"
-cp "$root"/plugins/regent/hooks/launch.sh "$1/plugins/regent/hooks/"
-"""
+fixture = package_script()
 
 
 def commit(title, script=fixture):
