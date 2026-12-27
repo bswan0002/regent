@@ -460,8 +460,8 @@ priv fn Palette.step(mut p: Palette, v: PalettePlan, by: u64, up: bool) {
 }
 
 pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    let .Some(next) = app.palette_plan() else { return }
-    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { app.palette.step(next, 1, kind == terminal.MOUSE_SCROLL_UP) }
+    if app.resized { return }
+    if (kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN) && app.palette_plan() is .Some(next) { app.palette.step(next, 1, kind == terminal.MOUSE_SCROLL_UP) }
     if kind != terminal.MOUSE_PRESS || button != 0 { return }
     let .Some(v) = app.palette.shown else { return }
     if !v.dialog.holds(x, y) { app.menu = Panel {}; return }
