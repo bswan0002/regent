@@ -286,7 +286,7 @@ pub fn App.detail_lines(mut app: App, r: ViewRow, width: u64, room: u64) -> Vec<
     add(mut out, view.lines, TEXT)
     if wide && !how.is_empty() { out.push([]); add(mut out, how, MUTED) }
     // An overlay covers the item, so it offers no decision and is not seen.
-    if app.menu.kind.is_empty() { app.view = move view }
+    if !app.over.covers() { app.view = move view }
     out.slice(0, std.num.min(out.len(), room))
 }
 
@@ -312,7 +312,7 @@ pub fn App.draw_detail(mut app: App, mut u: terminal.Screen) {
 /// Tint what a click would act on. The pointer reports nothing when it leaves
 /// the window, so a key or a scroll ends the hover until it moves again.
 pub fn App.draw_hover(app: App, mut g: terminal.Grid) {
-    if app.offline || !app.chat.id.is_empty() || !app.menu.kind.is_empty() || !app.compose.purpose.is_empty() || !app.moving.mode.is_empty() || app.hover.is_none() { return }
+    if app.offline || !app.chat.id.is_empty() || !(app.over is .Closed) || app.hover.is_none() { return }
     let (x, y) = app.hover.unwrap_or((0u64, 0u64))
     let (from, to) = (0u64, app.width)
     if y == 0 {

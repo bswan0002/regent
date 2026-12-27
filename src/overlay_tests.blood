@@ -1,0 +1,310 @@
+namespace regent
+
+// One thing at a time owns the keys, the pointer and what is pasted. These tests go in as a user
+// does, and read the screen. There is no daemon at this home, so a command that is sent
+// shows as a lost connection.
+
+priv fn desk(cols: u64, rows: u64) -> App {
+    let app = view([thread("lead", "", 0, "idle", ""), thread("kid", "lead", 1, "idle", ""), thread("last", "", 0, "idle", "")], cols, rows)
+    app.home = "/nonexistent/regent"
+    app
+}
+
+/// Draws a frame, as the loop does before it reads.
+priv fn App.shows(mut app: App, text: str) -> bool needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    let u = app.screen()
+    app.presented(0)?
+    std.text.join([row_text(u, y, 0, app.width) for y in 0..app.lines], "\n").contains(text)
+}
+
+priv fn App.types(mut app: App, text: str) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    for c in text.chars() { app.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0, false)? }
+}
+
+priv fn App.points(mut app: App, kind: u8, x: u64, y: u64) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } { app.mouse(kind, 0, x, y, 0)? }
+
+/// Asks whether `kid` moves to the root, with Move chosen.
+priv fn App.asks_move(mut app: App) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    app.focus("kid")
+    app.types("Mh\n")?
+}
+
+test "a question takes no answer before it is on the screen" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.asks_move()?
+    app.types("l\n")?
+    assert !app.offline && app.shows("Move Thread?")?
+    app.types("\n")?
+    assert app.offline
+    app = desk(104, 24)
+    app.asks_move()?
+    assert app.shows("[ Move ]")?
+    // The screen shrank under it. Nothing can be read there, so nothing is answered.
+    app.resize(104, 2)
+    assert !app.shows("Move")?
+    app.types("l\n")?
+    app.points(terminal.MOUSE_PRESS, 40, 1)?
+    app.resize(104, 24)
+    assert !app.offline && app.shows("[ Move ]")?
+  }
+}
+
+test "a screen too small to draw takes no key but the one it names" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.resize(104, 2)
+    assert app.shows("q quit")?
+    app.types("oX")?
+    assert !app.offline
+    app.resize(104, 24)
+    assert !app.shows("Archive lead")?
+    // What is open there stays, so `q` is not on offer.
+    app.types("m")?
+    assert app.shows("Open in")?
+    app.resize(104, 2)
+    assert !app.shows("q quit")?
+    app.types("jq\n")?
+    app.resize(104, 24)
+    assert app.shows("Enter choose")? && !app.offline && !app.quit
+    app.resize(104, 2)
+    app.key('c', terminal.MOD_CTRL, false)?
+    assert app.quit
+  }
+}
+
+test "a key while the button is down changes no move that nobody sees" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.points(terminal.MOUSE_PRESS, 10, 5)?
+    app.types("k\n")?
+    assert !app.offline && !app.shows("Move Thread?")?
+    app = desk(104, 24)
+    app.points(terminal.MOUSE_PRESS, 10, 5)?
+    app.key(terminal.KEY_ESCAPE, 0, false)?
+    assert !app.quit
+    app.points(terminal.MOUSE_RELEASE, 10, 5)?
+    assert app.chat.id.is_empty()
+  }
+}
+
+test "a drag ends when the button is up, wherever that was" {
+  provide { std.sys.Host, std.os.Libc } {
+    for lost in ["", "offline", "small"] {
+        let app = desk(104, 24)
+        app.points(terminal.MOUSE_PRESS, 10, 3)?
+        app.points(terminal.MOUSE_DRAG, 10, 5)?
+        assert app.shows("release drop")?
+        app.offline = lost == "offline"
+        if lost == "small" { app.resize(104, 2) }
+        if !lost.is_empty() {
+            app.points(terminal.MOUSE_RELEASE, 10, 5)?
+            assert app.over is .Closed
+        }
+        app.offline = false
+        app.resize(104, 24)
+        // A pointer that moves with no button down says that the release went elsewhere.
+        app.points(terminal.MOUSE_MOVE, 12, 5)?
+        assert !app.shows("release drop")?
+        app.points(terminal.MOUSE_RELEASE, 10, 5)?
+        assert !app.offline
+    }
+  }
+}
+
+test "help and the move question scroll from what is on the screen after a resize" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(60, 8)
+    app.ascii = true
+    app.types("?G")?
+    assert app.shows("Esc close help")?
+    app.resize(60, 14)
+    let last = row_text(app.screen(), 3, 0, 60)
+    app.types("k")?
+    assert row_text(app.screen(), 3, 0, 60) != last
+    app = desk(40, 9)
+    app.asks_move()?
+    let _ = app.shows("")?
+    app.types("jjjjjjjjjjjj")?
+    app.resize(40, 12)
+    let _ = app.shows("")?
+    let before = row_text(app.screen(), 4, 0, 40)
+    app.types("k")?
+    assert row_text(app.screen(), 4, 0, 40) != before
+  }
+}
+
+test "the menu of a row stays beside it when the screen changes" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.types("m")?
+    for rows in [24u64, 13, 10, 24] {
+        app.resize(104, rows)
+        let u = app.screen()
+        let row = app.list_top() + (app.scroll.index(app.rows) ?? 0) - app.scroll.top
+        let top = [y for y in 0..rows if row_text(u, y, 3, 4) == "╭"]
+        assert top == [std.num.min(row + 1, rows - 8)]
+    }
+  }
+}
+
+test "nothing under what is open takes a key, a click or a paste" {
+  provide { std.sys.Host, std.os.Libc } {
+    // What opens it, and what it shows.
+    for (keys, said) in [("m", "Open in"), ("?", "Fleet keys"), ("X", "Archive lead"), ("Mj", "Enter move")] {
+        let app = desk(104, 24)
+        app.types(keys)?
+        assert app.shows(said)?
+        app.paste("nonsense")
+        app.types("iCo ")?
+        assert app.shows(said)? && !app.inbox && !app.offline && app.chat.id.is_empty() && app.scroll.key == "lead"
+        app.mouse(terminal.MOUSE_PRESS, 2, 90, 5, 0)?
+        app.points(terminal.MOUSE_PRESS, 60, 0)?
+        assert !app.inbox && app.scroll.key == "lead" && app.chat.id.is_empty()
+    }
+  }
+}
+
+test "a pointer's tint does not outlive a key or a resize" {
+  provide { std.sys.Host, std.os.Libc } {
+    for over in [Overlay.Palette, .Settings(SettingsPage {}), .Closed] {
+        let app = desk(104, 24)
+        app.open(over.clone())
+        app.points(terminal.MOUSE_MOVE, 40, 8)?
+        assert app.hover.is_some()
+        app.types("j")?
+        assert app.hover.is_none()
+        app.points(terminal.MOUSE_MOVE, 40, 8)?
+        app.outdated()
+        assert app.hover.is_none()
+    }
+  }
+}
+
+test "a question that no longer fits takes no answer, and can still be left" {
+  provide { std.sys.Host, std.os.Libc } {
+    for (cols, moves) in [(1u64, false), (5, false), (7, false), (8, true), (11, true), (12, true), (13, true)] {
+        let app = desk(104, 24)
+        app.types("X")?
+        assert app.shows("Archive lead")?
+        app.resize(cols, 24)
+        let _ = app.shows("")?
+        app.types("y")?
+        assert !app.offline && app.over is .ArchiveQuestion(_)
+        app.types("n")?
+        assert app.over is .Closed
+        app.resize(104, 24)
+        app.asks_move()?
+        app.resize(cols, 24)
+        app.types("l")?
+        // Move counts while its button is whole.
+        assert app.shows("[ Move ]")? == moves
+        app.types("\n")?
+        assert app.offline == moves
+    }
+  }
+}
+
+test "a pointer does nothing between a resize and the next frame" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.points(terminal.MOUSE_PRESS, 10, 3)?
+    app.points(terminal.MOUSE_DRAG, 10, 5)?
+    assert app.shows("release drop")?
+    app.outdated()
+    assert app.over is .Closed
+    app.points(terminal.MOUSE_PRESS, 10, 5)?
+    app.points(terminal.MOUSE_RELEASE, 10, 5)?
+    assert !app.offline && app.over is .Closed && app.chat.id.is_empty()
+    assert app.shows("Move cancelled")?
+  }
+}
+
+test "a click that came with the keys that open something does not count" {
+  provide { std.sys.Host, std.os.Libc } {
+    for over in [Overlay.Palette, .Settings(SettingsPage {}), .Help(fleet_keys(false))] {
+        let app = desk(104, 24)
+        let before = app.prefs.open.clone()
+        app.open(over.clone())
+        app.points(terminal.MOUSE_PRESS, 40, 7)?
+        app.points(terminal.MOUSE_PRESS, 2, 2)?
+        assert !(app.over is .Closed) && app.prefs.open == before && app.notice.is_empty()
+    }
+  }
+}
+
+test "a drag starts from the tree in which the button went down" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.focus("last")
+    app.points(terminal.MOUSE_PRESS, 10, 5)?
+    // Another client puts it first.
+    let last = app.frame.rows[2].clone()
+    app.frame.rows = [last, app.frame.rows[0].clone(), app.frame.rows[1].clone()]
+    app.rebuild()
+    app.points(terminal.MOUSE_DRAG, 10, 4)?
+    app.points(terminal.MOUSE_RELEASE, 10, 4)?
+    assert !app.offline && app.shows("Tree changed")?
+  }
+}
+
+test "a click with a modifier answers nothing" {
+  provide { std.sys.Host, std.os.Libc } {
+    for mods in [terminal.MOD_CTRL, terminal.MOD_ALT, terminal.MOD_SUPER, 0] {
+        let app = desk(104, 24)
+        app.asks_move()?
+        assert app.shows("[ Move ]")?
+        let y = 0u64
+        let x = 0u64
+        let u = app.screen()
+        for at in 0..24 { for from in 0..90 { if row_text(u, at, from, from + 8) == "[ Move ]" { y = at; x = from } } }
+        assert y > 0
+        app.mouse(terminal.MOUSE_PRESS, 0, x + 2, y, mods)?
+        assert app.offline == (mods == 0)
+    }
+  }
+}
+
+test "an empty denial waits for the line that asks for the reason" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.frame.alerts = [Alert { id: "x", key: "x", kind: "approval", thread: "kid", action: "p", summary: "Bash: ls", how: "", created: 1 }]
+    app.types("i")?
+    app.focus("x")
+    app.types("d\n")?
+    assert !app.offline && app.shows("Deny kid because")?
+    app.resize(6, 24)
+    assert !app.shows("Deny")?
+    app.types("\n")?
+    assert !app.offline
+    app.resize(14, 24)
+    assert app.shows("Deny")?
+    app.types("\n")?
+    assert app.offline
+  }
+}
+
+test "a click is for what was on the screen, and not for what a key put there since" {
+  provide { std.sys.Host, std.os.Libc } {
+    // There is room for one answer. `l` puts Move where Cancel is shown.
+    let app = desk(16, 24)
+    app.asks_move()?
+    assert app.shows("[ Cancel ]")? && !app.shows("[ Move ]")?
+    let u = app.screen()
+    let row = 0u64
+    for y in 0..24 { if row_text(u, y, 0, 16).contains("[ Cancel ]") { row = y } }
+    app.types("l")?
+    app.points(terminal.MOUSE_PRESS, 4, row)?
+    assert !app.offline && app.shows("[ Move ]")?
+    app.points(terminal.MOUSE_PRESS, 4, row)?
+    assert app.offline
+    app = desk(104, 24)
+    app.types("m")?
+    assert app.shows("Open in")? && !app.shows("float")?
+    app.types("jjl")?
+    app.points(terminal.MOUSE_PRESS, 32, 7)?
+    assert !app.offline && app.shows("float")?
+    app.points(terminal.MOUSE_PRESS, 32, 7)?
+    assert app.offline
+  }
+}

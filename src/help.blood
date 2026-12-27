@@ -16,7 +16,14 @@ pub fn help_group(mut out: Vec<HelpKey>, group: str, ascii: bool, lines: [(str, 
     }
 }
 
-pub fn help_panel(ascii: bool) -> Panel {
+pub struct HelpPage {
+    pub title: str
+    pub keys: Vec<HelpKey>
+    /// The first line shown.
+    pub top: u64 = 0
+}
+
+pub fn fleet_keys(ascii: bool) -> HelpPage {
     let out: Vec<HelpKey> = []
     help_group(mut out, "Move", ascii, [
         ("↑↓ jk", "previous / next row"), ("←→ hl", "fold / unfold / parent"), ("Space", "fold or unfold"),
@@ -41,7 +48,7 @@ pub fn help_panel(ascii: bool) -> Panel {
         let badge = pull_badge(Pull { state: state.clone() }, ascii)
         out.push(HelpKey { group: "Pull requests", keys: badge[0].text.trim(), text: state.clone(), color: badge[0].color })
     }
-    Panel { kind: "help", title: "Fleet keys", keys: out }
+    HelpPage { title: "Fleet keys", keys: out }
 }
 
 /// Each group as lines of at most `width` columns, its title first.
@@ -126,19 +133,27 @@ pub fn App.help_area(app: App) -> (u64, u64) {
     (top, std.num.max(1u64, offset(app.lines, top + if !chat && app.ruled() { 4 } else { 3 })))
 }
 
-pub fn App.help_lines(app: App) -> Vec<Vec<Part>> { help_text(app.menu.keys, std.num.max(1u64, offset(app.width, 6)), app.help_area().1) }
+priv fn App.help_lines(app: App, h: HelpPage) -> Vec<Vec<Part>> { help_text(h.keys, std.num.max(1u64, offset(app.width, 6)), app.help_area().1) }
 
-pub fn App.draw_help(app: App, mut u: terminal.Screen) {
-    let lines = app.help_lines()
+pub fn App.help_key(mut app: App, move h: HelpPage, code: u32) {
+    if code == terminal.KEY_ESCAPE || code == 'q' || code == 'm' || code == '?' { app.close(); return }
+    let (_, room) = app.help_area()
+    // Counts from the first line shown to the last one that can be first. A resize can have moved both.
+    let n = offset(app.help_lines(h).len(), room) + 1
+    app.over = .Help(HelpPage { top: moved(code, std.num.min(h.top, n - 1), n, room), ..h })
+}
+
+pub fn App.draw_help(app: App, h: HelpPage, mut u: terminal.Screen) {
+    let lines = app.help_lines(h)
     let (top, room) = app.help_area()
     for y in top..app.lines { paint(mut u, y, "", TEXT, false) }
     if app.chat.id.is_empty() && app.ruled() { rule(mut u, 1, 0, true, app.ascii); rule(mut u, app.lines - 2, 0, false, app.ascii) }
     let shown = std.num.min(lines.len(), room)
     // A resize can leave the first line past the last one that can be first.
-    let first = std.num.min(app.menu.top, lines.len() - shown)
-    let width = std.num.min(app.width, std.num.max(widest(lines), text_cols(app.menu.title) + 4) + 4)
+    let first = std.num.min(h.top, lines.len() - shown)
+    let width = std.num.min(app.width, std.num.max(widest(lines), text_cols(h.title) + 4) + 4)
     let left = (app.width - width) / 2
-    boxed(mut u, left, top, width, shown + 2, app.menu.title, app.ascii)
+    boxed(mut u, left, top, width, shown + 2, h.title, app.ascii)
     for i in 0..shown { let _ = put_line(mut u, left + 2, top + 1 + i, left + width - 1, lines[first + i]) }
     let keys: Vec<Hint> = [hint("Esc", "close help", 0)]
     if lines.len() > room { keys.push(hint(if app.ascii { "up/down" } else { "↑↓" }, "read the rest", 0)) }
@@ -146,7 +161,7 @@ pub fn App.draw_help(app: App, mut u: terminal.Screen) {
 }
 
 test "help shows every key in as few columns as fit" {
-    let keys = help_panel(false).keys
+    let keys = fleet_keys(false).keys
     for (width, room) in [(74u64, 18u64), (172, 11), (46, 12), (10, 4), (1, 1)] {
         let lines = help_text(keys, width, room)
         let text = std.text.join([std.text.join([p.text.clone() for p in line], "") for line in lines], "\n")

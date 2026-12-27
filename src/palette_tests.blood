@@ -4,7 +4,7 @@ namespace regent
 priv fn opened(cols: u64, rows: u64) -> App {
     let app = overlays(cols, rows)
     app.offline = true
-    app.menu = Panel { kind: "palette" }
+    app.over = .Palette
     app
 }
 
@@ -37,7 +37,7 @@ test "an offer that no longer fits is not taken" {
         assert !std.text.join([row_text(app.screen(), y, 0, 8) for y in 0..24], "").contains("new")
         let before = app.palette.matches.len()
         app.palette_key(terminal.KEY_ENTER, 0)?
-        assert app.menu.kind == "palette" && app.palette.matches.len() == before && app.palette.more == 2
+        assert app.over is .Palette && app.palette.matches.len() == before && app.palette.more == 2
     }
 }
 
@@ -174,20 +174,20 @@ test "a click beside the dialog closes it, and one on what does nothing leaves i
         let u = app.screen()
         for text in ["Waiting for you", "Find a Thread", "Enter open"] {
             app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, row_of(u, text))?
-            assert app.menu.kind == "palette" && app.notice.is_empty()
+            assert app.over is .Palette && app.notice.is_empty()
         }
         // It goes along with a click that can't run.
         app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, row_of(u, "Open Inbox"))?
-        assert app.menu.kind == "palette" && app.notice.contains("Offline") && app.palette.at == .Some(2)
+        assert app.over is .Palette && app.notice.contains("Offline") && app.palette.at == .Some(2)
         app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, row_of(u, "Quit"))?
-        assert app.quit && app.menu.kind.is_empty()
+        assert app.quit && app.over is .Closed
         app = opened(80, 24)
         // Nothing is drawn yet, so a click is not for it.
         app.palette_mouse(terminal.MOUSE_PRESS, 0, 0, 0)?
-        assert app.menu.kind == "palette"
+        assert app.over is .Palette
         let _ = app.screen()
         app.palette_mouse(terminal.MOUSE_PRESS, 0, 0, 0)?
-        assert app.menu.kind.is_empty() && !app.quit
+        assert app.over is .Closed && !app.quit
     }
 }
 
@@ -206,7 +206,7 @@ test "a click takes the offer from its first letter to its last, and nothing bes
             for x in [from, end - 1] {
                 let app = app.clone()
                 app.palette_mouse(terminal.MOUSE_PRESS, 0, x, y)?
-                assert app.menu.kind == "palette" && app.palette.more == 0
+                assert app.over is .Palette && app.palette.more == 0
             }
         }
     }
@@ -217,12 +217,12 @@ test "after a resize the palette takes text, and nothing else until it is drawn"
         let app = opened(80, 24)
         for c in "qui".chars() { app.palette_key(c, 0)? }
         let quit = row_of(app.screen(), "Quit")
-        app.resized = true
+        app.outdated()
         app.palette_key('t', 0)?
         app.palette_key(terminal.KEY_ENTER, 0)?
         app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, quit)?
         app.palette_mouse(terminal.MOUSE_PRESS, 0, 0, 0)?
-        assert !app.quit && app.menu.kind == "palette" && app.palette.query.current.text == "quit"
+        assert !app.quit && app.over is .Palette && app.palette.query.current.text == "quit"
         // Two rows of the Fleet show no palette, and three do.
         app.lines = 2
         let _ = app.screen()

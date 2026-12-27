@@ -152,6 +152,10 @@ You. Agents write to `human`, and it is your name in JSON output.
 
 Your Inbox holds the mail for you and everything that needs you. A Thread's inbox holds the Messages that it has not received yet.
 
+### Overlay
+
+What is open over the Fleet or Chat: the palette, Settings, help, a Thread's menu, a question, the reply line, or a move. One is open at a time, and it gets every key, click and paste.
+
 ### Attention item
 
 Something that needs you, or that you should know, such as an approval, a question, or a failure. It resolves by itself when its cause ends.

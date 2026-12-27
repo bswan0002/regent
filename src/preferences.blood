@@ -170,21 +170,28 @@ pub fn App.load_prefs(mut app: App) needs { std.sys.Host } {
     } catch { Fault { text } => { app.notice = text.replace("${config_dir(app.home)}/",""); Preferences {} } }
 }
 
-pub fn App.open_settings(mut app: App, index: u64) needs { std.sys.Host } {
-    app.notice = ""
-    app.load_prefs()
-    app.menu = Panel { kind: "settings", at: index }
+pub struct SettingsPage {
+    pub at: u64 = 0
+    /// Opened from the palette, so leaving it goes back there.
+    pub palette: bool = true
 }
 
-pub fn App.settings_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host, std.os.Libc } {
-    if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) {
-        app.menu = if app.menu.target == "chat" { Panel {} } else { Panel { kind: "palette" } }
-        app.notice = ""
-        return
-    }
-    let i = app.menu.at
-    if code == terminal.KEY_UP || code == 'k' { app.menu.at = (i+2)%3; return }
-    if code == terminal.KEY_DOWN || code == 'j' { app.menu.at = (i+1)%3; return }
+pub fn App.open_settings(mut app: App, move page: SettingsPage) needs { std.sys.Host } {
+    app.notice = ""
+    app.load_prefs()
+    app.open(.Settings(page))
+}
+
+pub fn App.leave_settings(mut app: App, page: SettingsPage) {
+    app.open(if page.palette { .Palette } else { .Closed })
+    app.notice = ""
+}
+
+pub fn App.settings_key(mut app: App, move page: SettingsPage, code: u32) needs { std.sys.Host, std.os.Libc } {
+    if code == terminal.KEY_ESCAPE { app.leave_settings(page); return }
+    let i = page.at
+    if code == terminal.KEY_UP || code == 'k' { app.over = .Settings(SettingsPage { at: (i+2)%3, ..page }); return }
+    if code == terminal.KEY_DOWN || code == 'j' { app.over = .Settings(SettingsPage { at: (i+1)%3, ..page }); return }
     let back = code == terminal.KEY_LEFT || code == 'h'
     if !back && code != terminal.KEY_ENTER && code != terminal.KEY_RIGHT && code != 'l' { return }
     let old = app.prefs.value(i)
@@ -208,14 +215,14 @@ priv fn App.settings_view(app: App) -> Dialog {
     dialog(app.width, app.lines, 6 + std.num.clamp(said, 2u64, 5u64))
 }
 
-pub fn App.draw_settings(app: App, mut u: terminal.Screen) {
+pub fn App.draw_settings(app: App, page: SettingsPage, mut u: terminal.Screen) {
     let d = app.settings_view()
     d.open(mut u, "Settings", app.ascii)
     let over = if app.hover is .Some((x, y)) && d.holds(x, y) && y >= d.y() { y - d.y() } else { 3 }
     for i in 0..3 {
         let value = match app.prefs.value(i) { "" => "Follow Enter", "chat" => "Chat", "attach" => "Attach", "select" => "Select", "true" => "On", _ => "Off" }
         let (back, on) = if app.ascii { ("<", ">") } else { ("‹", "›") }
-        let chosen = i == app.menu.at
+        let chosen = i == page.at
         let right: Vec<Part> = if d.inner < 32 { [ink(value, if chosen { TEXT } else { MUTED })] }
             else if chosen { [strong("$back ", ACCENT), ink(value, TEXT), strong(" $on", ACCENT)] } else { [ink("  ", TEXT), ink(value, MUTED), ink("  ", TEXT)] }
         // A value that changes stays in sight. The label gives way to it.
@@ -225,7 +232,7 @@ pub fn App.draw_settings(app: App, mut u: terminal.Screen) {
     }
     // The notice and the keys stay as rows run out.
     let last = d.room - 1
-    let (note, color) = if app.notice.is_empty() { (SETTINGS[app.menu.at].1.clone(), MUTED) } else { (app.notice.clone(), if app.notice == "Saved" { OK } else { ERR }) }
+    let (note, color) = if app.notice.is_empty() { (SETTINGS[page.at].1.clone(), MUTED) } else { (app.notice.clone(), if app.notice == "Saved" { OK } else { ERR }) }
     let from = std.num.min(4u64, offset(last, 1))
     if from >= 3 {
         let lines = shorten(wrapped(note, d.inner), std.num.max(1u64, offset(last, from + 1)), d.inner)
@@ -249,19 +256,12 @@ test "TOML preferences retain syntax and refuse conflicting writes" {
     assert (try split_editor("unterminated '")).is_err()
 }
 
-pub fn App.handle_settings(mut app: App, event: terminal.Event) needs { std.sys.Host, std.os.Libc } {
-    if event is .Key { code, mods, kind, .. } && kind == terminal.KEY_PRESS {
-        if code == 'c' && mods & terminal.MOD_CTRL != 0 { app.quit = true }
-        else { app.settings_key(code, mods) }
-    }
-    if event is .Mouse { kind, col, row, button, .. } {
-        let (x, y) = (col.to_u64(), row.to_u64())
-        app.hover = .Some((x, y))
-        if kind != terminal.MOUSE_PRESS || button != 0 || !app.legible() { return }
-        let d = app.settings_view()
-        if !d.holds(x, y) { app.settings_key(terminal.KEY_ESCAPE, 0); return }
-        if y < d.y() || y >= d.y() + std.num.min(3u64, d.room) { return }
-        app.menu.at = y - d.y()
-        app.settings_key(terminal.KEY_ENTER, 0)
-    }
+/// A row changes to its next value. A click beside the dialog goes back.
+pub fn App.settings_click(mut app: App, move page: SettingsPage, x: u64, y: u64) needs { std.sys.Host, std.os.Libc } {
+    let d = app.settings_view()
+    if !d.holds(x, y) { app.leave_settings(page); return }
+    if y < d.y() || y >= d.y() + std.num.min(3u64, d.room) { return }
+    page.at = y - d.y()
+    app.over = .Settings(page.clone())
+    app.settings_key(page, terminal.KEY_ENTER)
 }
