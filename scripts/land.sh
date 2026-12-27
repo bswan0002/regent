@@ -1,15 +1,17 @@
 #!/bin/sh
 # Waits for a pull request's Check and squash-merges the commit it passed on. Safe to run again.
-#   scripts/land.sh PR            exits 0 only when GitHub says it is merged
-#   scripts/land.sh --check PR    stops when Check has passed, and merges nothing
+#   scripts/land.sh PR [COMMIT]            exits 0 only when GitHub says it is merged
+#   scripts/land.sh --check PR [COMMIT]    stops when Check has passed, and merges nothing
+# With COMMIT, a full hash, it refuses any other head: name the one you tested.
 # It asks for Check by name, as not every branch has protection that requires it.
 set -u
 only=; [ "${1:-}" != --check ] || { only=1; shift; }
-pr=${1:?usage: scripts/land.sh [--check] PR}
+pr=${1:?usage: scripts/land.sh [--check] PR [COMMIT]}
 view() { gh pr view "$pr" --json "$1" -q ".$1"; }
 merged() { [ "$(view state)" = MERGED ] && echo "merged $(gh pr view "$pr" --json mergeCommit -q .mergeCommit.oid)"; }
 case $(view state) in OPEN) ;; MERGED) merged; exit ;; *) echo "#$pr is not open"; exit 1 ;; esac
 head=$(view headRefOid) && [ -n "$head" ] || exit 1
+[ "$head" = "${2:-$head}" ] || { echo "#$pr is at $head, not $2"; exit 1; }
 
 # GitHub lists Check only when the jobs it waits for have ended, so "nothing is pending" is not enough.
 quiet=0

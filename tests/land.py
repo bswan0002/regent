@@ -44,10 +44,10 @@ def check(name, bucket, event="pull_request", workflow="CI"):
     return dict(name=name, bucket=bucket, event=event, workflow=workflow)
 
 
-def land(*checks, options=(), **pr):
+def land(*checks, options=(), commit=(), **pr):
     (home / "pr").write_text(json.dumps(
         dict(dict(state="OPEN", headRefOid="tested", mergeCommit=None, checks=checks or [[]]), **pr)))
-    done = subprocess.run([script, *options, "7"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    done = subprocess.run([script, *options, "7", *commit], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
     return done.returncode, done.stdout + done.stderr, json.loads((home / "pr").read_text())["state"]
 
 
@@ -83,6 +83,12 @@ for name, checks in dict(
     assert code == 1 and state == "OPEN" and "#7 is red" in said, (name, code, said)
 code, said, state = land([])
 assert code == 1 and state == "OPEN" and "no Check on #7" in said, said
+
+# The commit that someone tested on a Mac is the only one to merge.
+code, said, state = land([tests, passed], commit=["tested"])
+assert code == 0 and state == "MERGED", said
+code, said, state = land([tests, passed], commit=["older"])
+assert code == 1 and state == "OPEN" and "not older" in said, said
 
 # A push while it waited: what passed may not be the commit it began with.
 code, said, state = land([tests, passed], pushed="newer")
