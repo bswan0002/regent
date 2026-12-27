@@ -110,7 +110,11 @@ nudge = "hooks/nudge-stalled.sh"
     until(lambda: read("show", quick["request"])["state"] == "Done", 15)
     reply = run("wait", quick["request"])
     assert "steered" in reply and "your turn has gone quiet" in reply and quick["request"] in reply, reply
-    assert (state / quick["request"]).read_text().startswith("nudge ")
+    # The hook sends first, and then writes down what it did.
+    def noted(request, step):
+        return (state / request).exists() and (state / request).read_text().startswith(step)
+
+    until(lambda: noted(quick["request"], "nudge "))
     assert not mail("lead", "stalled again")
 
     # Idle with an open Request, then a quiet turn: one nudge, one word to the parent.
@@ -124,7 +128,7 @@ nudge = "hooks/nudge-stalled.sh"
     until(lambda: mail("lead", "stalled again"), 12)
     told, = mail("lead", "stalled again")
     assert "Your child slow" in told["body"] and request in told["body"], told
-    assert (state / request).read_text().startswith("escalate ")
+    until(lambda: noted(request, "escalate "))
 
     # After that the item waits for the human, whatever stalls again.
     run("send", "slow", "Go on.", "--mode", "steer")
@@ -166,7 +170,7 @@ cat model-says
     assert item(first)["summary"] == "Build the prototype"
     assert (home / "model-stdin").read_text().strip() == f"<task>\n{task}\n</task>"
     names = (home / "model-env").read_text().splitlines()
-    assert not {"REGENT_HOOK_CREDENTIAL", "REGENT_HOME", "REGENT_CLI", "REGENT_CONFIG_DIR"} & set(names), names
+    assert not {"REGENT_HOOK_CREDENTIAL", "REGENT_HOME", "REGENT_STATE_DIR", "REGENT_CLI", "REGENT_CONFIG_DIR"} & set(names), names
     argv = (home / "model-argv").read_text().splitlines()
     assert argv[:6] == ["-p", "--model", "haiku", "--safe-mode", "--tools", ""], argv
     # The agent sees the task, and never the summary.

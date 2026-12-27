@@ -222,6 +222,7 @@ test_example_rex() {
 
 test_relocate() { python3 "$here/relocate.py" || fail "tree drag and move"; }
 test_desk() { python3 "$here/desk.py" || fail "Inbox actions"; }
+test_paths() { python3 "$here/paths.py" || fail "default state and configuration paths"; }
 test_preferences() { python3 "$here/preferences.py" || fail "Settings and editor"; }
 test_palette() { python3 "$here/palette.py" || fail "stable command palette"; }
 test_chat_log() { python3 "$here/chat_log.py" || fail "Chat history and retries"; }
@@ -307,6 +308,12 @@ test_launch_roles() { python3 "$here/launch_roles.py" || fail launch_roles; }
 test_inbox_approvals() { python3 "$here/inbox_guard.py" approvals || fail "approvals from the Inbox"; }
 test_inbox_seen() { python3 "$here/inbox_guard.py" seen || fail "items seen in the Inbox"; }
 test_docs() { python3 "$here/docs.py" "$R" || fail "command reference"; }
+# The tarball a release would carry, with only this program in it, installed as a user would.
+test_package() {
+  "$here/../scripts/npm-package.sh" 0.0.1 "$HOME/release" "$R" && "$here/../scripts/smoke-npm-package.sh" "$HOME/release/regent-0.0.1.tgz" ||
+    fail "the npm package"
+}
+test_land() { python3 "$here/land.py" || fail "landing"; }
 test_handoff_lost() { python3 "$here/handoff.py" lost || fail "lost delivery answer"; }
 test_handoff_waiter() { python3 "$here/handoff.py" waiter || fail "waiting hook"; }
 test_handoff_closed() { python3 "$here/handoff.py" closed || fail "closed TUI"; }
@@ -488,14 +495,14 @@ test_human_answers() {
 
 test_roles_and_workspace() {
   $R ls > /dev/null
-  mkdir -p "$REGENT_HOME/project/.regent/roles"; cd "$REGENT_HOME/project" || return
-  cat > .regent/roles/builder.md <<'ROLE'
----
-description: Builds one thing.
-model: some-model
-workspace: mkdir -p "../ws-$REGENT_NAME" && echo "../ws-$REGENT_NAME"
----
-Build it well.
+  roles="$REGENT_CONFIG_DIR/roles"
+  mkdir -p "$roles" "$REGENT_HOME/project"; cd "$REGENT_HOME/project" || return
+  printf '\nBuild it well.\n' > "$roles/builder.md"
+  cat > "$roles/builder.toml" <<'ROLE'
+description = "Builds one thing."
+model = "some-model"
+instructions_file = "roles/builder.md"
+workspace = 'mkdir -p "../ws-$REGENT_NAME" && echo "../ws-$REGENT_NAME"'
 ROLE
   has "listed" "$($R roles)" "builder: Builds one thing."
   $R new b1 -r builder > /dev/null
@@ -503,7 +510,7 @@ ROLE
   is "instructions" "$(field b1 instructions)" "Build it well."
   # A role can also describe an agent that a person or a command runs.
   for h in none exec; do
-    printf '%s\n' --- "harness: $h" 'workspace: mkdir -p "../ws-$REGENT_NAME" && echo "../ws-$REGENT_NAME"' --- 'Your own.' > ".regent/roles/$h.md"
+    printf '%s\n' "harness = '$h'" "workspace = 'mkdir -p \"../ws-\$REGENT_NAME\" && echo \"../ws-\$REGENT_NAME\"'" > "$roles/$h.toml"
   done
   $R new hand -r none > /dev/null || fail "no agent from a role with harness none"
   is "manual harness" "$(field hand harness)" none; has "manual directory" "$(field hand dir)" ws-hand
@@ -692,7 +699,7 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
 fi
 
 # The longest go first, so that none of them starts last. Each line of the output has its time.
-long='codex_driver plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
+long='codex_driver package land plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
 all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
 if [ $# -eq 0 ]; then

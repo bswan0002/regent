@@ -32,10 +32,10 @@ Regent ships one role, `general`. It sets no harness, model, effort, or permissi
 
 ## Role files come from two places
 
-- **Global**. One file per role, at `roles/<name>.toml` in Regent's config directory (`~/.config/regent-blood` by default). Every project sees it.
+- **Global**. One file per role, at `roles/<name>.toml` in Regent's config directory (`~/.config/regent` by default). Every project sees it.
 - **Project**. A `[roles.<name>]` table in the project's file. It overrides the global role of the same name key by key, or defines a role only that project has.
 
-When both set a field, the project's value wins. A global `general.toml` replaces the built-in `general`. A role can also be a [Markdown file](../reference/config.md#markdown-roles).
+When both set a field, the project's value wins. A global `general.toml` replaces the built-in `general`. A role's instructions can be in [a file of their own](../reference/config.md#instructions-file).
 
 An edit applies at the next command. A mistake disables only its role.
 

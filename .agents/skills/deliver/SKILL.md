@@ -17,13 +17,13 @@ A task may say to stop at an open pull request. Leave it open too when the chang
 
 4. **Check the final commit.** The required `Check` on GitHub covers Linux only. Finish every fix, then run all of `scripts/check.sh` once on a Mac, in a clean worktree at the head of the pull request. It must pass. Put the commit and the result in the pull request. That result stands for that commit: nobody runs it again, and a new commit needs a new run.
 
-5. **Land.** Hand `gh pr checks PR --watch` to `regent_wait` and end your turn. Outside a Regent Thread, run it in the foreground. When it lists `Check` as passed, merge exactly the commit that you ran on the Mac:
+5. **Land.** Hand this to `regent_wait` with the full hash of the commit that you ran on the Mac, and end your turn. Outside a Regent Thread, run it in the foreground:
 
    ```sh
-   gh pr merge PR --squash --match-head-commit SHA
+   scripts/land.sh PR COMMIT
    ```
 
-   GitHub refuses if the head has moved: go back to step 2 for what is new. When a check fails, read why. A fix is a new commit, so it goes back through steps 3 and 4. After three failures, stop and report.
+   It waits for `Check`, squash-merges exactly that commit, and prints `merged SHA`. It refuses if the head has moved: go back to step 2 for what is new. When a check fails, read why. A fix is a new commit, so it goes back through steps 3 and 4. After three failures, stop and report.
 
 6. **Clean up** as AGENTS.md says: your processes, your scratch directories and your reviewers. Whoever started you archives your Thread.
 

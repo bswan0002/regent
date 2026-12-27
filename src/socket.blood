@@ -160,7 +160,16 @@ pub fn rpc(home: str, call: Call) -> Response needs { std.sys.Host } fails { std
     }
 }
 
-pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
+/// The Node Regent keeps other files in the same directory. Its lock on `daemon.lock` stops ours on
+/// macOS but not on Linux, so ask its socket.
+pub fn refuse_older_daemon(home: str) needs { std.sys.Host } fails { Fault } {
+    let .Ok(fd) = try std.sys.Unix.connect("$home/daemon.sock") else { return }
+    std.sys.Fs.close_quiet(move fd)
+    fail Fault { text: "an older Regent's daemon is running in $home. Stop it with that version's `regent daemon stop`, then try again" }
+}
+
+pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    refuse_older_daemon(home)?
     let gate = std.sys.Fs.open("$home/start.lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move gate)
     std.sys.Fs.lock(gate, .ExclusiveNonBlocking) catch {
