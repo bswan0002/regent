@@ -1,6 +1,6 @@
 # Glossary
 
-The words that Regent prints and that the other pages use. [commands.md](commands.md) describes the commands, and [design.md](design.md) explains why these things exist.
+The words that Regent prints and that the other pages use. [commands.md](commands.md) describes the commands, and [design.md](design.md) explains why these things exist. The code, its tests and its output use the same words: a change that alters one updates its entry here. *Not* names a word that means something else, or that we do not use.
 
 ## Threads
 
@@ -8,9 +8,13 @@ The words that Regent prints and that the other pages use. [commands.md](command
 
 One agent: a name, a session, and an inbox. It continues when you close its window, when its process ends, and when the machine restarts.
 
+*Not*: agent, which is what runs in it, or session.
+
 ### Child
 
 A Thread that has a parent. It is usually the Thread that an agent created.
+
+*Not*: subagent, which lives inside one harness.
 
 ### Parent
 
@@ -42,13 +46,21 @@ A directory with one or more Git repositories, and the defaults for the Threads 
 
 The program that runs the agent: Claude Code, pi, Codex, OpenCode, or a command of yours.
 
+*Not*: provider, which is who serves the model.
+
 ### Session
 
-The harness's own record of the conversation. A Thread keeps its session across turns, restarts, and changes between headless and attached.
+The harness's own record of the conversation. A Thread keeps its session across turns, restarts, and changes between headless and attached. The user docs say *harness session*.
+
+*Not*: a Rex session, which holds terminal tabs.
 
 ### Turn
 
 One stretch of work: the harness receives messages, works, and ends with a text.
+
+### Mode
+
+Whether a Thread is headless or attached. It is always one of the two.
 
 ### Headless
 
@@ -68,7 +80,7 @@ The terminal pane that an attach was asked from. A layout can open the TUI besid
 
 ### Chat
 
-The view in the Fleet where you read one Thread and write to it. The Thread stays headless or attached, as it was.
+The view in the Fleet where you read one Thread and write to it. The Thread keeps its mode.
 
 ### Permission mode
 
@@ -95,6 +107,8 @@ A Message that wakes the Thread and expects no answer.
 ### Request
 
 A Message that expects an answer. It stays open until it is done, failed, or cancelled, and it ends once.
+
+*Not*: task, which is only its text, or job.
 
 ### Reply
 
@@ -175,3 +189,31 @@ What makes and removes isolated workspaces: Git worktrees, Worktrunk, or your ow
 ### Wait
 
 A command that `regent run` runs in the background. Its end arrives as a Reply.
+
+## Inside Regent
+
+Regent prints few of these. The code and the design notes use them.
+
+### Driver
+
+The part of Regent that starts one kind of harness and talks to it.
+
+### Adapter
+
+What Regent loads into a harness to deliver messages and offer its tools there: an MCP server, a plugin or an extension.
+
+*Not*: driver, which is on Regent's side.
+
+### Launch token
+
+What ties a process to the one start that the daemon committed for it. The daemon refuses an event with an old token.
+
+### Job
+
+Work that might block, such as a worktree, a hook, or a layout. The daemon commits it and a worker runs it.
+
+### Worker
+
+The process that runs one job.
+
+*Not*: a Thread that does work for another, which is a child, or the role that many projects call `worker`.
