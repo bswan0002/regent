@@ -72,6 +72,7 @@ let prompt = "", running = false, named = false
 const queued = new Set()
 const read = (id, row = "") => { queued.delete(id); emit("read", row, id) }
 const pending = []
+/** @type {any} */
 let wake
 async function* input() {
   while (!closing) {
@@ -246,6 +247,7 @@ async function start({ agent: a, instructions }) {
   const { query } = await import(process.env.REGENT_CLAUDE_SDK || "@anthropic-ai/claude-agent-sdk")
   const path = findClaude(process.env.PATH)
   if (!path) throw new Error("claude is missing from PATH")
+  /** @type {NodeJS.ProcessEnv} */
   const env = { CLAUDE_CODE_ARTIFACT: "1", ...process.env }
   if (a.effort) delete env.CLAUDE_CODE_EFFORT_LEVEL
   effortPinned = !!env.CLAUDE_CODE_EFFORT_LEVEL

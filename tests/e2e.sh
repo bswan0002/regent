@@ -277,6 +277,7 @@ test_delegation_shared() { python3 "$here/delegation.py" shared || fail "delegat
 test_delegation_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
+test_tooling() { python3 "$here/tooling.py" || fail "developer scripts"; }
 test_codex_driver() { python3 "$here/codex_driver.py" || fail "Codex driver"; }
 test_codex_closing() { python3 "$here/codex_driver.py" closing || fail "a daemon that stops as a Codex turn ends"; }
 test_codex_models() { python3 "$here/codex_driver.py" models || fail "models on Codex"; }

@@ -17,7 +17,11 @@ const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !ke
 env.PATH = path
 
 const prompts = new PassThrough({ objectMode: true })
-let query, child, exited
+/** @type {any} */
+let query
+/** @type {any} */
+let child
+let exited
 let stop, skills
 const stopped = new Promise((_, reject) => { stop = text => reject(new Error(text)) })
 const timer = setTimeout(() => stop(`no answer in ${timeout / 1000}s`), timeout)

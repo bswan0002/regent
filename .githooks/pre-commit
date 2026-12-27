@@ -1,0 +1,4 @@
+#!/bin/sh
+# Git names its repository to a hook, which must not reach the Git that fetches a package.
+unset $(git rev-parse --local-env-vars)
+exec scripts/check.sh quick

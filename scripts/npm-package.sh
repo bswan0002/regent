@@ -15,7 +15,7 @@ out=$(cd "$2" && pwd)
 cd "$(dirname "$0")/.."
 blood=$(scripts/blood.sh)
 ZIG=$(scripts/zig.sh)
-export ZIG ZIG_GLOBAL_CACHE_DIR="$PWD/.blood/zig/cache"
+export ZIG ZIG_GLOBAL_CACHE_DIR="${ZIG%/*/*/*}/cache"
 scripts/dependencies.sh
 
 package=$out/package

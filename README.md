@@ -252,9 +252,21 @@ Both ways of removing Regent keep your state and configuration. Delete `~/.regen
 
 ## Develop
 
+You need Clang 16 or later, Node 20 or later with npm, Python 3, and macOS 15 on Apple silicon or Linux. The first command that you run fetches the rest at pinned versions, and every worktree shares the downloads.
+
+| Command | What it does |
+| --- | --- |
+| `scripts/build.sh` | builds `build/regent` as a release has it. `--dev` optimizes less and is quicker |
+| `scripts/test.sh NAME...` | runs an end-to-end test by name, such as `codex_driver`, or the unit tests of a file, such as `src/inbox.blood`, or the ones with NAME in their name. Without a name, runs all unit tests |
+| `scripts/check.sh quick` | checks whitespace, types, lint, dead code, the adapters, and licenses, in seconds |
+| `scripts/check.sh` | runs everything that CI runs, which is on Linux only. On a Mac, checkouts take turns |
+| `scripts/package.sh` | builds the npm package of a release and tries it |
+
+To run the quick check before each commit in one worktree, use its `pre-commit` hook. It checks the files as they are, also what you did not stage.
+
 ```sh
-scripts/build.sh                 # build/regent
-scripts/check.sh                 # everything that CI runs, which is on Linux only
+git config extensions.worktreeConfig true
+git config --worktree core.hooksPath .githooks
 ```
 
 Set `REGENT_HOME` to a scratch directory before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
@@ -270,7 +282,7 @@ scripts/smoke-npm-package.sh DIR/regent-X.Y.Z.tgz            # on a Mac
 git tag vX.Y.Z COMMIT && git push origin vX.Y.Z              # makes the Release
 ```
 
-`scripts/npm-package.sh X.Y.Z DIR` builds the same tarball on a Mac. A version with a prerelease part, such as `1.2.3-rc.1`, makes a prerelease, which `releases/latest` skips. A tag that is not a version, or that has build metadata (`+...`), fails the build and makes no Release. Do not move a tag: a new version is cheaper.
+`scripts/package.sh` builds a tarball of version `0.0.0-dev` on a Mac and tries it, and `scripts/npm-package.sh X.Y.Z DIR` only builds one. A version with a prerelease part, such as `1.2.3-rc.1`, makes a prerelease, which `releases/latest` skips. A tag that is not a version, or that has build metadata (`+...`), fails the build and makes no Release. Do not move a tag: a new version is cheaper.
 
 ## License
 
