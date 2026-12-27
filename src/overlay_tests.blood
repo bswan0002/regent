@@ -166,7 +166,7 @@ test "a pointer's tint does not outlive a key or a resize" {
   provide { std.sys.Host, std.os.Libc } {
     for over in [Overlay.Palette, .Settings(SettingsPage {}), .Closed] {
         let app = desk(104, 24)
-        app.open(over)
+        app.open(over.clone())
         app.points(terminal.MOUSE_MOVE, 40, 8)?
         assert app.hover.is_some()
         app.types("j")?

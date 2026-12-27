@@ -185,7 +185,7 @@ pub fn App.move_answer(mut app: App, move q: MoveQuestion, code: u32) needs { st
 
 pub fn App.move_click(mut app: App, move q: MoveQuestion, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
     let (d, _) = app.move_view(q)
-    if !d.holds(x, y) { if !app.offline { app.cancel_move(q.moving, "Move cancelled") }; return }
+    if !d.holds(x, y) { app.cancel_move(q.moving, "Move cancelled"); return }
     if y != d.y() + d.room - 1 { return }
     for (_, accept, from, to) in q.buttons(d) {
         if x >= from && x < to { app.answer_move(MoveQuestion { accept, ..q.clone() })?; return }

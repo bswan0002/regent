@@ -21,8 +21,8 @@ pub enum Overlay {
 }
 
 /// The only way from one overlay to another. What opens has not been on the screen yet.
-pub fn App.open(mut app: App, next: Overlay) {
-    app.over = next.clone()
+pub fn App.open(mut app: App, move next: Overlay) {
+    app.over = next
     app.seen = false
 }
 
