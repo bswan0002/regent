@@ -11,6 +11,7 @@ import struct
 import subprocess
 import termios
 import time
+from typing import NamedTuple
 import unicodedata
 
 # Reconstruct the subset of VT operations emitted by terminal.Screen. Testing
@@ -18,9 +19,52 @@ import unicodedata
 escape = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()][0-9A-Za-z]|[@-OQ-Z\\^_])")
 
 
+class Style(NamedTuple):
+    """How a cell is drawn. A color is None for the terminal's own, its number up to 255, or its RGB."""
+    fg: object = None
+    bg: object = None
+    bold: bool = False
+    dim: bool = False
+    italic: bool = False
+    underline: bool = False
+    reverse: bool = False
+
+    def then(self, codes):
+        """This style after the parameters of an SGR sequence."""
+        style, codes = self, codes.split(";")
+        while codes:
+            code, *more = codes.pop(0).split(":")
+            n = int(code or 0)
+            if n in (38, 48):
+                if not more:
+                    size = 4 if codes[:1] == ["2"] else 2
+                    more, codes = codes[:size], codes[size:]
+                # With colons, RGB may name a color space before its three numbers.
+                color = tuple(int(v or 0) for v in more[-3:]) if more[:1] == ["2"] else int(more[-1] or 0)
+                style = style._replace(**{"fg" if n == 38 else "bg": color})
+            elif n == 0:
+                style = Style()
+            elif n == 4:
+                style = style._replace(underline=more != ["0"])
+            elif n in (1, 2, 3, 7):
+                style = style._replace(**{{1: "bold", 2: "dim", 3: "italic", 7: "reverse"}[n]: True})
+            elif n == 22:
+                style = style._replace(bold=False, dim=False)
+            elif n in (23, 24, 27):
+                style = style._replace(**{{23: "italic", 24: "underline", 27: "reverse"}[n]: False})
+            elif n in (39, 49):
+                style = style._replace(**{"fg" if n == 39 else "bg": None})
+            else:
+                for first, field, color in ((30, "fg", 0), (40, "bg", 0), (90, "fg", 8), (100, "bg", 8)):
+                    if first <= n < first+8:
+                        style = style._replace(**{field: n-first+color})
+        return style
+
+
 class Tui:
     def __init__(self, *args, cols=104, rows=24, cwd=None, variables=None, executable=None, **env):
         self.master, self.slave = pty.openpty()
+        self.pen = Style()
         self.resize(cols, rows)
         self.original = termios.tcgetattr(self.slave)
         self.app = subprocess.Popen([executable or os.environ["R"], "tui", *args], stdin=self.slave, stdout=self.slave,
@@ -40,6 +84,15 @@ class Tui:
 
     def clear(self):
         self.cells = [[" "] * self.w for _ in range(self.h)]
+        self.styles = [[self.blank] * self.w for _ in range(self.h)]
+
+    @property
+    def blank(self):
+        """The style of an erased cell, which keeps the background in use."""
+        return Style(bg=self.pen.bg)
+
+    def style(self, x, y):
+        return self.styles[y][x]
 
     def parse(self, data):
         self.raw = (self.raw + data)[-1000000:]
@@ -55,6 +108,9 @@ class Tui:
                     break
                 i = seq.end()
                 s = seq[0]
+                if re.fullmatch(r"\x1b\[[0-9;:]*m", s):
+                    self.pen = self.pen.then(s[2:-1])
+                    continue
                 if not s.startswith("\x1b[") or not re.fullmatch(r"[0-9;]*", s[2:-1]):
                     continue
                 op = s[-1]
@@ -65,8 +121,9 @@ class Tui:
                     self.x = self.y = 0
                 elif op in "ST":
                     for _ in range(a):
-                        self.cells.pop(self.top if op == "S" else self.bottom - 1)
-                        self.cells.insert(self.bottom - 1 if op == "S" else self.top, [" "] * self.w)
+                        for grid, blank in ((self.cells, " "), (self.styles, self.blank)):
+                            grid.pop(self.top if op == "S" else self.bottom - 1)
+                            grid.insert(self.bottom - 1 if op == "S" else self.top, [blank] * self.w)
                 elif op in "Hf":
                     self.y, self.x = a-1, (p[1] or 1)-1 if len(p) > 1 else 0
                 elif op == "d":
@@ -82,6 +139,7 @@ class Tui:
                 elif op in "KX" and 0 <= self.y < self.h:
                     for x in range(max(0, self.x), min(self.w, self.x+a) if op == "X" else self.w):
                         self.cells[self.y][x] = " "
+                        self.styles[self.y][x] = self.blank
                 continue
             i += 1
             if ch == "\r":
@@ -91,9 +149,12 @@ class Tui:
             elif ch == "\b":
                 self.x = max(0, self.x-1)
             elif ch >= " " and not unicodedata.combining(ch):
-                if 0 <= self.x < self.w and 0 <= self.y < self.h:
-                    self.cells[self.y][self.x] = ch
-                self.x += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+                # A wide character covers the next cell too.
+                for part in ch + " " * (unicodedata.east_asian_width(ch) in "WF"):
+                    if 0 <= self.x < self.w and 0 <= self.y < self.h:
+                        self.cells[self.y][self.x] = part
+                        self.styles[self.y][self.x] = self.pen
+                    self.x += 1
 
     @property
     def lines(self):
@@ -142,6 +203,13 @@ class Tui:
             if self.app.poll() is not None:
                 break
         raise AssertionError((self.app.poll(), self.text, self.raw[-320:]))
+
+    def rest(self, quiet=.6):
+        """Read until nothing is drawn for a while. The client looks for changes four times a second."""
+        end = time.monotonic()+10
+        while select.select([self.master], [], [], quiet)[0]:
+            self.pump()
+            assert self.app.poll() is None and time.monotonic() < end, (self.app.poll(), self.text)
 
     def expect(self, word, timeout=5):
         try:
