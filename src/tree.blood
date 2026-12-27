@@ -149,6 +149,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
     let json = args.has("--json")
     if cmd == "stop" && actor == a.id { fail Fault { text: "a Thread cannot stop itself" } }
     if cmd == "budget" {
+        if args.has("--reset") { lift_budget(actor)? }
         let released = if args.has("--reset") { f.refill(a.id, false)? } else { 0u64 }
         let left = f.wakes_left(f.agent(a.id)?)
         let limit = f.wakes(a)

@@ -34,7 +34,7 @@ pub fn Chat.uncovered(chat: Chat) -> u64 {
 priv fn App.slash_commands(app: App) -> Vec<SlashCommand> {
     let c = app.chat.drafts.active
     if (c.purpose != "message" && c.purpose != "reply") || !c.receipt.is_empty() { return [] }
-    if app.frame.thread(app.chat.id) is .Some(t) { slash_commands(t,app.call.actor == HUMAN) } else { [] }
+    if app.frame.thread(app.chat.id) is .Some(t) { slash_commands(t) } else { [] }
 }
 
 /// Lay the list out in the rows above `end`.

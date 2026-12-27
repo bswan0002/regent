@@ -110,7 +110,7 @@ The code for every gap is on this branch. "Open" says what is still missing befo
 | M10, M11 | 13. Approvals that expire with their harness, and dialogs that a headless harness raises | 3758a9a8, 723de60c, 2c4351ba, 2f7d363b, e4fb54d3. `expiry_alone`, `expiry_busy`, `expiry_killed`, `expiry_stopped` | `live_picker.py expire claude` where `/bin/ps` runs. A typed approval expired on real Codex and OpenCode at 7ffb8f48 |
 | T4 | 14, 15. Allowing a call that is not fully shown, and items seen in passing | a9cd949a, 3f0d16f9, 8989d01a. `inbox_approvals`, `inbox_seen`, `chat_approval` | `inbox_approvals` on Linux |
 | T1 | 16, 17. Rex Program Status, side pane and details, header, new marks, cut off | 99a94926, c36c658c, 52962064, 7f56b623. `program_status`, `fleet_details`, `fleet`, `rex` | |
-| P7 | 18. What hooks may do | d122ed03. "a hook keeps main's limits" | |
+| P7 | 18. What hooks may do | d122ed03, then #977, which removed most of the limits. `hook_permissions`, `hook_budget` | |
 | M1, P2 | Fit review: an agent could not create from a Markdown role with `workspace:`, and that workspace was not recorded | f7b024aa. `workspace_scripts` | |
 | M3, M4 | Correctness review 1–4: an answer could go to the wrong Request, and an unread steer was lost | Claude 04738dde, pi cfd972bb, Codex 6d8deef6, OpenCode 9c4c1ca2, steers 1da114a3 and 0b298ba1. `claude_queue`, `claude_driver`, `pi_driver`, `codex_driver`, `opencode_driver` | The rest of 3, in the first row after 7ffb8f48 |
 | D3 | Correctness review 5, 10 and A–D: a command outlived its killed host, hosts retried forever once their store was gone, and a daemon could start or end beside its replacement | fd3c1871, 8bb2d3e8, a307834d, 08d272bb, d37732cb, 2f9d0f06. `lost_host`, `store_removed`, `store_replaced`, `emergency`. The reviewer's scripts for 5, 6 and 10 passed on 8bb2d3e8 when the integrator ran them | |
@@ -131,7 +131,7 @@ The code for every gap is on this branch. "Open" says what is still missing befo
 
 ## Deliberate differences
 
-Each is a choice of this version and not a gap, except the limits on agents in the next table, which Ben has not decided yet.
+Each is a choice of this version and not a gap.
 
 | Where | pinned main | This version |
 | --- | --- | --- |
@@ -147,13 +147,7 @@ Each is a choice of this version and not a gap, except the limits on agents in t
 | T4, Inbox groups | A blank line between groups when everything fits | No blank line |
 | H9, P11 | | After a channel server restarts, Regent does not send its message again by itself, and later messages wait behind it. `regent detach` recovers without a repeat. `doctor --fix` sends it again when there is no trace of it, so Claude can do that work twice, although Regent records one answer |
 
-These limits on agents are **provisional**. The lead of this work set them, and Ben has not decided. Everywhere else an agent can do what the human can.
-
-| An agent cannot | pinned main | What it can do here |
-| --- | --- | --- |
-| Pass its own `--workspace` command | Chooses with `--isolation` only | Use `--isolation`, or a role that has a `workspace` command |
-| Run `regent uninstall` | Has no such command | |
-| Open the config editor from the Fleet | Can | Edit the files with its own tools |
+Agents and hooks can do what the human can. [Callers](commands.md#callers) lists what still differs, and [design.md](design.md#who-is-calling) says why. Main refuses a hook more: it lists the commands that a hook may use.
 
 Main ships these, and this branch does not:
 

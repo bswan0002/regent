@@ -37,6 +37,27 @@ test "a turn's final text answers its request, once" {
     assert f.claim("a")?.is_empty()
 }
 
+test "a name that callers share does not let one cancel another's Request" {
+    let f = world(["a", "b", "c"])
+    let made = f.agent("b")?
+    made.creator = "c"
+    f.put_agent(made)
+    let id = promise(mut f, "a", "b", ["a"])?
+    for by in [HUMAN, "a", "c"] { assert f.may_cancel(f.message(id)?, by) }
+    for by in ["b", UNKNOWN, "hook:x"] { assert !f.may_cancel(f.message(id)?, by) }
+    let anon = f.message(ask(mut f, UNKNOWN, "b", false)?)?
+    assert !f.may_cancel(anon, UNKNOWN) && f.may_cancel(anon, HUMAN)
+    // Two hooks named x. The last pair is from a build that did not record the definition.
+    for (sent, now, may) in [("one", "one", true), ("one", "two", false), ("one", "", false), ("", "", false)] {
+        f.cause.source = sent.clone()
+        let m = f.message(ask(mut f, "hook:x", "b", false)?)?
+        f.cause.source = now.clone()
+        assert f.may_cancel(m, "hook:x") == may
+    }
+    let wait = f.message(f.post(Draft { from: "a", to: "b", body: "", category: "wait" })?)?
+    for by in ["c", UNKNOWN, "hook:x"] { assert f.may_cancel(wait, by) }
+}
+
 test "a request waits for what was sent while serving it" {
     let f = world(["a", "b"])
     let top = ask(mut f, HUMAN, "a", false)?

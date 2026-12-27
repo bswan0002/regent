@@ -1,22 +1,22 @@
 namespace regent
 
-priv fn listed(archived: bool, attached: bool, human: bool) -> Vec<SlashCommand> fails { Fault } {
+priv fn listed(archived: bool, attached: bool) -> Vec<SlashCommand> fails { Fault } {
     let f = Fleet {}
     f.put_agent(Agent { id: "a", name: "a", harness: "none", dir: "/" })
     let t = survey(f, true)?[0].clone()
     if archived { t.state = "archived" }
     if attached { t.mode = "attached" }
-    slash_commands(t, human)
+    slash_commands(t)
 }
 
 priv fn names(v: SlashView) -> str { std.text.join([c.name.clone() for c in v.items], " ") }
 
 priv fn Slash.press(mut s: Slash, text: str, code: u32) -> SlashAct fails { Fault } {
-    s.key(text, listed(false, false, true)?, code, 0, false)
+    s.key(text, listed(false, false)?, code, 0, false)
 }
 
 test "a leading slash lists the local commands and narrows by name, then alias" {
-    let all = listed(false, false, true)?
+    let all = listed(false, false)?
     let s = Slash {}
     assert names(s.view("/", all)) == "keys settings attach"
     assert s.view("/", all).runs.is_empty()
@@ -28,12 +28,11 @@ test "a leading slash lists the local commands and narrows by name, then alias" 
 }
 
 test "commands follow the Thread and who is speaking" {
-    assert names(Slash {}.view("/", listed(true, false, true)?)) == "keys settings"
-    assert names(Slash {}.view("/", listed(false, false, false)?)) == "keys attach"
-    assert listed(false, false, true)?[2].title == "Attach native TUI"
-    assert listed(false, true, true)?[2].title == "Focus native TUI"
+    assert names(Slash {}.view("/", listed(true, false)?)) == "keys settings"
+    assert listed(false, false)?[2].title == "Attach native TUI"
+    assert listed(false, true)?[2].title == "Focus native TUI"
     let s = Slash {}
-    assert !s.key("/attach", listed(true, false, true)?, terminal.KEY_ENTER, 0, false).used
+    assert !s.key("/attach", listed(true, false)?, terminal.KEY_ENTER, 0, false).used
 }
 
 test "anything but a whole local name is the harness's, and takes no key" {
@@ -41,7 +40,7 @@ test "anything but a whole local name is the harness's, and takes no key" {
         for code in [terminal.KEY_ENTER, terminal.KEY_TAB, terminal.KEY_ESCAPE, terminal.KEY_UP, terminal.KEY_DOWN] {
             let s = Slash {}
             assert !s.press(text, code)?.used
-            assert s.view(text, listed(false, false, true)?).items.is_empty()
+            assert s.view(text, listed(false, false)?).items.is_empty()
         }
     }
 }
@@ -67,7 +66,7 @@ test "Tab completes without running, and a whole name is left alone" {
 }
 
 test "a row the user moved to runs, until the draft changes" {
-    let all = listed(false, false, true)?
+    let all = listed(false, false)?
     let s = Slash {}
     assert s.press("/", terminal.KEY_UP)?.used
     assert s.view("/", all).index == 2 && s.view("/", all).runs == "attach"
@@ -87,7 +86,7 @@ test "a row the user moved to runs, until the draft changes" {
 }
 
 test "Esc closes the list until another slash, and an exact name still runs" {
-    let all = listed(false, false, true)?
+    let all = listed(false, false)?
     let s = Slash {}
     let _ = s.press("/ke", terminal.KEY_DOWN)?
     let act = s.press("/ke", terminal.KEY_ESCAPE)?
@@ -106,7 +105,7 @@ test "Esc closes the list until another slash, and an exact name still runs" {
 }
 
 test "a held or modified key neither runs nor completes" {
-    let all = listed(false, false, true)?
+    let all = listed(false, false)?
     let s = Slash {}
     assert !s.key("/keys", all, terminal.KEY_ENTER, 0, true).used
     let held = s.key("/ke", all, terminal.KEY_TAB, 0, true)

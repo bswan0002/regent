@@ -71,6 +71,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     if !recipients.contains(d.from) && (recipients.any { r => r != HUMAN }) { parent = "" }
     let m = Message {
         id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(), mentions: d.mentions.clone(),
+        hook: if d.from.starts_with("hook:") { f.cause.source.clone() } else { "" },
         parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
         batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait" || d.category == "notice" || d.category == "brief",
         category: if d.question { "question" } else { d.category.clone() }
@@ -657,6 +658,16 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     f.put_agent(a)
 }
 
+/// Anyone may end a command that `run` started. A Request is its sender's, a recipient's or its Thread's
+/// creator's. Unidentified agents share one name, so it proves nothing. Hooks can share one too, so a
+/// hook's Request is its definition's.
+pub fn Fleet.may_cancel(f: Fleet, m: Message, by: str) -> bool {
+    if by == HUMAN || m.category == "wait" { return true }
+    if by == UNKNOWN { return false }
+    if by.starts_with("hook:") { return m.from == by && m.hook == f.cause.source && !m.hook.is_empty() }
+    m.from == by || m.recipients.contains(by) || (f.agents.get_view(m.to) is .Some(t) && t.creator == by)
+}
+
 pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fault } {
     let m = f.message(id)?
     if !m.state.is_open() { return }
@@ -1001,7 +1012,6 @@ pub fn Fleet.pulse(mut f: Fleet, id: str, p: Pulse) -> Action fails { Fault } {
 }
 
 pub fn Fleet.decide(mut f: Fleet, key: str, op: str, reason: str, by: str) fails { Fault } {
-    if by.starts_with("hook:") { fail Fault { text: "hooks cannot answer approvals" } }
     for id in f.agents.keys_view().to_vec() {
         let a = f.agent(id)?
         for p in a.approvals.clone() {

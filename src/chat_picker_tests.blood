@@ -127,12 +127,21 @@ test "picker closes for one mark only, and opens for typing alone" {
     c.drafts.active.box.insert("rc")
     c.track("paste")
     assert c.search_want().query == "src"
-    // Agents, answers and cards can't select.
+    // Answers and cards can't select.
     c.drafts.active.purpose = "answer"
     assert c.search_want().thread.is_empty()
     c.drafts.active.purpose = "message"
+}
+
+test "an agent selects paths and waits for no skills" {
+    let c = picking()
     c.human = false
-    assert c.search_want().thread.is_empty()
+    c.type_text("see @src")
+    assert c.search_want().query == "src"
+    c.paths_found(SearchFound { thread: "t", query: "src", round: 1, items: [(Mention { kind: "directory", target: "src" }, "")] })
+    assert c.picker.status().1.is_empty()
+    assert c.pick_key(terminal.KEY_ENTER, 0, false)
+    assert c.drafts.active.box.current.mentions[0].target == "src"
 }
 
 test "picker says what failed and lets Enter close an empty list" {
