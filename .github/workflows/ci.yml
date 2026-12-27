@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       # What Blood fetched and compiled, which it stores by the hash of what went in. A branch saves it
       # at each push. A pull request starts from its branch's, or saves its own, which no branch can read.
-      # The build also keeps its store, so that it checks only what changed. The unit tests must not:
+      # The build also keeps its store there, so that it checks only what changed. The unit tests must not:
       # with a store, Blood repeats the result of a test instead of running it.
       - id: key
         run: |
@@ -38,26 +38,25 @@ jobs:
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: &blood |
-            ~/.cache/blood
-            ${{ matrix.part == 'e2e' && '.blood/store-main' || '' }}
+          path: ~/.cache/blood
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
           restore-keys: ${{ steps.key.outputs.key }}
       # Start from nothing after a restore that broke off, as Blood refuses half a store. A branch also
-      # does at 800 MB: its cache starts at 480, and a large change adds 20 to 80.
+      # does at 800 MB, as each save adds to the last.
       - run: |
-          size=$(du -scm ~/.cache/blood .blood/store-main 2> /dev/null | tail -n 1 | cut -f 1)
+          size=$(du -sm ~/.cache/blood 2> /dev/null | cut -f 1)
           if [ -z "${{ steps.cache.outputs.cache-matched-key }}" ] ||
             { [ "${{ github.event_name }}" = push ] && [ "$size" -ge 800 ]; }; then
-            rm -rf ~/.cache/blood .blood/store-main
+            rm -rf ~/.cache/blood
           fi
       - run: scripts/check.sh ${{ matrix.part }}
         env:
+          BLOOD_DB: ${{ matrix.part == 'e2e' && '/home/runner/.cache/blood/ci-store' || format('{0}/blood-store', runner.temp) }}
           E2E_JOBS: 24
       - if: github.event_name == 'push' || steps.cache.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: *blood
+          path: ~/.cache/blood
           key: ${{ steps.key.outputs.key }}${{ github.sha }}
 
   # What needs Node and no Regent. Every change runs it: it ends long before e2e, and a filter on paths

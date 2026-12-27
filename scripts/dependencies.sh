@@ -1,5 +1,5 @@
 #!/bin/sh
-# Blood 0.0.19's --frozen verifies cached provenance receipts. A clean runner
+# Blood's --frozen verifies cached provenance receipts. A clean runner
 # needs the ordinary fetch first. Never build with a rewritten lockfile.
 set -eu
 cd "$(dirname "$0")/.."
