@@ -15,7 +15,7 @@ Before any theory, find **one command that goes red on this bug**, and run it. I
 
 If the bug is intermittent, raise its rate: repeat it, add load, widen the window with a sleep. One failure in two is enough to work with, and one in a hundred is not.
 
-If you cannot get one, say what you tried and ask for what is missing, such as a log or access. Take copies of the owner's logs and state, read-only, and keep secrets and message text out of what you show.
+If you cannot get one, say what you tried and ask for the smallest thing that is missing, such as one log. The owner's state is private: read it only when you are allowed to, work on a copy, and keep secrets and message text out of what you show.
 
 ## 2. Shrink it
 
@@ -23,7 +23,7 @@ Remove one input, step or setting at a time and run the loop after each. Stop wh
 
 ## 3. Explain it
 
-Write three to five causes, most likely first, each with a prediction: "if X, then changing Y makes it pass". Test one prediction at a time. Use a debugger or a targeted log line with a tag that you can search for, such as `[dbg-7f]`. For something slow, measure a baseline first, then bisect.
+Write down the likely causes and not only the first one, each with a prediction: "if X, then changing Y makes it pass". Test one prediction at a time. Use a debugger or a targeted log line with a tag that you can search for, such as `[dbg-7f]`. For something slow, measure a baseline first, then bisect.
 
 ## 4. Fix it
 

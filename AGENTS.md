@@ -26,7 +26,8 @@ This Mac also runs its owner's agents, sessions and Regent.
 - Load the `blood` skill before you write Blood. It is Blood's own, copied for the version in `.blood-version`; update the two together. Paths it names outside its folder, such as `compiler/`, are in Blood's repository at that tag.
 - `src/prompt.blood` holds every word that agents read. Try a change to it on a real harness.
 - Before you edit `docs/user`, read [docs/user/CONTRIBUTING.md](docs/user/CONTRIBUTING.md).
-- When a change is ready, follow the `deliver` skill. It covers review, landing and cleanup.
+- When a change is ready, follow the `deliver` skill. It covers review and landing.
+- Clean up without being asked. Stop the processes that you started and delete your scratch directories. When a Thread that you created has reported and you need nothing more from it, run `regent archive ID --if-idle`, which also removes its worktree if that is clean. First move what explains an open failure, such as a log, out of the worktree and scratch, and say where it is: Git counts a worktree with ignored files as clean.
 
 ## Prior art
 

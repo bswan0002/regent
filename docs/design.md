@@ -1,6 +1,6 @@
 # Design
 
-What the code cannot say by itself: why it is shaped like this. Nothing here is binding. Change a decision and its paragraph together.
+What the code cannot say by itself: why it is shaped like this. Nothing here is binding, and a change need not add to it. Fix or delete a paragraph that is no longer true.
 
 [configuration.md](configuration.md) lists the settings. [parity.md](parity.md) records what has been verified and what has not. A description here is not evidence that a harness behaves this way.
 

@@ -20,4 +20,4 @@ Load `codebase-design` for the words and rules. Name things as docs/glossary.md 
 
 3. **Propose, best first.** For each candidate: the files, the friction with one real example, what moves behind which interface, which tests go away, and how sure you are (strong, worth exploring, speculative). Show the calls before and after as a small sketch when it says more than prose. End with the one that you would do first. Finding nothing worth doing is a good answer.
 
-4. **Stop and ask** which one to explore. Settle that one with `grilling`, and build it as an ordinary change. If the reason against a candidate would surprise the next reader, put it in docs/design.md or beside the code.
+4. **Stop.** If you were asked only for a survey, that is your answer. Otherwise ask which one to explore, and settle it with `grilling`. Build it only when the user says so. If the reason against a candidate would surprise the next reader, put it in docs/design.md or beside the code.

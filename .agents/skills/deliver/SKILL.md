@@ -11,17 +11,14 @@ A task may say to stop at an open pull request. Leave it open too when the chang
    - **Correctness**: can it lose, repeat or misattribute a message, leave a process behind, or hurt the user's machine? Try to break it.
    - **Design & Fit**: does it do what was asked and no more? Are its modules deep, its decisions in one place, its tests at the seam, its words the glossary's? What could be deleted?
 
-   In Regent, that is one `regent_create` with two targets. End your turn, and one wake brings both Replies.
+   In Regent, that is one `regent_create` with two targets. End your turn, and one wake brings both Replies. Both axes need a finished review: replace a reviewer that failed or was cancelled.
 
-3. **Resolve every finding** with evidence. Reproduce it, then fix it, or say in the pull request why it stays. Fix what takes minutes and list the rest as left open. When a fix changes the design, ask the reviewer of that axis to look again.
+3. **Resolve every finding** with evidence. Reproduce it, then fix it, or say in the pull request why it stays. Fix what takes minutes and list the rest as left open. Then have the reviewer of that axis check the fixes, unless they change only wording.
 
-4. **Check the final commit.** The required `Check` on GitHub covers Linux only. Run all of `scripts/check.sh` once on a Mac, at the exact commit that will land, and put the commit and the result in the pull request. That result stands for that commit: nobody runs it again. A new commit needs a new run, so finish every fix first.
+4. **Check the final commit.** The required `Check` on GitHub covers Linux only. Run all of `scripts/check.sh` once on a Mac, at the exact commit that will land, and put the commit and the result in the pull request. The worktree is clean and its `HEAD` is the head of the pull request. That result stands for that commit: nobody runs it again. A new commit needs a new run, so finish every fix first.
 
-5. **Land.** Hand `scripts/land.sh PR` to `regent_wait`, or `regent run -- scripts/land.sh PR` in a shell, and end your turn. It merges only the commit whose checks passed. When it fails, read why, fix, and run it again. After three failures, stop and report.
+5. **Land.** Compare `gh pr view PR --json headRefOid` with the commit that you ran on the Mac. If they differ, go back to step 2 for what is new. Then hand `scripts/land.sh PR` to `regent_wait` and end your turn. Outside a Regent Thread, run it in the foreground. It merges only the commit whose checks passed. When it fails, read why. A fix is a new commit, so it goes back through steps 3 and 4. After three failures, stop and report.
 
-6. **Clean up** without being asked.
-   - You: stop the processes that you started, by the pids that you recorded, delete your scratch directories, and archive your idle reviewers.
-   - Whoever started you, after your report: archive your Thread with `regent archive NAME --if-idle`. That also removes its worktree when nothing would be lost.
-   - Keep what explains a failure that is still open, such as a log or a scratch home, and say where it is.
+6. **Clean up** as AGENTS.md says: your processes, your scratch directories and your reviewers. Whoever started you archives your Thread.
 
 7. **Report** on the first line `merged SHA`, `open URL`, or `stuck: why`. Then the pull request, what changed, what you checked, and what was left open.

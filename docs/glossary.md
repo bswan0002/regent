@@ -200,7 +200,9 @@ The part of Regent that starts one kind of harness and talks to it.
 
 ### Adapter
 
-A small program that Regent loads where a harness needs its own language, such as `adapters/pi.ts`.
+What Regent loads into a harness to deliver messages and offer its tools there: an MCP server, a plugin or an extension.
+
+*Not*: driver, which is on Regent's side.
 
 ### Launch token
 
