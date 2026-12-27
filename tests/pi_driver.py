@@ -65,6 +65,9 @@ def peer():
             said = message("assistant", "pi heard " + text, stopReason="toolUse")
             said["content"].append(dict(type="toolCall", id="t1", name="bash", arguments=dict(command="SECRET_ARGUMENT")))
             emit(type="message_end", message=said)
+            for call, wrong in [("good", False), ("bad", True)] if "TOOLS" in text else []:
+                emit(type="tool_execution_start", toolCallId=call, toolName="bash", args=dict(command="ls"))
+                emit(type="tool_execution_end", toolCallId=call, toolName="bash", isError=wrong)
             emit(type="message_end", message=dict(role="assistant", content=[], stopReason="stop"))
         state.update(running=False)
         emit(type="agent_settled", aborted=state["abort"])
@@ -189,6 +192,11 @@ for body, names, path in (("Use @review here", ["review"], "/s/review"), ("@revi
 done(select("@review unlisted", "review"))
 assert calls()[-1]["message"].startswith("[regent ")
 (home / "no-list").unlink()
+
+# A tool that failed is on record as such.
+done(run("send", "pilot", "TOOLS", "--ask"))
+ends = [(row["source"], row["text"]) for row in json.loads(run("history", "pilot", "--json"))["rows"] if row["event"] == "tool-end"]
+assert ends == [("good", "tool complete"), ("bad", "tool failed")], ends
 
 # A steered skill is read into the running turn, and the empty closing message keeps the answer.
 hold = run("send", "pilot", "HOLD", "--ask")

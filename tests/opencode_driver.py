@@ -135,6 +135,12 @@ class Double:
             for ask in asks:
                 self.emit("permission.replied", requestID=ask, reply=self.reply["decision"])
             self.say(self.reply["decision"])
+        elif word == "TOOLS":
+            for call, how in (("good", "success"), ("bad", "failed")):
+                self.emit("session.tool.input.started", id=call, name="shell")
+                self.emit("session.tool.called", id=call, input=dict(command="ls"))
+                self.emit("session.tool." + how, id=call)
+            self.say("ran both")
         elif word == "FORM":
             self.answered.clear()
             self.emit("form.created", form=dict(id=self.next_id("frm"), sessionID=self.sid, title="Questions",
@@ -484,7 +490,14 @@ def model(b):
     assert b.log("model")[-1] == dict(providerID="loop", id="first"), b.log("model")
 
 
-CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, subagent, tui, form, skills, background, environment, model]
+def tools(b):
+    """A tool that failed is on record as such."""
+    b.answer(b.ask("TOOLS"))
+    ends = [(e["source"], e["text"]) for e in read("history", b.name)["rows"] if e["event"] == "tool-end"]
+    assert ends == [("good", "shell"), ("bad", "tool failed")], ends
+
+
+CASES = [overlap, cut_short, withdrawn, denied, unsure, twins, subagent, tui, form, skills, background, environment, model, tools]
 
 
 def main():

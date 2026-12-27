@@ -53,6 +53,9 @@ pub struct Chat {
     pub input: Vec<ChatLine> = []
     pub input_top: u64 = 0
     pub input_row: u64 = 0
+    /// The first row below the draft, and the first row of the conversation.
+    pub input_end: u64 = 0
+    pub log_row: u64 = 0
     pub shown: u64 = 0
     pub paging: bool = false
     pub mouse: bool = true

@@ -1,5 +1,8 @@
 namespace regent
 
+/// What a driver sends as the text of a `tool-end` when the call failed.
+pub const TOOL_FAILED: str = "tool failed"
+
 // The first of these that a call has says best what it does.
 const TELLING: [str; 17] = [
     "description", "command", "file_path", "notebook_path", "path", "pattern", "query", "url", "skill",
@@ -118,6 +121,14 @@ priv fn relative_to(text: str, dir: str) -> str {
     out
 }
 
+/// Whether this is a JSON object, or the start of one, and not a shell's `{ ls; }`.
+pub fn is_object(text: str) -> bool {
+    let said = text.trim()
+    if !said.starts_with("{") { return false }
+    let rest = said[1..].trim()
+    rest.is_empty() || rest.starts_with("\"") || rest.starts_with("}")
+}
+
 /// A tool call on one line for a person: the tool, and what it does or works on. Never raw JSON.
 pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
     let name = tool.clone()
@@ -128,7 +139,7 @@ pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
         if !name.starts_with(server) { name = "$server $name" }
     }
     let what = ""
-    if !input.trim().starts_with("{") { what = telling_line(input) }
+    if !is_object(input) { what = telling_line(input) }
     else {
         for key in TELLING {
             if input_text(input,key) is .Some((text,whole)) {
@@ -139,4 +150,38 @@ pub fn tool_call(tool: str, input: str, dir: str) -> (str,str) {
         }
     }
     (name,relative_to(what,dir))
+}
+
+/// The Message that a call of one of Regent's own tools sends, as far as its input still says.
+pub struct SentMessage {
+    pub kind: str
+    pub to: str = ""
+    pub body: str
+    pub whole: bool
+}
+
+pub fn sent_by(tool: str, input: str) -> Option<SentMessage> {
+    let (kind,key) = if tool.ends_with("regent_send") { ("note","body") } else if tool.ends_with("regent_ask") { ("question","question") }
+        else if tool.ends_with("regent_answer") { ("reply","answer") } else { return .None }
+    let .Some((body,whole)) = input_text(input,key) else { return .None }
+    let to = if input_text(input,"to") is .Some((text,true)) { text } else { "" }
+    .Some(SentMessage { kind, to, body, whole })
+}
+
+/// Whether `e` is that Message, sent from a Thread of `project`. Another project's Thread is named
+/// `project:name`, and the frame may no longer have a Thread that is gone.
+pub fn SentMessage.is(s: SentMessage, e: Entry, f: FleetFrame, project: str) -> bool {
+    if e.detail != s.kind { return false }
+    if !s.to.is_empty() && s.to != e.source {
+        if e.source == HUMAN || s.to == "human" { return e.source == HUMAN && s.to == "human" && s.says(e.text) }
+        else if f.thread(e.source) is .Some(t) {
+            let to = if s.to.contains(":") { s.to.clone() } else { "$project:${s.to}" }
+            if to != "${t.project}:${t.name}" { return false }
+        }
+    }
+    s.says(e.text)
+}
+
+priv fn SentMessage.says(s: SentMessage, text: str) -> bool {
+    if s.whole { text.trim() == s.body.trim() } else { !s.body.is_empty() && text.starts_with(s.body) }
 }

@@ -1,6 +1,6 @@
 // SDK test double. Uses the same host and socket as the real SDK, including its
 // asynchronous input stream, interrupts, and canUseTool callback.
-import { appendFileSync, existsSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { spawn } from "node:child_process"
 
 export function query({ prompt, options }) {
@@ -77,6 +77,21 @@ export function query({ prompt, options }) {
         finish(result.behavior + " " + (result.message || ""))
         continue
       }
+      // Plays the steps in `calls`: text, and tools that succeed, fail or stay open. `finish-calls` ends it.
+      if (text.includes("scripted fixture")) {
+        let n = 0
+        for (const step of JSON.parse(readFileSync(home + "/calls", "utf8"))) {
+          const id = "call-" + n++
+          const part = step.tool ? { type: "tool_use", name: step.tool, id, input: step.input || {} } : { type: "text", text: step.text }
+          emit({ type: "assistant", message: { content: [part] } })
+          if (step.sh) await new Promise(resolve => spawn("/bin/sh", ["-c", step.sh], { env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, stdio: "ignore" }).on("exit", resolve))
+          if (step.tool && !step.open) emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !!step.error }] } })
+        }
+        while (!closed && !existsSync(home + "/finish-calls")) await new Promise(resolve => setTimeout(resolve, 30))
+        if (closed) break
+        finish("calls finished")
+        continue
+      }
       if (text.includes("sh: die")) { finish("model refused", true); continue }
       const code = text.split("\n").filter(line => line.startsWith("sh: ")).map(line => line.slice(4)).join("\n")
       if (!code) { finish("heard: " + text.replaceAll("\n", " ")); continue }
@@ -98,6 +113,7 @@ export function query({ prompt, options }) {
     async *[Symbol.asyncIterator]() {
       while (!closed) {
         if (!queue.length) await new Promise(resolve => { pending = resolve })
+        pending = undefined
         while (queue.length) yield queue.shift()
       }
     },

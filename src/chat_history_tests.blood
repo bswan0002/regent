@@ -19,3 +19,115 @@ test "a tool shows once however its harness names it, and a repeated tool shows 
     let shown = ["${e.event} ${e.source} ${e.text}" for e in log.merged()]
     assert shown == ["tool c0 command", "tool c1 commandExecution", "tool c2 command", "text  Done."]
 }
+
+priv fn drawn(log: ChatHistory) -> Vec<str> { [line.text.clone() for line in log.lines] }
+
+test "a Message that a tool sent shows once, and a tool that failed says so" {
+    let send = "{\"to\":\"b\",\"body\":\"hello\"}"
+    // The tool can be on record before the Message it sent, or after it.
+    let log = ChatHistory { follow: true }
+    log.rows = [
+        entry("out", "b", "hello", 1, "queued"), entry("tool", "c1", "mcp__regent__regent_send", 2, ""), entry("tool-end", "c1", "tool complete", 3, ""),
+        entry("tool", "c2", "mcp__regent__regent_send", 4, ""), entry("out", "b", "hello", 5, "queued"),
+        entry("tool", "c3", "mcp__regent__regent_send", 6, ""), entry("tool-end", "c3", TOOL_FAILED, 7, ""),
+        entry("tool", "c4", "Bash", 8, ""),
+    ]
+    for i in 0..log.rows.len() {
+        log.rows[i].seq = i+1
+        if log.rows[i].event == "tool" { log.rows[i].detail = send.clone() }
+        if log.rows[i].event == "out" { log.rows[i].detail = "note" }
+    }
+    log.rows[7].detail = "{\"command\":\"ls\"}"
+    log.layout(FleetFrame {},thread_row("a","","working"),60,20)
+    assert drawn(log) == ["a  → b  queued", "hello", "", "a  → b  queued", "hello", "", "  ↳ regent_send  b  ✗ failed", "  ↳ Bash  ls  ◌ running"]
+    // Nothing runs once the turn has ended.
+    let end = entry("turn", "", "", 9, "interrupted")
+    end.seq = 9
+    log.rows.push(end)
+    log.dirty = true
+    log.layout(FleetFrame {},thread_row("a","","idle"),60,20)
+    assert drawn(log).slice(7,9) == ["  ↳ Bash  ls", "· Turn interrupted"]
+}
+
+test "a reader keeps their place on a blank row, and a narrow row keeps its mark" {
+    let log = ChatHistory {}
+    log.rows = [entry("user", "", "one\ntwo", 1, ""), entry("user", "", "three", 2, ""), entry("tool", "c", "Bash", 3, ""), entry("tool-end", "c", TOOL_FAILED, 4, "")]
+    for i in 0..log.rows.len() { log.rows[i].seq = i+1 }
+    log.rows[2].detail = "{\"description\":\"A long account of what this does\"}"
+    let t = thread_row("a","","idle")
+    log.layout(FleetFrame {},t,40,2)
+    assert drawn(log) == ["┃ You", "┃ one", "┃ two", "", "┃ You", "┃ three", "", "  ↳ Bash  A long account of w…  ✗ failed"]
+    log.follow = false
+    for top in 0..6u64 {
+        log.top = top
+        log.dirty = true
+        log.layout(FleetFrame {},t,40,2)
+        assert log.top == top
+    }
+}
+
+priv fn log_of(rows: Vec<Entry>) -> ChatHistory {
+    let log = ChatHistory {}
+    for i in 0..rows.len() {
+        let e = rows[i].clone()
+        e.seq = i+1
+        if e.event == "out" { e.detail = "note" }
+        log.rows.push(e)
+    }
+    log
+}
+
+test "a failed send stays in sight whatever was sent with the same words" {
+    let log = log_of([
+        entry("tool", "c1", "mcp__regent__regent_send", 1, ""), entry("tool-end", "c1", TOOL_FAILED, 2, ""),
+        entry("tool", "c2", "mcp__regent__regent_send", 3, ""), entry("out", "b", "OK", 4, "queued"), entry("tool-end", "c2", "tool complete", 5, ""),
+        entry("tool", "c3", "mcp__regent__regent_send", 6, ""), entry("out", "b", "OK", 7, "queued"), entry("tool-end", "c3", "tool complete", 8, ""),
+    ])
+    for i in [0u64,2] { log.rows[i].detail = "{\"to\":\"b\",\"body\":\"OK\"}" }
+    log.rows[5].detail = "{\"to\":\"c\",\"body\":\"OK\"}"
+    log.layout(FleetFrame { rows: [thread_row("b","","idle")] },thread_row("a","","idle"),60,20)
+    assert drawn(log) == ["  ↳ regent_send  b  ✗ failed", "", "a  → b  queued", "OK", "", "  ↳ regent_send  c  ✓", "", "a  → b  queued", "OK"]
+}
+
+test "no row is wider than the pane, and a failure shows at any width" {
+    let log = log_of([
+        entry("tool", "c", "mcp__github__create_pull_request_with_reviewers", 1, ""), entry("tool-end", "c", TOOL_FAILED, 2, ""),
+        entry("approval", "", "nobody answered before the harness gave up on it", 3, "expired"),
+        entry("out", "a-thread-with-a-long-name", "hello", 4, "queued"), entry("in", "sender", "hello", 5, "failed"), entry("in", "sender", "hello", 7, "cancelled"),
+        entry("out", HUMAN, "hello", 6, "done"),
+    ])
+    log.rows[4].detail = "request"
+    log.rows[4].message = "m1234"
+    for width in 12..70u64 {
+        log.layout(FleetFrame {},thread_row("a","","idle"),width,20)
+        for line in log.lines { assert text_cols(line.text) <= width }
+        if width >= 24 { assert drawn(log).any { s => s.starts_with("┃ sender") && s.contains("failed") } && drawn(log).any { s => s.starts_with("a  → You") } }
+        assert log.lines[0].text.ends_with(if width < 20 { "✗" } else { "✗ failed" })
+    }
+}
+
+test "a reader stays put while a Message moves on and events wrap" {
+    let log = log_of([
+        entry("out", "b", "one\ntwo\nthree", 1, "queued"), entry("approval", "", "nobody answered before the harness gave up on it", 2, "expired"),
+        entry("user", "", "end", 3, ""),
+    ])
+    let t = thread_row("a","","idle")
+    log.layout(FleetFrame {},t,24,2)
+    log.follow = false
+    for top in 0..offset(log.lines.len(),2)+1 {
+        for state in ["done","queued"] {
+            log.top = top
+            log.rows[0].status = state.clone()
+            log.dirty = true
+            log.layout(FleetFrame {},t,24,2)
+            assert log.top == top
+        }
+    }
+}
+
+test "the latest Message shows after a very long history" {
+    let long = "x\n".repeat(15200)
+    let log = log_of([entry("user", "", long, 1, ""), entry("user", "", long, 2, ""), entry("user", "", "latest", 3, "")])
+    log.layout(FleetFrame {},thread_row("a","","idle"),60,20)
+    assert log.lines[log.lines.len()-1].text == "┃ latest"
+}

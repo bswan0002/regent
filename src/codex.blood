@@ -515,7 +515,9 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
                     let _ = link.send("tool", key, name, clip(summary, 2048))?
                 } else {
                     let _ = x.files.remove(key)
-                    let _ = link.send("tool-end", key, name, clip(raw_json(item)?, 2048))?
+                    let status = item.str_or("status", "")?
+                    // A declined command never ran.
+                    let _ = link.send("tool-end", key, if status == "failed" || status == "declined" { TOOL_FAILED } else { name }, clip(raw_json(item)?, 2048))?
                 }
             }
         }

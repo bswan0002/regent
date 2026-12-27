@@ -15,6 +15,8 @@ pub struct ChatHistory {
     pub height: u64 = 1
     pub width: u64 = 0
     pub follow: bool = true
+    /// The time of day of each entry, by its stored time.
+    pub clocks: Map<u64,str> = Map.new()
 }
 
 pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status, now: u64, previous: bool) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
@@ -31,6 +33,7 @@ pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status,
     if previous || log.rows.is_empty() { log.older = page.more }
     if !page.rows.is_empty() {
         log.dirty = true
+        log.stamp(page.rows)
         if previous {
             let rows = page.rows.clone()
             for e in log.rows { rows.push(e.clone()) }
@@ -57,6 +60,7 @@ pub fn ChatHistory.fetch(mut log: ChatHistory, home: str, call: Call, t: Status,
     native = if previous { log.saved.preceded(native) } else { log.saved.refreshed(native, log.loaded) }
     if previous { log.loaded = true }
     if std.json.encode(native) != std.json.encode(log.saved) { log.dirty = true }
+    log.stamp(native.rows)
     log.saved = native
 }
 
@@ -87,33 +91,96 @@ priv fn ChatHistory.restore_anchor(mut log: ChatHistory, key: str, column: u64) 
     log.top = std.num.min(log.top,offset(log.lines.len(),log.height))
 }
 
-priv fn ChatHistory.block(mut log: ChatHistory, key: str, title: str, body: str, role: str, markdown: bool, receipt: str) {
-    let bar = role == "human" || role == "agent"
-    let mark = if bar && log.width >= 5 { "┃ " } else if role == "muted" && log.width >= 5 { "  " } else { "" }
-    if !title.is_empty() {
-        log.lines.push(ChatLine { key: key.clone(), text: "$mark$title", role: role.clone() })
-    }
-    if body.is_empty() { return }
-    let indent = text_cols(mark)
-    let available = std.num.max(1u64,offset(log.width,indent))
-    let column = 1u64
-    for part in chat_blocks(body, available, markdown) {
-        let line = part.clone()
-        line.key = key.clone()
-        line.offset = column
-        line.receipt = receipt.clone()
-        column += line.text.len()+1
-        if line.role.is_empty() && role == "muted" { line.role = role.clone() }
-        if !mark.is_empty() {
-            for i in 0..line.spans.len() { line.spans[i].start += mark.len(); line.spans[i].end += mark.len() }
-            if bar { line.spans.push(InkSpan { start: 0, end: mark.len(), role: role.clone() }) }
-            line.spans.sort_by_key { s => s.start }
-            line.text = "$mark${line.text}"
-        }
+/// As a clock on the wall says it, such as 3:42 PM.
+priv fn clock(ms: u64) -> str needs { std.sys.Clock } {
+    let t = local_time(ms)
+    if t.len() != 19 { return "" }
+    let hour = std.num.parse_u64(t[11..13]) ?? 0
+    "${if hour%12 == 0 { 12 } else { hour%12 }}${t[13..16]} ${if hour < 12 { "AM" } else { "PM" }}"
+}
+
+priv fn ChatHistory.stamp(mut log: ChatHistory, rows: [Entry]) needs { std.sys.Clock } {
+    for e in rows { if e.at != 0 && !log.clocks.contains(e.at) { log.clocks.insert(e.at,clock(e.at)) } }
+}
+
+/// Part one entry from the next. The blank row belongs to the entry above it, so a reader stopped on
+/// it stays there.
+priv fn ChatHistory.gap(mut log: ChatHistory) {
+    if log.lines.is_empty() || log.lines[log.lines.len()-1].text.is_empty() { return }
+    let last = log.lines[log.lines.len()-1]
+    // A title changes its length as its Message goes on, so it does not count.
+    let at = if last.offset == 0 { 1 } else { last.offset+last.text.len()+1 }
+    log.lines.push(ChatLine { key: last.key.clone(), offset: at })
+}
+
+/// Who speaks, and in passing what it is and when. The usual end of a Message goes without saying.
+priv fn ChatHistory.title(log: ChatHistory, who: str, role: str, about: str, state: str, at: u64) -> ChatLine {
+    let line = ChatLine {}
+    let said = if state == "done" || state == "read" || state == "sent" || state.is_empty() { "" } else { "  $state" }
+    let width = offset(log.width,if role != "speaker" && log.width >= 24 { 2 } else { 0 })
+    line.rich(ui.tokens.fit(who,std.num.max(1u64,offset(width,text_cols(said))),.Right),"$role bold","")
+    let room = offset(width,text_cols(line.text)+text_cols(said)+2)
+    if !about.is_empty() && room >= 4 { line.rich("  ${ui.tokens.fit(about,room,.Right)}","muted","") }
+    let shade = match state { "failed" => "err", "cancelled" | "interrupted" | "crashed" | "unknown" | "unread" | "dropped" => "warn", _ => "muted" }
+    line.rich(said,shade,"")
+    let time = log.clocks.lookup(at) ?? ""
+    if !time.is_empty() && text_cols(line.text)+text_cols(time)+2 <= width { line.rich("  $time","muted","") }
+    line
+}
+
+/// Something said. A bar tells what was sent to the Thread from its own words, even without colour.
+priv fn ChatHistory.block(mut log: ChatHistory, key: str, title: ChatLine, body: str, role: str, markdown: bool, receipt: str) {
+    let mark = if role != "speaker" && log.width >= 24 { "┃ " } else { "" }
+    log.gap()
+    let parts: Vec<ChatLine> = [title.clone()]
+    if !body.is_empty() { for part in chat_blocks(body,std.num.max(1u64,offset(log.width,text_cols(mark))),markdown) { parts.push(part.clone()) } }
+    let column = 0u64
+    for i in 0..parts.len() {
+        let line = ChatLine { key: key.clone(), offset: column, role: parts[i].role.clone() }
+        if i > 0 { line.receipt = receipt.clone() }
+        line.rich(mark,role,"")
+        line.skip = line.text.len()+parts[i].skip
+        line.join(parts[i],"")
+        column += if i == 0 { 1 } else { parts[i].text.len()+1 }
         log.lines.push(line)
-        if log.lines.len() >= 30000 { break }
     }
 }
+
+/// Something that happened. Rows of this kind stand together, apart from what was said.
+priv fn ChatHistory.event(mut log: ChatHistory, key: str, rows: [ChatLine], quiet: bool) {
+    if !quiet { log.gap() }
+    let column = 0u64
+    for r in rows {
+        let row = r.clone()
+        row.key = key.clone()
+        row.offset = column
+        column += r.text.len()+1
+        log.lines.push(row)
+    }
+}
+
+/// One row. What the call does is cut first, then its name, and never how it ended.
+priv fn ChatHistory.call_row(log: ChatHistory, e: Entry, dir: str, end: str) -> ChatLine {
+    let line = ChatLine {}
+    let (name,what) = tool_call(e.text,if e.status == "native" { "" } else { e.detail.clone() },dir)
+    line.rich(if log.width >= 24 { "  ↳ " } else { "↳ " },"muted","")
+    let words = log.width >= 20
+    let mark = match end {
+        "done" => "  ✓"
+        "failed" => if words { "  ✗ failed" } else { "  ✗" }
+        "running" => if words { "  ◌ running" } else { "  ◌" }
+        _ => ""
+    }
+    let most = std.num.max(1u64,offset(log.width,text_cols(line.text)+text_cols(mark)))
+    line.rich(ui.tokens.fit(terminal.sanitize(name),most,.Middle),if end == "failed" { "err" } else { "" },"")
+    let room = offset(log.width,text_cols(line.text)+text_cols(mark)+2)
+    if !what.is_empty() && room >= 8 { line.rich("  ${ui.tokens.fit(terminal.sanitize(what),room,.Right)}","muted","") }
+    line.rich(mark,match end { "done" => "ok", "failed" => "err", _ => "info" },"")
+    line
+}
+
+/// A Request or a question can be named in an answer. A note cannot.
+priv fn about_mail(e: Entry) -> str { if e.detail == "note" { "" } else { "${e.detail} ${e.message}" } }
 
 priv fn echo_kind(e: Entry) -> str {
     if e.event == "turn" && e.status == "done" { "text" } else { e.event.clone() }
@@ -158,47 +225,73 @@ pub fn ChatHistory.layout(mut log: ChatHistory, f: FleetFrame, t: Status, width:
     let receipts: Map<str,str> = Map.new()
     let replies: Map<str,str> = Map.new()
     let completed: Map<str,str> = Map.new()
+    let ends: Map<str,bool> = Map.new()
+    let sent: Vec<Entry> = []
+    let ended = 0u64
     for e in log.rows {
         if e.event == "delivery" || e.event == "receipt" { receipts.insert(e.message.clone(), e.status.clone()) }
+        if e.event == "out" { sent.push(e.clone()) }
         if e.event == "out" && e.detail == "reply" { replies.insert(e.message.split(".")[0].clone(), e.text.clone()) }
         if e.event == "turn" && e.status == "done" { completed.insert(e.message.clone(), e.text.clone()) }
+        if e.event == "turn" && e.status != "started" { ended = e.seq }
+        if e.event == "tool-end" { ends.insert(e.source.clone(), e.text != TOOL_FAILED) }
     }
+    let busy = t.turn_state == "working" || t.turn_state == "approval"
     let last_body = ""
+    let quiet = false
     for e in log.merged() {
         let tag = if e.status == "native" { "native/${e.source}/${hash_text(e.text)}" } else { "seq/${e.seq}" }
         let sender = if e.source == HUMAN { "You" } else { f.name(e.source) }
         let state = receipts.lookup(e.message) ?? e.status
+        let before = log.lines.len()
+        let line = ChatLine {}
         match e.event {
             "in" => {
-                let person = e.source == HUMAN
-                let receipt = if state.is_empty() { "" } else { "   $state" }
-                log.block(tag, "$sender  ${e.detail} ${e.message}$receipt", e.text, if person { "human" } else { "agent" }, !person, "")
+                let role = if e.source == HUMAN { "human" } else { "agent" }
+                log.block(tag, log.title(sender, role, about_mail(e), state, e.at), e.text, role, role == "agent", "")
             }
             "out" => {
                 let read = if e.source == HUMAN && e.detail != "request" && e.detail != "question" && state != "done" { e.message.clone() } else { "" }
-                let title = if e.detail == "reply" { "${t.name}   Reply to $sender" } else { "${t.name} → $sender   ${e.detail}" }
-                log.block(tag, "$title   $state", e.text, "speaker", true, read)
+                let about = if e.detail == "reply" { "Reply to $sender" } else { "→ $sender  ${about_mail(e)}".trim().clone() }
+                log.block(tag, log.title(t.name, "speaker", about, state, e.at), e.text, "speaker", true, read)
             }
             "turn" => {
                 if e.status == "started" { last_body = ""; continue }
                 if e.status == "done" && ((replies.lookup(e.message) ?? "") == e.text || last_body == e.text) { continue }
-                if !e.text.is_empty() { log.block(tag, "${t.name}  ${e.status}", e.text, "speaker", true, "") }
-                else if e.status != "done" { log.block(tag, e.status, "", "muted", false, "") }
+                if !e.text.is_empty() { log.block(tag, log.title(t.name, "speaker", "", e.status, e.at), e.text, "speaker", true, "") }
+                else if e.status != "done" { line.rich("· Turn ${e.status}", if e.status == "failed" { "err" } else { "warn" }, "") }
             }
             "text" => {
                 if e.status != "native" && !e.message.is_empty() && (completed.lookup(e.message) ?? "") == e.text && (replies.lookup(e.message) ?? "") == e.text { continue }
-                log.block(tag, t.name, e.text, "speaker", true, "")
+                log.block(tag, log.title(t.name, "speaker", "", "", e.at), e.text, "speaker", true, "")
                 last_body = e.text.clone()
             }
-            "user" => log.block(tag, "You", e.text, "human", false, "")
-            "tool" => log.block(tag, "↳ ${e.text}", if e.status == "native" { "" } else { clip(e.detail,1024) }, "muted", false, "")
-            "compaction" | "compact" => log.block(tag, "Context compacted", "", "muted", false, "")
-            "approval" => log.block(tag, "${e.detail}   ${e.status}", e.text, "muted", false, "")
-            "notice" | "activity" | "recovered" | "settings" | "dropped" => log.block(tag, "${e.event} ${e.status}", e.text, "muted", false, "")
+            "user" => log.block(tag, log.title("You", "human", "", "", e.at), e.text, "human", false, "")
+            "tool" => {
+                let end = if ends.lookup(e.source) is .Some(ok) { if ok { "done" } else { "failed" } }
+                    else if busy && e.seq > ended && e.status != "native" { "running" } else { "" }
+                // The Message it sent has a row of its own, which can come before this one.
+                if end != "failed" && sent_by(e.text, e.detail) is .Some(said) {
+                    let at = sent.len()
+                    for i in 0..sent.len() { if said.is(sent[i], f, t.project) { at = i; break } }
+                    if at < sent.len() { sent = [sent[i].clone() for i in 0..sent.len() if i != at]; continue }
+                }
+                line = log.call_row(e, t.dir, end)
+            }
+            "compaction" | "compact" => line.rich("· Context compacted", "muted", "")
+            "approval" => line.rich("· ${e.detail}  ${e.status}${if e.text.is_empty() { "" } else { "  ${e.text}" }}", if e.status == "expired" { "warn" } else { "muted" }, "")
+            "activity" => line.rich("· ${e.text}", "muted", "")
+            "notice" | "recovered" | "settings" | "dropped" => line.rich("· ${std.text.join([part.clone() for part in [e.event.clone(),e.status.clone(),e.text.clone()] if !part.is_empty()], "  ")}", "muted", "")
             _ => ()
         }
+        if !line.text.is_empty() {
+            let rows: Vec<ChatLine> = []
+            if e.event == "tool" { rows.push(line) } else { wrap_rich(mut rows, line, log.width, Lead { rest: "  " }) }
+            log.event(tag, rows, quiet)
+            quiet = true
+        } else if log.lines.len() > before { quiet = false }
     }
-    if !t.preview.is_empty() { log.block("preview", "${t.name}   streaming", t.preview, "speaker", true, "") }
-    if log.lines.is_empty() { log.lines.push(ChatLine { text: " No conversation yet.", role: "muted" }) }
+    if !t.preview.is_empty() { log.block("preview", log.title(t.name, "speaker", "", "streaming", 0), t.preview, "speaker", true, "") }
+    if log.lines.is_empty() { log.lines.push(ChatLine { text: "No conversation yet.", role: "muted" }) }
     log.restore_anchor(key,at)
 }

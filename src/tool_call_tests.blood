@@ -1,0 +1,50 @@
+namespace regent
+
+test "a tool call reads as one short line" {
+    let said = [
+        ("Bash", "{\"command\":\"cd /w/demo && npm test\",\"timeout\":400000,\"description\":\"Run the tests\"}", "Bash", "Run the tests"),
+        ("Bash", "{\"timeout\":1,\"command\":\"\\ncd /w/demo && npm test -- /w/demo/a.ts\\nls\"}", "Bash", "npm test -- a.ts"),
+        ("Read", "{\"file_path\":\"/w/demo/src/a \\u0022b\\u0022.ts\"}", "Read", "src/a \"b\".ts"),
+        ("Grep", "{\"options\":{\"path\":\"no\",\"x\":[1,\"}\"]},\"pattern\":\"a|b\"}", "Grep", "a|b"),
+        ("mcp__regent__regent_threads", "{}", "regent_threads", ""),
+        ("mcp__regent__regent_wait", "{\"command\":[\"npm\",\"test\"]}", "regent_wait", "npm test"),
+        ("mcp__github__create_issue", "{\"n\":4}", "github create_issue", ""),
+        ("command", "ls -la", "command", "ls -la"),
+        ("command", "{ echo a; }", "command", "{ echo a; }"),
+        ("Odd", "{\"broken", "Odd", ""),
+    ]
+    for (tool,input,name,what) in said {
+        let (a,b) = tool_call(tool,input,"/w/demo")
+        assert a == name && b == what
+    }
+}
+
+test "an input that was cut short still says what is left of it" {
+    let whole = "{\"to\":\"lead\",\"body\":\"one \\\"two\\\" \\ud83d\\ude00 界\"}"
+    let body = "one \"two\" 😀 界"
+    assert input_text(whole,"body") == .Some((body.clone(),true))
+    for at in 22..whole.len()-1 {
+        if !whole.is_char_boundary(at) { continue }
+        let .Some((text,all)) = input_text("${whole[0..at]}…","body") else { assert false; return }
+        assert !all && body.starts_with(text)
+    }
+    let .Some(said) = sent_by("mcp__regent__regent_send",whole) else { assert false; return }
+    let out = Entry { thread: "a", event: "out", source: "lead", text: body.clone(), detail: "note" }
+    let f = FleetFrame { rows: [thread_row("t1","","idle"),thread_row("lead","","idle")] }
+    f.rows[1].id = "t2"
+    for (id,project,same) in [("t2","regent",true),("t2","other",false),("t1","regent",false),(HUMAN,"regent",false)] {
+        out.source = id.clone()
+        assert said.is(out,f,project) == same
+    }
+    // One that is gone could be anyone but the human.
+    out.source = "gone"
+    assert said.is(out,f,"regent")
+    said.to = "human"
+    assert !said.is(out,f,"regent")
+    out.source = HUMAN.clone()
+    assert said.is(out,f,"regent")
+    said.to = "lead"
+    out.source = "t2"
+    for kind in ["question","request"] { out.detail = kind.clone(); assert !said.is(out,f,"regent") }
+    assert sent_by("Bash",whole) is .None
+}
