@@ -2,7 +2,7 @@
 
 ## Blood
 
-`.agents/skills/blood/` is the agent skill of the Blood project (https://github.com/anomalyco/blood) at tag v0.0.19, without its maintenance scripts. It is under the MIT license, in `.agents/skills/blood/LICENSE`. A built `regent` contains parts of Blood's standard library, under the same license.
+`.agents/skills/blood/` is the agent skill of the Blood project (https://github.com/anomalyco/blood) at tag v0.0.24. It is under the MIT license, in `.agents/skills/blood/LICENSE`. A built `regent` contains parts of Blood's standard library, under the same license.
 
 ## t3code
 

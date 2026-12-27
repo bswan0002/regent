@@ -247,7 +247,8 @@ priv fn claude_witness(row: std.json.Cursor, m: Message, attached: bool, live: b
     row.raw()?
     if row.str_or("type", "")? == "user" {
         if row.str_or("uuid", "")? == m.receipt { return "read" }
-        if row.opt_field("mergedSendUuids")? is .Some(batch) {
+        if row.opt_field("mergedSendUuids")? is .Some(found) {
+            let batch = found
             while batch.next_elem()? is .Some(item) { if item.as_str()? == m.receipt { return "read" } }
         }
     }

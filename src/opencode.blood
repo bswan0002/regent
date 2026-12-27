@@ -242,7 +242,8 @@ pub fn open_request(data: std.json.Cursor) -> str fails { std.json.Bad } {
 
 pub fn open_question(form: std.json.Cursor) -> str fails { std.json.Bad } {
     let asked: Vec<str> = []
-    if form.opt_field("fields")? is .Some(fields) {
+    if form.opt_field("fields")? is .Some(found) {
+        let fields = found
         while fields.next_elem()? is .Some(f) {
             let text = f.str_or("description", f.str_or("title", "")?)?
             if !text.is_empty() { asked.push(text) }
