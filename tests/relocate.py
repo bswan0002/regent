@@ -20,30 +20,29 @@ def parent(name, expected):
     until(lambda:read("show",ids[name])["parent"] == ids.get(expected,""))
 
 
-def row(t, name):
-    return next(i for i,line in enumerate(t.lines) if i > 0 and name in line and "none" in line)
+def listed(t):
+    return [row.name for row in t.rows]
 
 
 def drag(t, a, b):
-    t.mouse(9,a)
-    t.mouse(8,b,32)
+    """Hold a row over another."""
+    t.mouse(9,t.find(a).y)
+    t.mouse(8,t.find(b).y,32)
     t.expect("release drop")
 
 
 with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     left.expect("cross")
     right.expect("third")
-    a,b = row(left,"first"),row(left,"second")
-    drag(left,a,b)
-    left.mouse(7,b,release=True)
+    drag(left,"first","second")
+    left.mouse(7,left.find("second").y,release=True)
     order("second","first","third")
-    right.check(lambda t: "second" in t.lines[3])
-    left.check(lambda t: "second" in t.lines[3])
+    right.check(lambda t: listed(t) == ["team","second","first","third"])
+    left.check(lambda t: listed(t)[:4] == ["team","second","first","third"])
     # A reorder across projects is invalid even if the other row is a root.
-    b = row(left,"cross")
-    drag(left,row(left,"first"),b)
+    drag(left,"first","cross")
     left.expect("same project")
-    left.mouse(8,b,release=True)
+    left.mouse(8,left.find("cross").y,release=True)
     order("second","first","third")
     right.send("gjjM", "Move first")
     right.send("l", "inside second, last")
@@ -53,27 +52,27 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     right.send("Ml\r","[ Cancel ]")
     right.send("\x1b[C\r","Moved first")
     parent("first","second")
-    left.check(lambda t:"` . first" in t.lines[4])
+    left.check(lambda t:"` . first" in t.row("first"))
     left.send("gj ","second +1")
     # Holding a drag over a folded row unfolds it.
-    drag(left,row(left,"third"),row(left,"second"))
+    drag(left,"third","second")
     left.send("\t","inside second, last")
     left.expect("first")
-    left.mouse(7,3,release=True)
+    left.mouse(7,left.find("second").y,release=True)
     left.expect("[ Cancel ]")
     left.send("l\r","Moved third")
     parent("third","second")
     order("second","first","third")
     # A parent may not be dropped inside a descendant.
-    drag(left,3,4)
+    drag(left,"second","first")
     left.send("\t","descendant")
-    left.mouse(8,4,release=True)
+    left.mouse(8,left.find("first").y,release=True)
     left.expect("descendant")
     parent("second","")
     # A concurrent move while the confirmation is visible must not be undone.
     right.send("gjjMh\r","[ Cancel ]")
     run("set",ids["first"],"--parent",ids["third"])
-    right.check(lambda t: "third" in t.lines[4])
+    right.check(lambda t: listed(t) == ["team","second","third","first"])
     right.send("l\r","Tree changed")
     parent("first","third")
     assert "has moved" in run("set",ids["first"],"--from-parent="+ids["second"],"--no-parent",fail=True)
@@ -83,7 +82,7 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     right.send("Mgj\x1b","Move cancelled")
     parent("first","second")
     # Going last is explicit, even with an unchanged parent.
-    left.check(lambda t: "+ . third" in t.lines[4] and "` . first" in t.lines[5])
+    left.check(lambda t: "+ . third" in t.row("third") and "` . first" in t.row("first"))
     left.send("gjjMG","to the project root, last")
     left.send("\r","[ Cancel ]")
     left.send("l\r","Moved third")
@@ -116,16 +115,15 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     left.check(lambda t: "[ Cancel ]" in t.text and "[ Move ]" in t.text)
     left.dismiss("\x1b")
     # The button came up in another window, so what comes next is no drop.
-    drag(left,3,5)
-    left.mouse(9,4,35)
+    drag(left,"second","third")
+    left.mouse(9,left.find("first").y,35)
     left.check(lambda t: "release drop" not in t.text and "Move cancelled" in t.text)
-    left.mouse(9,5,release=True)
+    left.mouse(9,left.find("third").y,release=True)
     parent("first","second")
     # The question to archive names what goes. When that changes, `y` asks again.
     leaf = read("new","leaf","--project","team","-H","none")["id"]
     left.expect("leaf")
-    left.send("Gkk")
-    left.check(lambda t: any(line.startswith("> . leaf") for line in t.lines))
+    left.select("leaf")
     left.send("X","Archive leaf?")
     run("set",ids["third"],"--parent",leaf)
     left.send("yy","Archive leaf and the Thread below it?")
@@ -136,10 +134,10 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     run("set",ids["third"],"--no-parent")
     run("set",ids["first"],"--parent",leaf)
     left.send("y")
-    left.check(lambda t: "` . first" in t.lines[5] and "Archive leaf and" in t.text)
+    left.check(lambda t: "` . first" in t.row("first") and "Archive leaf and" in t.text)
     # So is one that names another Thread, and one that the screen has no room to draw.
     run("rename",leaf,"twig")
-    left.check(lambda t: ". twig" in t.lines[4])
+    left.check(lambda t: t.row("twig"))
     left.send("y","Archive twig and the Thread below it?")
     left.resize(80,2)
     left.expect("Regent")
@@ -155,7 +153,10 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     for i in range(24):
         run("new",f"more{i}","--project","team","-H","none")
     left.expect("more0")
-    drag(left,3,19)
+    # A drag past the end of the list scrolls it.
+    left.mouse(9,left.find("second").y)
+    left.mouse(8,left.rows[-1].y+1,32)
+    left.expect("release drop")
     left.check(lambda t:"more18" in t.text)
     left.send("\x1b","Move cancelled")
     left.expect("second")
@@ -179,8 +180,9 @@ def move_first(words):
 with relay(move_first) as through, Tui("--project","team","--ascii",REGENT_HOME=through) as t:
     t.expect("more0")
     t.send("G")
-    t.check(lambda t: any(line.startswith("> ` . below") for line in t.lines))
-    t.send("kX","Archive top and the Thread below it?")
+    t.check(lambda t: t.selected == "below" and "` . below" in t.row("below"))
+    t.select("top")
+    t.send("X","Archive top and the Thread below it?")
     t.send("y","Changed. Archive top and the 2 Threads below it?")
     # The `y` typed while the daemon answered was to the first question. What is typed until just after
     # the client has drawn the new one is dropped too, so `n` may need another press.

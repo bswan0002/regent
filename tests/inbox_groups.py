@@ -26,22 +26,10 @@ def on(t, text):
     return any(line.startswith("▌") and text in line.split("│")[0] for line in t.lines)
 
 
-def pick(t, name):
-    """Move to a Thread in the tree. A click would open its Chat."""
-    t.send("g")
-    t.check(lambda s: on(s, "Unscoped"))
-    for _ in range(6):
-        t.pump(.1)
-        if on(t, f" {name}"):
-            return
-        t.send("j")
-    t.check(lambda s: on(s, f" {name}"))
-
-
 with Tui(cols=130, rows=24, cwd=home) as t:
     t.expect("limited")
     # The question is listed first, but the Message has waited longer.
-    pick(t, "lead")
+    t.select("lead")
     t.send("i")
     t.check(lambda s: on(s, "the oldest from lead"))
     rows = [line.split("│")[0].strip() for line in t.lines[2:-2] if line.split("│")[0].strip()]
@@ -77,25 +65,25 @@ with Tui(cols=130, rows=24, cwd=home) as t:
     # Tab does as i does. From a Thread with nothing open, the Inbox keeps its place,
     # and so it does for a click on its tab.
     t.send("\t")
-    t.check(lambda s: " quiet" in s.text)
-    pick(t, "other")
+    t.check(lambda s: s.row("quiet"))
+    t.select("other")
     t.send("\t")
     t.check(lambda s: on(s, "asked by other"))
     t.send("i")
-    t.check(lambda s: " quiet" in s.text)
-    pick(t, "quiet")
+    t.check(lambda s: s.row("quiet"))
+    t.select("quiet")
     t.send("i")
     t.check(lambda s: on(s, "asked by other"))
     t.send("i")
-    t.check(lambda s: " quiet" in s.text)
-    pick(t, "lead")
+    t.check(lambda s: s.row("quiet"))
+    t.select("lead")
     t.click(t.lines[0].index("Inbox"), 0)
     t.check(lambda s: on(s, "asked by other"))
 
     # Reading takes the Message out of its group, and `a` lists it in its own.
     t.send("i")
-    t.check(lambda s: " quiet" in s.text)
-    pick(t, "lead")
+    t.check(lambda s: s.row("quiet"))
+    t.select("lead")
     t.send("i")
     t.check(lambda s: on(s, "the oldest from lead"))
     t.send("x")
@@ -105,8 +93,8 @@ with Tui(cols=130, rows=24, cwd=home) as t:
     t.check(lambda s: y(s, "Read · 1") < y(s, "the oldest from lead"))
     # What was read is not open, so i now goes to the question.
     t.send("i")
-    t.check(lambda s: " quiet" in s.text)
-    pick(t, "lead")
+    t.check(lambda s: s.row("quiet"))
+    t.select("lead")
     t.send("i")
     t.check(lambda s: on(s, "which way?"))
 
