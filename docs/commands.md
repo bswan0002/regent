@@ -71,7 +71,7 @@ An agent or a hook can do what you can. For an agent, its harness decides what i
 
 These differences remain:
 
-- An agent proves which launch it is. A launch that has ended is refused. A caller that carries only part of an agent's identity acts as an "unidentified agent", and cannot change the installed builds.
+- An agent proves which launch it is. A launch that has ended is refused. A caller that carries only part of an agent's identity acts as an "unidentified agent". It cannot change the installed builds or cancel a Request.
 - An agent can cancel a Request that it sent, that it gets the Reply of, or whose Thread it created. A hook can cancel one that it sent. Any of them can cancel a command that `run` started. You can cancel anything.
 - What an agent creates counts against `max_live_children` and `max_child_depth`.
 - An agent or a hook needs `--force` to close a TUI that you opened or typed in.

@@ -103,7 +103,7 @@ An agent or a hook can do what the human can. An agent's harness already decides
 
 The few differences each protect something other than authority:
 
-- **Identity.** A launch token that has ended is refused, and each action keeps the name of its caller. An unidentified agent cannot change the installed builds.
+- **Identity.** A launch token that has ended is refused, and each action keeps the name of its caller. An unidentified agent cannot change the installed builds or cancel a Request, as nothing tells it from another one.
 - **Ownership.** A Request is cancelled by its sender, a recipient, the creator of its Thread, or the human. Hooks can share a name, so a hook cancels only what the same definition sent. A command from `run` answers to nobody's plan, and anyone can cancel it.
 - **Loops.** Agents have limits on children and depth. A hook cannot lift a Wake budget: the depth of a hook chain starts again at each turn, so nothing else ends a hook that wakes its own Thread.
 - **Deadlock.** The daemon waits for running hooks before it stops, so a hook that asked it to stop would wait for itself.

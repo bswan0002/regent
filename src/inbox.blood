@@ -658,6 +658,16 @@ pub fn Fleet.requeue(mut f: Fleet, id: str, crashed: bool) fails { Fault } {
     f.put_agent(a)
 }
 
+/// Anyone may end a command that `run` started. A Request is its sender's, a recipient's or its Thread's
+/// creator's. Unidentified agents share one name, so it proves nothing. Hooks can share one too, so a
+/// hook's Request is its definition's.
+pub fn Fleet.may_cancel(f: Fleet, m: Message, by: str) -> bool {
+    if by == HUMAN || m.category == "wait" { return true }
+    if by == UNKNOWN { return false }
+    if by.starts_with("hook:") { return m.from == by && m.hook == f.cause.source && !m.hook.is_empty() }
+    m.from == by || m.recipients.contains(by) || (f.agents.get_view(m.to) is .Some(t) && t.creator == by)
+}
+
 pub fn Fleet.cancel_for(mut f: Fleet, id: str, by: str, reason: str) fails { Fault } {
     let m = f.message(id)?
     if !m.state.is_open() { return }

@@ -329,6 +329,8 @@ print(json.loads(out)["result"]["content"][0]["text"])
     # What the command itself runs is not the human's doing, and cannot cancel for them.
     theirs = run("send", boss, "--ask", "keep this", cwd=root)
     calls = f'export REGENT_HOME="{home}"; "{cli}" send human ' + '"$REGENT_NAME"; ' + f'"{cli}" cancel {theirs} 2>&1; ' + own
+    anon = run("send", "boss", "--ask", "from nobody known", env={"REGENT_RUN": "one-variable"}, cwd=root)
+    assert "only the requester" in run("cancel", anon, env={"REGENT_RUN": "one-variable"}, cwd=root, fail=True)
     for by, sender in ((boss, "unidentified agent"), (None, "human")):
         read("create", "-H", "none", "--name", f"calls-{sender[0]}", "-w", calls, actor=by, cwd=root)
         said, = [m for m in read("inbox", "--all")["messages"] if m["body"] == f"calls-{sender[0]}"]

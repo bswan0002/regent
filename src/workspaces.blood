@@ -228,7 +228,8 @@ priv fn scripted_workspace(mut plan: WorkPlan) needs { std.sys.Host } fails { Fa
     let env = clean_env()
     env.push("REGENT_NAME=${plan.name}")
     // Without a launch token, a `regent` it runs is an unidentified agent and not the human.
-    if !plan.creator.is_empty() && plan.creator != HUMAN { env.push("REGENT_THREAD_ID=${plan.creator}") }
+    // So it is when the plan names nobody, as one that an earlier build left.
+    if plan.creator != HUMAN { env.push("REGENT_THREAD_ID=$UNKNOWN") }
     let cmd = captured(["/bin/sh", "-c", plan.target.clone()])
     let path = printed_dir(run_provider(mut cmd, "create", cwd, move env)?, cwd)?
     let ws = Workspace { provider: SCRIPT, root: cwd.clone(), path: path.clone(), explicit: true }

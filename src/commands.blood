@@ -376,10 +376,7 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             for mid in ids {
                 let m = f.message(mid)?
                 if m.kind is .Reply { fail Fault { text: "a reply cannot be cancelled separately" } }
-                // Hooks of one name can have different definitions, so a hook owns only what its own sent.
-                let owns = if speaker.starts_with("hook:") { m.from == speaker && m.hook == f.cause.source }
-                    else { m.from == speaker || m.recipients.contains(speaker) || (f.agents.get_view(m.to) is .Some(t) && t.creator == speaker) }
-                if speaker != HUMAN && m.category != "wait" && !owns {
+                if !f.may_cancel(m, speaker) {
                     fail Fault { text: "only the requester, a recipient or the responder's creator can cancel ${m.id}" }
                 }
                 if !m.state.is_open() {
@@ -387,11 +384,11 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
                     continue
                 }
                 let reason = args.get("--reason") ?? ""
-                f.cancel_for(mid, actor, reason)?
+                f.cancel_for(mid, speaker, reason)?
                 if m.category == "create" {
                     let subtree = f.subtree(m.to)
                     subtree.reverse()
-                    for child in subtree { f.halt(child, actor, "cancelled $mid. $reason", false)? }
+                    for child in subtree { f.halt(child, speaker, "cancelled $mid. $reason", false)? }
                 }
             }
             return result(if args.has("--json") { std.json.encode(ids) } else { "cancelled $id" })
