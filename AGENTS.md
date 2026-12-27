@@ -7,17 +7,27 @@ Read README.md for what it is and docs/design.md for why. Make it smaller when y
 This Mac also runs its owner's agents, sessions and Regent.
 
 - **Kill only a pid you recorded when you started it.** `pkill`, `pgrep | kill` and matching on a name or path hit other people's processes, as many carry this path in their arguments.
-- **Set `REGENT_HOME` to a scratch directory** before you run a built `regent`. `~/.regent` and `~/.local/state/regent` hold real work.
+- **Set `REGENT_HOME` to a scratch directory** before you run a built `regent`. `~/.regent*`, `~/.config/regent*` and `~/.local/state/regent*` hold real work.
 - **Leave shared settings alone**: `~/.claude*`, `~/.codex`, `~/.pi`, the installed `regent`, and Rex sessions you did not open. Say what should change instead.
 - **Keep private data private.** Messages and logs stay out of commits, issues and test fixtures.
 
+## Design
+
+- **Deep modules**: much behaviour behind a small interface. The interface is everything a caller must know, so it includes order, errors and limits, not only the signature.
+- **Locality**: one decision lives in one place, so that a change or a bug does too.
+- **Test at the seam** where callers meet the module, not past it. The two main seams are `src/inbox.blood`, which decides what happens to a message and has no processes in it (`src/inbox_tests.blood`), and the built binary, for anything that starts or stops a process (`tests/e2e.sh`).
+- **One word for one thing**: use the terms of [docs/glossary.md](docs/glossary.md) in code, tests, output and prose. When a term is missing or wrong, fix the glossary in the same change. It is the only design document that a change must keep current.
+
 ## Work
 
-- `scripts/check.sh` is CI, which runs it on Linux only. Run it on a Mac before a change lands. `blood test -k TEXT` and `tests/e2e.sh build/regent NAME` run one test.
+- Start with a conversation. Settle what is wanted, then build it: no spec, decision record or ticket is needed first.
+- Split a plan that is too large for one pull request into workstreams that run in parallel. Each lands in one integration branch, and the integration pull request stays open for the owner to merge.
+- While you work, run only the tests that your change touches: `$(scripts/blood.sh) test -k TEXT`, and `tests/e2e.sh build/regent NAME` after `scripts/build.sh`.
 - Load the `blood` skill before you write Blood. It is Blood's own, copied for the version in `.blood-version`; update the two together. Paths it names outside its folder, such as `compiler/`, are in Blood's repository at that tag.
-- Code that decides what happens to a message goes in `src/inbox.blood`, which has no processes in it, and gets a test there. Code that starts or stops a process gets one in `tests/e2e.sh`.
 - `src/prompt.blood` holds every word that agents read. Try a change to it on a real harness.
-- To deliver a change, follow the `deliver` skill. `.regent/roles` has the worker and the reviewer.
+- Before you edit `docs/user`, read [docs/user/CONTRIBUTING.md](docs/user/CONTRIBUTING.md).
+- When a change is ready, follow the `deliver` skill. It covers review and landing.
+- Clean up without being asked. Stop the processes that you started and delete your scratch directories. When a Thread that you created has reported and you need nothing more from it, run `regent archive ID --if-idle`, which also removes its worktree when that is safe. First move what explains an open failure, such as a log, out of the worktree and scratch, and say where it is: ignored files do not keep a worktree.
 
 ## Prior art
 
