@@ -300,6 +300,7 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             // A key read with the resize may have moved the selection by the old height.
             let before = app.height
             app.height = app.list_rows()
+            if app.height != before { app.rebuild() }
             app.scroll.fit(app.rows, before, app.height)
             if !app.clipboard.is_empty() {
                 let _ = h.write(terminal.clip_seq(app.clipboard))

@@ -48,6 +48,8 @@ with Tui(cols=130, rows=24, cwd=home) as t:
     assert rows[0].startswith("For you · 3 · ") and rows[4].startswith("Problems · 1"), rows
     assert ["which way?" in rows[1], "asked by other" in rows[2], "the oldest from lead" in rows[3]] == [True] * 3, rows
     assert rows[1].startswith("?") and rows[3].startswith("▌ »•") and "⏸" in rows[5], rows
+    # A blank row parts the groups while everything fits.
+    assert not t.lines[y(t, "Problems · 1") - 1].split("│")[0].strip(), t.text
     # Each age ends at the same column, beside the details.
     assert len({len(line.split("│")[0].rstrip()) for line in t.lines[3:6]}) == 1, t.text
     # Nobody has rested on the problem or either question.

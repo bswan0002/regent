@@ -14,6 +14,11 @@ def file(name, program):
     return path
 
 
+def setting(t, label, value):
+    """The value stands at the right of its row, between the arrows that change it."""
+    return any(label in line and value in line.split(label)[1].split() for line in t.lines)
+
+
 script = r'''
 import json, os, sys, termios, time
 from pathlib import Path
@@ -70,25 +75,27 @@ with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor
     t.send("\r","Saved")
     assert settings.is_symlink() and stat.S_IMODE(target.stat().st_mode)==0o640
     assert target.read_bytes()==initial.replace(b"'chat'",b'"attach"'),target.read_bytes()
-    t.send("j\x1b[D","select")
-    t.click(4,4)
-    t.expect("Shortcut hints  Off")
+    t.send("j\x1b[D","Select")
+    t.click(*t.at("Shortcut hints"))
+    t.check(lambda t: setting(t, "Shortcut hints", "Off"))
     assert b"hints = false\r\n" in target.read_bytes()
-    t.send("\x10","Search")
-    t.send("\x1b","Fleet")
+    t.send("\x10",">settings")
+    t.dismiss("\x1b")
     assert "ctrl+p" not in t.lines[-1]
-    t.send("\x10>shortcut hints\r","Shortcut hints  Off")
+    t.send("\x10>shortcut hints\r")
+    t.check(lambda t: setting(t, "Shortcut hints", "Off"))
     lock = config/"config.toml.lock"
     lock.write_text("theirs")
     t.send("\r","Another save")
     assert lock.read_text()=="theirs"
     lock.unlink()
-    t.send("\r","Shortcut hints  On")
+    t.send("\r")
+    t.check(lambda t: setting(t, "Shortcut hints", "On"))
     target.write_bytes(target.read_bytes().replace(b"hints = true",b"hints = false"))
     t.send("\r","changed elsewhere")
     assert b"hints = false" in target.read_bytes()
-    t.send("\x1b","Search")
-    t.send("\x1b","Fleet")
+    t.send("\x1b",">shortcut hints")
+    t.dismiss("\x1b")
     for label,path in [("edit global config",settings),("edit project config",proj),
                        ("edit role definition",proj),("edit global role",config/"roles/reviewer.toml"),("edit role instructions",markdown),
                        ("edit workspace",root/".regent.toml"),("open config directory",config)]:
@@ -121,7 +128,7 @@ with Tui(cwd=root) as t:
     assert not (config/"gui-done").exists()
     (config/"finish").touch()
     until(lambda:(config/"gui-done").exists())
-    t.send("?","Fleet")
+    t.dismiss("?")
     assert json.loads(out.read_text().splitlines()[-1]) == ["--wait","--reuse-window",str(settings)]
 target.write_text("[tui]\nhints=true\n")
 with Tui(cwd=root,VISUAL="'./my editor' --mine",EDITOR="./wrong") as t:
@@ -133,5 +140,5 @@ with Tui(cwd=root,VISUAL="'./my editor' --mine",EDITOR="./wrong") as t:
     t.send("\r","cannot write")
     assert target.read_text()=="[tui]\nhints=true\n"
     target.chmod(0o640)
-    t.send("\x10","Search")
-    t.send("\x1b","Fleet")
+    t.send("\x10",">settings")
+    t.dismiss("\x1b")

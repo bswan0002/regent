@@ -77,7 +77,7 @@ with Tui(rows=16,cwd=home) as t:
     t.send("/keys\r")
     until(lambda:read("show",q2)["reply"] == "/keys")
     t.send("\x10keyboard shortcuts\r","Chat keys")
-    t.send(ESC,"Message")
+    t.dismiss(ESC)
     t.send(ESC,"Fleet  Inbox")
     visit(t,"coauthor")
     t.expect("another draft")

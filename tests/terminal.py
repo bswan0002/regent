@@ -103,6 +103,28 @@ class Tui:
     def text(self):
         return "\n".join(self.lines)
 
+    def at(self, word):
+        """The column and row where the page first shows a text."""
+        return next((line.index(word), y) for y,line in enumerate(self.lines) if word in line)
+
+    def edges(self):
+        """The left, top, right and bottom of the dialog or menu over the page."""
+        for y,line in enumerate(self.lines):
+            found = re.search(r"╭[^╭]*─╮|\+-[^+]*-\+", line)
+            if found:
+                x, end = found.start(), found.end()-1
+                bottom = next((b for b in range(y+1,self.h) if self.cells[b][x] in "╰+"), None)
+                if bottom:
+                    return x, y, end, bottom
+        return None
+
+    def box(self):
+        """What the dialog or menu over the page shows, without its border. Empty when none is open."""
+        if not self.edges():
+            return []
+        x, y, end, bottom = self.edges()
+        return ["".join(row[x+2:end-1]).rstrip() for row in self.cells[y+1:bottom]]
+
     def pump(self, wait=.05):
         if select.select([self.master], [], [], wait)[0]:
             try:
@@ -132,6 +154,11 @@ class Tui:
         if expect is not None:
             self.expect(expect)
 
+    def dismiss(self, keys):
+        """Send keys that close the dialog. The page under it stays in sight, so its text proves nothing."""
+        self.send(keys)
+        self.check(lambda t: not t.box())
+
     def mouse(self, x, y, button=0, release=False):
         self.send(f"\x1b[<{button};{x+1};{y+1}{'m' if release else 'M'}")
 
@@ -141,7 +168,11 @@ class Tui:
 
     def close(self):
         self.send("q")
-        assert self.app.wait(4) == 0
+        # A frame that nobody reads fills the terminal, and the client waits to finish it.
+        end = time.monotonic()+4
+        while self.app.poll() is None and time.monotonic() < end:
+            self.pump()
+        assert self.app.wait(1) == 0
         after = termios.tcgetattr(self.slave)
         # Darwin sets PENDIN when switching back to cooked mode.
         for flags in [self.original, after]:
