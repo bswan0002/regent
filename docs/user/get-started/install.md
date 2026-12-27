@@ -64,7 +64,7 @@ npm uninstall -g regent
 
 If you ran `regent upgrade`, run `regent uninstall --yes` before the last command. It removes the builds. Then delete the `regent` link you made to them.
 
-Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.regent-blood` and `~/.config/regent-blood`, or the directories you set in `REGENT_HOME` and `REGENT_CONFIG_DIR`.
+Uninstalling keeps your Threads' state and your settings. To remove them too, delete `~/.local/state/regent` and `~/.config/regent`, or the directories you set in `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR`.
 
 ## Work on Regent itself
 

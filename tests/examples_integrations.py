@@ -170,7 +170,7 @@ cat model-says
     assert item(first)["summary"] == "Build the prototype"
     assert (home / "model-stdin").read_text().strip() == f"<task>\n{task}\n</task>"
     names = (home / "model-env").read_text().splitlines()
-    assert not {"REGENT_HOOK_CREDENTIAL", "REGENT_HOME", "REGENT_CLI", "REGENT_CONFIG_DIR"} & set(names), names
+    assert not {"REGENT_HOOK_CREDENTIAL", "REGENT_HOME", "REGENT_STATE_DIR", "REGENT_CLI", "REGENT_CONFIG_DIR"} & set(names), names
     argv = (home / "model-argv").read_text().splitlines()
     assert argv[:6] == ["-p", "--model", "haiku", "--safe-mode", "--tools", ""], argv
     # The agent sees the task, and never the summary.
