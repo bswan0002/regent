@@ -195,7 +195,7 @@ What to expect, beyond what [hooks](../concepts/hooks.md) explains:
 - A Thread linked to a pull request with `regent pr link` shows that one instead of its workspace's. `post-pr-change` doesn't run for a link.
 - `pre-start` runs once for each new Thread, in its workspace once it is made. The Thread's first turn, and any [attach](glossary.md#attach) of it, waits for it, for up to 30 seconds. If it fails or times out, the Thread starts anyway.
 - A hook that fails, times out, or names a script that doesn't exist raises one attention item for that hook and Thread. It clears when the hook next succeeds there, or when the [daemon](glossary.md#daemon) restarts. `post-attention` runs for that item too.
-- Besides [approvals](glossary.md#approval), questions, and Wake budgets, a hook can't change a Thread's settings or remove a workspace. `regent inbox` run by a hook leaves your Messages unread.
+- A hook can run every `regent` command except the few that [Callers](cli/index.md#callers) lists. `regent inbox` run by a hook leaves your Messages unread.
 - A hook's `regent attach` takes focus only with `--focus`. Its `regent detach` closes a TUI you opened or typed in only with `--force`.
 
 [Compose workflows](../guides/compose-workflows.md) has hook scripts to start from.

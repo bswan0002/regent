@@ -105,6 +105,13 @@ with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor
     t.send("\x10>edit global config\r","unknown")
     assert target.read_text()=="unknown = 3\n"
     (config/"break").unlink()
+# An agent that drives the Fleet has the same commands.
+target.write_text('[tui]\neditor = "./my editor"\n'.replace("./my editor", "'./my editor'"))
+run("new","driver","-H","none",cwd=root)
+with Tui(cwd=root,REGENT_AGENT=read("show","driver",cwd=root)["id"]) as t:
+    t.expect("worker")
+    t.send("\x10>edit global config\r","Closed")
+    assert json.loads(out.read_text().splitlines()[-1]) == [str(settings)]
 target.write_text('[tui]\neditor = "./code --reuse-window"\n')
 with Tui(cwd=root) as t:
     t.expect("worker")

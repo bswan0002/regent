@@ -183,7 +183,7 @@ For `none`, your own program takes the turn: `regent next NAME` claims it, and `
 
 A command in a sandbox can reach Regent only if the sandbox lets it connect to the daemon's Unix socket. Codex's `workspace-write` sandbox does not, so `regent` fails in a Codex shell. Codex agents should use the `regent_` tools instead, which run outside that sandbox.
 
-A Thread that a sandboxed agent creates does not inherit the sandbox. The daemon starts it with the permission mode of its own role or project. Give Regent's tools only to an agent that you trust to start such work.
+A Thread that a sandboxed agent creates does not inherit the sandbox. The daemon starts it with the permission mode of its own role or project. A command that the agent gives to `regent run`, `--workspace`, or the `regent_wait` tool runs outside the sandbox too. Give Regent's tools only to an agent that you trust to start such work.
 
 ## Compose a workflow
 

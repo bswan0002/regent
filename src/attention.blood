@@ -9,6 +9,8 @@ pub struct Principal {
     pub event: str = ""
     pub depth: u64 = 0
     pub cap: str = ""
+    /// Where the hook is defined. Two definitions can share a name.
+    pub source: str = ""
 }
 
 @derive(std.Json)
