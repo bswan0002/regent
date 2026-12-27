@@ -343,6 +343,8 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
                 loop { if screen.read_event(buf[0..early.to_u64()]) is .None { break } }
             }
             if app.quit { break }
+            // A resize came with them, so what was drawn is not what is in sight.
+            if screen.cols.to_u64() != app.width || screen.rows.to_u64() != app.lines { continue }
             app.presented(h.now())?
             let delay = if jobs.is_empty() && find.idle() { 250_000_000u64 } else { 30_000_000u64 }
             let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)
