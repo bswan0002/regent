@@ -70,19 +70,16 @@ pub fn App.draw_inbox_edit(app: App, mut u: terminal.Screen) {
         "deny" => "Deny $name because"
         _ => "Message $name"
     }
-    let h = app.lines
-    let title = if c.closed(app.frame) { "Already closed. Esc to return." }
+    let y = offset(app.lines, 2)
+    paint(mut u, y, "", TEXT, false)
+    let at = put_line(mut u, 1, y, app.width, [ink(label, MUTED), strong(if app.ascii { " > " } else { " › " }, ACCENT)])
+    put_field(mut u, at, y, c.box.current, offset(app.width, at + 1))
+    let warning = if c.closed(app.frame) { "Already closed. Esc to return." }
         else if !c.receipt.is_empty() { "Delivery unknown. Enter retries safely. Esc to return." }
-        else if !c.error.is_empty() { c.error.clone() }
-        else if c.purpose == "deny" { "Enter deny with optional reason   Esc cancel" }
-        else { "Enter send   Esc cancel" }
-    let point = c.box.current
-    let left = point.text[0..point.at].clone()
-    let space = std.num.max(1u64, offset(app.width, text_cols(label)+5))
-    let cut = byte_at_column(left, offset(text_cols(left), space))
-    let draft = point.caret()
-    paint(mut u, h-2, " $label > ${draft[cut..]}", 255, true)
-    paint(mut u, h-1, " $title", 3, false)
+        else { c.error.clone() }
+    if warning.is_empty() { app.draw_keys(mut u, [hint("Enter", if c.purpose == "deny" { "deny, with or without a reason" } else { "send" }, 0), hint("Esc", "cancel", 0)]); return }
+    app.draw_keys(mut u, [])
+    let _ = put_line(mut u, 1, app.lines - 1, app.width, fitted([ink(warning, WARN)], offset(app.width, 2)))
 }
 
 pub fn App.paste(mut app: App, text: str) {

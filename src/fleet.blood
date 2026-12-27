@@ -193,7 +193,7 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
     if !app.menu.kind.is_empty() { app.menu_key(code, mods)?; return }
     if ctrl { return }
     if code == 'q' || code == terminal.KEY_ESCAPE { app.quit = true; return }
-    if code == '?' { app.menu = help_panel(); return }
+    if code == '?' { app.menu = help_panel(app.ascii); return }
     if app.offline { if code == 'r' { app.retry = true }; return }
     app.notice = ""
     if code == 'p' {

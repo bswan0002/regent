@@ -37,25 +37,6 @@ pub fn Dialog.holds(d: Dialog, x: u64, y: u64) -> bool {
     x >= d.left && x < d.left + d.width && y >= d.top && y < d.top + d.height
 }
 
-/// Parts from `x`, in at most `room` columns. The one that does not fit ends in `…`.
-pub fn put_parts(mut u: terminal.Screen, x: u64, y: u64, parts: [Part], room: u64) -> u64 {
-    if y >= u.rows.to_u64() { return x }
-    let end = std.num.min(x + room, u.cols.to_u64())
-    let at = x
-    for p in parts {
-        if at >= end { break }
-        let text = terminal.sanitize(p.text.replace("\n", " "))
-        let whole = text_cols(text) <= end - at
-        let style = terminal.Style {
-            fg: if p.color == TEXT { .Default } else { .Ansi { idx: p.color } }, bg: .Default
-            attr: if p.bold { terminal.ATTR_BOLD } else { terminal.ATTR_NONE }
-        }
-        at = terminal.put_str_clipped(mut u.grid, at, y, end - at, if whole { text } else { ui.tokens.fit(text, end - at, .Right) }, style)
-        if !whole { break }
-    }
-    at
-}
-
 /// Adds an attribute to what is already drawn.
 pub fn mark(mut g: terminal.Grid, y: u64, from: u64, to: u64, attr: terminal.Attr) {
     if y >= g.rows { return }
@@ -78,7 +59,7 @@ pub fn boxed(mut u: terminal.Screen, x: u64, y: u64, w: u64, h: u64, title: str,
         let _ = put(mut u, x + w - 1, i, down, MUTED, false)
     }
     let _ = put(mut u, x, y + h - 1, "$c${across.repeat(w - 2)}$d", MUTED, false)
-    if !title.is_empty() && w > 6 { let _ = put_parts(mut u, x + 2, y, [Part { text: " $title ", color: MUTED }], w - 4) }
+    if !title.is_empty() && w > 6 { let _ = put_line(mut u, x + 2, y, x + w - 2, fitted([ink(" $title ", MUTED)], w - 4)) }
 }
 
 /// Dims the frame under the dialog, and draws the empty dialog.
@@ -99,9 +80,9 @@ pub fn Dialog.line(d: Dialog, mut u: terminal.Screen, row: u64, left: [Part], ri
     let room = d.inner
     if tail > 0 && tail + 2 + std.num.min(cols(left), 12u64) <= d.inner {
         room = d.inner - tail - 2
-        let _ = put_parts(mut u, x + d.inner - tail, y, right, tail)
+        let _ = put_line(mut u, x + d.inner - tail, y, x + d.inner, right)
     }
-    let _ = put_parts(mut u, x, y, left, room)
+    let _ = put_line(mut u, x, y, x + room, fitted(left, room))
 }
 
 /// Marks a content row as the chosen one, or as the one a click would choose.
@@ -112,21 +93,6 @@ pub fn Dialog.choose(d: Dialog, mut u: terminal.Screen, row: u64, chosen: bool) 
     tint(mut u.grid, y, from, from + d.inner, if chosen { selection() } else { hovering() })
 }
 
-/// Hints as `key words`, two columns apart, as many as fit in `room`. The keys stand out.
-pub fn hints(each: [(str, str)], room: u64) -> Vec<Part> {
-    let out: Vec<Part> = []
-    let used = 0u64
-    for (key, words) in each {
-        let gap = if out.is_empty() { "" } else { "  " }
-        let next = text_cols("$gap$key $words")
-        if used + next > room { break }
-        used += next
-        out.push(Part { text: "$gap$key" })
-        out.push(Part { text: " $words", color: MUTED })
-    }
-    out
-}
-
 /// One line of text being typed, with its caret as a cell in reverse. It scrolls to keep the caret in sight.
 pub fn put_field(mut u: terminal.Screen, x: u64, y: u64, p: TextPoint, room: u64) {
     if room == 0 { return }
@@ -135,7 +101,7 @@ pub fn put_field(mut u: terminal.Screen, x: u64, y: u64, p: TextPoint, room: u64
     // A wide character that is half out of the field goes whole.
     if text_cols(before[cut..].clone()) >= room { cut = grapheme_step(before, cut) }
     let caret = x + text_cols(before[cut..].clone())
-    let _ = put_parts(mut u, x, y, [Part { text: p.text[cut..].clone() }], room)
+    let _ = put_line(mut u, x, y, x + room, [ink(p.text[cut..].clone(), TEXT)])
     mark(mut u.grid, y, caret, caret + 1, terminal.ATTR_REVERSE)
 }
 
@@ -151,11 +117,4 @@ test "a dialog stays on the screen, and gives up its border before its content" 
     assert shallow.bordered && shallow.width == 64 && shallow.top == 2 && shallow.height == 12
     assert !dialog(80, 4, 1000).bordered && dialog(80, 24, 5).height == 7
     assert shallow.holds(57, 2) && !shallow.holds(56, 2) && !shallow.holds(57, 14)
-}
-
-test "hints are whole or absent" {
-    let all = [("esc", "close"), ("tab", "all projects")]
-    assert std.text.join([p.text.clone() for p in hints(all, 40)], "") == "esc close  tab all projects"
-    assert std.text.join([p.text.clone() for p in hints(all, 20)], "") == "esc close"
-    assert hints(all, 5).is_empty()
 }

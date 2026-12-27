@@ -196,15 +196,38 @@ pub fn App.settings_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host,
     app.notice = "Saved"
 }
 
+const SETTINGS: [(str, str); 3] = [
+    ("Enter opens", "What Enter does on a Thread or its Inbox item."),
+    ("Click", "What a click on a Thread or its Inbox item does."),
+    ("Shortcut hints", "Reminders of keys on each screen. Ctrl+P works without them.")
+]
+
+/// The settings are its first rows.
+priv fn App.settings_view(app: App) -> Dialog {
+    let said = if app.notice.is_empty() { 0u64 } else { wrapped(app.notice, dialog(app.width, app.lines, 1).inner).len() }
+    dialog(app.width, app.lines, 6 + std.num.clamp(said, 2u64, 5u64))
+}
+
 pub fn App.draw_settings(app: App, mut u: terminal.Screen) {
-    terminal.clear(mut u.grid)
-    paint(mut u, 0, " Settings", 6, true)
-    let click = if app.prefs.click.is_empty() { "Follow Enter" } else { app.prefs.click.clone() }
-    let hints = if app.prefs.hints { "On" } else { "Off" }
-    let options = ["Enter opens     ${app.prefs.open}", "Click           $click", "Shortcut hints  $hints"]
-    for i in 0..3 { paint(mut u, 2+i, "   ${options[i]}", 255, i == app.menu.at) }
-    paint(mut u, offset(app.lines, 2), ui.tokens.fit(" ${app.notice}", app.width, .Middle), 3, false)
-    paint(mut u, offset(app.lines, 1), " arrows change     Enter next     Esc search", 6, false)
+    let d = app.settings_view()
+    d.open(mut u, "Settings", app.ascii)
+    let over = if app.hover is .Some((x, y)) && d.holds(x, y) && y >= d.y() { y - d.y() } else { 3 }
+    for i in 0..3 {
+        let value = match app.prefs.value(i) { "" => "Follow Enter", "chat" => "Chat", "attach" => "Attach", "select" => "Select", "true" => "On", _ => "Off" }
+        let (back, on) = if app.ascii { ("<", ">") } else { ("‹", "›") }
+        let chosen = i == app.menu.at
+        d.line(mut u, i, [ink(SETTINGS[i].0, TEXT)], if chosen { [strong("$back ", ACCENT), ink(value, TEXT), strong(" $on", ACCENT)] } else { [ink("  ", TEXT), ink(value, MUTED), ink("  ", TEXT)] })
+        if chosen || i == over { d.choose(mut u, i, chosen) }
+    }
+    // The notice and the keys stay as rows run out.
+    let last = d.room - 1
+    let (note, color) = if app.notice.is_empty() { (SETTINGS[app.menu.at].1.clone(), MUTED) } else { (app.notice.clone(), if app.notice == "Saved" { OK } else { ERR }) }
+    let from = std.num.min(4u64, offset(last, 1))
+    if from >= 3 {
+        let lines = shorten(wrapped(note, d.inner), std.num.max(1u64, offset(last, from + 1)), d.inner)
+        for i in 0..lines.len() { d.line(mut u, from + i, [ink(lines[i], color)], []) }
+    }
+    if last >= 3 { d.line(mut u, last, fit_hints([hint("Enter", "next", 2), hint(if app.ascii { "left/right" } else { "←→" }, "change", 1), hint("esc", "back", 0)], d.inner), []) }
 }
 
 test "TOML preferences retain syntax and refuse conflicting writes" {
@@ -227,8 +250,14 @@ pub fn App.handle_settings(mut app: App, event: terminal.Event) needs { std.sys.
         if code == 'c' && mods & terminal.MOD_CTRL != 0 { app.quit = true }
         else { app.settings_key(code, mods) }
     }
-    if event is .Mouse { kind, row, button, .. } && kind == terminal.MOUSE_PRESS && button == 0 && row >= 2 && row < 5 {
-        app.menu.at = row.to_u64()-2
+    if event is .Mouse { kind, col, row, button, .. } {
+        let (x, y) = (col.to_u64(), row.to_u64())
+        app.hover = .Some((x, y))
+        if kind != terminal.MOUSE_PRESS || button != 0 { return }
+        let d = app.settings_view()
+        if !d.holds(x, y) { app.settings_key(terminal.KEY_ESCAPE, 0); return }
+        if y < d.y() || y >= d.y() + std.num.min(3u64, d.room) { return }
+        app.menu.at = y - d.y()
         app.settings_key(terminal.KEY_ENTER, 0)
     }
 }

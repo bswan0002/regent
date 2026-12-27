@@ -22,6 +22,8 @@ pub struct Moving {
     pub error: str = ""
     pub folds: Vec<str> = []
     pub scroll: Scroll = Scroll {}
+    /// The first line shown of the question.
+    pub top: u64 = 0
 }
 
 priv fn FleetFrame.after_sibling(frame: FleetFrame, source: Status, parent: str, after: str) -> TreeSlot {
@@ -143,6 +145,8 @@ pub fn App.move_key(mut app: App, code: u32) needs { std.sys.Host } fails { std.
         if right { app.moving.accept = true }
         if left { app.moving.accept = false }
         if code == terminal.KEY_TAB { app.moving.accept = !m.accept }
+        if code == terminal.KEY_UP || code == 'k' { app.moving.top = offset(m.top, 1) }
+        if code == terminal.KEY_DOWN || code == 'j' { app.moving.top = std.num.min(m.top + 1, app.move_view().1) }
         if code == terminal.KEY_ENTER { app.drop()? }
         return
     }
@@ -223,19 +227,103 @@ pub fn App.drag_tick(mut app: App) {
     }
 }
 
+/// What letting go or Enter would do.
 pub fn App.move_hint(app: App) -> str {
     let m = app.moving
-    if !m.error.is_empty() { return " ${m.error}   Esc cancel" }
+    if !m.error.is_empty() { return m.error.clone() }
     let what = app.frame.name(m.id)
-    let parent = app.frame.name(m.place.parent)
+    if m.place == m.original { return "${if m.reparent { "Reparent" } else { "Move" }} $what: leave it where it is" }
     let gap = if m.place.before.is_empty() { "last" } else { "before ${app.frame.name(m.place.before)}" }
-    if m.mode == "confirm" {
-        let choice = if m.accept { " Cancel   [Move]" } else { "[Cancel]   Move" }
-        let reach = if m.place.parent.is_empty() { "No parent can stop/archive it" } else { "$parent can stop/archive it" }
-        return " $choice  $what → $parent    $reach    arrows + Enter"
+    if m.place.parent == m.original.parent { return "Move $what $gap" }
+    "Move $what ${if m.place.parent.is_empty() { "to the project root" } else { "inside ${app.frame.name(m.place.parent)}" }}, $gap…"
+}
+
+/// The Threads above one, nearest first, with itself.
+priv fn FleetFrame.chain(f: FleetFrame, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = id.clone()
+    while f.thread(at) is .Some(t) && !out.contains(t.name) && out.len() < f.rows.len() { out.push(t.name.clone()); at = t.parent.clone() }
+    out
+}
+
+/// How many live Threads are below one.
+pub fn FleetFrame.descendants(f: FleetFrame, id: str) -> u64 {
+    let n = 0u64
+    for t in f.rows { if t.id != id && t.state != "archived" && f.below(t.id, id) { n += 1 } }
+    n
+}
+
+priv fn any_of(names: [str]) -> str {
+    if names.len() < 2 { return std.text.join(names.to_vec(), "") }
+    "${std.text.join(names[..names.len() - 1].to_vec(), ", ")} or ${names[names.len() - 1]}"
+}
+
+/// What another parent changes: who can stop or archive the Thread, and who answers it.
+priv fn App.move_lines(app: App, width: u64) -> Vec<Vec<Part>> {
+    let m = app.moving
+    let f = app.frame
+    let name = f.name(m.id)
+    let below = f.descendants(m.id)
+    let it = if below == 0 { name.clone() } else { "$name and those below it" }
+    let root = "the project root"
+    let out: Vec<Vec<Part>> = [
+        [ink("Move ", TEXT), strong(name, TEXT), ink(if below == 0 { "" } else if below == 1 { " and the Thread below it" } else { " and the $below Threads below it" }, TEXT)],
+        [ink("From  ", MUTED), ink(if m.original.parent.is_empty() { root } else { f.name(m.original.parent) }, TEXT)],
+        [ink("To    ", MUTED), strong(if m.place.parent.is_empty() { root } else { f.name(m.place.parent) }, ACCENT),
+            ink(if m.place.before.is_empty() { ", last" } else { ", before ${f.name(m.place.before)}" }, TEXT)]
+    ]
+    out = [fitted(line, width) for line in out]
+    let was = f.chain(m.original.parent)
+    let next = f.chain(m.place.parent)
+    let gained = [n.clone() for n in next if !was.contains(n)]
+    let lost = [n.clone() for n in was if !next.contains(n)]
+    let facts: Vec<str> = []
+    if !gained.is_empty() { facts.push("Stopping or archiving ${any_of(gained)} will also stop or archive $it.") }
+    if !lost.is_empty() { facts.push("Stopping or archiving ${any_of(lost)} will no longer reach $it.") }
+    facts.push("Questions $name asks from now on go to ${if m.place.parent.is_empty() { "you" } else { f.name(m.place.parent) }}.")
+    facts.push("Open Requests keep who gets their Replies.")
+    for fact in facts {
+        let words = wrapped(fact, offset(width, 2))
+        for i in 0..words.len() { out.push([ink(if i > 0 { "  " } else if app.ascii { "* " } else { "• " }, MUTED), ink(words[i], TEXT)]) }
     }
-    let mode = if m.mode == "keyboard" { "Move" } else if m.reparent { "Reparent" } else { "Reorder" }
-    " $mode $what    $gap under $parent    Esc cancel"
+    out
+}
+
+/// The question's dialog, and how far its text scrolls.
+priv fn App.move_view(app: App) -> (Dialog, u64) {
+    let n = app.move_lines(dialog(app.width, app.lines, 1).inner).len()
+    let d = dialog(app.width, app.lines, n + 2)
+    (d, offset(n, offset(d.room, 2)))
+}
+
+const CANCEL: str = "[ Cancel ]"
+const MOVE: str = "[ Move ]"
+
+/// Cancel is chosen when it opens, so a held key or a stray Enter moves nothing.
+pub fn App.draw_move(app: App, mut u: terminal.Screen) {
+    let (d, furthest) = app.move_view()
+    let m = app.moving
+    d.open(mut u, "Move Thread?", app.ascii)
+    let lines = app.move_lines(d.inner)
+    let first = std.num.min(m.top, furthest)
+    for i in 0..std.num.min(lines.len(), offset(d.room, 2)) { d.line(mut u, i, lines[first + i], []) }
+    if furthest > 0 && d.room > 1 { d.line(mut u, d.room - 2, [ink("${if app.ascii { "up/down" } else { "↑↓" }} read the rest", MUTED)], []) }
+    let (x, y) = (d.x(), d.y() + d.room - 1)
+    let end = put_line(mut u, x, y, x + d.inner, [Part { text: CANCEL, color: if m.accept { MUTED } else { ACCENT }, bold: !m.accept }])
+    if !m.accept { tint(mut u.grid, y, x, end, selection()) }
+    let close = put_line(mut u, end + 2, y, x + d.inner, [Part { text: MOVE, color: if m.accept { ACCENT } else { MUTED }, bold: m.accept }])
+    if m.accept { tint(mut u.grid, y, end + 2, close, selection()) }
+    app.draw_keys(mut u, [hint("arrows", "choose", 1), hint("Enter", "confirm", 0), hint("Esc", "cancel", 0)])
+}
+
+pub fn App.move_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if kind != terminal.MOUSE_PRESS || button != 0 { return }
+    let (d, _) = app.move_view()
+    if !d.holds(x, y) { app.cancel_move("Move cancelled"); return }
+    let from = d.x() + text_cols(CANCEL) + 2
+    if y != d.y() + d.room - 1 || x < d.x() { return }
+    if x < from - 2 { app.cancel_move("Move cancelled"); return }
+    if x >= from && x < from + text_cols(MOVE) { app.moving.accept = true; app.drop()? }
 }
 
 pub fn App.drag_mouse(mut app: App, kind: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
