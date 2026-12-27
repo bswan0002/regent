@@ -11,7 +11,7 @@ A merge changes nothing that runs. The CLI on the owner's PATH, the daemon and C
 
 2. **Upgrade.** Run `regent upgrade`, with a timeout of 10 minutes. Running turns survive the restart. If it exits nonzero, the new build may be current or the one before: send the owner its output with what `regent --version`, `regent daemon status` and `regent doctor` say, and stop.
 
-3. **Check one build.** `regent --version` and `regent daemon status` name the same new commit, and `regent doctor` says `ok` for `install` and `claude-plugin`. For a stale plugin, run the command that doctor prints. That is a change to the owner's Claude settings, so record it as below.
+3. **Check one build.** `regent --version` and `regent daemon status` name the same new commit, and `regent doctor` says `ok` for `install` and `claude-plugin`. For a stale plugin, run the command that doctor prints. It is the one change to the owner's Claude settings that this skill allows, because an old plugin cannot talk to the new daemon. Record it as below.
 
 4. **Verify the installed program**, from a checkout of the same commit:
 

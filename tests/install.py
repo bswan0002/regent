@@ -91,15 +91,21 @@ def marketplace(path):
         source=dict(source="directory", path=str(path)), installLocation=str(path)))))
 
 
-marketplace(live.resolve())
-pinned = health(link, "claude-plugin")
-assert pinned["status"] == "warn" and f"{live}'" in pinned["fix"], pinned
+# So does a link of the same name that an upgrade does not move.
+alias = home / "alias/current"
+alias.parent.mkdir()
+alias.symlink_to(live.resolve())
+for path in (live.resolve(), alias):
+    marketplace(path)
+    pinned = health(link, "claude-plugin")
+    assert pinned["status"] == "warn" and f"{live}'" in pinned["fix"], (path, pinned)
 marketplace(live)
 assert health(link, "claude-plugin")["status"] == "ok"
-part = live / "plugins/regent/.mcp.json"
-part.rename(home / "part")
-assert ".mcp.json" in health(link, "claude-plugin")["summary"]
-(home / "part").rename(part)
+for name in (".mcp.json", ".claude-plugin/plugin.json"):
+    part = live / "plugins/regent" / name
+    part.rename(home / "part")
+    assert name in health(link, "claude-plugin")["summary"], name
+    (home / "part").rename(part)
 subprocess.run([link, "daemon", "stop"], cwd=home, check=True, stdout=subprocess.DEVNULL)
 
 # Another program with that name stays, and nothing is built first.
@@ -130,10 +136,12 @@ stale = health(cli, "claude-plugin")
 assert stale["status"] == "warn" and "band.tsx" not in stale["summary"] and str(live) in stale["summary"], stale
 assert "earlier Regent" in health(cli, "install")["summary"], health(cli, "install")
 
-# An upgrade of the Node Regent locks with its pid. This one says the same to it.
+# An upgrade of the Node Regent creates this file, and then writes its pid. This one does the same.
 lock = managed / "upgrade.lock"
-lock.write_text(f"{os.getpid()}\n")
-assert "another upgrade" in install(fail=True) and os.readlink(live) == node
+for held in ("", f"{os.getpid()}\n"):
+    lock.write_text(held)
+    assert "another upgrade" in install(fail=True) and os.readlink(live) == node
+    assert lock.read_text() == held
 lock.write_text("99999999\n")
 
 # A build that cannot start puts the Node one back.
@@ -145,7 +153,7 @@ git(source, "reset", "--hard", commit)
 
 said = install()
 installed(link)
-assert lock.read_text().strip().isdigit() and lock.read_text() != "99999999\n"
+assert not lock.exists()
 # The way back that it prints works, and so does coming here again.
 back = said.split("Go back with:\n")[1].split("\nInstalled")[0]
 subprocess.run(["sh", "-ec", back], cwd=home, check=True, env=dict(os.environ, PATH=f"{link.parent}:{os.environ['PATH']}"))

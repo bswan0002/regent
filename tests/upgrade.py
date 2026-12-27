@@ -47,7 +47,7 @@ assert "human" in run("uninstall", fail=True)
 assert "in use" in run("uninstall", "-y", fail=True)
 assert current() == one
 
-with (install / "upgrade.lock").open("r+") as gate:
+with (install / ".regent-install").open("r+") as gate:
     fcntl.flock(gate, fcntl.LOCK_EX)
     assert "another upgrade" in run("upgrade", one, fail=True)
 

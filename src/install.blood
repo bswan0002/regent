@@ -78,14 +78,23 @@ priv fn owned_dir(dir: str, create: bool) needs { std.sys.Fs } fails { Fault, st
     if !(std.sys.Fs.lstat(versions)?.kind is .Dir) { fail Fault { text: "expected a real directory at $versions" } }
 }
 
-/// The Node Regent holds this file by the pids in it, and gives way to a live one. Say ours there too.
+/// The Node Regent's lock: whoever creates the file has it, and it names the live processes that do.
+/// The caller already holds this Regent's own lock, on the mark, so only a Node upgrade can compete.
 priv fn claim_lock(path: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
-    for word in small_file(path, 256).split("\n") {
-        let pid = std.num.parse_u64(word.trim()) ?? 0
-        if pid == 0 || pid > 0x7fffffff { continue }
-        if (try std.sys.Process.kill(pid, 0)) is .Ok(_) { fail Fault { text: "another upgrade is running as process $pid, from $path" } }
+    if (try std.sys.Fs.lstat(path)) is .Ok(_) {
+        let pids = [word.trim() for word in small_file(path, 256).split("\n") if !word.trim().is_empty()]
+        // Its owner may not have written the pid yet.
+        if pids.is_empty() { fail Fault { text: "another upgrade is starting. If none is, delete $path" } }
+        for word in pids {
+            let pid = std.num.parse_u64(word) ?? 0
+            if pid == 0 || pid > 0x7fffffff { fail Fault { text: "invalid $path" } }
+            if (try std.sys.Process.kill(pid, 0)) is .Ok(_) { fail Fault { text: "another upgrade is running as process $pid, from $path" } }
+        }
+        std.sys.Fs.remove(path)?
     }
-    std.sys.write_text(path, "${std.sys.Process.pid()}\n")?
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "${std.sys.Process.pid()}\n")?
 }
 
 /// What `current` names. The Node Regent's builds have a short id and a path below it.
@@ -194,8 +203,7 @@ priv fn restart_build(home: str, dir: str, mut change: Upgrade) needs { std.sys.
     let root = "$dir/versions/${change.to}"
     let cmd = captured(["$root/regent", "daemon", "restart", "--json", "--downgrade"])
     let env = [s.clone() for s in clean_env() if !nested(s.split("=")[0])]
-    env.push("REGENT_HOME=$home")
-    env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+    env.append_move(store_env(home))
     env.push("REGENT_INSTALL_DIR=$dir")
     if std.sys.Env.var_non_empty("REGENT_DAEMON_IDLE_SECONDS") is .Some(v) { env.push("REGENT_DAEMON_IDLE_SECONDS=$v") }
     cmd.env = .Some(env)
@@ -303,14 +311,14 @@ pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std
     let root = managed_root()?
     owned_dir(root, !remove)?
     let dir = std.sys.Fs.resolve(root)?
-    if std.sys.Fs.exists("$dir/upgrade.lock")? && !(std.sys.Fs.lstat("$dir/upgrade.lock")?.kind is .File) { fail Fault { text: "invalid upgrade.lock" } }
-    let lock = std.sys.Fs.open("$dir/upgrade.lock", .ReadWriteCreate)?
+    let lock = std.sys.Fs.open("$dir/$INSTALL_MARK", .ReadNonBlockNoFollow)?
     defer std.sys.Fs.close_quiet(move lock)
     std.sys.Fs.lock(lock, .ExclusiveNonBlocking) catch {
         std.sys.IoError { kind: .WouldBlock, .. } => fail Fault { text: "another upgrade is running" }
         _ => ?
     }
     claim_lock("$dir/upgrade.lock")?
+    defer std.sys.Fs.remove("$dir/upgrade.lock") catch { std.sys.IoError { .. } => () }
     let current = live_build(dir)?
     if remove { return uninstall(home, dir, current, json)? }
     let repo = args.get("--repo") ?? DEFAULT_REPO

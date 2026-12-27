@@ -171,7 +171,7 @@ pub fn plugin_folder(dir: str) -> str needs { std.sys.Fs } {
 
 /// The first file in which that plugin is not the one of the build at `root`.
 pub fn plugin_differs(folder: str, root: str) -> str needs { std.sys.Fs } {
-    for file in [".mcp.json", "hooks/hooks.json", "hooks/launch.sh", "hooks/band.tsx", "hooks/interrupt.json", "hooks/disabled.pl"] {
+    for file in [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks.json", "hooks/launch.sh", "hooks/band.tsx", "hooks/interrupt.json", "hooks/disabled.pl"] {
         let copy = small_file("$folder/$file")
         if copy.is_empty() || copy != small_file("$root/plugins/regent/$file") { return file.clone() }
     }
@@ -185,9 +185,11 @@ pub fn plugin_current(folder: str, root: str) -> bool needs { std.sys.Host } {
     let own = "$root/plugins/regent"
     let market = marketplace_of(root)
     if market == root { return same_place(folder, own) }
-    // The directory of the link may itself be reached in several ways.
-    folder.ends_with("/current/plugins/regent") && same_place(folder, own) &&
-        same_place("$folder/../../..", "$market/..")
+    // Compare what holds the link, before anything follows it. It may be reached in several ways.
+    let link = "/current"
+    let tail = "$link/plugins/regent"
+    folder.ends_with(tail) && same_place(folder, own) &&
+        same_place(folder[0..folder.len()-tail.len()], market[0..market.len()-link.len()])
 }
 
 priv fn same_place(a: str, b: str) -> bool needs { std.sys.Fs } {
