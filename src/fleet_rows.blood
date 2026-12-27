@@ -88,6 +88,24 @@ pub fn state_mark(state: str, ascii: bool) -> str {
     }
 }
 
+/// What a Thread's activity says in words. For a call that is the tool and what it works on, never
+/// its raw input, with the start of a deep path left out.
+pub fn activity_words(activity: str, dir: str) -> str {
+    let at = activity.find(" ") catch { NotFound { .. } => return activity.clone() }
+    let input = activity[at + 1..].trim().clone()
+    if !input.starts_with("{\"") && input != "{}" { return activity.clone() }
+    let (name, what) = tool_call(activity[0..at].clone(), input, dir)
+    if what.is_empty() { return name }
+    let words = [near_path(word) for word in what.split(" ")]
+    "$name: ${std.text.join(words, " ")}"
+}
+
+priv fn near_path(word: str) -> str {
+    let parts = word.split("/")
+    if !word.starts_with("/") || parts.len() < 5 { return word.clone() }
+    "…/${parts[parts.len() - 2]}/${parts[parts.len() - 1]}"
+}
+
 pub fn state_color(state: str) -> u8 {
     match state { "working" => OK, "waiting" => INFO, "approval" => ERR, "stopped" | "cut-off" => WARN, _ => MUTED }
 }
