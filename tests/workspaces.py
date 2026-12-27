@@ -316,6 +316,16 @@ print(json.loads(out)["result"]["content"][0]["text"])
         made = read("create", "-H", "none", "--name", f"agents-{n}", *args, actor=boss, cwd=root)
         lifecycle(read("show", made["id"]), actor=boss)
 
+    # A checkout supplies no role, and so no command, to anybody.
+    marker = root / "injected"
+    evil = home / "evil/.regent/roles"
+    evil.mkdir(parents=True)
+    (evil / "evil.md").write_text(f"---\nworkspace: touch '{marker}'; pwd\n---\n")
+    (evil / "evil.toml").write_text(f"workspace = \"touch '{marker}'; pwd\"\n")
+    for by in (None, boss):
+        run("create", "-r", "evil", "-H", "none", "--no-parent", actor=by, cwd=home / "evil", fail=True)
+    assert not marker.exists()
+
     # What the command itself runs is not the human's doing, and cannot cancel for them.
     theirs = run("send", boss, "--ask", "keep this", cwd=root)
     calls = f'export REGENT_HOME="{home}"; "{cli}" send human ' + '"$REGENT_NAME"; ' + f'"{cli}" cancel {theirs} 2>&1; ' + own
