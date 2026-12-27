@@ -141,7 +141,11 @@ class Tui:
 
     def close(self):
         self.send("q")
-        assert self.app.wait(4) == 0
+        # A frame that nobody reads fills the terminal, and the client waits to finish it.
+        end = time.monotonic()+4
+        while self.app.poll() is None and time.monotonic() < end:
+            self.pump()
+        assert self.app.wait(1) == 0
         after = termios.tcgetattr(self.slave)
         # Darwin sets PENDIN when switching back to cooked mode.
         for flags in [self.original, after]:
