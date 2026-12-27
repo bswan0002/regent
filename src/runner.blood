@@ -185,8 +185,7 @@ pub fn child_env(home: str, a: Agent) -> Vec<str> needs { std.sys.Env } {
         if v.0.starts_with("REGENT_") { continue }
         out.push("${v.0}=${v.1}")
     }
-    out.push("REGENT_HOME=$home")
-    out.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+    for pair in store_env(home) { out.push(pair.clone()) }
     out.push("REGENT_THREAD_ID=${a.id}")
     out.push("REGENT_AGENT=${a.name}")
     out.push("REGENT_RUN=${a.run}")

@@ -156,6 +156,7 @@ pub fn daemon_command(home: str, words: [str], automatic: bool = false) -> u8 ne
     std.sys.Fs.lock(gate, .Exclusive)?
     call.words = ["daemon", action.clone()]
     call.input = std.json.encode(Preflight { storage: STORAGE, build: current_build(), downgrade: args.has("--downgrade"), automatic })
+    if action == "restart" { refuse_older_daemon(home)? }
     let old = Service {}
     let reason = ""
     let deadline = now_ms() + 15_000
@@ -177,6 +178,7 @@ pub fn daemon_command(home: str, words: [str], automatic: bool = false) -> u8 ne
         if now_ms() >= deadline { fail Fault { text: "hosts still closing, check daemon status" } }
         std.sys.Clock.sleep(std.time.millis(50))
     }
+    if !reason.is_empty() { refuse_older_daemon(home)? }
     let forced = wait_for_exit(home, action == "stop" && !reason.is_empty())?
     let affected = std.text.join(old.hosts, ", ")
     let pending = if old.unsettled.is_empty() { "" } else { "\nunsettled ${std.text.join(old.unsettled, ", ")}" }

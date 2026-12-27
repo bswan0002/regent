@@ -22,6 +22,7 @@ home = Path(os.environ['REGENT_HOME'])
 (home / 'observed').write_text(json.dumps(request))
 assert os.environ.get('REX_BLOCK') == (request.get('origin') or {}).get('block')
 assert os.getcwd() == request['cwd']
+assert os.environ['REGENT_STATE_DIR'] == os.environ['REGENT_HOME']
 if len(sys.argv) > 1:
     if sys.argv[1] == 'fail':
         print('could not open window', file=sys.stderr)

@@ -154,8 +154,7 @@ pub fn open_layout(home: str, job: Job, link: Link) -> Response needs { std.sys.
     else {
         let env = [v.clone() for v in clean_env() if !v.starts_with("REX_BLOCK=")]
         if !l.origin.is_empty() { env.push("REX_BLOCK=${l.origin}") }
-        env.push("REGENT_HOME=$home")
-        env.push("REGENT_CONFIG_DIR=${config_dir(home)}")
+        for pair in store_env(home) { env.push(pair.clone()) }
         let _ = run_script(Script { args: l.args.clone(), cwd: l.cwd.clone(), env, input: "${l.request}\n", timeout_ms: 30000 })?
     }
     while now_ms() - since < 30_000 {

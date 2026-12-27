@@ -20,7 +20,7 @@ Workflows are yours to build from shell commands, roles, hooks, and Markdown ski
 The user documentation is at <https://regent.benswanson.dev>, built from [docs/user](docs/user).
 
 > [!WARNING]
-> This is a draft rewrite in [Blood](https://blood-lang.org), and it does not yet do everything that the Node Regent on `main` does. [docs/parity.md](docs/parity.md) lists what has been verified and what is open. The rewrite keeps its state and configuration apart from the Node Regent and does not import either.
+> This is a draft rewrite in [Blood](https://blood-lang.org), and it does not yet do everything that the Node Regent on `main` does. [docs/parity.md](docs/parity.md) lists what has been verified and what is open. It uses the Node Regent's directories: it reads the same settings, projects, and TOML roles, and starts with a database of its own and no Threads.
 
 ## Install
 
@@ -48,7 +48,7 @@ To install one version, such as a prerelease, put it in the address twice. The [
 npm i -g https://github.com/bswan0002/regent/releases/download/vX.Y.Z/regent-X.Y.Z.tgz
 ```
 
-If you have the Node Regent, npm replaces its `regent` command. The rewrite does not read its Threads or settings. Both use the Claude Code plugin `regent@regent`, so run `regent doctor` afterwards, which tells you if Claude Code still loads the old one.
+If you have the Node Regent, npm replaces its `regent` command. The rewrite reads the same settings but starts with no Threads, and leaves the old database where it is. Run the old version's `regent daemon stop` first. Both use the Claude Code plugin `regent@regent`, so run `regent doctor` afterwards, which tells you if Claude Code still loads the old one.
 
 ### Build from source
 
@@ -68,6 +68,7 @@ A Thread can run any command, so you can see how messages work before you spend 
 
 ```sh
 export REGENT_HOME=$(mktemp -d)/store
+unset REGENT_CONFIG_DIR        # an agent's shell has it, and it would win
 regent new shout -- tr a-z A-Z             # the message is the command's stdin
 regent send shout "hello" --wait           # HELLO
 regent run -- sh -c 'sleep 2; echo built'  # returns an id at once
@@ -89,7 +90,7 @@ regent init
 regent doctor       # run the checks again at any time
 ```
 
-Doctor prints a fix beside each problem. The project is one file, `~/.config/regent-blood/projects/site.toml`. [docs/configuration.md](docs/configuration.md) describes every key.
+Doctor prints a fix beside each problem. The project is one file, `~/.config/regent/projects/site.toml`. [docs/configuration.md](docs/configuration.md) describes every key.
 
 A project is optional. Without one, a Thread runs in the current directory. Isolated worktrees and project roles need a project.
 
@@ -224,7 +225,7 @@ A script that is an agent receives the message on stdin. `REGENT_AGENT` holds it
 
 ## State and safety
 
-State lives in `~/.regent-blood`, in a directory that only you can open. `REGENT_HOME` moves it. It holds a SQLite database, the logs, and pi's sessions. The other harnesses keep their sessions where they always do.
+State lives in `~/.local/state/regent`, in a directory that only you can open. [docs/configuration.md](docs/configuration.md#where-files-live) says what moves it. It holds a SQLite database, the logs, and pi's sessions. The other harnesses keep their sessions where they always do.
 
 - Regent never prunes messages, history, or logs. They contain prompts and tool output, so keep secrets out of both.
 - Regent is not a security boundary between agents. Every agent runs as your user. The daemon checks which Thread a call comes from to keep the record honest, but a process with your permissions can read the database.
@@ -248,7 +249,7 @@ regent uninstall --yes     # remove the builds
 
 Until the rewrite lands, always name a branch or commit of this version. Without a name, `regent upgrade` tries `main`, which is still the Node Regent, and fails without changing anything. It does not change what npm installed.
 
-Both ways of removing Regent keep your state and configuration. Delete `~/.regent-blood` and `~/.config/regent-blood` yourself if you do not want them. If you use Claude Code, also run `claude plugin uninstall regent@regent` and `claude plugin marketplace remove regent`.
+Both ways of removing Regent keep your state and configuration. Delete `~/.local/state/regent` and `~/.config/regent` yourself if you do not want them. If you use Claude Code, also run `claude plugin uninstall regent@regent` and `claude plugin marketplace remove regent`.
 
 ## Develop
 
@@ -269,7 +270,7 @@ git config extensions.worktreeConfig true
 git config --worktree core.hooksPath .githooks
 ```
 
-Set `REGENT_HOME` to a scratch directory before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
+Set `REGENT_HOME` to a scratch directory and unset `REGENT_CONFIG_DIR` before you run a development build. [AGENTS.md](AGENTS.md) has the rules for changes, and [docs/design.md](docs/design.md) explains the architecture. [docs/evaluation.md](docs/evaluation.md) is the historical comparison that led to the rewrite.
 
 ### Cut a release
 
