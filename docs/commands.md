@@ -85,12 +85,12 @@ A hook can use fewer commands, because nobody reads what it does:
 
     regent init [DIR] [-y] [--no-plugin] [--name NAME] [--harness DRIVER] [--model MODEL] [--permission-mode MODE]
 
-Declares the project in `DIR`, or in the Git repository that you are in, and then runs `doctor`. In a terminal it asks for what you leave out. It keeps a project that already exists at that directory.
+Declares the project in `DIR`, or in the Git repository that you are in, installs the Claude Code plugin, and then runs `doctor`. If Claude Code reads the plugin of another Regent, `init` points it at this one. In a terminal it asks for what you leave out. It keeps a project that already exists at that directory.
 
 | Option | Meaning |
 | --- | --- |
 | `-y`, `--yes` | ask nothing, and use the defaults |
-| `--no-plugin` | do not install the Claude Code plugin |
+| `--no-plugin` | leave the Claude Code plugin as it is |
 | `--name NAME` | the project's name. Default: the name of the directory |
 | `--harness`, `--model`, `--permission-mode` | the project's `[defaults]` |
 
@@ -137,7 +137,9 @@ Starts the daemon, which resumes pending work. Any other command does that too.
 
     regent upgrade [REF] [--repo URL] [--keep N] [--no-restart]
 
-Builds the branch, tag, or commit `REF`, makes it the current build, and restarts the daemon. A commit that is still installed needs no build.
+Builds the branch, tag, or commit `REF`, makes it the current build, and restarts the daemon. A commit that is still installed needs no build. If the new build cannot start, the previous one becomes current again.
+
+Builds are in `~/.local/share/regent`, unless `XDG_DATA_HOME` or `REGENT_INSTALL_DIR` says otherwise. Its `current` link names the live one. A `regent` on your `PATH` and a Claude Code marketplace that use that link move with each upgrade, and [`doctor`](#regent-doctor) tells you when Claude Code reads the plugin of another build.
 
 | Option | Meaning |
 | --- | --- |
@@ -150,7 +152,7 @@ Builds the branch, tag, or commit `REF`, makes it the current build, and restart
 
     regent uninstall --yes
 
-Removes the builds that `upgrade` and `scripts/install.sh` made. It refuses while one is in use. State and configuration stay.
+Removes the builds that `upgrade` and `scripts/install.sh` made, and leaves those of version 0.12 or earlier. It refuses while one is in use. State and configuration stay.
 
 ### regent project
 

@@ -16,7 +16,7 @@ npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
 Then [set up your first project](/get-started/first-thread) with `regent init`. If you use Claude Code, it also installs Regent's plugin for it.
 
 ::: warning If you used version 0.12 or earlier
-This version replaces the earlier `regent` command and starts fresh. It doesn't read the earlier version's Threads or settings, and leaves both where they are.
+Run the earlier version's `regent daemon stop` first. This version replaces the earlier `regent` command and starts fresh. It doesn't read the earlier version's Threads or settings, and leaves both where they are.
 :::
 
 ## Upgrade
@@ -37,11 +37,12 @@ To run Regent ahead of its releases, build a commit of its repository into a man
 regent upgrade          # the latest main; or name a branch, tag, or commit
 ```
 
-It builds into `~/.local/share/regent-blood`, makes that build live, and restarts the daemon onto it. Point your PATH and Claude Code at the install's `current` link, so each later `regent upgrade` moves them too:
+It builds into `~/.local/share/regent`, makes that build live, and restarts the daemon onto it. Point your PATH and Claude Code at the install's `current` link, so each later `regent upgrade` moves them too:
 
 ```sh
-ln -sfn ~/.local/share/regent-blood/current/regent ~/.local/bin/regent
-claude plugin marketplace add ~/.local/share/regent-blood/current
+ln -sfn ~/.local/share/regent/current/regent ~/.local/bin/regent
+claude plugin marketplace add ~/.local/share/regent/current
+claude plugin install regent@regent    # if it isn't installed yet
 ```
 
 Regent keeps the last three builds. `regent upgrade <commit>` switches back to one without building it again.

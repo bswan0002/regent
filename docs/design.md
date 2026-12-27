@@ -154,8 +154,11 @@ A release is one npm tarball with a program for each platform, so that one addre
 
 A build that `regent upgrade` or `scripts/install.sh` makes from source has its own directory, named by commit, and a link says which is current. A running host keeps the build that it started with, so an upgrade does not change code under a turn. Regent keeps the newest builds and every build that a process still uses. Going back is a change of the link, and needs no network.
 
+The CLI on `PATH`, the daemon and Claude Code's plugin must be one build, and no checkout may be part of it. Claude Code reads the plugin of a marketplace that is a directory in place, so a marketplace at that link follows each upgrade without a Claude command. The copy that Claude Code also records is never refreshed, and doctor looks at the directory instead.
+
 ## Tests
 
 - `blood test` covers the decisions, with no processes.
 - `tests/e2e.sh` runs the real binary with stand-ins for the harnesses, and kills processes at bad moments.
-- `tests/live.py` runs the real harnesses against a local server that returns scripted answers. It checks protocols, sessions, and TUIs. It does not check how a model behaves.
+- `tests/live.py` runs the real harnesses against a local server that returns scripted answers. It checks protocols, sessions, and TUIs. It does not check how a model behaves. `REGENT_TEST_BINARY` runs it on an installed program.
+- Nothing here calls an actual model. That costs tokens and needs a sign-in, so it is a separate step for an upgrade or for a change to what agents read. Say which of these three you ran.

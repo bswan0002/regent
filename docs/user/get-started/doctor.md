@@ -10,7 +10,7 @@ regent doctor
 
 - **Node:** a recent enough version.
 - **Harnesses:** Claude Code, pi, Codex, and OpenCode are installed, and pi, Codex, and OpenCode are new enough. A missing [harness](../reference/glossary.md#harness) fails only when one of your [projects](../reference/glossary.md#project) defaults to it. With no project yet, that is Claude Code. To use another harness, [declare a project](/get-started/first-thread#_1-set-up-a-project) with `regent init --harness <name>` first.
-- **Adapters:** the Regent plugin for Claude Code, the pi extension, and the Codex and OpenCode adapters are in place, so Regent can talk to each running agent.
+- **Adapters:** the Regent plugin for Claude Code, the pi extension, and the Codex and OpenCode adapters are in place, so Regent can talk to each running agent. If Claude Code reads the plugin of another Regent, `regent init` points it at this one.
 - **Rex:** it's on the [daemon](../reference/glossary.md#daemon)'s PATH, which the default layout runs `rex` from, and it's new enough. When `rex` isn't on PATH, the daemon looks for it in the Rex app. Only a TUI in a Rex tab needs it, so a problem here is a `warn`.
 - **git:** it's on the daemon's PATH, which your Threads' tools come from, so a Thread can get its own workspace. A project that uses the `wt` preset also needs `wt` there, and a recent git.
 - **The daemon:** it's reachable and matches the CLI you're running. If no daemon runs yet, that's fine, because the next Regent command starts one.

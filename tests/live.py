@@ -293,6 +293,8 @@ def scratch(harness):
                    ENABLE_TOOL_SEARCH="false", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
                    DISABLE_TELEMETRY="1", DO_NOT_TRACK="1", PI_SKIP_VERSION_CHECK="1",
                    OPENCODE_DISABLE_AUTOUPDATE="true", OPENCODE_DISABLE_MODELS_FETCH="true")
+        # Regent also finds the Rex in /Applications, which a test must never start.
+        env["REGENT_REX"] = str(root / "no-rex")
         if "--rex" in sys.argv:
             from rex_live import private_server, pinned_client
             private, command, rx, isolated = stack.enter_context(private_server())
