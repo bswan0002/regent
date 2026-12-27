@@ -19,7 +19,7 @@ Each directory is the first of these that applies:
 | `$XDG_CONFIG_HOME/regent` | `$XDG_STATE_HOME/regent` |
 | `~/.config/regent` | `~/.local/state/regent` |
 
-`REGENT_HOME` moves both, so a scratch home does not read your own configuration.
+`REGENT_HOME` moves both, unless `REGENT_CONFIG_DIR` is set too. For a scratch home, unset that one: every agent's shell has it.
 
 The Node Regent used the same directories. This version reads its settings, projects, and TOML roles. It does not read its Threads, and leaves its database, `regent.sqlite`, alone. Stop its daemon first with that version's `regent daemon stop`.
 
@@ -287,7 +287,8 @@ Regent sets these for a command that runs as an agent:
 | `REGENT_THREAD_ID` | its permanent id |
 | `REGENT_MESSAGE` | the id of the message on stdin |
 | `REGENT_CLI` | the path of `regent` |
-| `REGENT_HOME`, `REGENT_RUN` | what `regent` needs to know who calls |
+| `REGENT_HOME`, `REGENT_CONFIG_DIR` | where state and configuration live. `REGENT_STATE_DIR` is the same as `REGENT_HOME`, for scripts written for the Node Regent |
+| `REGENT_RUN` | what `regent` needs to know who calls |
 
 ## Files in the state directory
 

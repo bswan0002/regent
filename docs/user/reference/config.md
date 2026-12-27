@@ -398,7 +398,7 @@ An agent's child gets the mode the role says, as yours does, even one broader th
 | Variable | Default | What it sets |
 | --- | --- | --- |
 | `REGENT_STATE_DIR` | `$REGENT_HOME`, else `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the [daemon](glossary.md#daemon) keeps its state. `REGENT_HOME` wins over it |
-| `REGENT_HOME` | none | One directory for the state, with the config directory at `config` in it. Use it for a scratch Regent |
+| `REGENT_HOME` | none | One directory for the state, with the config directory at `config` in it. Use it for a scratch Regent, and unset `REGENT_CONFIG_DIR`, which an agent's shell has |
 | `REGENT_CONFIG_DIR` | `$REGENT_HOME/config` if you set `REGENT_HOME`, else `$XDG_CONFIG_HOME/regent`, else `~/.config/regent` | The config directory |
 | `REGENT_DAEMON_IDLE_SECONDS` | `600` | How long an idle daemon stays, in seconds. `0` keeps it running |
 | `REGENT_REX` | `rex` on `PATH`, then in `~/.local/bin`, then the CLI inside `~/Applications/Rex.app` or `/Applications/Rex.app` | The Rex program |

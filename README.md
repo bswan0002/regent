@@ -20,7 +20,7 @@ Workflows are yours to build from shell commands, roles, hooks, and Markdown ski
 The user documentation is at <https://regent.benswanson.dev>, built from [docs/user](docs/user).
 
 > [!WARNING]
-> This is a draft rewrite in [Blood](https://blood-lang.org), and it does not yet do everything that the Node Regent on `main` does. [docs/parity.md](docs/parity.md) lists what has been verified and what is open. The rewrite keeps its state and configuration apart from the Node Regent and does not import either.
+> This is a draft rewrite in [Blood](https://blood-lang.org), and it does not yet do everything that the Node Regent on `main` does. [docs/parity.md](docs/parity.md) lists what has been verified and what is open. It uses the Node Regent's directories: it reads the same settings, projects, and TOML roles, and starts with a database of its own and no Threads.
 
 ## Install
 

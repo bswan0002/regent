@@ -160,7 +160,16 @@ pub fn rpc(home: str, call: Call) -> Response needs { std.sys.Host } fails { std
     }
 }
 
-pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError } {
+/// The Node Regent keeps other files in the same directory. Its lock on `daemon.lock` stops ours on
+/// macOS but not on Linux, so ask its socket.
+pub fn refuse_older_daemon(home: str) needs { std.sys.Host } fails { Fault } {
+    let .Ok(fd) = try std.sys.Unix.connect("$home/daemon.sock") else { return }
+    std.sys.Fs.close_quiet(move fd)
+    fail Fault { text: "an older Regent's daemon is running in $home. Stop it with that version's `regent daemon stop`, then try again" }
+}
+
+pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    refuse_older_daemon(home)?
     let gate = std.sys.Fs.open("$home/start.lock", .ReadWriteCreate)?
     defer std.sys.Fs.close_quiet(move gate)
     std.sys.Fs.lock(gate, .ExclusiveNonBlocking) catch {
@@ -171,22 +180,12 @@ pub fn autostart(home: str) -> bool needs { std.sys.Host } fails { std.sys.IoErr
     true
 }
 
-/// Older releases keep other files in the same directory, but hold the same lock while they run.
-priv fn older_daemon(home: str) -> bool needs { std.sys.Host } {
-    let .Ok(fd) = try std.sys.Unix.connect("$home/daemon.sock") else { return false }
-    std.sys.Fs.close_quiet(move fd)
-    true
-}
-
 priv fn contact(home: str, call: Call) -> Response needs { std.sys.Host } fails { std.sys.IoError, Fault } {
     for i in 0..150 {
         let response = exchange(home, call) catch {
             std.sys.IoError { kind: .Denied, .. } => fail Fault { text: "access denied to the daemon socket under $home" }
             std.sys.IoError { kind, path } => {
                 if kind is .Invalid || kind is .TimedOut { fail Fault { text: "$kind: $path" } }
-                if i >= 14 && older_daemon(home) {
-                    return problem("an older Regent's daemon is running in $home. Stop it with that version's `regent daemon stop`, then try again")
-                }
                 if i >= 14 && call.run.is_empty() {
                     let detail = std.sys.Fs.read_text("$home/daemon.error") ?? ""
                     if !detail.is_empty() { return problem("daemon startup failed: $detail") }

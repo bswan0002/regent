@@ -1,4 +1,5 @@
 """Configuration isolation, hierarchy, reload, git roots and project identity."""
+import os
 from scratch import config, git, home, read, repo, run, until
 
 project = repo(home / "a root")
@@ -114,6 +115,10 @@ assert str(config / "text/none.md") in role()["error"] and "review" in role()["e
 text_file.write_bytes(b"\xff\xfe")
 review.write_text('instructions_file = "text/review.md"\n')
 assert "UTF-8" in role()["error"], role()
+text_file.unlink()
+os.mkfifo(text_file)
+assert "not a file" in role()["error"], role()
+text_file.unlink()
 review.unlink()
 # Markdown files are not roles, wherever they are.
 for place in (roles, home / "roles", project / ".regent/roles"):

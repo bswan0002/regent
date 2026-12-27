@@ -118,7 +118,9 @@ pub fn role_table(home: str, name: str) -> Table needs { std.sys.Env, std.sys.Fs
     read_table("${config_dir(home)}/roles/$name.toml")?
 }
 
-pub fn resolve_role(home: str, p: Project, name: str) -> Role needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+/// The role as its TOML files give it, with the path of its instructions file but not the text. So a
+/// file that cannot be read can still be found and edited.
+pub fn layered_role(home: str, p: Project, name: str) -> Role needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
     let files = role_files(home, p, name)?
     if files.is_empty() && name != "general" { fail Fault { text: "no role named $name" } }
     let r = Role { name: name.clone() }
@@ -130,16 +132,37 @@ pub fn resolve_role(home: str, p: Project, name: str) -> Role needs { std.sys.En
     if !r.instructions_file.is_empty() {
         let path = expand_path(r.instructions_file)?
         if !path.starts_with("/") { path = std.path.join(config_dir(home), path) }
-        r.instructions = (std.sys.Fs.read_text(path) catch {
-            std.Malformed { .. } => fail Fault { text: "role $name: instructions_file $path is not UTF-8" }
-            std.sys.IoError { kind, .. } => fail Fault { text: "role $name: instructions_file $path: $kind" }
-        }).trim()
         r.instructions_file = path
     }
     if !r.harness.is_empty() {
         validate_launch(r.harness, r.args, r.effort) catch { Fault { text } => fail Fault { text: "role $name (${std.text.join(files, ", ")}): $text" } }
     }
     r
+}
+
+pub fn resolve_role(home: str, p: Project, name: str) -> Role needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let r = layered_role(home, p, name)?
+    if !r.instructions_file.is_empty() {
+        r.instructions = read_regular(r.instructions_file) catch {
+            Fault { text } => fail Fault { text: "role $name: instructions_file ${r.instructions_file}: $text" }
+        }
+    }
+    r
+}
+
+/// A pipe or a device would hold up the daemon, so only a file will do.
+priv fn read_regular(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    try {
+        let fd = std.sys.Fs.open(std.sys.Fs.resolve(path)?, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let st = std.sys.Fs.stat_fd(fd)?
+        if !(st.kind is .File) { fail Fault { text: "not a file" } }
+        std.text.from_utf8(std.sys.Fs.read_exact_at(fd, 0, st.len)?)?.trim()
+    } catch {
+        std.Malformed { .. } => fail Fault { text: "not UTF-8" }
+        std.sys.IoError { kind, .. } => fail Fault { text: "$kind" }
+        _ => ?
+    }
 }
 
 /// Every role with its values and where each came from. Of the launch environment it keeps only the

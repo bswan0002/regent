@@ -14,6 +14,12 @@ pub fn config_dir(home: str) -> str needs { std.sys.Env } {
     "$base/regent"
 }
 
+/// What a child process needs to reach this store. REGENT_STATE_DIR is the name that scripts written
+/// for older releases read.
+pub fn store_env(home: str) -> Vec<str> needs { std.sys.Env } {
+    ["REGENT_HOME=$home", "REGENT_STATE_DIR=$home", "REGENT_CONFIG_DIR=${config_dir(home)}"]
+}
+
 pub fn expand_path(path: str) -> str needs { std.sys.Env } fails { Fault } {
     if !path.starts_with("~/") { return path.clone() }
     let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail Fault { text: "HOME is not set for $path" } }

@@ -1,9 +1,9 @@
 """Where state and configuration live by default, and what moves them. An older Regent used the same directories."""
-import fcntl
 import json
 import os
 from pathlib import Path
 import socket
+import sqlite3
 import subprocess
 import tempfile
 
@@ -36,8 +36,9 @@ def lands(state, config, **extra):
     store = home / state
     assert (store / "regent.db").is_file() and store.stat().st_mode & 0o777 == 0o700, (extra, list(home.rglob("*")))
     # An agent's own commands reach the same store and configuration.
-    run(env, "new", "sees", "--", "sh", "-c", 'echo "$REGENT_HOME $REGENT_CONFIG_DIR"')
-    assert run(env, "send", "sees", "hi", "--wait") == f"{store} {home / config}", extra
+    shown = 'echo "$REGENT_HOME $REGENT_STATE_DIR $REGENT_CONFIG_DIR"'
+    run(env, "new", "sees", "--", "sh", "-c", shown)
+    assert run(env, "send", "sees", "hi", "--wait") == f"{store} {store} {home / config}", extra
     return home, env
 
 
@@ -67,13 +68,18 @@ try:
     assert {name: (store / name).read_bytes() for name in theirs} == theirs
     run(env, "daemon", "stop")
 
-    # While its daemon runs, the command says so and what to do.
-    with (store / "daemon.lock").open("r+") as lock, socket.socket(socket.AF_UNIX) as server:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    # While its daemon runs, ours does not start, and the command says what to do. This is how that daemon
+    # holds its lock, which on Linux would not stop ours.
+    with socket.socket(socket.AF_UNIX) as server:
+        lock = sqlite3.connect(store / "daemon.lock", isolation_level=None)
+        lock.execute("BEGIN EXCLUSIVE")
         server.bind(str(store / "daemon.sock"))
         server.listen()
-        said = run(env, "list", fail=True)
-        assert "older Regent" in said and str(store) in said and "daemon stop" in said, said
+        for words in (["list"], ["daemon", "restart"], ["daemon", "stop"]):
+            said = run(env, *words, fail=True)
+            assert "older Regent" in said and str(store) in said and "daemon stop" in said, said
+        assert not (store / "api.sock").exists()
+        lock.close()
     # A socket that it left behind stops nobody.
     assert run(env, "list", "--all", "--json") == "[]"
 finally:

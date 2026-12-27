@@ -61,6 +61,8 @@ markdown = config/"roles/reviewer.md"
 (config/"roles/reviewer.toml").write_text('harness="claude"\ninstructions_file="roles/reviewer.md"\n')
 markdown.write_text("Review it.\n")
 agent = read("new","worker","-r","reviewer",cwd=root)["id"]
+# Regent cannot read it now, and the person can still open it to fix it.
+markdown.write_bytes(b"\xff")
 with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor") as t:
     t.expect("worker")
     assert b"113;154;195" in t.raw, t.raw[:420]
