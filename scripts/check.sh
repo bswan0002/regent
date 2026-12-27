@@ -1,5 +1,6 @@
 #!/bin/sh
-# Everything CI runs. The parts that do not depend on each other run side by side.
+# What CI runs on Regent itself. ci.yml also builds the docs site and tests the Claude Code plugin.
+# The parts that do not depend on each other run side by side.
 #   scripts/check.sh              all of it
 #   scripts/check.sh code         types, lint, unit tests and the crash test
 #   scripts/check.sh e2e          an optimized build and the end-to-end tests

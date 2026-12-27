@@ -36,7 +36,7 @@ npm run preview   # serves that build locally
 npm run dev       # live-reloading dev server while you write
 ```
 
-`.github/workflows/docs.yml` runs the build for each pull request that changes the site, and deploys it on a push to `main`.
+CI runs the build for each pull request. `.github/workflows/docs.yml` deploys the site on a push to `main`.
 
 A new page needs a sidebar entry in `.vitepress/config.ts`. CLI pages are the exception: the generator lists them.
 
