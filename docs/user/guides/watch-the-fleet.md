@@ -200,7 +200,7 @@ Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layo
 
 Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Refresh pull requests, Move Thread, and Archive. An archived Thread offers Unarchive and Chat. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
-Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it. If another child joined or left in the meantime, nothing is archived, and it asks again about the Threads that would go now.
+Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it. If another child joined or left in the meantime, nothing is archived, and it asks again about the Threads that would go now. An archive that closes TUIs takes a moment. If you have opened something else by then, a notice tells you instead: press `X` to be asked again.
 
 ### Move a Thread
 

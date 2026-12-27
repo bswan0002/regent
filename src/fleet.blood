@@ -129,7 +129,11 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
     if !app.pending.is_empty() {
         let pending = app.pending.clone()
         app.pending = []
-        for job in pending { let _ = app.submit(job)? }
+        for job in pending {
+            let r = app.answer(job)?
+            // Over another view, the question could take a key that was meant for that view.
+            if r.format == STALE && app.bare() { app.archive_again(job.words[1], r) }
+        }
     }
     if !app.chat.id.is_empty() { app.refresh_chat(); return }
     if app.inbox && app.current() is .Some(row) && app.frame.item(row.key) is .Some(item) {
@@ -153,6 +157,11 @@ priv fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std
     if app.offline || !app.menu.kind.is_empty() || app.call.actor != HUMAN { app.rest = Rest {}; return }
     if !app.chat.id.is_empty() { app.present_chat()?; return }
     app.rest_on(now)?
+}
+
+/// The tree, with nothing open over it.
+priv fn App.bare(app: App) -> bool {
+    !app.inbox && app.chat.id.is_empty() && app.menu.kind.is_empty() && app.compose.purpose.is_empty() && app.moving.mode.is_empty()
 }
 
 pub fn App.toggle_fold(mut app: App, row: ViewRow, collapse: bool) {
@@ -320,6 +329,16 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             app.search_tick(mut find)
             let status = app.status_report()
             if !status.is_empty() { let _ = h.write(status) }
+            // Keys that waited for the daemon answered the question before this one.
+            if app.menu.changed && !app.menu.shown && app.legible() {
+                let early = h.read(h.now(), mut buf)
+                if early < 0 { app.quit = true; break }
+                if early > 0 {
+                    screen.keys_from_host(h)
+                    loop { if screen.read_event(buf[0..early.to_u64()]) is .None { break } }
+                    continue
+                }
+            }
             app.draw(mut screen)
             app.prefs.theme(mut screen.grid)
             rev += 1

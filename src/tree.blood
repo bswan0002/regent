@@ -20,13 +20,14 @@ pub fn Fleet.subtree(f: Fleet, root: str) -> Vec<str> {
 /// None while the Threads that an archive takes are those that a person confirmed. Otherwise the
 /// refusal, with the ones to confirm instead. A command that an agent waits on is not among them, as
 /// the Fleet has no row for it. On a retry, a hook may have archived some while their TUIs closed.
-priv fn Fleet.stale(f: Fleet, root: str, confirmed: str, retry: bool) -> Option<Response> {
+priv fn Fleet.stale(f: Fleet, tree: [str], confirmed: str, retry: bool) -> Option<Response> {
     let asked = [id.clone() for id in confirmed.split(",") if !(retry && f.agents.get_view(id) is .Some(a) && a.archived)]
-    let now = [id.clone() for id in f.subtree(root) if !(f.agents.get_view(id) is .Some(a) && a.once)]
+    let now = [id.clone() for id in tree if !(f.agents.get_view(id) is .Some(a) && a.once)]
     asked.sort()
     now.sort()
     if asked == now { return .None }
-    .Some(Response { code: 1, format: STALE, output: std.json.encode(now), error: "Nothing was archived: the Threads that would go have changed" })
+    let closed = if retry { "TUIs were closed, but nothing was archived" } else { "Nothing was archived" }
+    .Some(Response { code: 1, format: STALE, output: std.json.encode(now), error: "$closed: the Threads that would go have changed" })
 }
 
 pub fn Fleet.siblings(f: Fleet, project: str, parent: str) -> Vec<str> {
@@ -178,7 +179,6 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
     let archiving = cmd == "archive" || cmd == "rm"
     let idle = args.has("--if-idle") || (cmd == "rm" && !force)
     let restoring = f.jobs.get_view(a.barrier) is .Some(job) && job.op == "restore"
-    if archiving && !a.archived && args.get("--expect") is .Some(confirmed) && f.stale(a.id, confirmed, args.has("--retry")) is .Some(refusal) { return refusal }
     if archiving && a.archived && !restoring {
         // A hook's archive may run twice, and one may archive a Thread whose TUI this archive closed.
         if !idle && !args.has("--retry") { fail Fault { text: "${a.name} (${a.id}) is already archived" } }
@@ -215,6 +215,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
         f.put_agent(a)
     } else if !a.archived {
         let tree = f.subtree(a.id)
+        if archiving && args.get("--expect") is .Some(confirmed) && f.stale(tree, confirmed, args.has("--retry")) is .Some(refusal) { return refusal }
         let close: Vec<str> = []
         for key in tree {
             let t = f.agent(key)?

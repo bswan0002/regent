@@ -160,6 +160,7 @@ def move_first(words):
     if words[0] == "archive":
         if not seen:
             run("set",ids["third"],"--parent",top)
+            t.send("y")
         seen.append(words)
 
 
@@ -168,8 +169,12 @@ with relay(move_first) as through, Tui("--project","team","--ascii",REGENT_HOME=
     t.send("G")
     t.check(lambda t: any(line.startswith("> ` . below") for line in t.lines))
     t.send("kX","Archive top and the Thread below it?")
-    t.send("y","Archive top and the 2 Threads below it?")
-    assert not any(read("show",id)["archived"] for id in [top,below,ids["third"]])
+    t.send("y","Changed. Archive top and the 2 Threads below it?")
+    # The `y` typed while the daemon answered was to the first question.
+    t.send("n")
+    t.check(lambda t: "Archive top" not in t.text)
+    assert len(seen) == 1 and not any(read("show",id)["archived"] for id in [top,below,ids["third"]])
+    t.send("X","Archive top and the 2 Threads below it?")
     t.send("y")
     until(lambda: all(read("show",id)["archived"] for id in [top,below,ids["third"]]))
     t.check(lambda t: "Archive top" not in t.text)

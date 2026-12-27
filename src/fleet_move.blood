@@ -246,11 +246,9 @@ priv fn FleetFrame.chain(f: FleetFrame, id: str) -> Vec<str> {
     out
 }
 
-/// The live Threads below one, in no order that a move among them changes.
+/// The live Threads below one.
 pub fn FleetFrame.descendants(f: FleetFrame, id: str) -> Vec<str> {
-    let ids = [t.id.clone() for t in f.rows if t.id != id && t.state != "archived" && f.below(t.id, id)]
-    ids.sort()
-    ids
+    [t.id.clone() for t in f.rows if t.id != id && t.state != "archived" && f.below(t.id, id)]
 }
 
 priv fn any_of(names: [str]) -> str {

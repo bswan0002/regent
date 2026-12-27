@@ -4,7 +4,8 @@ import subprocess
 import sys
 import time
 
-from scratch import cli, config, home, read, run, until
+from scratch import cli, config, home, read, relay, run, until
+from terminal import Tui
 
 
 def inbox():
@@ -298,6 +299,39 @@ def archive_guard():
                 # Only a hook's archive may run twice. Another is a mistake, such as a wrong id.
                 assert "already archived" in run("archive", ref, fail=True)
         finally:
+            if wrapper.poll() is None:
+                run("detach", child, "--force")
+                wrapper.wait(7)
+    # A child that comes while the TUI closes: the client asks again, or only tells one who has moved on.
+    for keys, said in [("y", "Changed. Archive closes and the 2"), ("yi", "TUIs were closed, but nothing was archived")]:
+        parent = read("new", "closes", "-H", "none")["id"]
+        child = read("create", "--name", "brief", "--parent", parent)["id"]
+        late = []
+
+        def arrive(words):
+            if words[0] == "archive" and "--retry" in words and not late:
+                late.append(read("new", "late", "-H", "none", "--parent", parent)["id"])
+
+        wrapper = subprocess.Popen([cli, "attach", "brief", "--here"], cwd=home,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            until(lambda: (home / "ready-brief").exists())
+            with relay(arrive) as through, Tui("--all", "--ascii", REGENT_HOME=through) as t:
+                t.expect("closes")
+                t.send("G")
+                t.check(lambda t: any(line.startswith(">") and "brief" in line for line in t.lines))
+                t.send("kX", "Archive closes and the Thread below it?")
+                t.send(keys, said)
+                assert wrapper.wait(6) == 0
+                assert not any(read("show", id)["archived"] for id in [parent, child, *late])
+                if keys == "y":
+                    t.send("y")
+                    until(lambda: all(read("show", id)["archived"] for id in [parent, child, *late]))
+                else:
+                    assert "Archive closes" not in t.text
+                    run("archive", parent)
+        finally:
+            (home / "ready-brief").unlink(missing_ok=True)
             if wrapper.poll() is None:
                 run("detach", child, "--force")
                 wrapper.wait(7)
