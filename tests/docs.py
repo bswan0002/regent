@@ -1,8 +1,9 @@
 """python3 tests/docs.py build/regent     Checks docs/commands.md against the binary's own help.
 
 Every command and option in the help needs its place in the reference, and the reverse. Links in the
-user docs must lead somewhere. Help never opens a home or starts a daemon."""
-import os, re, subprocess, sys
+docs, AGENTS.md and our own skills must lead somewhere, and Claude Code must see every skill. Help never
+opens a home or starts a daemon."""
+import glob, os, re, subprocess, sys
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 binary = os.path.abspath(sys.argv[1])
@@ -44,6 +45,12 @@ def anchors(path):
 
 
 pages = ["README.md"] + sorted(f"docs/{p}" for p in os.listdir(os.path.join(root, "docs")) if p.endswith(".md"))
+# Claude Code reads .claude/skills, which must be links to ours.
+ours, theirs = ({os.path.basename(os.path.dirname(f)): os.path.realpath(f) for f in glob.glob(os.path.join(root, d, "skills/*/SKILL.md"))}
+                for d in (".agents", ".claude"))
+problems += [f"{s}: .claude/skills must link each skill in .agents/skills" for s in sorted({*ours, *theirs}) if ours.get(s) != theirs.get(s)]
+# Blood's skill is a copy, and names files of its own repository.
+pages += ["AGENTS.md"] + [f".agents/skills/{s}/SKILL.md" for s in sorted(ours) if s != "blood"]
 for page in pages:
     for link in re.findall(r"\]\(([^)\s]+)\)", text(page)):
         if re.match(r"\w+:", link):
