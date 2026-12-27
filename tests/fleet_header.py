@@ -27,8 +27,8 @@ with Tui(cols=130, rows=26, cwd=root) as t:
     # New marks the Thread, its project, the row that hides it and the tab.
     run("send", "human", "all done here", actor=kid)
     t.check(lambda s: "Fleet  Inbox 1 · 1 new" in s.lines[0] and "kid !1•" in row(s, "kid"))
-    assert "desk  (3) !1•" in t.text, t.text
-    t.send("gj ", "[+1] !1•")
+    assert "desk  3  !1•" in t.text, t.text
+    t.send("gj ", "lead +1 !1•")
     assert not row(t, "kid")
     t.send(" ")
     t.check(lambda s: row(s, "kid"))

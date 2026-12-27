@@ -85,7 +85,7 @@ priv fn App.columns(app: App) -> Columns {
     }
     // With nothing to read between them, the facts stay beside the names and not across a gulf.
     c.text = offset(room, c.after())
-    if !texts { c.text = std.num.min(c.text, c.names + 4) }
+    if !texts { c.text = std.num.min(c.text, c.names + 2) }
     c
 }
 
@@ -236,7 +236,7 @@ priv fn App.tree_hints(app: App) -> Vec<Hint> {
 
 priv fn App.hints(app: App) -> Vec<Hint> {
     if app.offline { return [hint("r", "retry now", 0), hint("q", "quit", 0)] }
-    if app.moving.mode == "drag" { return [hint("Tab", "reorder / reparent", 0), hint("release", "drop", 1), hint("Esc", "cancel", 0)] }
+    if app.moving.mode == "drag" { return [hint("Tab", if app.moving.reparent { "reorder" } else { "reparent" }, 0), hint("release", "drop", 1), hint("Esc", "cancel", 0)] }
     if !app.moving.mode.is_empty() && app.moving.mode != "press" { return [hint("Enter", "move", 0), hint("arrows", "place", 1), hint("Esc", "cancel", 0)] }
     if !app.inbox { return app.tree_hints() }
     let out = app.item_hints()

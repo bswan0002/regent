@@ -131,7 +131,8 @@ def seen():
         t.pump()
         assert fresh() == {ids["one"]}
         t.resize(100, 24)
-        until(lambda: not fresh())
+        # A frame that nobody reads fills the terminal, and the client waits to draw.
+        t.check(lambda s: not fresh())
         for a in items():
             run("answer", a["action"], "done")
         t.expect("Inbox clear")

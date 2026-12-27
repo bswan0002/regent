@@ -12,14 +12,15 @@ child = read("new","caterpillar","--parent",lead,"-H","none")["id"]
 outside = read("new","untouchable","-H","none",cwd=q)["id"]
 with Tui("--all",cwd=p,rows=30) as t:
     t.expect("caterpillar")
-    t.send(" ","[+1]")
+    t.send(" ","lead +1")
     t.send("\x10","Open Inbox")
     assert "All projects" not in t.lines[1]
     t.send("ctplr","caterpillar")
     t.send("\r")
     t.check(lambda s: "caterpillar" in s.lines[0] and "Search" not in s.text)
     t.send("\x1b","Fleet")
-    t.click(4,29)
+    t.check(lambda s: s.lines[29].endswith("ctrl+p commands"))
+    t.click(t.lines[29].index("ctrl+p"),29)
     t.expect("Recent")
     t.send("untouchable","No matches")
     t.send("\t","untouchable    two")

@@ -182,7 +182,10 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec
     let mode = [if attached_mark(a.mode, app.ascii) is .Some(mark) { ink("${mark.text} ${a.mode}", mark.color) } else { ink(a.mode, MUTED) }]
     let branch = if a.branch.is_empty() { "" } else { "${if app.ascii { "branch" } else { "⎇" }} ${a.branch}" }
     let top: Vec<Vec<Part>> = []
-    if wide {
+    if wide && a.mode == "headless" && branch.is_empty() {
+        top.push(fitted(head, width))
+        add(mut top, shorten(wrapped(dotted([a.mode.clone(), facts]), width), 2, width), MUTED)
+    } else if wide {
         top.push(fitted(head, width))
         add(mut top, shorten(wrapped(facts, width), 2, width), MUTED)
         if branch.is_empty() || cols(mode) + 2 + text_cols(branch) <= width { top.push(together(mode, [ink(if branch.is_empty() { "" } else { "  $branch" }, MUTED)])) }
@@ -233,7 +236,7 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec
         pulls.push(fitted(together(pull_badge(p, app.ascii), [ink(" ${p.state}  ${p.repo}", MUTED)]), width))
         // Whole, for a terminal that opens no links. Each piece links to all of it.
         let checked = (try link_url(p.url)) is .Ok(_)
-        for line in broken(literal(p.url), width) { pulls.push([Part { text: line.clone(), color: MUTED, url: if checked { p.url.clone() } else { "" } }]) }
+        for line in broken(literal(p.url), width) { pulls.push([Part { text: line.clone(), color: LINK, url: if checked { p.url.clone() } else { "" } }]) }
     }
     out.push(pulls)
 
@@ -241,7 +244,7 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec
     let age = ui_age(app.frame.now, a.created)
     let counts = dotted(["${a.budget} wakes left", if a.held > 0 { "${a.held} held" } else { "" }, if a.open > 0 { "${a.open} queued" } else { "" }, if age.is_empty() { "" } else { "created $age ago" }])
     add(mut rest, shorten(wrapped(counts, width), 2, width), MUTED)
-    add(mut rest, broken(literal(a.dir), width), MUTED)
+    rest.push([ink(ui.tokens.fit(literal(a.dir), width, .Middle), MUTED)])
     out.push(rest)
     out
 }
@@ -258,8 +261,7 @@ priv fn stacked(sections: Vec<Vec<Vec<Part>>>, room: u64, width: u64, gaps: bool
     if gaps { return stacked(sections, room, width, false) }
     out = out.slice(0, room)
     if room > 0 {
-        let last = fitted(out[room - 1], offset(width, 2))
-        out[room - 1] = together(last, [ink(" …", MUTED)])
+        out[room - 1] = fitted(together(out[room - 1], [ink(" …", MUTED)]), width)
     }
     out
 }
