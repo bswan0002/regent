@@ -93,6 +93,7 @@ priv fn claim_lock(path: str) needs { std.sys.Host } fails { std.sys.IoError, Fa
         std.sys.Fs.remove(path)?
     }
     let fd = std.sys.Fs.open(path, .CreateNew)?
+    errdefer std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.write_all(fd, "${std.sys.Process.pid()}\n")?
 }

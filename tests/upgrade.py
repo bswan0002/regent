@@ -6,7 +6,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import time
-from scratch import config, git, home, package_script, read, repo, run
+from scratch import cli, config, git, home, package_script, read, repo, run
 
 source = repo(home / "private source")
 install = home / "private install"
@@ -52,6 +52,10 @@ assert current() == one
 with (install / ".regent-install").open("r+") as gate:
     fcntl.flock(gate, fcntl.LOCK_EX)
     assert "another upgrade" in run("upgrade", one, fail=True)
+
+# A disk that is full when the lock is written does not leave it behind.
+full = subprocess.run(["sh", "-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" upgrade \"$1\"", cli, one], cwd=home, capture_output=True, text=True, timeout=15)
+assert full.returncode == 1 and not (install / "upgrade.lock").exists(), full
 
 # A running terminal pins the version even with a tiny retention count.
 run("new", "manual", "-H", "none")
