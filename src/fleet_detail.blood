@@ -310,13 +310,10 @@ pub fn App.draw_detail(mut app: App, mut u: terminal.Screen) {
 /// Tint what a click would act on. The pointer reports nothing when it leaves
 /// the window, so a key or a scroll ends the hover until it moves again.
 pub fn App.draw_hover(app: App, mut g: terminal.Grid) {
-    if app.offline || !app.chat.id.is_empty() || !app.compose.purpose.is_empty() || !app.moving.mode.is_empty() || app.hover.is_none() { return }
+    if app.offline || !app.chat.id.is_empty() || !app.menu.kind.is_empty() || !app.compose.purpose.is_empty() || !app.moving.mode.is_empty() || app.hover.is_none() { return }
     let (x, y) = app.hover.unwrap_or((0u64, 0u64))
     let (from, to) = (0u64, app.width)
-    if app.menu.kind == "actions" || app.menu.kind == "layouts" {
-        if y == 0 || y + 1 >= app.lines || y - 1 + app.menu.top >= app.menu.lines.len() { return }
-    } else if !app.menu.kind.is_empty() { return }
-    else if y == 0 {
+    if y == 0 {
         let .Some((_, start, end)) = tab_at(app.header(), x) else { return }
         from = start
         to = end

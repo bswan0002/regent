@@ -108,7 +108,7 @@ With nothing typed, it lists the Threads waiting for you, approvals first, then 
 
 Enter or a click opens the Thread as [Enter does in the tree](../reference/config.md#tui), or runs the command. Going to another Thread keeps the draft you were writing. Esc, Ctrl+P, or a click beside the list closes it.
 
-If another Thread starts waiting for you while the list is open, nothing moves. Choose `Show 1 new result`, above the list, to add it. From the first row, press ↑.
+If another Thread starts waiting for you while the list is open, nothing moves. Choose `Show 1 new result`, at the end of the search line, to add it. From the first row, press ↑.
 
 ### Change a setting
 

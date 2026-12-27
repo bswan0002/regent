@@ -296,8 +296,17 @@ priv fn App.move_view(app: App) -> (Dialog, u64) {
     (d, offset(n, offset(d.room, 2)))
 }
 
-const CANCEL: str = "[ Cancel ]"
-const MOVE: str = "[ Move ]"
+/// The answers on the last row, each with the columns it covers. Without room for both, only the chosen one is there.
+priv fn App.move_buttons(app: App, d: Dialog) -> Vec<(str, bool, u64, u64)> {
+    let out: Vec<(str, bool, u64, u64)> = []
+    let (x, end) = (d.x(), d.x() + d.inner)
+    for (label, accept) in [("[ Cancel ]", false), ("[ Move ]", true)] {
+        if d.inner < 20 && accept != app.moving.accept { continue }
+        out.push((label.clone(), accept, x, std.num.min(end, x + text_cols(label))))
+        x += text_cols(label) + 2
+    }
+    out
+}
 
 /// Cancel is chosen when it opens, so a held key or a stray Enter moves nothing.
 pub fn App.draw_move(app: App, mut u: terminal.Screen) {
@@ -308,11 +317,12 @@ pub fn App.draw_move(app: App, mut u: terminal.Screen) {
     let first = std.num.min(m.top, furthest)
     for i in 0..std.num.min(lines.len(), offset(d.room, 2)) { d.line(mut u, i, lines[first + i], []) }
     if furthest > 0 && d.room > 1 { d.line(mut u, d.room - 2, [ink("${if app.ascii { "up/down" } else { "↑↓" }} read the rest", MUTED)], []) }
-    let (x, y) = (d.x(), d.y() + d.room - 1)
-    let end = put_line(mut u, x, y, x + d.inner, [Part { text: CANCEL, color: if m.accept { MUTED } else { ACCENT }, bold: !m.accept }])
-    if !m.accept { tint(mut u.grid, y, x, end, selection()) }
-    let close = put_line(mut u, end + 2, y, x + d.inner, [Part { text: MOVE, color: if m.accept { ACCENT } else { MUTED }, bold: m.accept }])
-    if m.accept { tint(mut u.grid, y, end + 2, close, selection()) }
+    let y = d.y() + d.room - 1
+    for (label, accept, from, to) in app.move_buttons(d) {
+        let chosen = accept == m.accept
+        let _ = put_line(mut u, from, y, to, [Part { text: label.clone(), color: if chosen { ACCENT } else { MUTED }, bold: chosen }])
+        if chosen { tint(mut u.grid, y, from, to, selection()) }
+    }
     app.draw_keys(mut u, [hint("arrows", "choose", 1), hint("Enter", "confirm", 0), hint("Esc", "cancel", 0)])
 }
 
@@ -320,10 +330,10 @@ pub fn App.move_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs 
     if kind != terminal.MOUSE_PRESS || button != 0 { return }
     let (d, _) = app.move_view()
     if !d.holds(x, y) { app.cancel_move("Move cancelled"); return }
-    let from = d.x() + text_cols(CANCEL) + 2
-    if y != d.y() + d.room - 1 || x < d.x() { return }
-    if x < from - 2 { app.cancel_move("Move cancelled"); return }
-    if x >= from && x < from + text_cols(MOVE) { app.moving.accept = true; app.drop()? }
+    if y != d.y() + d.room - 1 { return }
+    for (_, accept, from, to) in app.move_buttons(d) {
+        if x >= from && x < to { app.moving.accept = accept; app.drop()?; return }
+    }
 }
 
 pub fn App.drag_mouse(mut app: App, kind: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
@@ -338,6 +348,19 @@ pub fn App.drag_mouse(mut app: App, kind: u8, y: u64) needs { std.sys.Host } fai
         let .Some(row) = app.current() else { return }
         if row.thread == id && app.row_at(y) == app.scroll.index(app.rows) {
             app.open_thread(row.thread, row.key, "click")?
+        }
+    }
+}
+
+test "a click finds only an answer that is drawn whole, or the one that is chosen" {
+    let app = App { home: "", call: Call { words: [] } }
+    for cols in 1..80 {
+        let d = dialog(cols, 16, 8)
+        for accept in [false, true] {
+            app.moving.accept = accept
+            let buttons = app.move_buttons(d)
+            assert buttons.any { b => b.1 == accept }
+            for b in buttons { assert b.3 <= d.x() + d.inner && (b.1 == accept || b.3 - b.2 == text_cols(b.0)) }
         }
     }
 }

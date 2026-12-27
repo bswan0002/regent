@@ -58,11 +58,11 @@ with Tui("--all",cwd=p,rows=30) as t:
     t.send("\r","Inbox clear")
     t.send("\x10")
     t.check(lambda t: t.box() and "Recent" in t.box())
-    # What starts to wait is offered above the list, which stays where it is.
+    # What starts to wait is offered on the search line, and the list stays where it is.
     original = t.box()
     mid = run("send","human","time to review",actor=lead)
     t.expect("Show 1 new result")
-    assert [row for row in t.box() if "Show 1 new" not in row] == [row for i,row in enumerate(original) if i != 1]
+    assert t.box()[1:] == original[1:]
     t.click(*t.at("Show 1 new"))
     t.check(lambda t: "Waiting for you" in t.box() and group(t,"Waiting for you")[0].startswith("○ lead"))
     t.send("\x1b","time to review")
@@ -78,6 +78,8 @@ with Tui("--all",cwd=p,rows=30) as t:
     t.send("\r","Thread no longer available")
     t.dismiss("\x1b")
     assert not read("show",new)["archived"]
+    t.send("\x10>?","Keyboard shortcuts")
+    t.dismiss("\x1b")
     t.send("\x10>kbshtc","Keyboard shortcuts")
     t.send("\r","Fleet keys")
     t.dismiss("?")

@@ -32,11 +32,12 @@ pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
     }
 }
 
-/// The last row, for the keys of what is open over the view. The palette stays offered beside them.
+/// The last row, for the keys of what is open over the view. The palette stays offered beside them where Ctrl+P opens it.
 pub fn App.draw_keys(app: App, mut u: terminal.Screen, keys: [Hint]) {
     let y = offset(app.lines, 1)
     let (from, _) = app.palette_span()
-    let end = if from == 0 || !app.chat.id.is_empty() { app.width } else { from - 1 }
+    let busy = !app.moving.mode.is_empty() || !app.compose.purpose.is_empty() || app.menu.kind == "archive"
+    let end = if from == 0 || busy || !app.chat.id.is_empty() { app.width } else { from - 1 }
     let _ = put(mut u, 0, y, " ".repeat(end), TEXT, false)
     let _ = put_line(mut u, 1, y, end, fit_hints(keys, offset(end, 2)))
 }
@@ -82,7 +83,7 @@ priv fn MenuBox.holds(b: MenuBox, x: u64, y: u64) -> bool {
 
 /// The item under a cell. A border has none.
 priv fn MenuBox.item(b: MenuBox, x: u64, y: u64) -> Option<u64> {
-    if !b.holds(x, y) || y == b.top || y == b.top + b.room + 1 { .None } else { .Some(b.first + y - b.top - 1) }
+    if x <= b.left || x + 1 >= b.left + b.width || y <= b.top || y > b.top + b.room { .None } else { .Some(b.first + y - b.top - 1) }
 }
 
 priv fn App.draw_menu_box(app: App, mut u: terminal.Screen, b: MenuBox, items: Vec<str>, at: u64) {
@@ -92,7 +93,7 @@ priv fn App.draw_menu_box(app: App, mut u: terminal.Screen, b: MenuBox, items: V
     for i in b.first..b.first + b.room {
         let y = b.top + 1 + i - b.first
         let _ = put_line(mut u, b.left + 2, y, end, fitted([ink(items[i], TEXT)], offset(b.width, 4)))
-        if items[i] == OPEN_IN { let _ = put(mut u, end - 2, y, if app.ascii { ">" } else { "▸" }, TEXT, false) }
+        if items[i] == OPEN_IN && b.width > 4 { let _ = put(mut u, end - 2, y, if app.ascii { ">" } else { "▸" }, TEXT, false) }
         if i == at { mark(mut u.grid, y, b.left + 1, end, terminal.ATTR_BOLD); tint(mut u.grid, y, b.left + 1, end, selection()) }
         else if over == .Some(i) { tint(mut u.grid, y, b.left + 1, end, hovering()) }
     }
@@ -101,8 +102,10 @@ priv fn App.draw_menu_box(app: App, mut u: terminal.Screen, b: MenuBox, items: V
 priv fn App.draw_menu(app: App, mut u: terminal.Screen) {
     let p = app.menu
     let (main, sub) = p.boxes(app.width, app.lines)
-    app.draw_keys(mut u, if sub.is_some() { [hint("Enter", "choose", 0), hint("h", "back", 1), hint("Esc", "close", 0)] }
-        else { [hint("Enter", "choose", 0), hint("l", "open in", 2), hint("Esc", "close", 0)] })
+    let keys: Vec<Hint> = [hint("Enter", "choose", 0)]
+    if sub.is_some() { keys.push(hint("h", "back", 1)) } else if p.lines[p.at] == OPEN_IN { keys.push(hint("l", "open in", 1)) }
+    keys.push(hint("Esc", "close", 0))
+    app.draw_keys(mut u, keys)
     app.draw_menu_box(mut u, main, p.lines, p.at)
     if sub is .Some(b) { app.draw_menu_box(mut u, b, p.sub, p.sub_at) }
 }
@@ -119,8 +122,12 @@ pub fn App.menu_for(mut app: App, id: str) {
 pub fn App.ask_archive(mut app: App, id: str) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread not found"; return }
     if t.state == "archived" { app.notice = "Already archived"; return }
-    let n = app.frame.descendants(t.id)
-    app.menu = Panel { kind: "archive", title: "Archive ${t.name}${if n == 0 { "" } else if n == 1 { " and the Thread below it" } else { " and the $n Threads below it" }}?", target: t.id.clone() }
+    app.menu = Panel { kind: "archive", title: app.frame.archive_question(t), target: t.id.clone() }
+}
+
+priv fn FleetFrame.archive_question(f: FleetFrame, t: Status) -> str {
+    let n = f.descendants(t.id)
+    "Archive ${t.name}${if n == 0 { "" } else if n == 1 { " and the Thread below it" } else { " and the $n Threads below it" }}?"
 }
 
 pub fn App.refresh_pulls(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
@@ -160,6 +167,9 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
     if app.frame.thread(id) is .None { app.menu = Panel {}; app.notice = "That Thread is no longer available"; return }
     if kind == "archive" {
         if code == 'y' {
+            app.refresh()?
+            // The answer is to the question that was read. When more or fewer Threads would go, ask again.
+            if app.frame.thread(id) is .Some(t) && app.frame.archive_question(t) != app.menu.title { app.ask_archive(id); return }
             app.menu = Panel {}
             let _ = app.command(["archive", id])?
         }
@@ -236,10 +246,10 @@ pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) n
     app.hover = if kind == terminal.MOUSE_MOVE { .Some((x, y)) } else { .None }
     if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_mouse(kind,button,x,y)?; return }
     if !app.compose.purpose.is_empty() || app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
-    if app.menu.kind.is_empty() && kind == terminal.MOUSE_PRESS && y + 1 == app.lines && x >= app.palette_span().0 && x < app.palette_span().1 { app.palette_start(false); return }
     if app.moving.mode == "drag" || app.moving.mode == "press" { app.drag_mouse(kind, y)?; return }
     if app.moving.mode == "confirm" { app.move_mouse(kind, button, x, y)?; return }
     if !app.moving.mode.is_empty() { return }
+    if app.menu.kind.is_empty() && kind == terminal.MOUSE_PRESS && y + 1 == app.lines && x >= app.palette_span().0 && x < app.palette_span().1 { app.palette_start(false); return }
     if !app.menu.kind.is_empty() {
         if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { app.menu_key(if kind == terminal.MOUSE_SCROLL_UP { terminal.KEY_UP } else { terminal.KEY_DOWN }, 0)? }
         if kind == terminal.MOUSE_PRESS && app.menu.kind == "actions" { app.menu_click(button, x, y)? }
@@ -291,7 +301,8 @@ test "a menu stays on the screen with its selection in sight" {
                     let (main, none) = p.boxes(cols, rows)
                     assert none.is_none() && main.left + main.width <= cols && main.top + main.room + 2 <= rows
                     assert at >= main.first && at < main.first + main.room
-                    assert main.item(main.left, main.top + 1) == .Some(main.first) && main.item(main.left, main.top) is .None
+                    assert main.item(main.left + 1, main.top + 1) == .Some(main.first)
+                    assert main.item(main.left + 1, main.top) is .None && main.item(main.left, main.top + 1) is .None && main.item(main.left + main.width - 1, main.top + 1) is .None
                     p.sub = subs.clone()
                     let (_, beside) = p.boxes(cols, rows)
                     let .Some(sub) = beside else { assert false; return }

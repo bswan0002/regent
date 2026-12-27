@@ -125,3 +125,79 @@ test "a working Thread says what it does in words, whole or cut with a mark befo
         assert row_text(u, 6, 0, app.list_width()).contains("…  ")
     }
 }
+
+/// Three Threads, with `kid` under `lead`, and the palette's entries for them.
+priv fn overlays(cols: u64, rows: u64) -> App {
+    let threads: Vec<Status> = [thread("lead", "", 0, "idle", ""), thread("kid", "lead", 1, "idle", ""), thread("a-thread-with-a-very-long-name", "", 0, "idle", "")]
+    let app = view(threads, cols, rows)
+    app.palette.thread(threads[0], "Waiting for you")
+    app.palette.thread(threads[2], "Recent")
+    app.palette.add("view", "Open Inbox", "", "i", "", "")
+    app.palette.add("quit", "Quit", "", "q", "", "")
+    app.palette.search()
+    app
+}
+
+test "one tint covers the whole row that the palette chose, and moves with it" {
+    let app = overlays(178, 16)
+    app.menu = Panel { kind: "palette" }
+    let d = dialog(178, 16, 100)
+    let last = 0u64
+    for i in 0..app.palette.matches.len() {
+        app.palette.at = i
+        let u = app.screen()
+        let tinted = [y for y in d.y()..d.y() + d.room if background(u, d.x(), y) == selection()]
+        assert tinted.len() == 1 && tinted[0] > last && row_text(u, tinted[0], d.x(), d.x() + d.inner).contains(app.palette.matches[i].title)
+        for x in d.x()..d.x() + d.inner { assert background(u, x, tinted[0]) == selection() }
+        last = tinted[0]
+    }
+}
+
+test "new results are offered on the search line, whatever the size" {
+    for (cols, rows) in [(24u64, 6u64), (40, 11), (178, 16)] {
+        let app = overlays(cols, rows)
+        app.menu = Panel { kind: "palette" }
+        app.palette.more = 2
+        let d = dialog(cols, rows, 100)
+        assert row_text(app.screen(), d.y(), d.x(), d.x() + d.inner).contains("2 new")
+    }
+}
+
+test "a narrow pane keeps what is typed and what is chosen in sight" {
+    for cols in [22u64, 24, 30, 40, 80] {
+        let app = overlays(cols, 16)
+        app.menu = Panel { kind: "settings" }
+        for (value, shown) in [("chat", "Chat"), ("attach", "Attach")] {
+            app.prefs.open = value.clone()
+            let u = app.screen()
+            assert std.text.join([row_text(u, y, 0, cols) for y in 0..16], "\n").contains(shown)
+        }
+        app.menu = Panel {}
+        app.compose = Composer { purpose: "reply", thread: "a-thread-with-a-very-long-name" }
+        app.compose.box.insert("yes")
+        assert row_text(app.screen(), 14, 0, cols).contains("yes")
+    }
+}
+
+test "every overlay fits a screen of any size" {
+    for cols in 1..32 {
+        for rows in 1..18 {
+            let app = overlays(cols, rows)
+            for kind in ["palette", "settings", "archive"] {
+                app.menu = Panel { kind: kind.clone(), target: "lead", title: "Archive lead and the Thread below it?" }
+                assert app.screen().grid.cols == cols
+            }
+            app.menu = help_panel(false)
+            assert app.screen().grid.cols == cols
+            app.menu_for("lead")
+            app.menu.at = 2
+            assert app.screen().grid.cols == cols
+            app.menu.sub = ["tab", "float"]
+            assert app.screen().grid.cols == cols
+            app.menu = Panel {}
+            app.begin_move("kid", "confirm", 0)
+            app.moving.place = TreeSlot {}
+            assert app.screen().grid.cols == cols
+        }
+    }
+}

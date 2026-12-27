@@ -216,7 +216,11 @@ pub fn App.draw_settings(app: App, mut u: terminal.Screen) {
         let value = match app.prefs.value(i) { "" => "Follow Enter", "chat" => "Chat", "attach" => "Attach", "select" => "Select", "true" => "On", _ => "Off" }
         let (back, on) = if app.ascii { ("<", ">") } else { ("‹", "›") }
         let chosen = i == app.menu.at
-        d.line(mut u, i, [ink(SETTINGS[i].0, TEXT)], if chosen { [strong("$back ", ACCENT), ink(value, TEXT), strong(" $on", ACCENT)] } else { [ink("  ", TEXT), ink(value, MUTED), ink("  ", TEXT)] })
+        let right: Vec<Part> = if d.inner < 32 { [ink(value, if chosen { TEXT } else { MUTED })] }
+            else if chosen { [strong("$back ", ACCENT), ink(value, TEXT), strong(" $on", ACCENT)] } else { [ink("  ", TEXT), ink(value, MUTED), ink("  ", TEXT)] }
+        // A value that changes stays in sight. The label gives way to it.
+        let label = offset(d.inner, cols(right) + 2)
+        if label < 4 { d.line(mut u, i, right, []) } else { d.line(mut u, i, fitted([ink(SETTINGS[i].0, TEXT)], label), right) }
         if chosen || i == over { d.choose(mut u, i, chosen) }
     }
     // The notice and the keys stay as rows run out.
