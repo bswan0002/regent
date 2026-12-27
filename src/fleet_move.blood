@@ -8,12 +8,6 @@ pub struct TreeSlot {
     pub before: str = ""
 }
 
-/// The button is down on a Thread's row.
-pub struct Press {
-    pub id: str
-    pub y: u64
-}
-
 /// A Thread and the place that it would get, with what cancelling puts back.
 pub struct Moving {
     pub id: str
@@ -21,6 +15,12 @@ pub struct Moving {
     pub place: TreeSlot
     pub folds: Vec<str>
     pub scroll: Scroll
+}
+
+/// The button is down on a Thread's row. The move that may follow starts from the tree as it is now.
+pub struct Press {
+    pub moving: Moving
+    pub y: u64
 }
 
 /// A move by the pointer.
@@ -121,6 +121,12 @@ pub fn App.begin_move(mut app: App, id: str) {
     app.notice = ""
 }
 
+pub fn App.begin_press(mut app: App, id: str, y: u64) {
+    let .Some(m) = app.lift(id) else { return }
+    app.open(.Press(Press { moving: m, y }))
+    app.notice = ""
+}
+
 pub fn App.cancel_move(mut app: App, m: Moving, reason: str) {
     app.scroll = m.scroll.clone()
     app.folded = m.folds.clone()
@@ -163,7 +169,7 @@ priv fn App.move_thread(mut app: App, m: Moving, t: Status) needs { std.sys.Host
 
 /// Acts on the chosen answer, once the question that it answers is on the screen.
 priv fn App.answer_move(mut app: App, q: MoveQuestion) needs { std.sys.Host } fails { std.os.Errno } {
-    if app.offline || !app.seen { return }
+    if app.offline || !app.answerable() { return }
     let .Some(t) = app.still_moves(q.moving) else { return }
     if q.accept { app.move_thread(q.moving, t)? } else { app.cancel_move(q.moving, "Move cancelled") }
 }
@@ -287,17 +293,14 @@ priv fn released(kind: u8) -> bool { kind == terminal.MOUSE_MOVE || kind == term
 pub fn App.press_mouse(mut app: App, p: Press, kind: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
     if released(kind) { app.close(); return }
     if kind == terminal.MOUSE_DRAG && y != p.y && !app.offline {
-        app.close()
-        let .Some(m) = app.lift(p.id) else { return }
-        app.notice = ""
-        app.drag_to(Dragging { moving: m, y: p.y }, y)
+        app.drag_to(Dragging { moving: p.moving.clone(), y: p.y }, y)
         return
     }
     if kind != terminal.MOUSE_RELEASE { return }
     app.close()
     if app.offline || !app.legible() { return }
     let .Some(row) = app.current() else { return }
-    if row.thread == p.id && app.row_at(y) == app.scroll.index(app.rows) { app.open_thread(row.thread, row.key, "click")? }
+    if row.thread == p.moving.id && app.row_at(y) == app.scroll.index(app.rows) { app.open_thread(row.thread, row.key, "click")? }
 }
 
 pub fn App.drag_mouse(mut app: App, d: Dragging, kind: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
@@ -332,11 +335,9 @@ priv fn FleetFrame.chain(f: FleetFrame, id: str) -> Vec<str> {
     out
 }
 
-/// The live Threads below one, in no order that a move among them changes.
+/// The live Threads below one.
 pub fn FleetFrame.descendants(f: FleetFrame, id: str) -> Vec<str> {
-    let ids = [t.id.clone() for t in f.rows if t.id != id && t.state != "archived" && f.below(t.id, id)]
-    ids.sort()
-    ids
+    [t.id.clone() for t in f.rows if t.id != id && t.state != "archived" && f.below(t.id, id)]
 }
 
 priv fn any_of(names: [str]) -> str {
@@ -380,6 +381,9 @@ priv fn App.move_view(app: App, q: MoveQuestion) -> (Dialog, u64) {
     let d = dialog(app.width, app.lines, n + 2)
     (d, offset(n, offset(d.room, 2)))
 }
+
+/// Whether the answers fit on the screen.
+pub fn App.move_fits(app: App, q: MoveQuestion) -> bool { app.move_view(q).0.inner >= 10 }
 
 /// The answers on the last row, each with the columns it covers. Without room for both, only the chosen one is there.
 priv fn MoveQuestion.buttons(q: MoveQuestion, d: Dialog) -> Vec<(str, bool, u64, u64)> {

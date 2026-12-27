@@ -1,15 +1,19 @@
 namespace regent
 
+/// The items of one box of a menu, and the chosen one.
+pub struct Choices {
+    pub items: Vec<str>
+    pub at: u64 = 0
+}
+
 /// A Thread's menu.
 pub struct ThreadMenu {
     pub id: str
-    pub items: Vec<str> = []
-    pub at: u64 = 0
+    pub main: Choices
+    /// The layouts beside `Open in`, while they are open.
+    pub layouts: Option<Choices> = Option.None
     /// Where a right click opened it. Otherwise it stands beside the selected row.
     pub pointer: Option<(u64, u64)> = Option.None
-    /// The layouts beside `Open in`, while they are open.
-    pub layouts: Vec<str> = []
-    pub layout_at: u64 = 0
 }
 
 /// Whether to archive a Thread, and those that went below it when it was asked.
@@ -17,7 +21,12 @@ pub struct ArchiveQuestion {
     pub id: str
     pub name: str
     pub below: Vec<str> = []
+    /// Whether it asks about other Threads than the question that was answered.
+    pub changed: bool = false
 }
+
+/// Whether what goes and the answer fit on the screen.
+pub fn App.archive_fits(app: App) -> bool { app.width >= 14 }
 
 const OPEN_IN: str = "Open in"
 
@@ -34,7 +43,7 @@ pub fn App.draw_archive(app: App, q: ArchiveQuestion, mut u: terminal.Screen) {
     let y = offset(app.lines, 2)
     paint(mut u, y, "", TEXT, false)
     if app.ruled() { rule(mut u, y, if app.pane() > 0 { app.list_width() } else { 0 }, false, app.ascii) }
-    let _ = put_line(mut u, 1, y, app.width, [strong(" ? ", WARN), ink("${q.text(offset(app.width, 6))} ", TEXT)])
+    let _ = put_line(mut u, 1, y, app.width, [strong(if q.changed { " ! " } else { " ? " }, WARN), ink("${q.text(offset(app.width, 6))} ", TEXT)])
     app.draw_keys(mut u, [hint("y", "archive", 0), hint("n", "keep it", 2)])
 }
 
@@ -48,19 +57,20 @@ struct MenuBox {
 }
 
 /// At its anchor, or as near to it as the box stays on the screen.
-priv fn menu_box(items: Vec<str>, at: u64, x: u64, y: u64, cols: u64, rows: u64) -> MenuBox {
+priv fn Choices.box(c: Choices, x: u64, y: u64, cols: u64, rows: u64) -> MenuBox {
+    let n = c.items.len()
     let widest = 0u64
-    for item in items { widest = std.num.max(widest, text_cols(item)) }
-    let width = std.num.min(cols, widest + if items.contains(OPEN_IN) { 6 } else { 4 })
-    let room = std.num.min(items.len(), std.num.max(1u64, offset(rows, 2)))
-    MenuBox { width, room, left: std.num.min(x, offset(cols, width)), top: std.num.min(y, offset(rows, room + 2)), first: std.num.min(offset(at + 1, room), offset(items.len(), room)) }
+    for item in c.items { widest = std.num.max(widest, text_cols(item)) }
+    let width = std.num.min(cols, widest + if c.items.contains(OPEN_IN) { 6 } else { 4 })
+    let room = std.num.min(n, std.num.max(1u64, offset(rows, 2)))
+    MenuBox { width, room, left: std.num.min(x, offset(cols, width)), top: std.num.min(y, offset(rows, room + 2)), first: std.num.min(offset(c.at + 1, room), offset(n, room)) }
 }
 
 /// The menu, and the layouts beside the item that opened them: on the right, unless only the left has room.
 priv fn ThreadMenu.boxes(m: ThreadMenu, x: u64, y: u64, cols: u64, rows: u64) -> (MenuBox, Option<MenuBox>) {
-    let main = menu_box(m.items, m.at, x, y, cols, rows)
-    if m.layouts.is_empty() { return (main, .None) }
-    let sub = menu_box(m.layouts, m.layout_at, main.left + main.width, main.top + m.at - main.first, cols, rows)
+    let main = m.main.box(x, y, cols, rows)
+    let .Some(layouts) = m.layouts else { return (main, .None) }
+    let sub = layouts.box(main.left + main.width, main.top + m.main.at - main.first, cols, rows)
     if main.left + main.width + sub.width > cols { sub.left = offset(main.left, sub.width) }
     (main, .Some(sub))
 }
@@ -81,15 +91,15 @@ priv fn MenuBox.item(b: MenuBox, x: u64, y: u64) -> Option<u64> {
     if x <= b.left || x + 1 >= b.left + b.width || y <= b.top || y > b.top + b.room { .None } else { .Some(b.first + y - b.top - 1) }
 }
 
-priv fn App.draw_menu_box(app: App, mut u: terminal.Screen, b: MenuBox, items: Vec<str>, at: u64) {
+priv fn App.draw_menu_box(app: App, mut u: terminal.Screen, b: MenuBox, c: Choices) {
     boxed(mut u, b.left, b.top, b.width, b.room + 2, "", app.ascii)
     let over: Option<u64> = if app.hover is .Some((x, y)) { b.item(x, y) } else { .None }
     let end = b.left + b.width - 1
     for i in b.first..b.first + b.room {
         let y = b.top + 1 + i - b.first
-        let _ = put_line(mut u, b.left + 2, y, end, fitted([ink(items[i], TEXT)], offset(b.width, 4)))
-        if items[i] == OPEN_IN && b.width > 4 { let _ = put(mut u, end - 2, y, if app.ascii { ">" } else { "▸" }, TEXT, false) }
-        if i == at { mark(mut u.grid, y, b.left + 1, end, terminal.ATTR_BOLD); tint(mut u.grid, y, b.left + 1, end, selection()) }
+        let _ = put_line(mut u, b.left + 2, y, end, fitted([ink(c.items[i], TEXT)], offset(b.width, 4)))
+        if c.items[i] == OPEN_IN && b.width > 4 { let _ = put(mut u, end - 2, y, if app.ascii { ">" } else { "▸" }, TEXT, false) }
+        if i == c.at { mark(mut u.grid, y, b.left + 1, end, terminal.ATTR_BOLD); tint(mut u.grid, y, b.left + 1, end, selection()) }
         else if over == .Some(i) { tint(mut u.grid, y, b.left + 1, end, hovering()) }
     }
 }
@@ -97,11 +107,11 @@ priv fn App.draw_menu_box(app: App, mut u: terminal.Screen, b: MenuBox, items: V
 pub fn App.draw_menu(app: App, m: ThreadMenu, mut u: terminal.Screen) {
     let (main, sub) = app.menu_boxes(m)
     let keys: Vec<Hint> = [hint("Enter", "choose", 0)]
-    if sub.is_some() { keys.push(hint("h", "back", 1)) } else if m.items[m.at] == OPEN_IN { keys.push(hint("l", "open in", 1)) }
+    if sub.is_some() { keys.push(hint("h", "back", 1)) } else if m.main.items[m.main.at] == OPEN_IN { keys.push(hint("l", "open in", 1)) }
     keys.push(hint("Esc", "close", 0))
     app.draw_keys(mut u, keys)
-    app.draw_menu_box(mut u, main, m.items, m.at)
-    if sub is .Some(b) { app.draw_menu_box(mut u, b, m.layouts, m.layout_at) }
+    app.draw_menu_box(mut u, main, m.main)
+    if sub is .Some(b) && m.layouts is .Some(c) { app.draw_menu_box(mut u, b, c) }
 }
 
 pub fn App.menu_for(mut app: App, id: str) { app.open_menu(id, .None) }
@@ -110,13 +120,23 @@ priv fn App.open_menu(mut app: App, id: str, pointer: Option<(u64, u64)>) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread no longer available"; return }
     let items: Vec<str> = if t.state == "archived" { ["Unarchive","Chat"] }
         else { ["Chat",if t.mode == "attached" { "Focus" } else { "Attach" }, OPEN_IN, "Refresh pull requests", "Move Thread…", "Archive…"] }
-    app.open(.Menu(ThreadMenu { id: id.clone(), items, pointer }))
+    app.open(.Menu(ThreadMenu { id: id.clone(), main: Choices { items }, pointer }))
 }
 
-pub fn App.ask_archive(mut app: App, id: str) {
+pub fn App.ask_archive(mut app: App, id: str) { app.propose_archive(id, app.frame.descendants(id), false) }
+
+/// Asks about the Threads that a refusal says would go now.
+pub fn App.archive_again(mut app: App, id: str, refusal: Response) {
+    let now = std.json.decode<Vec<str>>(refusal.output) catch { std.json.Bad { .. } => return }
+    app.notice = ""
+    app.propose_archive(id, [other.clone() for other in now if other != id], true)
+}
+
+/// The question keeps the Threads that it names, so that `y` archives those or none.
+priv fn App.propose_archive(mut app: App, id: str, below: Vec<str>, changed: bool) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread not found"; return }
     if t.state == "archived" { app.notice = "Already archived"; return }
-    app.open(.ArchiveQuestion(ArchiveQuestion { id: t.id.clone(), name: t.name.clone(), below: app.frame.descendants(t.id) }))
+    app.open(.ArchiveQuestion(ArchiveQuestion { id: t.id.clone(), name: t.name.clone(), below: below.clone(), changed }))
 }
 
 /// Short of room, how many Threads go is said in fewer words, and the name is cut before that.
@@ -126,6 +146,8 @@ priv fn ArchiveQuestion.text(q: ArchiveQuestion, width: u64) -> str {
     if n > 0 && text_cols("Archive ${q.name}$rest") > width { rest = " +$n?" }
     // The footer keeps the verb: `y archive`.
     let verb = if width < 24 { "" } else { "Archive " }
+    let said = "Changed. $verb${q.name}$rest"
+    if q.changed && text_cols(said) <= width { return said }
     "$verb${ui.tokens.fit(q.name, offset(width, text_cols(verb) + text_cols(rest)), .Right)}$rest"
 }
 
@@ -148,16 +170,19 @@ pub fn moved(code: u32, at: u64, n: u64, page: u64) -> u64 {
     std.num.min(to, offset(n, 1))
 }
 
+priv fn Choices.moved(c: Choices, code: u32, page: u64) -> Choices { Choices { items: c.items.clone(), at: moved(code, c.at, c.items.len(), page) } }
+
 pub fn App.archive_answer(mut app: App, move q: ArchiveQuestion, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
     if code == terminal.KEY_ESCAPE || code == 'q' || code == 'm' || code == 'n' { app.close(); return }
-    if code != 'y' || !app.seen { return }
-    app.refresh()?
     if app.offline { return }
     if app.frame.thread(q.id) is .None { app.close(); app.notice = "That Thread is no longer available"; return }
-    // The answer is to the question that was read. When other Threads would go, ask again.
-    if app.frame.name(q.id) != q.name || app.frame.descendants(q.id) != q.below { app.ask_archive(q.id); return }
+    if code != 'y' || !app.answerable() { return }
     app.close()
-    let _ = app.command(["archive", q.id])?
+    // The question named it, so another name is another question.
+    if app.frame.name(q.id) != q.name { app.propose_archive(q.id, app.frame.descendants(q.id), true); return }
+    q.below.push(q.id.clone())
+    let r = app.ask(["archive", q.id.clone(), "--expect=${std.text.join(q.below, ",")}"])?
+    if r.format == STALE { app.archive_again(q.id, r) }
 }
 
 pub fn App.menu_key(mut app: App, move m: ThreadMenu, code: u32) needs { std.sys.Host } fails { std.os.Errno } {
@@ -165,24 +190,24 @@ pub fn App.menu_key(mut app: App, move m: ThreadMenu, code: u32) needs { std.sys
     if app.offline { return }
     if app.frame.thread(m.id) is .None { app.close(); app.notice = "That Thread is no longer available"; return }
     let right = code == terminal.KEY_RIGHT || code == 'l'
-    if !m.layouts.is_empty() {
-        if code == terminal.KEY_LEFT || code == 'h' { app.over = .Menu(ThreadMenu { layouts: [], ..m }); return }
-        if code != terminal.KEY_ENTER { app.over = .Menu(ThreadMenu { layout_at: moved(code, m.layout_at, m.layouts.len(), app.lines), ..m }); return }
-        let layout = m.layouts[m.layout_at].clone()
+    if m.layouts.clone() is .Some(c) {
+        if code == terminal.KEY_LEFT || code == 'h' { app.over = .Menu(ThreadMenu { layouts: .None, ..m }); return }
+        if code != terminal.KEY_ENTER { app.over = .Menu(ThreadMenu { layouts: .Some(c.moved(code, app.lines)), ..m }); return }
+        let layout = c.items[c.at].clone()
         app.close()
         let _ = app.command(["attach", m.id, "--layout", layout])?
         return
     }
-    let .Some(label) = m.items.get_cloned(m.at) else { return }
+    let .Some(label) = m.main.items.get_cloned(m.main.at) else { return }
     if code != terminal.KEY_ENTER && !(label == OPEN_IN && right) {
-        app.over = .Menu(ThreadMenu { at: moved(code, m.at, m.items.len(), app.lines), ..m })
+        app.over = .Menu(ThreadMenu { main: m.main.moved(code, app.lines), ..m })
         return
     }
     if label == OPEN_IN {
         let layouts: Vec<str> = ["tab", "float"]
         let configured = try { read_settings(app.home)?.source.sub("layouts")?.keys() } catch { Fault { text } => { app.close(); app.notice = text; return } }
         for name in configured { if !layouts.contains(name) { layouts.push(name.clone()) } }
-        app.over = .Menu(ThreadMenu { layouts, layout_at: 0, ..m })
+        app.over = .Menu(ThreadMenu { layouts: .Some(Choices { items: layouts }), ..m })
         return
     }
     app.close()
@@ -230,8 +255,8 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 }
 
 /// The pointer in the tree or the Inbox.
-pub fn App.list_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
-    if app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
+pub fn App.list_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    if app.offline { return }
     if kind == terminal.MOUSE_PRESS && y + 1 == app.lines && x >= app.palette_span().0 && x < app.palette_span().1 { app.palette_start(false); return }
     if kind == terminal.MOUSE_PRESS && button == 0 && y == 0 {
         if tab_at(app.header(), x) is .Some((tab, _, _)) && (tab == "inbox") != app.inbox { app.change_view() }
@@ -247,7 +272,7 @@ pub fn App.list_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: 
     if button == 2 { if !row.thread.is_empty() { app.open_menu(row.thread, .Some((x, y))) }; return }
     if row.thread.is_empty() || (!app.inbox && x <= 2 && row.children > 0) { app.toggle_fold(row, !row.collapsed); return }
     if !app.inbox && app.frame.thread(row.thread) is .Some(t) && t.state != "archived" {
-        app.open(.Press(Press { id: row.thread.clone(), y }))
+        app.begin_press(row.thread, y)
     } else { app.open_thread(row.thread, row.key, "click")? }
 }
 
@@ -256,9 +281,9 @@ pub fn App.menu_click(mut app: App, move m: ThreadMenu, button: u8, x: u64, y: u
     let (main, sub) = app.menu_boxes(m)
     // The layouts are drawn over the menu.
     if sub is .Some(b) && b.holds(x, y) {
-        if button == 0 && b.item(x, y) is .Some(i) { app.menu_key(ThreadMenu { layout_at: i, ..m }, terminal.KEY_ENTER)? }
+        if button == 0 && b.item(x, y) is .Some(i) && m.layouts.clone() is .Some(c) { app.menu_key(ThreadMenu { layouts: .Some(Choices { at: i, ..c }), ..m }, terminal.KEY_ENTER)? }
     } else if main.holds(x, y) {
-        if button == 0 && main.item(x, y) is .Some(i) { app.menu_key(ThreadMenu { layouts: [], at: i, ..m }, terminal.KEY_ENTER)? }
+        if button == 0 && main.item(x, y) is .Some(i) { app.menu_key(ThreadMenu { layouts: .None, main: Choices { items: m.main.items.clone(), at: i }, ..m }, terminal.KEY_ENTER)? }
     } else { app.close() }
 }
 
@@ -269,13 +294,13 @@ test "a menu stays on the screen with its selection in sight" {
         for x in [0u64, 9, 79, 177] {
             for y in [0u64, 4, 23] {
                 for at in 0..items.len() {
-                    let m = ThreadMenu { id: "a", items: items.clone(), at }
+                    let m = ThreadMenu { id: "a", main: Choices { items: items.clone(), at } }
                     let (main, none) = m.boxes(x, y, cols, rows)
                     assert none.is_none() && main.left + main.width <= cols && main.top + main.room + 2 <= rows
                     assert at >= main.first && at < main.first + main.room
                     assert main.item(main.left + 1, main.top + 1) == .Some(main.first)
                     assert main.item(main.left + 1, main.top) is .None && main.item(main.left, main.top + 1) is .None && main.item(main.left + main.width - 1, main.top + 1) is .None
-                    m.layouts = subs.clone()
+                    m.layouts = .Some(Choices { items: subs.clone() })
                     let (_, beside) = m.boxes(x, y, cols, rows)
                     let .Some(sub) = beside else { assert false; return }
                     assert sub.left + sub.width <= cols && sub.top + sub.room + 2 <= rows
@@ -283,7 +308,7 @@ test "a menu stays on the screen with its selection in sight" {
             }
         }
     }
-    let m = ThreadMenu { id: "a", items, at: 2, layouts: subs }
+    let m = ThreadMenu { id: "a", main: Choices { items, at: 2 }, layouts: .Some(Choices { items: subs }) }
     let (main, sub) = m.boxes(70, 4, 80, 24)
     assert sub is .Some(b) && b.left + b.width == main.left && b.top == main.top + 2
     assert moved('j', 5, 6, 3) == 5 && moved(terminal.KEY_PAGE_DOWN, 1, 6, 3) == 4 && moved('G', 0, 6, 3) == 5 && moved('k', 0, 0, 3) == 0

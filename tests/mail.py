@@ -4,7 +4,8 @@ import subprocess
 import sys
 import time
 
-from scratch import cli, config, home, read, run, until
+from scratch import cli, config, home, read, relay, run, until
+from terminal import Tui
 
 
 def inbox():
@@ -286,7 +287,10 @@ def archive_guard():
                 assert read("show", child)["attached"]
                 run("archive", parent, "--if-idle", "--force")
             else:
-                run("archive", parent, "--if-idle")
+                # A refused confirmation closes no TUI. One that holds comes back once the TUI has closed.
+                run("archive", parent, f"--expect={parent}", fail=True)
+                assert next(t for t in read("list", "--all") if t["id"] == child)["mode"] == "attached"
+                run("archive", parent, "--if-idle", f"--expect={child},{parent}")
             assert wrapper.wait(6) == 0
             for ref in [parent, child]:
                 t = read("show", ref)
@@ -295,6 +299,39 @@ def archive_guard():
                 # Only a hook's archive may run twice. Another is a mistake, such as a wrong id.
                 assert "already archived" in run("archive", ref, fail=True)
         finally:
+            if wrapper.poll() is None:
+                run("detach", child, "--force")
+                wrapper.wait(7)
+    # A child that comes while the TUI closes: the client asks again, or only tells one who has moved on.
+    for keys, said in [("y", "Changed. Archive closes and the 2"), ("yi", "TUIs were closed, but nothing was archived")]:
+        parent = read("new", "closes", "-H", "none")["id"]
+        child = read("create", "--name", "brief", "--parent", parent)["id"]
+        late = []
+
+        def arrive(words):
+            if words[0] == "archive" and "--retry" in words and not late:
+                late.append(read("new", "late", "-H", "none", "--parent", parent)["id"])
+
+        wrapper = subprocess.Popen([cli, "attach", "brief", "--here"], cwd=home,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            until(lambda: (home / "ready-brief").exists())
+            with relay(arrive) as through, Tui("--all", "--ascii", REGENT_HOME=through) as t:
+                t.expect("closes")
+                t.send("G")
+                t.check(lambda t: any(line.startswith(">") and "brief" in line for line in t.lines))
+                t.send("kX", "Archive closes and the Thread below it?")
+                t.send(keys, said)
+                assert wrapper.wait(6) == 0
+                assert not any(read("show", id)["archived"] for id in [parent, child, *late])
+                if keys == "y":
+                    # The client drops what is typed until just after it has drawn the question.
+                    until(lambda: t.send("y") or all(read("show", id)["archived"] for id in [parent, child, *late]))
+                else:
+                    assert "Archive closes" not in t.text
+                    run("archive", parent)
+        finally:
+            (home / "ready-brief").unlink(missing_ok=True)
             if wrapper.poll() is None:
                 run("detach", child, "--force")
                 wrapper.wait(7)
@@ -312,6 +349,34 @@ def archive_guard():
         if wrapper.poll() is None:
             run("detach", ref, "--force")
             wrapper.wait(7)
+
+
+def archive_confirmed():
+    """The TUI archives the Threads that a person said yes to, or none."""
+    ids = {n: read("new", n, "-H", "none")["id"] for n in ["top", "other"]}
+    ids["kid"] = read("new", "kid", "-H", "none", "--parent", "top")["id"]
+    mail = run("send", "kid", "keep this")
+    confirmed = lambda *names: "--expect=" + ",".join(ids[n] for n in names)
+    archived = lambda: {n for n in ids if read("show", ids[n])["archived"]}
+    for names in [["top"], ["kid"], ["top", "other"], ["top", "kid", "other"]]:
+        assert "have changed" in run("archive", ids["top"], confirmed(*names), fail=True)
+    run("archive", ids["top"], "--expect=", fail=True)
+    assert not archived() and read("show", mail)["state"] == "Queued"
+    # The Fleet shows no Thread for a command that an agent waits on, so none is confirmed.
+    job = run("run", "--timeout", "20s", "--", "sleep", "19", actor=ids["top"])
+    run("archive", ids["top"], confirmed("kid", "top"))
+    assert archived() == {"top", "kid"}
+    until(lambda: read("show", job)["state"] != "Queued" and read("show", job)["ended"])
+    # A hook may archive one of them while their TUIs close. One that is new is still a refusal.
+    ids["above"] = read("new", "above", "-H", "none")["id"]
+    ids["gone"] = read("new", "gone", "-H", "none", "--parent", "above")["id"]
+    run("archive", ids["gone"])
+    run("archive", ids["above"], confirmed("above", "gone"), fail=True)
+    ids["late"] = read("new", "late", "-H", "none", "--parent", "above")["id"]
+    run("archive", ids["above"], confirmed("above", "gone"), "--retry", fail=True)
+    run("set", ids["late"], "--no-parent")
+    run("archive", ids["above"], confirmed("above", "gone"), "--retry")
+    assert archived() == {"top", "kid", "above", "gone"}
 
 
 if __name__ == "__main__":

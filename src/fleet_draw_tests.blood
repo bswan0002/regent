@@ -253,7 +253,7 @@ test "every overlay fits a screen of any size" {
             let m = Moving { id: "kid", original: TreeSlot { parent: "lead" }, place: TreeSlot {}, folds: [], scroll: app.scroll.clone() }
             let items: Vec<str> = ["Chat", "Attach", "Open in"]
             for over in [Overlay.Palette, .Settings(SettingsPage {}), .ArchiveQuestion(ArchiveQuestion { id: "lead", name: "lead", below: ["kid"] }), .Help(fleet_keys(false)),
-                .Menu(ThreadMenu { id: "lead", items: items.clone(), at: 2 }), .Menu(ThreadMenu { id: "lead", items, at: 2, layouts: ["tab", "float"] }),
+                .Menu(ThreadMenu { id: "lead", main: Choices { items: items.clone(), at: 2 } }), .Menu(ThreadMenu { id: "lead", main: Choices { items, at: 2 }, layouts: .Some(Choices { items: ["tab", "float"] }) }),
                 .Place(m.clone()), .MoveQuestion(MoveQuestion { moving: m }), .Reply(Composer { purpose: "reply", thread: "lead" })] {
                 app.over = over.clone()
                 assert app.screen().grid.cols == cols
@@ -267,6 +267,9 @@ test "the question before an archive says how many Threads go, at any width" {
         let app = overlays(cols, 16)
         app.over = .ArchiveQuestion(ArchiveQuestion { id: "x", name: "a-thread-with-a-very-long-name", below: ["kid"] })
         assert row_text(app.screen(), 14, 0, cols).contains(said) && app.foot().contains("y archive") && !app.foot().contains("ctrl+p")
+        app.over = .ArchiveQuestion(ArchiveQuestion { id: "x", name: "a-thread-with-a-very-long-name", below: ["kid"], changed: true })
+        let line = row_text(app.screen(), 14, 0, cols)
+        assert line.contains(" ! ") && line.contains(if cols == 178 { "Changed. $said" } else { said })
     }
 }
 
@@ -274,6 +277,6 @@ test "the menu offers Open in only on its item" {
     let app = overlays(80, 24)
     app.menu_for("lead")
     assert !app.foot().contains("open in") && app.foot().contains("ctrl+p")
-    app.over = .Menu(ThreadMenu { id: "lead", items: ["Chat", "Attach", "Open in"], at: 2 })
+    app.over = .Menu(ThreadMenu { id: "lead", main: Choices { items: ["Chat", "Attach", "Open in"], at: 2 } })
     assert app.foot().contains("l open in")
 }

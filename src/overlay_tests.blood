@@ -97,7 +97,10 @@ test "a drag ends when the button is up, wherever that was" {
         assert app.shows("release drop")?
         app.offline = lost == "offline"
         if lost == "small" { app.resize(104, 2) }
-        if !lost.is_empty() { app.points(terminal.MOUSE_RELEASE, 10, 5)? }
+        if !lost.is_empty() {
+            app.points(terminal.MOUSE_RELEASE, 10, 5)?
+            assert app.over is .Closed
+        }
         app.offline = false
         app.resize(104, 24)
         // A pointer that moves with no button down says that the release went elsewhere.
@@ -175,5 +178,101 @@ test "a pointer's tint does not outlive a key or a resize" {
         app.outdated()
         assert app.hover.is_none()
     }
+  }
+}
+
+test "a question that no longer fits takes no answer, and can still be left" {
+  provide { std.sys.Host, std.os.Libc } {
+    for cols in [1u64, 5, 9, 13] {
+        let app = desk(104, 24)
+        app.types("X")?
+        assert app.shows("Archive lead")?
+        app.resize(cols, 24)
+        let _ = app.shows("")?
+        app.types("y")?
+        assert !app.offline && app.over is .ArchiveQuestion(_)
+        app.types("n")?
+        assert app.over is .Closed
+        app.resize(104, 24)
+        app.asks_move()?
+        app.resize(cols, 24)
+        let _ = app.shows("")?
+        app.types("l\n")?
+        // A button that is whole counts.
+        assert app.offline == (cols >= 10 && dialog(cols, 24, 3).inner >= 10)
+    }
+  }
+}
+
+test "a pointer does nothing between a resize and the next frame" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.points(terminal.MOUSE_PRESS, 10, 3)?
+    app.points(terminal.MOUSE_DRAG, 10, 5)?
+    assert app.shows("release drop")?
+    app.outdated()
+    app.points(terminal.MOUSE_RELEASE, 10, 5)?
+    app.points(terminal.MOUSE_PRESS, 10, 5)?
+    app.points(terminal.MOUSE_RELEASE, 10, 5)?
+    assert !app.offline && app.over is .Closed && app.chat.id.is_empty()
+    assert app.shows("Move cancelled")?
+  }
+}
+
+test "a click that came with the keys that open something does not count" {
+  provide { std.sys.Host, std.os.Libc } {
+    for over in [Overlay.Palette, .Settings(SettingsPage {}), .Help(fleet_keys(false))] {
+        let app = desk(104, 24)
+        let before = app.prefs.open.clone()
+        app.open(over.clone())
+        app.points(terminal.MOUSE_PRESS, 40, 7)?
+        app.points(terminal.MOUSE_PRESS, 2, 2)?
+        assert !(app.over is .Closed) && app.prefs.open == before && app.notice.is_empty()
+    }
+  }
+}
+
+test "a drag starts from the tree in which the button went down" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.focus("last")
+    app.points(terminal.MOUSE_PRESS, 10, 5)?
+    // Another client puts it first.
+    let last = app.frame.rows[2].clone()
+    app.frame.rows = [last, app.frame.rows[0].clone(), app.frame.rows[1].clone()]
+    app.rebuild()
+    app.points(terminal.MOUSE_DRAG, 10, 4)?
+    app.points(terminal.MOUSE_RELEASE, 10, 4)?
+    assert !app.offline && app.shows("Tree changed")?
+  }
+}
+
+test "a click with a modifier answers nothing" {
+  provide { std.sys.Host, std.os.Libc } {
+    for mods in [terminal.MOD_CTRL, terminal.MOD_ALT, terminal.MOD_SUPER, 0] {
+        let app = desk(104, 24)
+        app.asks_move()?
+        assert app.shows("[ Move ]")?
+        let y = 0u64
+        let x = 0u64
+        let u = app.screen()
+        for at in 0..24 { for from in 0..90 { if row_text(u, at, from, from + 8) == "[ Move ]" { y = at; x = from } } }
+        assert y > 0
+        app.mouse(terminal.MOUSE_PRESS, 0, x + 2, y, mods)?
+        assert app.offline == (mods == 0)
+    }
+  }
+}
+
+test "an empty denial waits for the line that asks for the reason" {
+  provide { std.sys.Host, std.os.Libc } {
+    let app = desk(104, 24)
+    app.frame.alerts = [Alert { id: "x", key: "x", kind: "approval", thread: "kid", action: "p", summary: "Bash: ls", how: "", created: 1 }]
+    app.types("i")?
+    app.focus("x")
+    app.types("d\n")?
+    assert !app.offline && app.shows("Deny kid because")?
+    app.types("\n")?
+    assert app.offline
   }
 }

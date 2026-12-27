@@ -41,6 +41,8 @@ pub struct App {
     pub over: Overlay = Overlay.Closed
     /// Whether the frame on the screen shows what is open now. A question takes no answer before that.
     pub seen: bool = false
+    /// The terminal has another size than the frame on the screen, so no pointer was aimed at what is there.
+    pub resized: bool = false
     pub view: Preview = Preview {}
     pub rest: Rest = Rest {}
     pub reported: u64 = 0
@@ -75,29 +77,34 @@ pub fn App.focus(mut app: App, key: str) {
     }
 }
 
-pub fn App.command(mut app: App, words: [str]) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+pub fn App.command(mut app: App, words: [str]) -> bool needs { std.sys.Host } fails { std.os.Errno } { app.ask(words)?.code == 0 }
+
+/// As `command`, for a caller that needs the answer.
+pub fn App.ask(mut app: App, words: [str]) -> Response needs { std.sys.Host } fails { std.os.Errno } {
     let call = app.call.clone()
     call.id = new_session("claude")?
     call.words = words.to_vec()
-    app.submit(call)?
+    app.answer(call)?
 }
 
-pub fn App.submit(mut app: App, c: Call) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+pub fn App.submit(mut app: App, c: Call) -> bool needs { std.sys.Host } fails { std.os.Errno } { app.answer(c)?.code == 0 }
+
+/// What the daemon says to a call, which the notice then tells.
+priv fn App.answer(mut app: App, c: Call) -> Response needs { std.sys.Host } fails { std.os.Errno } {
     let r = exchange(app.home, c, 1200) catch {
         std.sys.IoError { .. } => {
             app.offline = true
-            app.notice = "Connection lost. Check the result after reconnecting."
-            return false
+            problem("Connection lost. Check the result after reconnecting.")
         }
     }
-    if r.code != 0 { app.notice = r.error; return false }
+    if r.code != 0 { app.notice = r.error.clone(); return r }
     if !r.work.is_empty() || r.again {
         let next = c.clone()
         if r.again { next.repeat(r)? }
         app.pending.push(next)
         app.notice = "Working on ${c.words[0]}…"
     } else if c.words[0] != "seen" && c.words[0] != "read" { app.notice = clip(r.output, 256) }
-    true
+    r
 }
 
 pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
@@ -124,7 +131,11 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
     if !app.pending.is_empty() {
         let pending = app.pending.clone()
         app.pending = []
-        for job in pending { let _ = app.submit(job)? }
+        for job in pending {
+            let r = app.answer(job)?
+            // Over another view, the question could take a key that was meant for that view.
+            if r.format == STALE && app.bare() { app.archive_again(job.words[1], r) }
+        }
     }
     if !app.chat.id.is_empty() { app.refresh_chat(); return }
     if app.inbox && app.current() is .Some(row) && app.frame.item(row.key) is .Some(item) {
@@ -148,6 +159,11 @@ pub fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std.
     if app.offline || app.over.covers() || app.call.actor != HUMAN { app.rest = Rest {}; return }
     if !app.chat.id.is_empty() { app.present_chat()?; return }
     app.rest_on(now)?
+}
+
+/// The tree, with nothing open over it.
+priv fn App.bare(app: App) -> bool {
+    !app.inbox && app.chat.id.is_empty() && app.over is .Closed
 }
 
 pub fn App.toggle_fold(mut app: App, row: ViewRow, collapse: bool) {
@@ -309,6 +325,17 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             rev += 1
             let bytes = screen.present(rev)
             if !h.show(mut screen, bytes) { app.quit = true; break }
+            // Keys typed before a question that replaces another was in sight answered the other one.
+            while app.over is .ArchiveQuestion(q) && q.changed && !app.seen && app.legible() && !app.quit {
+                let early = h.read(h.now(), mut buf)
+                if early < 0 { app.quit = true }
+                if early <= 0 { break }
+                screen.keys_from_host(h)
+                loop { if screen.read_event(buf[0..early.to_u64()]) is .None { break } }
+            }
+            if app.quit { break }
+            // A resize came with them, so what was drawn is not what is in sight.
+            if screen.cols.to_u64() != app.width || screen.rows.to_u64() != app.lines { continue }
             app.presented(h.now())?
             let delay = if jobs.is_empty() && find.idle() { 250_000_000u64 } else { 30_000_000u64 }
             let n = h.read(screen.wait_deadline(h.now() + delay), mut buf)

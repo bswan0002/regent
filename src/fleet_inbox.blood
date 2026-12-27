@@ -43,6 +43,8 @@ pub fn App.reply_key(mut app: App, move c: Composer, code: u32, mods: u8, repeat
         return
     }
     if mods != 0 || repeat || app.offline { return }
+    // A denial needs no reason, but it needs the line that says it is one.
+    if c.purpose == "deny" && c.box.current.text.trim().is_empty() && !app.seen { return }
     if c.closed(app.frame) || (c.purpose != "deny" && c.box.current.text.trim().is_empty()) { return }
     if c.receipt.is_empty() { c.receipt = new_session("claude")? }
     let call = app.call.clone()

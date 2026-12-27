@@ -37,11 +37,11 @@ pub fn Overlay.covers(o: Overlay) -> bool {
 }
 
 /// The move that the tree shows, also behind its question.
-pub fn Overlay.moving(o: Overlay) -> Option<Moving> {
+pub fn Overlay.moving(o: Overlay) -> Option<view Moving> {
     match o {
-        .Place(m) => .Some(m.clone())
-        .Drag(d) => .Some(d.moving.clone())
-        .MoveQuestion(q) => .Some(q.moving.clone())
+        .Place(m) => .Some(m)
+        .Drag(d) => .Some(d.moving)
+        .MoveQuestion(q) => .Some(q.moving)
         _ => .None
     }
 }
@@ -49,11 +49,21 @@ pub fn Overlay.moving(o: Overlay) -> Option<Moving> {
 /// Whether the screen has room for a view and what is open over it. What is not drawn takes no answer.
 pub fn App.legible(app: App) -> bool { app.lines >= 3 || !app.chat.id.is_empty() }
 
+/// Whether the question that is open can be read on the screen, so that an answer is to it.
+pub fn App.answerable(app: App) -> bool {
+    app.seen && match app.over {
+        .ArchiveQuestion(_) => app.archive_fits()
+        .MoveQuestion(q) => app.move_fits(q)
+        _ => true
+    }
+}
+
 /// The terminal has another size than the last frame. What comes next was not aimed at that frame.
 pub fn App.outdated(mut app: App) {
     app.view = Preview {}
     app.hover = .None
     app.seen = false
+    app.resized = true
 }
 
 pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
@@ -104,22 +114,33 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
         .Menu(m) => app.menu_key(m, code)?
         .Settings(p) => app.settings_key(p, code)
         .Help(h) => app.help_key(h, code)
-        _ => app.list_key(code)?
+        .Closed => app.list_key(code)?
+        // These have had the key above.
+        .Reply(_) | .Palette => ()
     }
 }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    if app.resized {
+        // A row is no longer where the button went down.
+        if app.over is .Press(_) { app.close() }
+        if app.over.clone() is .Drag(d) { app.cancel_move(d.moving, "Move cancelled") }
+        return
+    }
     // A button that went down comes up, whatever happened to the screen or the daemon since.
     if app.over.clone() is .Press(p) { app.press_mouse(p, kind, y)?; return }
     if app.over.clone() is .Drag(d) { app.drag_mouse(d, kind, y)?; return }
-    if !app.legible() { return }
     let press = kind == terminal.MOUSE_PRESS
+    // Nobody aims at what is not on the screen yet.
+    if !app.legible() || (press && !app.seen && !(app.over is .Closed)) { return }
     let wheel: Option<u32> = if kind == terminal.MOUSE_SCROLL_UP { .Some(terminal.KEY_UP) } else if kind == terminal.MOUSE_SCROLL_DOWN { .Some(terminal.KEY_DOWN) } else { .None }
     // These two follow the pointer while it does something too.
     let follows = app.over is .Palette || app.over is .Settings(_)
     app.hover = if follows || kind == terminal.MOUSE_MOVE { .Some((x, y)) } else { .None }
+    // Only Chat acts on a click with a modifier.
+    if mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 && !(app.over is .Closed && !app.chat.id.is_empty()) { return }
     match app.over.clone() {
-        .Closed => if app.chat.id.is_empty() { app.list_mouse(kind, button, x, y, mods)? } else { app.chat_mouse(kind, button, x, y)? }
+        .Closed => if app.chat.id.is_empty() { app.list_mouse(kind, button, x, y)? } else { app.chat_mouse(kind, button, x, y)? }
         .Palette => app.palette_mouse(kind, button, x, y)?
         .Settings(p) => if press && button == 0 { app.settings_click(p, x, y) }
         .MoveQuestion(q) => if press && button == 0 { app.move_click(q, x, y)? }
