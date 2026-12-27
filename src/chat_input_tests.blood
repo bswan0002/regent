@@ -1,0 +1,456 @@
+namespace regent
+
+// Chat as its user meets it: keys, the pointer and a paste go in, and the frame comes out. No daemon
+// is at this home, so whatever Chat sends shows as `offline`. What a daemon answers is for tests/chat*.py.
+// The loops name their case in each check: a size alone rarely says which input failed.
+
+const HEIGHTS: [u64; 11] = [3, 4, 5, 6, 7, 8, 9, 12, 16, 24, 50]
+
+priv fn chat_entry(event: str, text: str) -> Entry { Entry { thread: "bot", event: event.clone(), text: text.clone() } }
+
+/// Unique words, so that a row is found by what it says and never by where it is.
+priv fn chat_words(name: str, n: u64) -> str { std.text.join(["$name${i / 10}${i % 10}" for i in 0..n], " ") }
+
+/// Speech, and between it the calls of a turn with long inputs, a failure and wide glyphs.
+priv fn busy_log(entries: u64) -> Vec<Entry> {
+    let rows: Vec<Entry> = []
+    for i in 0..entries {
+        rows.push(chat_entry(if i % 3 == 0 { "user" } else { "text" }, chat_words("e${i / 10}${i % 10}w", 1 + i * 7 % 23)))
+        for n in 0..i % 3 {
+            let call = chat_entry("tool", "mcp__github__create_pull_request_with_reviewers")
+            call.source = "c$i-$n"
+            call.detail = "{\"command\":\"${"printf '界' >> /work/out; ".repeat(9)}\"}"
+            let end = chat_entry("tool-end", if n == 0 { TOOL_FAILED } else { "tool complete" })
+            end.source = call.source.clone()
+            rows.push(call)
+            rows.push(end)
+        }
+    }
+    for i in 0..rows.len() { rows[i].seq = i + 1 }
+    rows
+}
+
+/// What a refresh does with the daemon's answer, up to the history that it would ask for.
+priv fn App.hears(mut app: App) needs { std.sys.Host } {
+    app.refresh_chat()
+    app.offline = false
+}
+
+priv fn App.enters(mut app: App, rows: Vec<Entry>) needs { std.sys.Host } {
+    app.chat = Chat { id: "bot", human: true, log: ChatHistory { rows: rows.clone() } }
+    app.hears()
+}
+
+priv fn chatting(cols: u64, rows: u64, log: Vec<Entry>) -> App needs { std.sys.Host } {
+    let app = view([thread("bot", "", 0, "working", "")].to_vec(), cols, rows)
+    app.home = "/nonexistent/regent"
+    app.enters(log)
+    app
+}
+
+priv fn App.asks(mut app: App, kind: str, id: str) needs { std.sys.Host } {
+    app.frame.alerts.push(Alert { id: id.clone(), key: id.clone(), kind: kind.clone(), thread: "bot", action: id.clone(), summary: "which fruit", how: "", created: 1 })
+    app.hears()
+}
+
+/// A call that takes many rows. It runs in the Thread's directory, which its last row says.
+priv fn App.asks_to_run(mut app: App, n: u64) needs { std.sys.Host } {
+    app.frame.rows[0].approvals = [Approval { id: "p1", key: "p1", tool: "Bash", detail: chat_words("s", n), at: 1 }]
+    app.asks("approval", "p1")
+}
+
+priv fn App.presses(mut app: App, code: u32, mods: u8, times: u64) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+    for _ in 0..times { app.key(code, mods, false)? }
+}
+
+/// The cell where a word begins.
+priv fn spot(u: terminal.Screen, word: str) -> Option<(u64, u64)> {
+    let n = text_cols(word)
+    for y in 0..u.grid.rows {
+        for x in 0..offset(u.grid.cols + 1, n) { if word.starts_with(terminal.cell_text(u.grid, x, y)) && cell_row(u, y, x, x + n) == word { return .Some((x, y)) } }
+    }
+    .None
+}
+
+priv fn not_in(u: terminal.Screen, words: [str]) -> Vec<str> {
+    if words.is_empty() { return [] }
+    let text = all_text(u)
+    [w.clone() for w in words if !text.contains(w)]
+}
+
+priv fn carets(u: terminal.Screen) -> u64 {
+    let n = 0u64
+    for y in 0..u.grid.rows {
+        for x in 0..u.grid.cols {
+            let text = terminal.cell_text(u.grid, x, y)
+            if text == "▏" || (!text.is_empty() && terminal.attr_has(terminal.cell_style(u.grid, x, y).attr, terminal.ATTR_REVERSE)) { n += 1 }
+        }
+    }
+    n
+}
+
+/// The words of the conversation on the screen, from the top.
+priv fn heard(u: terminal.Screen) -> Vec<str> {
+    let out: Vec<str> = []
+    for y in 0..u.grid.rows {
+        for w in cell_row(u, y, 0, u.grid.cols).split(" ") { if w.len() == 6 && w.starts_with("e") && w[3..4] == "w" { out.push(w.clone()) } }
+    }
+    out
+}
+
+/// Every word that was said in it.
+priv fn spoken(log: [Entry]) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in log { if e.event == "user" || e.event == "text" { for w in e.text.split(" ") { out.push(w.clone()) } } }
+    out
+}
+
+priv fn assert_shows(label: str, u: terminal.Screen, text: str) needs { std.test.Asserts } {
+    if all_text(u).contains(text) { return }
+    std.test.fail_msg("$label: `$text` is not on this screen:\n${all_text(u)}")
+}
+
+test "paging up and down passes every word of a busy conversation" {
+  provide { std.sys.Host, std.os.Libc } {
+    let log = busy_log(20)
+    let all = spoken(log)
+    for cols in [10u64, 14, 24, 49, 50, 100, 178] {
+        for rows in HEIGHTS {
+            // Shorter, the conversation has no row.
+            if rows < 5 { continue }
+            let app = chatting(cols, rows, log)
+            for code in [terminal.KEY_PAGE_UP, terminal.KEY_PAGE_DOWN] {
+                let met: Set<str> = Set.new()
+                let last = ""
+                // The end is where a page changes nothing.
+                loop {
+                    let u = app.sees()?
+                    for w in heard(u) { met.insert(w.clone()) }
+                    let now = "${app.chat.log.top}"
+                    if now == last { break }
+                    last = now
+                    app.presses(code, 0, 1)?
+                }
+                let unseen = std.text.join([w.clone() for w in all if !met.contains(w)], " ")
+                std.test.assert_eq("$cols x $rows, page ${if code == terminal.KEY_PAGE_UP { "up" } else { "down" }}, never on the screen: $unseen", unseen, "")
+            }
+        }
+    }
+  }
+}
+
+test "a reader keeps their place while the turn goes on, the draft grows and the pane changes" {
+  provide { std.sys.Host, std.os.Libc } {
+    let tried = 0u64
+    for cols in [14u64, 24, 40, 50, 100, 178] {
+        for rows in [9u64, 12, 16, 24, 50] {
+            for wheel in 1..5u64 {
+                let app = chatting(cols, rows, busy_log(24))
+                let _ = app.sees()?
+                app.points(terminal.MOUSE_SCROLL_UP, 1, 1)?
+                for _ in 1..wheel { app.points(terminal.MOUSE_SCROLL_UP, 1, 1)? }
+                let u = app.sees()?
+                let top = heard(u)
+                if top.is_empty() { continue }
+                let at = spot(u, top[0])
+                let place = "$cols x $rows, wheel $wheel, ${top[0]}"
+                let more = chat_entry("user", chat_words("e99w", 40))
+                more.seq = 900
+                app.chat.log.rows.push(more)
+                app.chat.log.dirty = true
+                app.hears()
+                std.test.assert_eq("$place, after a new entry", spot(app.sees()?, top[0]), at)
+                app.frame.rows[0].turn_state = "idle"
+                app.hears()
+                std.test.assert_eq("$place, after the turn", spot(app.sees()?, top[0]), at)
+                app.types("abc")?
+                std.test.assert_eq("$place, after typing", spot(app.sees()?, top[0]), at)
+                // The row at the top stays in sight at another width, if it says something.
+                if at is .Some((_, y)) && y == 2 {
+                    tried += 1
+                    for next in [14u64, 30, 80, 178] {
+                        app.outdated()
+                        app.resize(next, rows)
+                        assert_shows("$place, then $next wide", app.sees()?, top[0])
+                    }
+                }
+            }
+        }
+    }
+    assert tried > 20
+  }
+}
+
+test "a call is allowed only after all of it was on the screen, and denied at any size" {
+  provide { std.sys.Host, std.os.Libc } {
+    let allowed = 0u64
+    for cols in [8u64, 14, 27, 28, 34, 60, 178] {
+        for rows in HEIGHTS {
+            for (length, pages, back) in [(4u64, 0u64, false), (60, 0, false), (60, 1, true), (60, 3, true), (60, 40, false), (60, 40, true)] {
+                let app = chatting(cols, rows, busy_log(6))
+                app.asks_to_run(length)
+                let case = "$cols x $rows, $length words, $pages pages up${if back { " and back" } else { "" }}"
+                let missing = chat_words("s", length).split(" ")
+                let u = app.sees()?
+                if rows >= 4 { assert_shows(case, u, "d deny") }
+                for i in 0..(if back { 2 * pages } else { pages }) {
+                    missing = not_in(u, missing)
+                    app.presses(if i < pages { terminal.KEY_PAGE_UP } else { terminal.KEY_PAGE_DOWN }, 0, 1)?
+                    u = app.sees()?
+                }
+                missing = not_in(u, missing)
+                let read = missing.is_empty() && all_text(u).contains("/work") && cols >= 28 && rows >= 7
+                if read { allowed += 1 }
+                // A choice does not outlast the size at which the call could be read.
+                if read {
+                    app.types("y")?
+                    app.outdated()
+                    app.resize(cols, 6)
+                    let _ = app.sees()?
+                    app.types("\n")?
+                    std.test.assert_eq("$case, allowed after the pane shrank", app.offline, false)
+                    app.resize(cols, rows)
+                    if length > 4 { continue }
+                    let _ = app.sees()?
+                }
+                app.types("y\n")?
+                std.test.assert_eq("$case, allowed", app.offline, read)
+                if read { continue }
+                let _ = app.sees()?
+                app.types("d\n")?
+                std.test.assert_eq("$case, denied", app.offline, true)
+            }
+        }
+    }
+    assert allowed > 40
+  }
+}
+
+test "a Message counts as read when it is on the screen, and not under a list" {
+  provide { std.sys.Host, std.os.Libc } {
+    let seen = [0u64, 0]
+    for cols in [8u64, 14, 24, 50, 178] {
+        for rows in HEIGHTS {
+            for after in 0..8u64 {
+                for draft in ["", "/", "one\ntwo\nthree\nfour"] {
+                    let log = busy_log(3)
+                    let out = chat_entry("out", "zqx")
+                    out.source = HUMAN.clone()
+                    out.message = "m9"
+                    out.detail = "note"
+                    log.push(out)
+                    for i in 0..after { log.push(chat_entry("text", "later $i")) }
+                    for i in 0..log.len() { log[i].seq = i + 1 }
+                    let app = chatting(cols, rows, log)
+                    app.asks("message", "m9")
+                    app.paste(draft)
+                    let shown = all_text(app.sees()?).contains("zqx")
+                    seen[if shown { 1 } else { 0 }] += 1
+                    std.test.assert_eq("$cols x $rows, $after later, draft ${std.json.encode(draft)}, read", app.offline, shown)
+                }
+            }
+        }
+    }
+    assert seen[0] > 100 && seen[1] > 100
+  }
+}
+
+test "what is typed is in sight, wherever the caret is in a draft" {
+  provide { std.sys.Host, std.os.Libc } {
+    for (name, draft) in [("one line", chat_words("d", 60)), ("lines", chat_words("d", 40).replace(" ", "\n")), ("wide", "界👨‍👧 ".repeat(40)), ("blank rows", "\n".repeat(30))] {
+        for cols in [5u64, 14, 24, 50, 100, 178] {
+            for rows in HEIGHTS {
+                for (move_to, code, mods, times) in [("end", terminal.KEY_END, 0u8, 1u64), ("up", terminal.KEY_UP, 0, 3), ("start of line", 'a', terminal.MOD_CTRL, 1), ("back", terminal.KEY_LEFT, 0, 17), ("up again", terminal.KEY_UP, 0, 90)] {
+                    let app = chatting(cols, rows, busy_log(6))
+                    app.paste(draft)
+                    let _ = app.sees()?
+                    app.presses(code, mods, times)?
+                    app.types("Q")?
+                    let u = app.sees()?
+                    std.test.assert_eq("$cols x $rows, $name, $move_to, carets on this screen:\n${all_text(u)}", carets(u), 1)
+                    // What was typed can end the row above the caret, and a short pane has one row.
+                    if rows >= 6 { assert_shows("$cols x $rows, $name, $move_to", u, "Q") }
+                    app.outdated()
+                    app.resize(178, 7)
+                    assert_shows("$cols x $rows, $name, $move_to, then resized", app.sees()?, "Q")
+                    assert !app.offline
+                }
+            }
+        }
+    }
+  }
+}
+
+test "a drag copies the word under it, and a click puts the caret there" {
+  provide { std.sys.Host, std.os.Libc } {
+    for cols in [14u64, 24, 49, 50, 100, 178] {
+        for rows in HEIGHTS {
+            let app = chatting(cols, rows, busy_log(12))
+            app.paste("界 ${chat_words("d", 40)}")
+            let v = app.sees()?
+            for word in heard(v) {
+                let .Some((x, y)) = spot(v, word) else { assert false; return }
+                app.points(terminal.MOUSE_PRESS, x, y)?
+                app.points(terminal.MOUSE_DRAG, x + 6, y)?
+                app.points(terminal.MOUSE_RELEASE, x + 6, y)?
+                app.presses('g', terminal.MOD_CTRL, 1)?
+                std.test.assert_eq("$cols x $rows, dragged over", app.clipboard, word)
+            }
+            let u = app.sees()?
+            for i in 0..40u64 {
+                let word = "d${i / 10}${i % 10}"
+                let .Some((x, y)) = spot(u, word) else { continue }
+                let app = app.clone()
+                app.points(terminal.MOUSE_PRESS, x, y)?
+                app.points(terminal.MOUSE_RELEASE, x, y)?
+                app.types("Q")?
+                app.resize(178, 24)
+                assert_shows("$cols x $rows, clicked on $word", app.sees()?, "Q$word")
+            }
+        }
+    }
+  }
+}
+
+test "a send that failed stays in sight, with the way out" {
+  provide { std.sys.Host, std.os.Libc } {
+    for cols in [24u64, 34, 50, 100, 178] {
+        for rows in 8..40u64 {
+            for draft in ["", "next", chat_words("d", 90)] {
+                // A long draft takes the last rows of a shorter pane.
+                if rows < 10 && draft.len() > 4 { continue }
+                let app = chatting(cols, rows, busy_log(8))
+                app.types("lost\n")?
+                assert app.offline
+                app.offline = false
+                app.asks_to_run(60)
+                // Back to the Message, with the approval waiting.
+                app.presses(terminal.KEY_TAB, 0, 1)?
+                app.paste(draft)
+                let case = "$cols x $rows, draft of ${draft.len()}"
+                let u = app.sees()?
+                assert_shows(case, u, "✗ Unsent (1)   lost")
+                assert_shows(case, u, "Esc back")
+                assert_shows(case, u, "■ Approval waiting")
+            }
+        }
+    }
+  }
+}
+
+test "a question takes the composer only while the draft is empty" {
+  provide { std.sys.Host, std.os.Libc } {
+    for (cols, rows) in [(24u64, 8u64), (50, 16), (178, 24)] {
+        let case = "$cols x $rows"
+        let app = chatting(cols, rows, busy_log(3))
+        app.types("par")?
+        app.asks("question", "q1")
+        assert_shows(case, app.sees()?, "Message")
+        app.types("tial")?
+        assert_shows(case, app.sees()?, "partial")
+        app.presses(terminal.KEY_TAB, 0, 1)?
+        app.outdated()
+        app.resize(cols + 9, rows)
+        let u = app.sees()?
+        assert_shows(case, u, "Answer q1")
+        assert !all_text(u).contains("partial")
+        app.types("pear")?
+        app.presses(terminal.KEY_TAB, 0, 1)?
+        assert_shows(case, app.sees()?, "partial")
+        app.presses(terminal.KEY_TAB, 0, 1)?
+        // Someone else answered it.
+        app.frame.alerts[0].resolved = 2
+        app.hears()
+        assert_shows(case, app.sees()?, "Already closed")
+        app.types("\n")?
+        std.test.assert_eq("$case, answered twice", app.offline, false)
+        app = chatting(cols, rows, busy_log(3))
+        app.asks("question", "q1")
+        assert_shows(case, app.sees()?, "Answer q1")
+        app.types("pear\n")?
+        assert app.offline
+        app.offline = false
+        // It keeps the words, and says that they may not have arrived.
+        let v = app.sees()?
+        assert_shows(case, v, "pear")
+        assert_shows(case, v, "Delivery unk")
+    }
+  }
+}
+
+test "any run of input leaves a frame that draws, and sends nothing without Enter" (seed: u64) {
+  provide { std.sys.Host, std.os.Libc } {
+    let dice = seed * 7919 + 1
+    let log = busy_log(14)
+    let app = chatting(80, 24, log)
+    let keys: [(str, u32, u8); 16] = [
+        ("PgUp", terminal.KEY_PAGE_UP, 0), ("PgDn", terminal.KEY_PAGE_DOWN, 0), ("Up", terminal.KEY_UP, 0), ("Down", terminal.KEY_DOWN, 0),
+        ("Left", terminal.KEY_LEFT, 0), ("Shift+Left", terminal.KEY_LEFT, terminal.MOD_SHIFT), ("Shift+Up", terminal.KEY_UP, terminal.MOD_SHIFT), ("Backspace", terminal.KEY_BACKSPACE, 0),
+        ("Tab", terminal.KEY_TAB, 0), ("Esc", terminal.KEY_ESCAPE, 0), ("Ctrl+J", 'j', terminal.MOD_CTRL), ("Ctrl+Z", 'z', terminal.MOD_CTRL),
+        ("Ctrl+G", 'g', terminal.MOD_CTRL), ("Ctrl+L", 'l', terminal.MOD_CTRL), ("@", '@', 0), ("y", 'y', 0),
+    ]
+    let past: Vec<str> = []
+    for step in 0..400u64 {
+        dice = (dice * 1_103_515_245 + 12_345) % 2_147_483_648
+        let n = dice / 64
+        let did = ""
+        match n % 8 {
+            0 => {
+                let (cols, rows) = (1 + n / 8 % 90, 1 + n / 720 % 30)
+                did = "resize $cols x $rows"
+                app.outdated()
+                app.resize(cols, rows)
+            }
+            1 | 2 => {
+                let kinds = [terminal.MOUSE_PRESS, terminal.MOUSE_DRAG, terminal.MOUSE_DRAG, terminal.MOUSE_RELEASE, terminal.MOUSE_SCROLL_UP]
+                let kind = kinds[n / 8 % 5]
+                let (x, y) = (n / 40 % app.width, n / 3600 % app.lines)
+                did = "mouse $kind at $x,$y"
+                app.points(kind, x, y)?
+            }
+            3 => {
+                did = "paste"
+                app.paste(["界👨‍👧 ", "one\ntwo\n", "long ".repeat(30)][n / 8 % 3])
+            }
+            4 => {
+                // The turn ends, and its last call gets shorter or longer under a selection.
+                let on = n / 8 % 2 == 0
+                did = if on { "turn goes on" } else { "turn ends" }
+                app.frame.rows[0].turn_state = if on { "working" } else { "idle" }
+                app.frame.rows[0].preview = if on { chat_words("p", n / 16 % 30) } else { "" }
+                app.chat.log.rows = if on { log.clone() } else { log.slice(0, log.len() - 1) }
+                app.chat.log.dirty = true
+                app.hears()
+            }
+            5 => {
+                did = "alerts"
+                app.frame.alerts = []
+                app.frame.rows[0].approvals = []
+                if n / 8 % 3 == 1 { app.asks("question", "q$step") }
+                if n / 8 % 3 == 2 { app.asks_to_run(1 + n / 24 % 60) }
+                app.hears()
+            }
+            _ => {
+                let (name, code, mods) = keys[n / 8 % 16]
+                did = name.clone()
+                app.key(code, mods, false)?
+            }
+        }
+        past.push(did)
+        let case = "seed $seed, step $step, ${app.width} x ${app.lines}, after ${std.text.join(past.slice(offset(past.len(), 6), past.len()), ", ")}"
+        std.test.assert_eq("$case: sent", app.offline, false)
+        if app.chat.id.is_empty() { app.enters(log) }
+        // Draw some steps apart, as keys come faster than frames.
+        if n / 128 % 3 == 0 { continue }
+        let u = app.sees()?
+        std.test.assert_eq("$case: sent by a frame", app.offline, false)
+        if app.width >= 14 {
+            for y in 0..app.lines {
+                let edge = if app.width >= 50 { 2u64 } else { 1u64 }
+                std.test.assert_eq("$case: margin of row $y", "${cell_row(u, y, 0, edge)}${cell_row(u, y, app.width - edge, app.width)}".trim(), "")
+            }
+            assert_shows(case, u, "bot")
+        }
+    }
+  }
+}
