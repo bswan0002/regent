@@ -97,6 +97,9 @@ for options in ([], ["--check"]):
     assert code == 1 and state == "OPEN" and "newer" in said, said
 
 assert land(passed, state="CLOSED")[0] == 1
+# An address could name another repository than the one whose runs it reads.
+elsewhere = subprocess.run([script, "https://github.com/other/repo/pull/7"], capture_output=True, text=True, timeout=9)
+assert elsewhere.returncode == 2 and "usage" in elsewhere.stderr, elsewhere
 assert land(passed, isDraft=True)[::2] == (1, "OPEN")
 # A merge that GitHub reports without its commit is not one to report.
 code, said, *_ = land(state="MERGED")

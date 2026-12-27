@@ -8,7 +8,8 @@
 # The list of checks would not do: it keeps an old pass until a rerun reports, and a branch may require none.
 set -u
 only=; [ "${1:-}" != --check ] || { only=1; shift; }
-pr=${1:?usage: scripts/land.sh [--check] PR [COMMIT]}
+pr=${1:-}
+case $pr in "" | *[!0-9]*) echo "usage: scripts/land.sh [--check] PR [COMMIT], with the pull request's number" >&2; exit 2 ;; esac
 commit=${2:-}
 stop() { echo "#$pr $*"; exit 1; }
 
