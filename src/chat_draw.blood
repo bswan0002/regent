@@ -212,7 +212,7 @@ pub fn choices(options: [(str,str,str)], width: u64) -> ChatLine {
         }
         if text_cols(line.text) <= width { break }
     }
-    line.keys("Tab next",width)
+    if text_cols(line.text)+"   Tab next".len() <= width { line.keys("Tab next",width) }
     line
 }
 
