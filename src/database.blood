@@ -15,7 +15,6 @@ pub struct Fleet {
     pub limit_fallback: u64 = 1800000
     pub wake_budget: u64 = 20
     pub idle_ms: u64 = 120000
-    pub ci_probe: u64 = 0
     pub cause: Principal = Principal {}
     pub audited: u64 = 0
     pub jobs: Map<str, Job> = Map.new()
