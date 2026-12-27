@@ -158,7 +158,7 @@ pub fn App.row_key(mut app: App, row: ViewRow, code: u32) needs { std.sys.Host }
 }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host } fails { std.os.Errno } {
-    if app.menu.kind == "palette" { app.palette_mouse(kind, button, y)?; return }
+    if app.menu.kind == "palette" { app.hover = .Some((x, y)); app.palette_mouse(kind, button, x, y)?; return }
     app.hover = if kind == terminal.MOUSE_MOVE { .Some((x, y)) } else { .None }
     if !app.chat.id.is_empty() && app.menu.kind.is_empty() { app.chat_mouse(kind,button,x,y)?; return }
     if !app.compose.purpose.is_empty() || app.offline || mods & (terminal.MOD_ALT | terminal.MOD_CTRL | terminal.MOD_SUPER) != 0 { return }
