@@ -148,7 +148,7 @@ pub fn Fleet.inspect(mut f: Fleet, cfg: Settings) {
         }
         let delay = if a.using_tool { cfg.tool_ms } else { cfg.silent_ms }
         if !a.turn.is_empty() && (!a.attached || (a.shared() && a.begun)) && !a.stopped && a.approvals.is_empty() && elapsed(f.now, a.last, delay) {
-            let activity = if a.using_tool { "tool ${clip(a.activity, 60)}" } else { "turn" }
+            let activity = if a.using_tool { "tool ${clip(activity_words(a.activity, a.dir), 60)}" } else { "turn" }
             items.push(Alert { key: "silent/$id", kind: "turn-silent", thread: id.clone(), request: f.serving(id) catch { Fault { .. } => "" }, summary: "${a.name}'s $activity went quiet", how: "peek $id, attach $id or stop $id" })
         }
     }

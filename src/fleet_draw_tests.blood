@@ -105,3 +105,23 @@ test "every size draws, with a click on the row that is drawn there" {
         }
     }
 }
+
+test "a working Thread says what it does in words, whole or cut with a mark before the divider" {
+    let rows: Vec<Status> = [thread("lead", "", 0, "waiting", "Land the fix"), thread("one", "lead", 1, "working", "x"), thread("two", "lead", 1, "working", "x"), thread("three", "lead", 1, "working", "x")]
+    rows[1].activity = "Bash {\"command\":\"cd /work && grep -rn needle /Users/someone/Dev/project/packages/core/src/parser.ts /etc/hosts\"}"
+    rows[2].activity = "Read {\"file_path\":\"/work/src/deep/parser.ts\",\"limit\":20}"
+    rows[3].activity = "Bash {\"command\":\"${"run the whole suite again and ".repeat(7)}…"
+    assert activity_words(rows[1].activity, "/work") == "Bash: grep -rn needle …/src/parser.ts /etc/hosts"
+    assert activity_words("Working on {braces}", "/") == "Working on {braces}" && activity_words("mcp__regent__regent_threads {}", "/") == "regent_threads"
+    for width in [60u64, 100, 178] {
+        let app = view(rows, width, 24)
+        let u = app.screen()
+        for y in 2..2 + app.height { assert !row_text(u, y, 0, app.list_width()).contains("{") }
+        assert row_text(u, 5, 0, 42) == "  ├ ● two  Read: src/deep/parser.ts       "
+        assert row_text(u, 6, 0, 38) == "  └ ● three  Bash: run the whole suite"
+        // Its end is marked, and there is a gap before the age and the divider.
+        let age = app.list_width() - 5
+        assert row_text(u, 6, age, app.list_width()) == "  2m "
+        assert row_text(u, 6, 0, app.list_width()).contains("…  ")
+    }
+}

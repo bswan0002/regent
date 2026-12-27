@@ -226,7 +226,7 @@ pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<Vec
         if wide { work.push(fitted([strong("Request", MUTED), ink("  $about", MUTED)], width)); add(mut work, shorten(wrapped(a.first_line, width), 5, width), TEXT) }
         else { add_marked(mut work, [ink("$about  ", MUTED)], a.first_line, TEXT, width, 2) }
     }
-    if !a.activity.is_empty() { add_marked(mut work, [ink("${state_mark(state, app.ascii)} ", state_color(state))], literal(a.activity), TEXT, width, 2) }
+    if !a.activity.is_empty() { add_marked(mut work, [ink("${state_mark(state, app.ascii)} ", state_color(state))], literal(activity_words(a.activity, a.dir).replace("\n", " ")), TEXT, width, 2) }
     if !wide && !branch.is_empty() { add(mut work, broken(branch, width), MUTED) }
     out.push(work)
 

@@ -69,7 +69,7 @@ priv fn Columns.after(c: Columns) -> u64 {
 }
 
 /// What a Thread is doing, or else what it was asked.
-priv fn doing(t: Status) -> str { if t.activity.is_empty() { t.first_line.clone() } else { t.activity.clone() } }
+priv fn doing(t: Status) -> str { if t.activity.is_empty() { t.first_line.clone() } else { activity_words(t.activity, t.dir) } }
 
 priv fn App.columns(app: App) -> Columns {
     let c = Columns {}
