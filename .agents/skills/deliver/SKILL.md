@@ -15,9 +15,15 @@ A task may say to stop at an open pull request. Leave it open too when the chang
 
 3. **Resolve every finding** with evidence. Reproduce it, then fix it, or say in the pull request why it stays. Fix what takes minutes and list the rest as left open. Then have the reviewer of that axis check the fixes, unless they change only wording.
 
-4. **Check the final commit.** The required `Check` on GitHub covers Linux only. Run all of `scripts/check.sh` once on a Mac, at the exact commit that will land, and put the commit and the result in the pull request. The worktree is clean and its `HEAD` is the head of the pull request. That result stands for that commit: nobody runs it again. A new commit needs a new run, so finish every fix first.
+4. **Check the final commit.** The required `Check` on GitHub covers Linux only. Finish every fix, then run all of `scripts/check.sh` once on a Mac, in a clean worktree at the head of the pull request. It must pass. Put the commit and the result in the pull request. That result stands for that commit: nobody runs it again, and a new commit needs a new run.
 
-5. **Land.** Compare `gh pr view PR --json headRefOid` with the commit that you ran on the Mac. If they differ, go back to step 2 for what is new. Then hand `scripts/land.sh PR` to `regent_wait` and end your turn. Outside a Regent Thread, run it in the foreground. It merges only the commit whose checks passed. When it fails, read why. A fix is a new commit, so it goes back through steps 3 and 4. After three failures, stop and report.
+5. **Land.** Hand `gh pr checks PR --watch` to `regent_wait` and end your turn. Outside a Regent Thread, run it in the foreground. When it lists `Check` as passed, merge exactly the commit that you ran on the Mac:
+
+   ```sh
+   gh pr merge PR --squash --match-head-commit SHA
+   ```
+
+   GitHub refuses if the head has moved: go back to step 2 for what is new. When a check fails, read why. A fix is a new commit, so it goes back through steps 3 and 4. After three failures, stop and report.
 
 6. **Clean up** as AGENTS.md says: your processes, your scratch directories and your reviewers. Whoever started you archives your Thread.
 
