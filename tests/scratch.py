@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import time
 
@@ -60,6 +61,21 @@ def repo(path):
     git(path, "add", "sample")
     git(path, "commit", "-m", "fixture")
     return path
+
+
+def package_script():
+    """Stands for scripts/package.sh: this program and what an upgrade checks for, without a compiler."""
+    root = Path(__file__).resolve().parents[1]
+    return f"""set -eu
+test -z "${{REGENT_THREAD_ID:-}}${{REGENT_RUN:-}}${{REGENT_AGENT:-}}"
+root={shlex.quote(str(root))}
+mkdir -p "$1/adapters" "$1/.claude-plugin" "$1/plugins"
+cp {shlex.quote(str(cli))} "$1/regent"
+echo "$REGENT_BUILD_VERSION" > "$1/regent.version"
+cp "$root"/adapters/claude.mjs "$root"/adapters/pi.ts "$1/adapters/"
+cp "$root"/.claude-plugin/marketplace.json "$1/.claude-plugin/"
+cp -R "$root"/plugins/regent "$1/plugins/"
+"""
 
 
 if not home.exists():

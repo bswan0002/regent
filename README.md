@@ -52,15 +52,14 @@ If you have the Node Regent, npm replaces its `regent` command. The rewrite read
 
 ### Build from source
 
-To run a commit that has no release, you also need Clang 16 or later, Git, and curl. From a clone of this branch, choose a directory for the command:
+To run a commit that has no release, you also need Clang 16 or later, Git, and curl. From a clone of this branch:
 
 ```sh
-scripts/install.sh ~/regent-blood
-export PATH="$HOME/regent-blood:$PATH"
-regent --version
+scripts/install.sh               # or name another directory on your PATH
+~/.local/bin/regent --version
 ```
 
-The script fetches the pinned Blood compiler if you do not have it, builds the commit that is checked out, and links `regent` in the directory. It refuses to replace a different program called `regent`, such as the Node one.
+The script builds the commit that is checked out into `~/.local/share/regent`, and links `~/.local/bin/regent` to it. The installed build does not need the clone. The script refuses to replace a `regent` that it did not install, such as the one from npm. If `regent upgrade` installed your Node Regent, it is in the same directory: the script moves the links to the new build and prints how to go back.
 
 ## Try it without a model
 
@@ -264,7 +263,9 @@ Set `REGENT_HOME` to a scratch directory and unset `REGENT_CONFIG_DIR` before yo
 
 ### Cut a release
 
-A `v*` tag makes a GitHub Release with `.github/workflows/release.yml`. One Linux job builds the tarball for every platform, and it is tried on Linux x86-64 and arm64. Nothing in CI runs the macOS program, so rehearse the commit and try its tarball on a Mac before you tag it:
+A `v*` tag makes a GitHub Release with `.github/workflows/release.yml`. One Linux job builds the tarball for every platform, and it is tried on Linux x86-64 and arm64.
+
+**Test on a Mac before you tag.** Nothing in CI runs the macOS program, and a tag publishes it to everyone. On a Mac, run `scripts/check.sh` at the commit, and then rehearse the release and try the tarball that Linux built:
 
 ```sh
 gh workflow run release.yml --ref BRANCH -f version=X.Y.Z    # builds and tries it, and stops

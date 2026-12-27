@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -46,12 +47,17 @@ elif args[0] == "plugin":
         print(json.dumps(args), file=out)
     plugins = root / "plugins"
     plugins.mkdir(exist_ok=True)
+    known = plugins/"known_marketplaces.json"
     if args[1:3] == ["marketplace", "add"]:
-        (plugins/"source").write_text(args[3])
+        # As Claude Code 2.1.358 does: another folder under the same name replaces the first, and
+        # the plugin stays installed. It is then read from that folder, not from its cached copy.
+        known.write_text(json.dumps(dict(regent=dict(
+            source=dict(source="directory", path=args[3]), installLocation=args[3]))))
     else:
-        assert args == ["plugin", "install", "regent@regent"]
-        location = (plugins/"source").read_text()+"/plugins/regent"
-        entry = dict(scope="user", installPath=location)
+        assert args == ["plugin", "install", "regent@regent"] and known.exists()
+        copy = plugins/"cache/regent/regent/0.0.0"
+        copy.mkdir(parents=True)
+        entry = dict(scope="user", installPath=str(copy))
         (plugins/"installed_plugins.json").write_text(json.dumps({"plugins":{"regent@regent":[entry]}}))
         (root/"settings.json").write_text(json.dumps({"enabledPlugins":{"regent@regent":True}}))
 else:
@@ -105,6 +111,50 @@ def stuck():
 if __name__ == "__main__" and "--stuck" in sys.argv:
     stuck()
 
+def plugin(first):
+    """A plugin that Claude would load from anywhere but this build is found, and init moves it here."""
+    known = profile / "plugins/known_marketplaces.json"
+    steps = profile / "steps"
+
+    def check():
+        return next(c for c in read("doctor")["checks"] if c["id"] == "claude-plugin")
+
+    def init_says(outcome, commands):
+        before = len(steps.read_text().splitlines())
+        assert read("init", str(first))["plugin"]["outcome"] == outcome
+        ran = [json.loads(line) for line in steps.read_text().splitlines()[before:]]
+        assert ran == commands, ran
+        assert check()["status"] == "ok", check()
+
+    here = json.loads(known.read_text())["regent"]["installLocation"]
+    add = ["plugin", "marketplace", "add", here]
+    other = home / "earlier"
+    shutil.copytree(root / "plugins", other / "plugins")
+    shutil.copytree(root / ".claude-plugin", other / ".claude-plugin")
+
+    def source(kind):
+        known.write_text(json.dumps(dict(regent=dict(source=dict(source=kind), installLocation=str(other)))))
+
+    # The same files elsewhere work today, and the next upgrade would not reach them.
+    source("directory")
+    assert check()["status"] == "warn" and str(other) in check()["summary"] and here in check()["fix"], check()
+    init_says("refreshed", [add])
+    # Other files are the plugin of another Regent.
+    source("directory")
+    (other / "plugins/regent/hooks/launch.sh").write_text("exit 1\n")
+    assert check()["status"] == "warn" and "launch.sh" in check()["summary"], check()
+    init_says("refreshed", [add])
+    # A checkout that was deleted.
+    source("directory")
+    other.rename(home / "deleted")
+    assert check()["status"] == "warn", check()
+    init_says("refreshed", [add])
+    # A marketplace that is not a folder: Claude runs its own copy, which here is empty.
+    source("github")
+    assert check()["status"] == "warn" and "cache" in check()["summary"], check()
+    init_says("refreshed", [add])
+
+
 def init():
     # Checking cold setup must neither start a daemon nor write a config.
     cold = read("doctor")
@@ -123,6 +173,7 @@ def init():
     assert again["plugin"]["outcome"] == "installed" and again["doctor"]["ok"], again
     assert read("init", str(first))["plugin"]["outcome"] == "present"
     assert len((profile/"steps").read_text().splitlines()) == 2
+    plugin(first)
     trust = profile / ".claude.json"
     trust.write_text(json.dumps(dict(projects={str(home): dict(hasTrustDialogAccepted=True)})))
     for path in ["etc/claude-code", "Library/Application Support/ClaudeCode"]:

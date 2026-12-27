@@ -540,6 +540,7 @@ test_custom_adapter() {
   is "answer" "$($R wait "$id")" "by hand"
 }
 
+test_install() { python3 "$here/install.py" || fail "install from a checkout"; }
 test_upgrade() { python3 "$here/upgrade.py" || fail "managed build and rollback"; }
 test_cli() { python3 "$here/cli.py" || fail "CLI and custom commands"; }
 test_init() { python3 "$here/doctor.py" --init || fail "init and doctor"; }

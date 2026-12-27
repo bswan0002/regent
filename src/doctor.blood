@@ -149,15 +149,51 @@ pub fn claude_config() -> str needs { std.sys.Env } {
     std.sys.Env.var_non_empty("CLAUDE_CONFIG_DIR") ?? "${std.sys.Env.var("HOME") ?? ""}/.claude"
 }
 
-pub fn installed_plugin(dir: str) -> str needs { std.sys.Fs } {
-    let raw = small_file("$dir/plugins/installed_plugins.json")
-    try {
-        let entries = std.json.Cursor.new(raw).field("plugins")?.field("regent@regent")?
-        while entries.next_elem()? is .Some(e) {
-            if e.str_or("scope", "user")? == "user" { return e.str_or("installPath", "")? }
+/// The folder that Claude loads regent@regent from, or empty when it is not installed. Claude reads
+/// the plugin of a marketplace that is a directory in place (seen in 2.1.358). The copy that it
+/// records as installPath is then never refreshed, and only counts for other marketplaces.
+pub fn plugin_folder(dir: str) -> str needs { std.sys.Fs } {
+    let copy = try {
+        let entries = std.json.Cursor.new(small_file("$dir/plugins/installed_plugins.json")).field("plugins")?.field("regent@regent")?
+        loop {
+            let .Some(e) = entries.next_elem()? else { break "" }
+            if e.str_or("scope", "user")? == "user" { break e.str_or("installPath", "")? }
         }
-        ""
     } catch { std.json.Bad { .. } => "" }
+    if copy.is_empty() { return "" }
+    try {
+        let market = std.json.Cursor.new(small_file("$dir/plugins/known_marketplaces.json")).field("regent")?
+        let source = market.field("source")?.str_or("source", "")?
+        let root = market.str_or("installLocation", "")?
+        if source == "directory" && !root.is_empty() { "$root/plugins/regent" } else { copy.clone() }
+    } catch { std.json.Bad { .. } => copy.clone() }
+}
+
+/// The first file in which that plugin is not the one of the build at `root`.
+pub fn plugin_differs(folder: str, root: str) -> str needs { std.sys.Fs } {
+    for file in [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks.json", "hooks/launch.sh", "hooks/band.tsx", "hooks/interrupt.json", "hooks/disabled.pl"] {
+        let copy = small_file("$folder/$file")
+        if copy.is_empty() || copy != small_file("$root/plugins/regent/$file") { return file.clone() }
+    }
+    ""
+}
+
+/// Claude loads the whole plugin of the build at `root`, and will load the next one's: not the same
+/// files somewhere else, nor a managed build past the link that an upgrade moves.
+pub fn plugin_current(folder: str, root: str) -> bool needs { std.sys.Host } {
+    if !plugin_differs(folder, root).is_empty() { return false }
+    let own = "$root/plugins/regent"
+    let market = marketplace_of(root)
+    if market == root { return same_place(folder, own) }
+    // Compare what holds the link, before anything follows it. It may be reached in several ways.
+    let link = "/current"
+    let tail = "$link/plugins/regent"
+    folder.ends_with(tail) && same_place(folder, own) &&
+        same_place(folder[0..folder.len()-tail.len()], market[0..market.len()-link.len()])
+}
+
+priv fn same_place(a: str, b: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.resolve(a)) is .Ok(x) && (try std.sys.Fs.resolve(b)) is .Ok(y) && x == y
 }
 
 priv fn allowed_channel(raw: str) -> bool {
@@ -194,32 +230,31 @@ priv fn plugin_enabled(dir: str) -> bool needs { std.sys.Fs } {
     try { std.json.Cursor.new(settings).field("enabledPlugins")?.field("regent@regent")?.as_bool()? } catch { std.json.Bad { .. } => false }
 }
 
-pub fn claude_wake(dir: str) -> str needs { std.sys.Fs, std.sys.Env } {
-    if !installed_plugin(dir).is_empty() && plugin_enabled(dir) && allowed_channel(small_file(managed_path())) { "channel" }
-    else { "hook" }
+/// The plugin of another build may not have this one's channel, so it does not count.
+pub fn claude_wake(dir: str) -> str needs { std.sys.Host } {
+    let folder = plugin_folder(dir)
+    if folder.is_empty() || !plugin_enabled(dir) || !allowed_channel(small_file(managed_path())) { return "hook" }
+    let .Ok(root) = try assets() else { return "hook" }
+    if plugin_differs(folder, root).is_empty() { "channel" } else { "hook" }
 }
 
-priv fn Report.plugin(mut report: Report, data: Machine, projects: Vec<str>) needs { std.sys.Fs, std.sys.Env } {
+priv fn Report.plugin(mut report: Report, data: Machine, projects: Vec<str>) needs { std.sys.Host } {
     let dir = claude_config()
-    let plugin = installed_plugin(dir)
+    let folder = plugin_folder(dir)
     let root = data.root.clone()
-    let local = "$root/plugins/regent"
     let path = managed_path()
-    let enabled = plugin_enabled(dir)
     let fallback = "Use attach --here --idle-wake hook for session-local delivery."
-    if plugin.is_empty() {
+    if folder.is_empty() {
         report.add("claude-plugin", "warn", "No regent@regent user plugin", "Run regent init to add the marketplace. $fallback")
-    } else if !enabled {
+    } else if !plugin_enabled(dir) {
         report.add("claude-plugin", "warn", "regent@regent is disabled", "Run claude plugin enable regent@regent. $fallback")
+    } else if plugin_current(folder, root) {
+        report.add("claude-plugin", "ok", "Claude reads Regent at $folder")
     } else {
-        let different = ""
-        for file in [".mcp.json", "hooks/hooks.json", "hooks/launch.sh", "hooks/band.tsx", "hooks/interrupt.json", "hooks/disabled.pl"] {
-            let copy = small_file("$plugin/$file")
-            if copy.is_empty() || copy != small_file("$local/$file") { different = file.clone(); break }
-        }
-        if !different.is_empty() {
-            report.add("claude-plugin", "warn", "Stale or missing $plugin/$different", "Point the regent marketplace at $root and update regent@regent. $fallback")
-        } else { report.add("claude-plugin", "ok", "Claude reads Regent at $plugin") }
+        let file = plugin_differs(folder, root)
+        let what = if file.is_empty() { "which an upgrade does not change" } else { "where $file is missing or not this build's" }
+        report.add("claude-plugin", "warn", "Claude reads Regent at $folder, $what",
+            "Run regent init, or claude plugin marketplace add '${marketplace_of(root)}'. Then restart Claude Code.")
     }
     if allowed_channel(small_file(path)) { report.add("channel-allowlist", "ok", "regent@regent is allowed in $path. If Claude still turns channels off, attach uses hooks") }
     else {
@@ -272,6 +307,7 @@ pub fn health(home: str, fix: bool) -> Report needs { std.sys.Host } fails { std
     if !managed.is_empty() && (std.sys.Fs.exists("$managed/current") ?? false) {
         let live = std.sys.Fs.resolve("$managed/current") ?? ""
         if live == root { report.add("install", "ok", "Using the managed build at $root") }
+        else if !(std.sys.Fs.exists("$live/regent") ?? false) { report.add("install", "warn", "Using adapters at $root, the managed install at $managed is still the earlier Regent", "Run regent upgrade to replace it.") }
         else { report.add("install", "warn", "Using adapters at $root, managed link points to $live", "Check PATH and run $managed/current/regent daemon restart to use the managed build.") }
     } else { report.add("install", "ok", "Using a standalone build at $root") }
     let required: Vec<str> = []

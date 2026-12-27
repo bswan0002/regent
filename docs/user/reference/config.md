@@ -402,6 +402,6 @@ An agent's child gets the mode the role says, as yours does, even one broader th
 | `REGENT_CONFIG_DIR` | `$REGENT_HOME/config` if you set `REGENT_HOME`, else `$XDG_CONFIG_HOME/regent`, else `~/.config/regent` | The config directory |
 | `REGENT_DAEMON_IDLE_SECONDS` | `600` | How long an idle daemon stays, in seconds. `0` keeps it running |
 | `REGENT_REX` | `rex` on `PATH`, then in `~/.local/bin`, then the CLI inside `~/Applications/Rex.app` or `/Applications/Rex.app` | The Rex program |
-| `REGENT_INSTALL_DIR` | `~/.local/share/regent-blood`, or where the running build is if `regent upgrade` made it | Where `regent upgrade` keeps its builds |
+| `REGENT_INSTALL_DIR` | `$XDG_DATA_HOME/regent`, else `~/.local/share/regent`, or where the running build is if `regent upgrade` made it | Where `regent upgrade` keeps its builds |
 
 The daemon keeps the environment of the command that started it. After you change one of these, run `regent daemon restart`.

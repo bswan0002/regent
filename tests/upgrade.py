@@ -6,7 +6,7 @@ from pathlib import Path
 import shlex
 import subprocess
 import time
-from scratch import cli, config, git, home, read, repo, run, until
+from scratch import cli, config, git, home, package_script, read, repo, run
 
 source = repo(home / "private source")
 install = home / "private install"
@@ -14,19 +14,9 @@ os.environ.update(REGENT_INSTALL_DIR=str(install), REGENT_DAEMON_IDLE_SECONDS="9
 versions = install / "versions"
 active = install / "current"
 assert not install.exists() and home in install.parents
-root = Path(__file__).resolve().parents[1]
 (source / "scripts").mkdir()
 build = source / "scripts/package.sh"
-fixture = f"""set -eu
-test -z "${{REGENT_THREAD_ID:-}}${{REGENT_RUN:-}}${{REGENT_AGENT:-}}"
-root={shlex.quote(str(root))}
-mkdir -p "$1/adapters" "$1/.claude-plugin" "$1/plugins/regent/hooks"
-cp {shlex.quote(str(cli))} "$1/regent"
-echo "$REGENT_BUILD_VERSION" > "$1/regent.version"
-cp "$root"/adapters/claude.mjs "$root"/adapters/pi.ts "$1/adapters/"
-cp "$root"/.claude-plugin/marketplace.json "$1/.claude-plugin/"
-cp "$root"/plugins/regent/hooks/launch.sh "$1/plugins/regent/hooks/"
-"""
+fixture = package_script()
 
 
 def commit(title, script=fixture):
@@ -59,9 +49,13 @@ assert "unidentified" in run("uninstall", "--yes", env={"REGENT_RUN": "one-varia
 assert "in use" in run("uninstall", "-y", fail=True)
 assert current() == one
 
-with (install / "upgrade.lock").open("r+") as gate:
+with (install / ".regent-install").open("r+") as gate:
     fcntl.flock(gate, fcntl.LOCK_EX)
     assert "another upgrade" in run("upgrade", one, fail=True)
+
+# A disk that is full when the lock is written does not leave it behind.
+full = subprocess.run(["sh", "-c", "trap '' XFSZ; ulimit -f 0; exec \"$0\" upgrade \"$1\"", cli, one], cwd=home, capture_output=True, text=True, timeout=15)
+assert full.returncode == 1 and not (install / "upgrade.lock").exists(), full
 
 # A running terminal pins the version even with a tiny retention count.
 run("new", "manual", "-H", "none")
