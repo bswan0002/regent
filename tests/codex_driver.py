@@ -367,7 +367,7 @@ run("deny", waiting("early")[-1])
 assert said(907) == dict(decision="accept") and said(909) == dict(decision="decline")
 
 # What they answered just before they closed it is settled, though the driver hears of both at once
-# and Codex said much else first.
+# and Codex said much else first, and stopped for a moment before it said this.
 event("item/commandExecution/requestApproval", id=910, turnId=turn, itemId="c4", command="late", cwd="/w")
 until(lambda: waiting("late"))
 viewer = subprocess.Popen([cli, "attach", "pilot", "--here"], cwd=home, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -380,6 +380,7 @@ os.kill(driver, signal.SIGSTOP)
 try:
     for _ in range(20):
         event("item/commandExecution/outputDelta", turnId=turn, itemId="c4", delta="x" * 50_000)
+    tell(pause=.3)
     event("serverRequest/resolved", requestId=910)
     event("serverRequest/resolved", requestId=911)
     (codex / "tui").unlink()

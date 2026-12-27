@@ -366,7 +366,7 @@ priv fn Codex.event(mut x: Codex, fd: std.os.Fd, mut link: Link, line: str) need
                 return
             }
             match op {
-                "thread/backgroundTerminals/clean" | "thread/backgroundTerminals/list" | "account/rateLimits/read" => return
+                "thread/backgroundTerminals/clean" | "thread/backgroundTerminals/list" | "account/rateLimits/read" | "thread/loaded/list" => return
                 "skills/list" => { if sent.key == "${x.listed_for}" { x.listed = .Some([]) }; return }
                 // The turn ended first. Its own end is on the way, or came already.
                 "turn/interrupt" => { if reason.contains("active turn") { return } }
@@ -634,10 +634,16 @@ pub fn drive_codex(mut link: Link, info: HostConfig) needs { std.sys.Host } fail
         if x.ready && now_ms() >= poll_at {
             let a = link.poll()?
             // What the TUI answered before it closed must not go to the inbox again.
-            // One read can leave some of it, so read until Codex pauses, for a while at most.
+            // Codex may be slow to say it, so read until it answers a request made now and then pauses,
+            // for a while at most.
             if a.op == "detached" {
+                x.request(fd, "thread/loaded/list", "{\"limit\":1}")?
+                let asked = "${x.serial}"
                 let until = now_ms() + 2000
-                while now_ms() < until && wait_fd(fd, false, 40)? { x.hear(fd, mut link)? }
+                while now_ms() < until {
+                    if wait_fd(fd, false, 40)? { x.hear(fd, mut link)? }
+                    else if !x.pending.contains(asked) { break }
+                }
             }
             if !x.action(fd, mut link, a)? { return }
             if (!x.starting || !x.queue_id.is_empty()) && std.mem.take(mut x.halt) is .Some(halt) { let _ = x.action(fd, mut link, halt)? }
