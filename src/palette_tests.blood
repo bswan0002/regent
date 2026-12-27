@@ -1,0 +1,236 @@
+namespace regent
+
+/// A palette over a Fleet that lost its daemon, so that what runs shows without one.
+priv fn opened(cols: u64, rows: u64) -> App {
+    let app = overlays(cols, rows)
+    app.offline = true
+    app.menu = Panel { kind: "palette" }
+    app
+}
+
+priv fn row_of(u: terminal.Screen, text: str) -> u64 {
+    for y in 0..u.grid.rows { if row_text(u, y, 0, u.grid.cols).contains(text) { return y } }
+    u.grid.rows
+}
+
+test "a click runs what was on the screen, not what a key put there since" {
+    provide { std.sys.Host } {
+        let app = opened(80, 24)
+        let y = row_of(app.screen(), "Open Inbox")
+        // Both came in one read. The query leaves Quit alone in the list, and nothing was drawn since.
+        for c in "quit".chars() { app.palette_key(c, 0)? }
+        let quit = row_of(app.screen(), "Quit")
+        app = opened(80, 24)
+        let _ = app.screen()
+        for c in "quit".chars() { app.palette_key(c, 0)? }
+        app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, quit)?
+        assert !app.quit && quit != y
+    }
+}
+
+test "an offer that no longer fits is not taken" {
+    provide { std.sys.Host } {
+        let app = opened(80, 24)
+        app.palette.more = 2
+        app.palette_key(terminal.KEY_UP, 0)?
+        app.width = 8
+        assert !std.text.join([row_text(app.screen(), y, 0, 8) for y in 0..24], "").contains("new")
+        let before = app.palette.matches.len()
+        app.palette_key(terminal.KEY_ENTER, 0)?
+        assert app.menu.kind == "palette" && app.palette.matches.len() == before && app.palette.more == 2
+    }
+}
+
+test "a pane too short for a result runs none" {
+    provide { std.sys.Host } {
+        let app = opened(80, 2)
+        app.palette.query.insert("quit")
+        app.palette.search()
+        assert row_of(app.screen(), "Quit") == 2
+        app.palette_key(terminal.KEY_ENTER, 0)?
+        assert !app.quit
+    }
+}
+
+/// `n` Threads and 12 commands, with long and wide names among them. Nothing on the screen names two alike.
+priv fn busy(n: u64) -> Palette {
+    let p = Palette { scope: "desk" }
+    for i in 0..n {
+        let name = if i % 5 == 3 { "t$i-名前名前名前名前名前名前名前名前名前名前名前名前名前" } else if i % 5 == 4 { "t$i-${"long-".repeat(20)}" } else { "t$i" }
+        p.entries.push(Choice {
+            action: "open", target: "id$i", title: name, project: "desk"
+            group: if i < n / 3 { "Waiting for you" } else if i < n / 2 { "Recent" } else { "Threads" }
+        })
+    }
+    for i in 0..12 { p.add("a$i", "c$i Command", if i % 2 == 0 { "" } else { "about-".repeat(i) }, "x", "", "") }
+    p
+}
+
+/// The content rows of the palette as drawn, below the query.
+priv fn App.listed(mut app: App) -> Vec<str> {
+    let u = app.screen()
+    let d = dialog(app.width, app.lines, 1000)
+    [row_text(u, d.y() + row, d.x(), d.x() + d.inner).trim() for row in 1..d.room]
+}
+
+const TITLES: [str; 4] = ["Waiting for you", "Recent", "Threads", "Commands"]
+
+test "at every size, what is drawn, what is chosen and what a click runs are one thing" {
+    for cols in [1u64, 2, 7, 11, 12, 20, 24, 25, 47, 52, 80, 178] {
+        for rows in [1u64, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 16, 19, 20, 24, 50] {
+            for (threads, query, more) in [(0u64, "", 0u64), (3, "", 2), (40, "", 1), (40, "", 120), (40, "t1", 9), (40, "zzz", 3)] {
+                let app = opened(cols, rows)
+                app.palette = busy(threads)
+                app.palette.query.insert(query)
+                app.palette.search()
+                app.palette.more = more
+                // Chat draws it however short the screen is. The Fleet shows nothing below three rows.
+                if threads == 3 { app.chat.id = "lead" }
+                let n = app.palette.matches.len()
+                let spots: Vec<Option<u64>> = [.None, .Some(0), .Some(n / 2), .Some(offset(n, 1))]
+                for at in spots {
+                    app.palette.at = at
+                    let u = app.screen()
+                    let .Some(v) = app.palette.shown else { assert rows < 3 && app.chat.id.is_empty(); continue }
+                    // An offer is there to choose only while it is drawn, and a match while a row can name it.
+                    assert v.chosen.is_some() == if at is .Some(i) { i < n && rows > 1 && cols >= 8 } else { !v.offer.is_empty() }
+                    if !query.is_empty() { assert v.offer.is_empty() }
+                    for y in 0..rows {
+                        let took = 0u64
+                        for x in 0..cols {
+                            let hit = v.hit(x, y)
+                            // The tint is on the selection, and a click takes all of it.
+                            if v.dialog.holds(x, y) { assert (background(u, x, y) == selection()) == (hit.is_some() && hit == v.chosen) }
+                            let .Some(row) = hit else { continue }
+                            took += 1
+                            assert v.dialog.holds(x, y) && y == v.dialog.y() + row
+                        }
+                        // A title in sight has a result under it.
+                        if took == 0 && v.dialog.holds(v.dialog.x(), y) && (TITLES.any { title => title == row_text(u, y, v.dialog.x(), v.dialog.x() + v.dialog.inner).trim() }) { assert v.hit(v.dialog.x(), y + 1).is_some() }
+                        if took == 0 { continue }
+                        let row = y - v.dialog.y()
+                        let (from, to) = v.span(row)
+                        assert took == to - from
+                        let text = row_text(u, y, from, to)
+                        match v.pick(row) {
+                            .Some(.New) => assert text == v.offer
+                            .Some(.Run { choice }) => {
+                                // Its number tells one from another, where there is room for it.
+                                let name = choice.title.split(if choice.action == "open" { "-" } else { " " })[0].clone()
+                                assert text.contains(name)
+                            }
+                            .None => assert false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "results come in one block a group, and new ones move none of them" {
+    for (cols, rows) in [(20u64, 5u64), (40, 11), (80, 24), (178, 16)] {
+        let app = opened(cols, rows)
+        app.palette = busy(9)
+        app.palette.search()
+        let before = app.listed()
+        assert before.contains("Waiting for you")
+        for title in TITLES { assert before.filter { row => row == title }.len() < 2 }
+        app.palette.more = 2
+        assert app.listed() == before
+    }
+    let p = busy(9)
+    p.query.insert("t3")
+    p.search()
+    assert p.matches[0].target == "id3" && p.matches[0].group == "Threads"
+}
+
+test "every match can be reached by keys, and the offer from the first" {
+    provide { std.sys.Host } {
+        for (cols, rows) in [(20u64, 5u64), (40, 11), (178, 16)] {
+            let app = opened(cols, rows)
+            app.palette = busy(20)
+            app.palette.search()
+            app.palette.more = 2
+            for each in app.palette.matches.clone() {
+                let .Some(v) = app.palette_plan() else { assert false; return }
+                assert v.chosen is .Some(row) && v.pick(row) == .Some(.Run { choice: each.clone() })
+                app.palette_key(terminal.KEY_DOWN, 0)?
+            }
+            for _ in 0..40 { app.palette_key(terminal.KEY_PAGE_UP, 0)? }
+            assert app.palette_plan() is .Some(v) && v.chosen == .Some(0) && v.pick(0) == .Some(.New)
+            // The Threads that it offered need nobody now. A step comes back to the list.
+            app.palette.more = 0
+            assert app.palette_plan() is .Some(v) && v.chosen is .None
+            app.palette_key(terminal.KEY_DOWN, 0)?
+            assert app.palette.at == .Some(0)
+        }
+    }
+}
+
+test "a click beside the dialog closes it, and one on what does nothing leaves it" {
+    provide { std.sys.Host } {
+        let app = opened(80, 24)
+        let u = app.screen()
+        for text in ["Waiting for you", "Find a Thread", "Enter open"] {
+            app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, row_of(u, text))?
+            assert app.menu.kind == "palette" && app.notice.is_empty()
+        }
+        // It goes along with a click that can't run.
+        app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, row_of(u, "Open Inbox"))?
+        assert app.menu.kind == "palette" && app.notice.contains("Offline") && app.palette.at == .Some(2)
+        app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, row_of(u, "Quit"))?
+        assert app.quit && app.menu.kind.is_empty()
+        app = opened(80, 24)
+        // Nothing is drawn yet, so a click is not for it.
+        app.palette_mouse(terminal.MOUSE_PRESS, 0, 0, 0)?
+        assert app.menu.kind == "palette"
+        let _ = app.screen()
+        app.palette_mouse(terminal.MOUSE_PRESS, 0, 0, 0)?
+        assert app.menu.kind.is_empty() && !app.quit
+    }
+}
+
+test "a click takes the offer from its first letter to its last, and nothing beside it" {
+    provide { std.sys.Host } {
+        for (cols, said) in [(24u64, "+2 new"), (80, "Show 2 new results")] {
+            let app = opened(cols, 16)
+            app.palette.more = 2
+            let u = app.screen()
+            let y = row_of(u, said)
+            let end = dialog(cols, 16, 1000).x() + dialog(cols, 16, 1000).inner
+            let from = end - said.len()
+            assert row_text(u, y, from, end) == said
+            app.palette_mouse(terminal.MOUSE_PRESS, 0, from - 1, y)?
+            assert app.palette.more == 2
+            for x in [from, end - 1] {
+                let app = app.clone()
+                app.palette_mouse(terminal.MOUSE_PRESS, 0, x, y)?
+                assert app.menu.kind == "palette" && app.palette.more == 0
+            }
+        }
+    }
+}
+
+test "after a resize the palette takes text, and nothing else until it is drawn" {
+    provide { std.sys.Host } {
+        let app = opened(80, 24)
+        for c in "qui".chars() { app.palette_key(c, 0)? }
+        let quit = row_of(app.screen(), "Quit")
+        app.resized = true
+        app.palette_key('t', 0)?
+        app.palette_key(terminal.KEY_ENTER, 0)?
+        app.palette_mouse(terminal.MOUSE_PRESS, 0, 20, quit)?
+        app.palette_mouse(terminal.MOUSE_PRESS, 0, 0, 0)?
+        assert !app.quit && app.menu.kind == "palette" && app.palette.query.current.text == "quit"
+        // Two rows of the Fleet show no palette, and three do.
+        app.lines = 2
+        let _ = app.screen()
+        app.palette_key(terminal.KEY_ENTER, 0)?
+        assert !app.quit
+        app.lines = 3
+        let _ = app.screen()
+        app.palette_key(terminal.KEY_ENTER, 0)?
+        assert app.quit
+    }
+}

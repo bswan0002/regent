@@ -22,14 +22,14 @@ priv fn App.resize(mut app: App, width: u64, lines: u64) {
     app.rebuild()
 }
 
-priv fn App.screen(mut app: App) -> terminal.Screen {
+pub fn App.screen(mut app: App) -> terminal.Screen {
     let u = terminal.Screen.new(terminal.Look { theme: .Dark, depth: .Truecolor, links: true, force_hyperlink: .Some(true) }, app.width.to_u16(), app.lines.to_u16())
     app.draw(mut u)
     app.prefs.theme(mut u.grid)
     u
 }
 
-priv fn row_text(u: terminal.Screen, y: u64, from: u64, to: u64) -> str {
+pub fn row_text(u: terminal.Screen, y: u64, from: u64, to: u64) -> str {
     let out = ""
     for x in from..to {
         let c = terminal.unpack_glyph(u.grid.next_a.get(y * u.grid.cols + x))
@@ -42,7 +42,7 @@ priv fn App.foot(mut app: App) -> str { row_text(app.screen(), app.lines - 1, 0,
 
 priv fn spelled(parts: [Part]) -> str { std.text.join([p.text.clone() for p in parts], "") }
 
-priv fn background(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_bg(u.grid.next_b.get(y * u.grid.cols + x)) }
+pub fn background(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_bg(u.grid.next_b.get(y * u.grid.cols + x)) }
 priv fn colour(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_fg(u.grid.next_b.get(y * u.grid.cols + x)) }
 
 test "the selection is one tint across the list, over which a state keeps its colour" {
@@ -192,7 +192,7 @@ test "a long branch comes after what needs the user" {
 }
 
 /// Three Threads, with `kid` under `lead`, and the palette's entries for them.
-priv fn overlays(cols: u64, rows: u64) -> App {
+pub fn overlays(cols: u64, rows: u64) -> App {
     let threads: Vec<Status> = [thread("lead", "", 0, "idle", ""), thread("kid", "lead", 1, "idle", ""), thread("a-thread-with-a-very-long-name", "", 0, "idle", "")]
     let app = view(threads, cols, rows)
     app.palette.thread(threads[0], "Waiting for you")
@@ -209,7 +209,7 @@ test "one tint covers the whole row that the palette chose, and moves with it" {
     let d = dialog(178, 16, 100)
     let last = 0u64
     for i in 0..app.palette.matches.len() {
-        app.palette.at = i
+        app.palette.at = .Some(i)
         let u = app.screen()
         let tinted = [y for y in d.y()..d.y() + d.room if background(u, d.x(), y) == selection()]
         assert tinted.len() == 1 && tinted[0] > last && row_text(u, tinted[0], d.x(), d.x() + d.inner).contains(app.palette.matches[i].title)
