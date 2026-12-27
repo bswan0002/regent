@@ -147,7 +147,7 @@ pub fn Picker.rows(p: Picker, query: str) -> PickRows {
     PickRows { live: if answered { n } else { items.count { s => s.0.kind == "skill" } }, items, index }
 }
 
-/// Only a human's ordinary Message carries selections.
+/// Only an ordinary Message carries selections. Only the human's carries a skill.
 priv fn Chat.lists(chat: Chat) -> bool {
     let c = chat.drafts.active
     (c.purpose == "message" || c.purpose == "reply") && c.receipt.is_empty()
@@ -155,7 +155,7 @@ priv fn Chat.lists(chat: Chat) -> bool {
 
 priv fn Chat.trigger(chat: Chat) -> Option<Trigger> {
     let p = chat.picker
-    if !p.open || !chat.human || !chat.lists() { return .None }
+    if !p.open || !chat.lists() { return .None }
     let found = chat.drafts.active.box.current.trigger(p.at,p.opened)
     if found is .Some(t) && t.at == p.at { found } else { .None }
 }
@@ -176,13 +176,13 @@ priv fn Picker.dismiss(mut p: Picker, at: u64) {
 pub fn Chat.track(mut chat: Chat, by: str) {
     let text = chat.drafts.active.box.current
     chat.slash.track(text.text)
-    let found: Option<Trigger> = if chat.human && chat.lists() { text.trigger(chat.picker.at,if chat.picker.open { chat.picker.opened } else { "" }) } else { .None }
+    let found: Option<Trigger> = if chat.lists() { text.trigger(chat.picker.at,if chat.picker.open { chat.picker.opened } else { "" }) } else { .None }
     let .Some(t) = found else { chat.picker = Picker { round: chat.picker.round }; return }
     let p = chat.picker
     if p.closed && p.closed_at == t.at { chat.picker.shut() }
     else if p.open && p.at == t.at { return }
     else if by == "paste" { chat.picker.dismiss(t.at) }
-    else if by == "typing" { chat.picker = Picker { open: true, at: t.at, round: p.round+1 } }
+    else if by == "typing" { chat.picker = Picker { open: true, at: t.at, round: p.round+1, skills: if chat.human { .None } else { .Some(SearchFound {}) } } }
     else { chat.picker = Picker { round: p.round } }
 }
 

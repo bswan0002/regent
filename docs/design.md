@@ -104,11 +104,11 @@ An agent or a hook can do what the human can. An agent's harness already decides
 The few differences each protect something other than authority:
 
 - **Identity.** A launch token that has ended is refused, and each action keeps the name of its caller. An unidentified agent cannot change the installed builds.
-- **Ownership.** A Request is cancelled by its sender, a recipient, the creator of its Thread, or the human.
+- **Ownership.** A Request is cancelled by its sender, a recipient, the creator of its Thread, or the human. Hooks can share a name, so a hook cancels only what the same definition sent. A command from `run` answers to nobody's plan, and anyone can cancel it.
 - **Loops.** Agents have limits on children and depth. A hook cannot lift a Wake budget: the depth of a hook chain starts again at each turn, so nothing else ends a hook that wakes its own Thread.
 - **Deadlock.** The daemon waits for running hooks before it stops, so a hook that asked it to stop would wait for itself.
 - **The person at the screen.** An agent needs `--force` to close a TUI that the human uses, and what an agent sees in the Fleet is not marked as read by the human.
-- **The harness's own rules.** A skill picked in Chat starts as if the human typed it. Some skills allow only that, so an agent's Message cannot carry one.
+- **The harness's own rules.** A skill picked in Chat starts as if the human typed it. Some skills allow only that, so an agent's Message cannot carry one. It can carry files and directories.
 
 Regent starts a workspace command from the daemon, as it does a command Thread or `run`. None of them is inside the sandbox of the agent that asked. So the choice is whether that sandbox lets the agent reach Regent at all.
 
@@ -128,7 +128,7 @@ The harness stays warm between turns, because its start costs more than a short 
 
 The harness keeps its own login, settings, and tools. Regent adds instructions, tools, and the settings of the Thread. `src/prompt.blood` holds every word that agents read.
 
-Permission modes have Claude Code's names, and each driver maps them to the nearest thing its harness has. pi has nothing to map to, so the mode is only advice there. A hook cannot create a Thread with wider permissions than the Thread that caused the hook.
+Permission modes have Claude Code's names, and each driver maps them to the nearest thing its harness has. pi has nothing to map to, so the mode is only advice there. A Thread that a hook creates gets no wider mode than the Thread that caused the hook, unless the hook names one.
 
 ## Attach
 
@@ -145,7 +145,7 @@ A layout decides where a TUI opens. It is a program that receives JSON and runs 
 
 `regent tui` is a client like any other. It asks the daemon for a snapshot and draws it. It holds only what belongs to one person at one screen, such as folds, drafts, and the cursor. Chat reads the harness's session record beside Regent's own history, so it also shows what you typed in the native TUI.
 
-An attention item is a thing that only a human can move: a question, an approval, a failure, or a silence that lasts too long. It resolves by itself when its cause ends. "Seen" stops the item from asking for attention. "Read" belongs to mail. The Fleet sets it only when the human is the one looking.
+An attention item is a thing that waits for somebody, most often the human: a question, an approval, a failure, or a silence that lasts too long. It resolves by itself when its cause ends. "Seen" stops the item from asking for attention. "Read" belongs to mail. The Fleet sets it only when the human is the one looking.
 
 ## Outside Blood
 

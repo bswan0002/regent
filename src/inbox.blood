@@ -71,6 +71,7 @@ pub fn Fleet.post(mut f: Fleet, d: Draft) -> str fails { Fault } {
     if !recipients.contains(d.from) && (recipients.any { r => r != HUMAN }) { parent = "" }
     let m = Message {
         id: "m$n", n, kind: d.kind, to: d.to.clone(), from: d.from.clone(), body: d.body.clone(), mentions: d.mentions.clone(),
+        hook: if d.from.starts_with("hook:") { f.cause.source.clone() } else { "" },
         parent, recipients, join: d.join, now: d.now, steer: d.steer, created: f.now,
         batch: d.batch.clone(), summary: d.summary.clone(), due: d.due, question: d.question, exempt: d.category == "wait" || d.category == "notice" || d.category == "brief",
         category: if d.question { "question" } else { d.category.clone() }

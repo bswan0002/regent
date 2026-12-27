@@ -205,7 +205,8 @@ pub fn App.search_tick(mut app: App, mut find: Finders) needs { std.sys.Host } {
     let open = !want.thread.is_empty() && want.thread == job.thread
     let reader = "${want.round}\n${std.json.encode(job)}"
     let trouble = ""
-    if open && app.search.launch_for != reader {
+    let skills = open && app.call.actor == HUMAN
+    if skills && app.search.launch_for != reader {
         app.search.launch_for = reader
         app.search.launch = app.launch_digest(job.thread) catch {
             Fault { text } => { trouble = text; "" }
@@ -217,7 +218,7 @@ pub fn App.search_tick(mut app: App, mut find: Finders) needs { std.sys.Host } {
     let list = std.json.encode(job)
     if !find.skills.is_empty() && app.search.skill != list { cancel_find(mut find.skills) }
     let asked = "${want.round}\n$list"
-    let wanted = open && app.search.skill_done != asked
+    let wanted = skills && app.search.skill_done != asked
     if !trouble.is_empty() {
         app.search.skill_done = asked
         app.chat.skills_found(SearchFound { thread: want.thread.clone(), query: want.query.clone(), round: want.round, error: trouble })

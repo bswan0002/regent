@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 import sys
 
-from scratch import config, git, home, read, repo, run, until
+from scratch import cli, config, git, home, read, repo, run, until
 
 profile = home / "profile"
 profile.mkdir()
@@ -319,6 +319,16 @@ print(json.loads(out)["result"]["content"][0]["text"])
     for n, args in enumerate((["-w", own], ["-r", "worker", "-w", own], ["-r", "worker", "-d", str(root)])):
         made = read("create", "-H", "none", "--name", f"agents-{n}", *args, actor=boss, cwd=root)
         lifecycle(read("show", made["id"]), actor=boss)
+
+    # What the command itself runs is not the human's doing, and cannot cancel for them.
+    theirs = run("send", boss, "--ask", "keep this", cwd=root)
+    calls = f'export REGENT_HOME="{home}"; "{cli}" send human ' + '"$REGENT_NAME"; ' + f'"{cli}" cancel {theirs} 2>&1; ' + own
+    for by, sender in ((boss, "unidentified agent"), (None, "human")):
+        read("create", "-H", "none", "--name", f"calls-{sender[0]}", "-w", calls, actor=by, cwd=root)
+        said, = [m for m in read("inbox", "--all")["messages"] if m["body"] == f"calls-{sender[0]}"]
+        assert said["from"] == sender, said
+        assert read("show", theirs)["state"] == ("Queued" if by else "Cancelled")
+        run("archive", f"calls-{sender[0]}", cwd=root)
 
     # An isolation in the call replaces the role's command.
     shared = read("create", "-r", "worker", "-H", "none", "--isolation", "shared", actor=boss, cwd=root)

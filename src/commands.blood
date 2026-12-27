@@ -185,7 +185,9 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
         "list" | "ls" => return listing(f, project, w)?
         "_threads" => return result(thread_lines(f, project, actor)?)
         "send" | "ask" => {
-            if !c.mentions.is_empty() && (speaker != HUMAN || cmd != "send") { fail Fault { text: "only human Messages can carry selections" } }
+            if !c.mentions.is_empty() && cmd != "send" { fail Fault { text: "only a Message can carry selections" } }
+            // It starts as if the human typed it, also one that the harness keeps agents from starting.
+            if speaker != HUMAN && (c.mentions.any { m => m.kind == "skill" }) { fail Fault { text: "only the human can select a skill" } }
             let args = parse_args(w, SEND_OPTIONS)?
             if args.rest.is_empty() && cmd == "send" { fail Fault { text: "expected a recipient and text" } }
             let dest = if cmd == "ask" {
@@ -374,8 +376,10 @@ pub fn execute(home: str, mut f: Fleet, c: Call) -> Response needs { std.sys.Hos
             for mid in ids {
                 let m = f.message(mid)?
                 if m.kind is .Reply { fail Fault { text: "a reply cannot be cancelled separately" } }
-                let created = f.agents.get_view(m.to) is .Some(t) && t.creator == actor
-                if actor != HUMAN && m.category != "wait" && m.from != actor && !m.recipients.contains(actor) && !created {
+                // Hooks of one name can have different definitions, so a hook owns only what its own sent.
+                let owns = if speaker.starts_with("hook:") { m.from == speaker && m.hook == f.cause.source }
+                    else { m.from == speaker || m.recipients.contains(speaker) || (f.agents.get_view(m.to) is .Some(t) && t.creator == speaker) }
+                if speaker != HUMAN && m.category != "wait" && !owns {
                     fail Fault { text: "only the requester, a recipient or the responder's creator can cancel ${m.id}" }
                 }
                 if !m.state.is_open() {

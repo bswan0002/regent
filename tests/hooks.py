@@ -2,6 +2,7 @@
 import concurrent.futures
 import json
 import sys
+from pathlib import Path
 from scratch import config, home, read, run, until
 
 settings = config / "config.toml"
@@ -239,6 +240,39 @@ def chain():
     assert len(read("list")) == 10
 
 
+def names():
+    """Two hooks of one name. Neither may cancel what the other sent."""
+    for role in ("one", "two"):
+        path = config / f"{role}.sh"
+        path.write_text(f"""#!/bin/sh
+cat > /dev/null
+[ {role} = one ] || regent cancel "$(cat "$REGENT_HOME/sent")" > "$REGENT_HOME/refused" 2>&1 && regent send target --ask {role} > "$REGENT_HOME/sent"
+echo $? > "$REGENT_HOME/{role}"
+""")
+        path.chmod(0o700)
+        (roles / f"{role}.toml").write_text(f"[hooks.post-create]\ncheck='./{role}.sh'\n")
+    run("new", "target", "-H", "none")
+    for role in ("one", "two"):
+        run("new", role, "-r", role, "-H", "none")
+        until(lambda: idle(role))
+    assert "only the requester" in (home / "refused").read_text(), (home / "refused").read_text()
+    assert read("show", (home / "sent").read_text().strip())["state"] == "Queued"
+
+
+def stopping():
+    """The emergency channel asks no daemon, so the refusal cannot be the daemon's."""
+    pid = read("daemon", "status")["pid"]
+    locator = home / "endpoint"
+    sock = Path(locator.read_text()) if locator.exists() else home / "api.sock"
+    aside = sock.with_suffix(".aside")
+    sock.rename(aside)
+    try:
+        assert "a hook cannot stop" in run("daemon", "stop", env={"REGENT_HOOK_CREDENTIAL": "gone:dead"}, fail=True)
+    finally:
+        aside.rename(sock)
+    assert read("daemon", "status")["pid"] == pid
+
+
 def budget():
     """A hook that starts the turn that runs it. Each turn is a new chain, so only the wake budget ends it."""
     (roles / "echo.toml").write_text("[hooks.post-request-end]\nagain='fixture'\n")
@@ -289,4 +323,4 @@ def timeouts():
 
 
 {"timeouts": timeouts, "layers": layers, "permissions": permissions, "prestart": prestart, "failures": failures,
- "chain": chain, "budget": budget, "modes": modes}[sys.argv[1]]()
+ "chain": chain, "budget": budget, "names": names, "stopping": stopping, "modes": modes}[sys.argv[1]]()

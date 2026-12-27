@@ -72,15 +72,15 @@ An agent or a hook can do what you can. For an agent, its harness decides what i
 These differences remain:
 
 - An agent proves which launch it is. A launch that has ended is refused. A caller that carries only part of an agent's identity acts as an "unidentified agent", and cannot change the installed builds.
-- An agent or a hook can cancel a Request that it sent, that it gets the Reply of, or whose Thread it created. You can cancel any.
+- An agent can cancel a Request that it sent, that it gets the Reply of, or whose Thread it created. A hook can cancel one that it sent. Any of them can cancel a command that `run` started. You can cancel anything.
 - What an agent creates counts against `max_live_children` and `max_child_depth`.
 - An agent or a hook needs `--force` to close a TUI that you opened or typed in.
 - A hook cannot use `budget --reset` or `set --wake-budget`, because the Wake budget is what ends a loop of hooks.
 - A hook cannot use `daemon stop`, because the daemon waits for running hooks before it stops.
 - A Thread that a hook creates gets a permission mode no broader than that of the Thread whose event ran the hook, unless the hook passes `--permission-mode`.
-- Only you can pick a skill, a file, or a directory with `@` in a Chat. A picked skill starts as if you typed it, also one that its harness keeps agents from starting.
+- Only you can pick a skill with `@` in a Chat. A picked skill starts as if you typed it, also one that its harness keeps agents from starting.
 
-Regent runs the command after `--`, `run`, and `--workspace` outside the harness of the agent that asked, and so outside its sandbox.
+Regent runs the command after `--`, `run`, and `--workspace` outside the harness of the agent that asked, and so outside its sandbox. When an agent or a hook asked, a `regent` that the `--workspace` command runs acts as an unidentified agent.
 
 ### Your own commands
 

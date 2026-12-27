@@ -85,7 +85,7 @@ pub fn post_events(home: str, mut f: Fleet, cfg: Settings) needs { std.sys.Fs, s
             }
             let inherited = event.cause.by.starts_with("hook:") || event.cause.by == HUMAN
             let principal = Principal {
-                by: "hook:${hook.name}", owner: a.id.clone(), event: event.event.clone(),
+                by: "hook:${hook.name}", owner: a.id.clone(), event: event.event.clone(), source: hook.source.clone(),
                 depth: event.cause.depth + 1, cap: if inherited { event.cause.cap.clone() } else { a.permission.clone() }
             }
             let body = std.json.encode(HookPlan { hook: hook.clone(), life: event.clone() })

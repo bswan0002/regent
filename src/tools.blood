@@ -67,7 +67,7 @@ pub fn thread_lines(f: Fleet, project: str, actor: str) -> str fails { Fault } {
     for t in survey(f, false)? {
         if t.project != project { continue }
         let you = if t.id == actor { " (you)" } else if t.parent == actor { " (your child)" } else { "" }
-        let state = if t.turn_state == "approval" { "blocked-on-approval (the human answers approvals; do not wait on it)" } else { t.turn_state.clone() }
+        let state = if t.turn_state == "approval" { "blocked-on-approval (do not wait on it)" } else { t.turn_state.clone() }
         let line = "- ${t.name}$you: ${t.harness}, ${t.mode}, $state, ${t.open} waiting in its inbox"
         if !t.role.is_empty() { line.push("; role ${t.role}") }
         if !t.parent.is_empty() { line.push("; parent ${f.sender(t.parent, project)}") }

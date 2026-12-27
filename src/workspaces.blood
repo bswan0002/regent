@@ -30,7 +30,7 @@ pub const SCRIPT: str = "script"
 /// `target` is the new name for a rename, and the shell command for a script's create.
 @derive(std.Json)
 priv struct WorkPlan {
-    project: str, name: str, workspace: Workspace, force: bool = false, target: str = ""
+    project: str, name: str, workspace: Workspace, force: bool = false, target: str = "", creator: str = ""
 }
 
 priv struct Provider {
@@ -175,7 +175,7 @@ pub fn plan_script(mut f: Fleet, mut a: Agent, script: str) {
 }
 
 pub fn Fleet.workspace_job(mut f: Fleet, a: Agent, op: str, force: bool, target: str) -> str {
-    let plan = WorkPlan { name: a.name.clone(), project: a.project.clone(), workspace: a.checkout.clone(), force, target: target.clone() }
+    let plan = WorkPlan { name: a.name.clone(), project: a.project.clone(), workspace: a.checkout.clone(), force, target: target.clone(), creator: a.creator.clone() }
     f.enqueue(a.id, "workspace/${a.project}", op, std.json.encode(plan))
 }
 
@@ -227,6 +227,8 @@ priv fn scripted_workspace(mut plan: WorkPlan) needs { std.sys.Host } fails { Fa
     let heads = git_probe(cwd, ["for-each-ref", "--format=%(refname:strip=2)", "refs/heads"])?.stdout.lines()
     let env = clean_env()
     env.push("REGENT_NAME=${plan.name}")
+    // Without a launch token, a `regent` it runs is an unidentified agent and not the human.
+    if !plan.creator.is_empty() && plan.creator != HUMAN { env.push("REGENT_THREAD_ID=${plan.creator}") }
     let cmd = captured(["/bin/sh", "-c", plan.target.clone()])
     let path = printed_dir(run_provider(mut cmd, "create", cwd, move env)?, cwd)?
     let ws = Workspace { provider: SCRIPT, root: cwd.clone(), path: path.clone(), explicit: true }

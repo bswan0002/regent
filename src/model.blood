@@ -251,6 +251,8 @@ pub struct Message {
     pub exempt: bool = false
     pub to: str
     pub from: str
+    /// The definition of the hook that sent it.
+    pub hook: str = ""
     pub body: str
     pub state: State = State.Queued
     /// The request the sender was serving when it sent this. A reply inherits its request's.
