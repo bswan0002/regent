@@ -7,7 +7,7 @@ Read README.md for what it is and docs/design.md for why. Make it smaller when y
 This Mac also runs its owner's agents, sessions and Regent.
 
 - **Kill only a pid you recorded when you started it.** `pkill`, `pgrep | kill` and matching on a name or path hit other people's processes, as many carry this path in their arguments.
-- **Set `REGENT_HOME` to a scratch directory** before you run a built `regent`. `~/.regent*` and `~/.local/state/regent*` hold real work.
+- **Set `REGENT_HOME` to a scratch directory** before you run a built `regent`. `~/.regent*`, `~/.config/regent*` and `~/.local/state/regent*` hold real work.
 - **Leave shared settings alone**: `~/.claude*`, `~/.codex`, `~/.pi`, the installed `regent`, and Rex sessions you did not open. Say what should change instead.
 - **Keep private data private.** Messages and logs stay out of commits, issues and test fixtures.
 
