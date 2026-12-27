@@ -25,9 +25,6 @@ pub struct ArchiveQuestion {
     pub changed: bool = false
 }
 
-/// Whether what goes and the answer fit on the screen.
-pub fn App.archive_fits(app: App) -> bool { app.width >= 14 }
-
 const OPEN_IN: str = "Open in"
 
 /// The last row, for the keys of what is open over the view. The palette stays offered beside them where Ctrl+P opens it.
@@ -191,8 +188,8 @@ pub fn App.menu_key(mut app: App, move m: ThreadMenu, code: u32) needs { std.sys
     if app.frame.thread(m.id) is .None { app.close(); app.notice = "That Thread is no longer available"; return }
     let right = code == terminal.KEY_RIGHT || code == 'l'
     if m.layouts.clone() is .Some(c) {
-        if code == terminal.KEY_LEFT || code == 'h' { app.over = .Menu(ThreadMenu { layouts: .None, ..m }); return }
-        if code != terminal.KEY_ENTER { app.over = .Menu(ThreadMenu { layouts: .Some(c.moved(code, app.lines)), ..m }); return }
+        if code == terminal.KEY_LEFT || code == 'h' { app.change(.Menu(ThreadMenu { layouts: .None, ..m })); return }
+        if code != terminal.KEY_ENTER { app.change(.Menu(ThreadMenu { layouts: .Some(c.moved(code, app.lines)), ..m })); return }
         let layout = c.items[c.at].clone()
         app.close()
         let _ = app.command(["attach", m.id, "--layout", layout])?
@@ -200,14 +197,14 @@ pub fn App.menu_key(mut app: App, move m: ThreadMenu, code: u32) needs { std.sys
     }
     let .Some(label) = m.main.items.get_cloned(m.main.at) else { return }
     if code != terminal.KEY_ENTER && !(label == OPEN_IN && right) {
-        app.over = .Menu(ThreadMenu { main: m.main.moved(code, app.lines), ..m })
+        app.change(.Menu(ThreadMenu { main: m.main.moved(code, app.lines), ..m }))
         return
     }
     if label == OPEN_IN {
         let layouts: Vec<str> = ["tab", "float"]
         let configured = try { read_settings(app.home)?.source.sub("layouts")?.keys() } catch { Fault { text } => { app.close(); app.notice = text; return } }
         for name in configured { if !layouts.contains(name) { layouts.push(name.clone()) } }
-        app.over = .Menu(ThreadMenu { layouts: .Some(Choices { items: layouts }), ..m })
+        app.change(.Menu(ThreadMenu { layouts: .Some(Choices { items: layouts }), ..m }))
         return
     }
     app.close()

@@ -39,10 +39,7 @@ pub struct App {
     pub palette: Palette = Palette {}
     pub recent: Vec<str> = []
     pub over: Overlay = Overlay.Closed
-    /// Whether the frame on the screen shows what is open now. A question takes no answer before that.
-    pub seen: bool = false
-    /// The terminal has another size than the frame on the screen, so no pointer was aimed at what is there.
-    pub resized: bool = false
+    pub shown: Shown = Shown.Not
     pub view: Preview = Preview {}
     pub rest: Rest = Rest {}
     pub reported: u64 = 0
@@ -155,7 +152,7 @@ pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
 }
 
 pub fn App.presented(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    app.seen = app.legible()
+    app.shown = if app.legible() { .Now } else { .Not }
     if app.offline || app.over.covers() || app.call.actor != HUMAN { app.rest = Rest {}; return }
     if !app.chat.id.is_empty() { app.present_chat()?; return }
     app.rest_on(now)?
@@ -326,7 +323,7 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             let bytes = screen.present(rev)
             if !h.show(mut screen, bytes) { app.quit = true; break }
             // Keys typed before a question that replaces another was in sight answered the other one.
-            while app.over is .ArchiveQuestion(q) && q.changed && !app.seen && app.legible() && !app.quit {
+            while app.over is .ArchiveQuestion(q) && q.changed && !app.seen() && app.legible() && !app.quit {
                 let early = h.read(h.now(), mut buf)
                 if early < 0 { app.quit = true }
                 if early <= 0 { break }
@@ -343,7 +340,7 @@ priv fn App.drive(mut app: App, mut jobs: Vec<ScriptChild>, mut find: Finders) n
             screen.keys_from_host(h)
             // Keys typed after a resize were not aimed at the frame above.
             let sized = h.size()
-            if sized.ws_col != screen.cols || sized.ws_row != screen.rows { app.outdated() }
+            if sized.ws_col.to_u64() != app.width || sized.ws_row.to_u64() != app.lines { app.outdated() }
             loop {
                 let event = screen.read_event(buf[0..n.to_u64()])
                 if event is .None { break }

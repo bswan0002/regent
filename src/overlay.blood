@@ -20,11 +20,30 @@ pub enum Overlay {
     Help(HelpPage)
 }
 
+/// How the frame on the screen stands to what is open now.
+pub enum Shown {
+    /// The terminal has another size, so nothing is where the pointer was aimed.
+    Resized
+    /// It has not been on the screen.
+    Not
+    /// It has, but a key changed it since. An answer still counts. What a click aimed at may have moved.
+    Before
+    Now
+}
+
 /// The only way from one overlay to another. What opens has not been on the screen yet.
 pub fn App.open(mut app: App, move next: Overlay) {
     app.over = next
-    app.seen = false
+    if !(app.shown is .Resized) { app.shown = .Not }
 }
+
+/// The same overlay, after a key that can move what a click would hit.
+pub fn App.change(mut app: App, move next: Overlay) {
+    app.over = next
+    if app.shown is .Now { app.shown = .Before }
+}
+
+pub fn App.seen(app: App) -> bool { app.shown is .Now || app.shown is .Before }
 
 pub fn App.close(mut app: App) { app.open(.Closed) }
 
@@ -49,21 +68,24 @@ pub fn Overlay.moving(o: Overlay) -> Option<view Moving> {
 /// Whether the screen has room for a view and what is open over it. What is not drawn takes no answer.
 pub fn App.legible(app: App) -> bool { app.lines >= 3 || !app.chat.id.is_empty() }
 
-/// Whether the question that is open can be read on the screen, so that an answer is to it.
+/// Whether what is open can be read on the screen, so that an answer is to it.
 pub fn App.answerable(app: App) -> bool {
-    app.seen && match app.over {
-        .ArchiveQuestion(_) => app.archive_fits()
+    app.seen() && match app.over {
+        // Narrower, the Thread's name or what happens to it is cut away.
+        .ArchiveQuestion(_) | .Reply(_) => app.width >= 14
         .MoveQuestion(q) => app.move_fits(q)
         _ => true
     }
 }
 
-/// The terminal has another size than the last frame. What comes next was not aimed at that frame.
+/// The terminal has another size than the last frame. What comes next was not aimed at that frame,
+/// and no row is where the button went down.
 pub fn App.outdated(mut app: App) {
     app.view = Preview {}
     app.hover = .None
-    app.seen = false
-    app.resized = true
+    app.shown = .Resized
+    if app.over is .Press(_) { app.close() }
+    if app.over.clone() is .Drag(d) { app.cancel_move(d.moving, "Move cancelled") }
 }
 
 pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
@@ -121,18 +143,12 @@ pub fn App.key(mut app: App, code: u32, mods: u8, repeat: bool) needs { std.sys.
 }
 
 pub fn App.mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64, mods: u8) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
-    if app.resized {
-        // A row is no longer where the button went down.
-        if app.over is .Press(_) { app.close() }
-        if app.over.clone() is .Drag(d) { app.cancel_move(d.moving, "Move cancelled") }
-        return
-    }
+    if app.shown is .Resized { return }
     // A button that went down comes up, whatever happened to the screen or the daemon since.
     if app.over.clone() is .Press(p) { app.press_mouse(p, kind, y)?; return }
     if app.over.clone() is .Drag(d) { app.drag_mouse(d, kind, y)?; return }
     let press = kind == terminal.MOUSE_PRESS
-    // Nobody aims at what is not on the screen yet.
-    if !app.legible() || (press && !app.seen && !(app.over is .Closed)) { return }
+    if !app.legible() || (press && !(app.shown is .Now) && !(app.over is .Closed)) { return }
     let wheel: Option<u32> = if kind == terminal.MOUSE_SCROLL_UP { .Some(terminal.KEY_UP) } else if kind == terminal.MOUSE_SCROLL_DOWN { .Some(terminal.KEY_DOWN) } else { .None }
     // These two follow the pointer while it does something too.
     let follows = app.over is .Palette || app.over is .Settings(_)

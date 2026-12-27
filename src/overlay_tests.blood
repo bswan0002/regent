@@ -183,7 +183,7 @@ test "a pointer's tint does not outlive a key or a resize" {
 
 test "a question that no longer fits takes no answer, and can still be left" {
   provide { std.sys.Host, std.os.Libc } {
-    for cols in [1u64, 5, 9, 13] {
+    for (cols, moves) in [(1u64, false), (5, false), (7, false), (8, true), (11, true), (12, true), (13, true)] {
         let app = desk(104, 24)
         app.types("X")?
         assert app.shows("Archive lead")?
@@ -196,10 +196,11 @@ test "a question that no longer fits takes no answer, and can still be left" {
         app.resize(104, 24)
         app.asks_move()?
         app.resize(cols, 24)
-        let _ = app.shows("")?
-        app.types("l\n")?
-        // A button that is whole counts.
-        assert app.offline == (cols >= 10 && dialog(cols, 24, 3).inner >= 10)
+        app.types("l")?
+        // Move counts while its button is whole.
+        assert app.shows("[ Move ]")? == moves
+        app.types("\n")?
+        assert app.offline == moves
     }
   }
 }
@@ -211,7 +212,7 @@ test "a pointer does nothing between a resize and the next frame" {
     app.points(terminal.MOUSE_DRAG, 10, 5)?
     assert app.shows("release drop")?
     app.outdated()
-    app.points(terminal.MOUSE_RELEASE, 10, 5)?
+    assert app.over is .Closed
     app.points(terminal.MOUSE_PRESS, 10, 5)?
     app.points(terminal.MOUSE_RELEASE, 10, 5)?
     assert !app.offline && app.over is .Closed && app.chat.id.is_empty()
@@ -272,7 +273,38 @@ test "an empty denial waits for the line that asks for the reason" {
     app.focus("x")
     app.types("d\n")?
     assert !app.offline && app.shows("Deny kid because")?
+    app.resize(6, 24)
+    assert !app.shows("Deny")?
     app.types("\n")?
+    assert !app.offline
+    app.resize(14, 24)
+    assert app.shows("Deny")?
+    app.types("\n")?
+    assert app.offline
+  }
+}
+
+test "a click is for what was on the screen, and not for what a key put there since" {
+  provide { std.sys.Host, std.os.Libc } {
+    // There is room for one answer. `l` puts Move where Cancel is shown.
+    let app = desk(16, 24)
+    app.asks_move()?
+    assert app.shows("[ Cancel ]")? && !app.shows("[ Move ]")?
+    let u = app.screen()
+    let row = 0u64
+    for y in 0..24 { if row_text(u, y, 0, 16).contains("[ Cancel ]") { row = y } }
+    app.types("l")?
+    app.points(terminal.MOUSE_PRESS, 4, row)?
+    assert !app.offline && app.shows("[ Move ]")?
+    app.points(terminal.MOUSE_PRESS, 4, row)?
+    assert app.offline
+    app = desk(104, 24)
+    app.types("m")?
+    assert app.shows("Open in")? && !app.shows("float")?
+    app.types("jjl")?
+    app.points(terminal.MOUSE_PRESS, 32, 7)?
+    assert !app.offline && app.shows("float")?
+    app.points(terminal.MOUSE_PRESS, 32, 7)?
     assert app.offline
   }
 }

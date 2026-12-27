@@ -186,7 +186,7 @@ pub fn App.move_answer(mut app: App, move q: MoveQuestion, code: u32) needs { st
     if code == terminal.KEY_TAB { next.accept = !q.accept }
     if code == terminal.KEY_UP || code == 'k' { next.top = offset(top, 1) }
     if code == terminal.KEY_DOWN || code == 'j' { next.top = std.num.min(top + 1, furthest) }
-    app.over = .MoveQuestion(next)
+    app.change(.MoveQuestion(next))
 }
 
 pub fn App.move_click(mut app: App, move q: MoveQuestion, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
@@ -382,8 +382,8 @@ priv fn App.move_view(app: App, q: MoveQuestion) -> (Dialog, u64) {
     (d, offset(n, offset(d.room, 2)))
 }
 
-/// Whether the answers fit on the screen.
-pub fn App.move_fits(app: App, q: MoveQuestion) -> bool { app.move_view(q).0.inner >= 10 }
+/// Whether `[ Move ]` fits on the screen.
+pub fn App.move_fits(app: App, q: MoveQuestion) -> bool { app.move_view(q).0.inner >= 8 }
 
 /// The answers on the last row, each with the columns it covers. Without room for both, only the chosen one is there.
 priv fn MoveQuestion.buttons(q: MoveQuestion, d: Dialog) -> Vec<(str, bool, u64, u64)> {
