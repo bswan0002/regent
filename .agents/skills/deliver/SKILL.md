@@ -5,7 +5,7 @@ description: "Take a finished change in this repository through its pull request
 
 A task may say to stop at an open pull request. Leave it open too when the change is consequential: it is hard to undo, reaches outside this repository, or decides something the owner has not. Otherwise you land it yourself.
 
-1. **Check.** The tests that your change touches pass, and a bug fix has a test that failed before it. You used the changed command yourself in a scratch `REGENT_HOME`. Commit, push, and open the pull request against the branch you started from. Its body is short: what changes and why, how you verified it, and what could go wrong.
+1. **Check.** The tests that your change touches pass, and a bug fix has a test that failed before it. You used the changed command yourself in a scratch `REGENT_HOME`. If it changes what the TUI draws, look at the pictures of `scripts/shots.sh`. Commit, push, and open the pull request against the branch you started from. Its body is short: what changes and why, how you verified it, and what could go wrong.
 
 2. **Review.** Start two fresh agents at once, with one axis each. Neither wrote the change or sees the other's findings. Give each the pull request, what was asked for and its axis, and not your own opinion. They change nothing, and prove a finding by running it or say that they only read it.
    - **Correctness**: can it lose, repeat or misattribute a message, leave a process behind, or hurt the user's machine? Try to break it.

@@ -8,6 +8,8 @@ pub struct Panel {
     pub lines: Vec<str> = []
     /// Whether it was drawn. An answer typed before that is to no question.
     pub shown: bool = false
+    /// Whether it asks about other Threads than the question that was answered.
+    pub changed: bool = false
     pub at: u64 = 0
     /// The first line shown of help.
     pub top: u64 = 0
@@ -48,7 +50,7 @@ priv fn App.draw_archive(app: App, mut u: terminal.Screen) {
     let y = offset(app.lines, 2)
     paint(mut u, y, "", TEXT, false)
     if app.ruled() { rule(mut u, y, if app.pane() > 0 { app.list_width() } else { 0 }, false, app.ascii) }
-    let _ = put_line(mut u, 1, y, app.width, [strong(" ? ", WARN), ink("${app.archive_question(offset(app.width, 6))} ", TEXT)])
+    let _ = put_line(mut u, 1, y, app.width, [strong(if app.menu.changed { " ! " } else { " ? " }, WARN), ink("${app.archive_question(offset(app.width, 6))} ", TEXT)])
     app.draw_keys(mut u, [hint("y", "archive", 0), hint("n", "keep it", 2)])
 }
 
@@ -121,10 +123,30 @@ pub fn App.menu_for(mut app: App, id: str) {
     app.menu = Panel { kind: "actions", target: id.clone(), lines, x: 3, y }
 }
 
-pub fn App.ask_archive(mut app: App, id: str) {
+pub fn App.ask_archive(mut app: App, id: str) { app.propose_archive(id, app.frame.descendants(id), false) }
+
+/// Asks about the Threads that a refusal says would go now.
+pub fn App.archive_again(mut app: App, id: str, refusal: Response) {
+    let now = std.json.decode<Vec<str>>(refusal.output) catch { std.json.Bad { .. } => return }
+    app.notice = ""
+    app.propose_archive(id, [other.clone() for other in now if other != id], true)
+}
+
+/// The question keeps the Threads that it names, so that `y` archives those or none.
+priv fn App.propose_archive(mut app: App, id: str, below: Vec<str>, changed: bool) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread not found"; return }
     if t.state == "archived" { app.notice = "Already archived"; return }
-    app.menu = Panel { kind: "archive", title: t.name.clone(), target: t.id.clone(), lines: app.frame.descendants(t.id) }
+    app.menu = Panel { kind: "archive", title: t.name.clone(), target: t.id.clone(), lines: below.clone(), changed }
+}
+
+priv fn App.archive(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let asked = std.mem.replace(mut app.menu, Panel {})
+    let id = asked.target.clone()
+    // The question named it, so another name is another question.
+    if app.frame.name(id) != asked.title { app.propose_archive(id, app.frame.descendants(id), true); return }
+    asked.lines.push(id.clone())
+    let r = app.ask(["archive", id.clone(), "--expect=${std.text.join(asked.lines, ",")}"])?
+    if r.format == STALE { app.archive_again(id, r) }
 }
 
 /// Short of room, how many Threads go is said in fewer words, and the name is cut before that.
@@ -134,6 +156,8 @@ priv fn App.archive_question(app: App, width: u64) -> str {
     if n > 0 && text_cols("Archive ${app.menu.title}$rest") > width { rest = " +$n?" }
     // The footer keeps the verb: `y archive`.
     let verb = if width < 24 { "" } else { "Archive " }
+    let said = "Changed. $verb${app.menu.title}$rest"
+    if app.menu.changed && text_cols(said) <= width { return said }
     "$verb${ui.tokens.fit(app.menu.title, offset(width, text_cols(verb) + text_cols(rest)), .Right)}$rest"
 }
 
@@ -170,16 +194,10 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
         app.menu.top = moved(code, app.menu.top, offset(app.help_lines().len(), room) + 1, room)
         return
     }
-    if kind == "archive" && code == 'y' && app.menu.shown { app.refresh()? }
     if app.offline { return }
     if app.frame.thread(id) is .None { app.menu = Panel {}; app.notice = "That Thread is no longer available"; return }
     if kind == "archive" {
-        if code == 'y' && app.menu.shown {
-            // The answer is to the question that was read. When other Threads would go, ask again.
-            if app.frame.name(id) != app.menu.title || app.frame.descendants(id) != app.menu.lines { app.ask_archive(id); return }
-            app.menu = Panel {}
-            let _ = app.command(["archive", id])?
-        }
+        if code == 'y' && app.menu.shown { app.archive()? }
         return
     }
     let right = code == terminal.KEY_RIGHT || code == 'l'

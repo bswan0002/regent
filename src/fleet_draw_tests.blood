@@ -273,6 +273,9 @@ test "the question before an archive says how many Threads go, at any width" {
         let app = overlays(cols, 16)
         app.menu = Panel { kind: "archive", target: "x", title: "a-thread-with-a-very-long-name", lines: ["kid"] }
         assert row_text(app.screen(), 14, 0, cols).contains(said) && app.foot().contains("y archive") && !app.foot().contains("ctrl+p")
+        app.menu.changed = true
+        let line = row_text(app.screen(), 14, 0, cols)
+        assert line.contains(" ! ") && line.contains(if cols == 178 { "Changed. $said" } else { said })
     }
 }
 

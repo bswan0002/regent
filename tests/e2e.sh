@@ -9,6 +9,7 @@ if [ -z "${REGENT_E2E:-}" ]; then
   exec env -i REGENT_E2E=1 PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
     TERM="${TERM:-dumb}" TEST_SLOW="${TEST_SLOW:-}" TEST_REX="${TEST_REX:-}" TEST_WT="${TEST_WT:-}" \
     ${E2E_JOBS:+"E2E_JOBS=$E2E_JOBS"} \
+    ${SHOTS_OUT:+"SHOTS_OUT=$SHOTS_OUT" "PYTHONPATH=$SHOTS_LIB" "SHOTS=$SHOTS"} \
     ${REGENT_ASSETS:+"REGENT_ASSETS=$REGENT_ASSETS"} /bin/sh "$0" "$@"
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -238,6 +239,9 @@ test_chat_retry() { python3 "$here/chat_picker.py" retry || fail "Chat selection
 test_chat_turn() { python3 "$here/chat_turn.py" || fail "Chat with a busy turn"; }
 test_chat() { python3 "$here/chat.py" || fail "Chat and replies"; }
 test_native() { python3 "$here/native.py" || fail "native history"; }
+test_styles() { python3 "$here/styles.py" || fail "styles of a frame"; }
+# scripts/shots.sh gives this the scenes, a library to draw them with and a place for the pictures.
+test_shots() { python3 "$here/shots.py" ${SHOTS:-} || fail "synthetic frames"; }
 test_fleet() { python3 "$here/fleet.py" || fail "interactive fleet"; }
 test_pi_driver() { python3 "$here/pi_driver.py" || fail "pi driver"; }
 test_claude_driver() { python3 "$here/claude_driver.py" || fail "Claude driver"; }
@@ -267,6 +271,7 @@ test_reminders() { python3 "$here/mail.py" reminders || fail reminders; }
 test_gates() { python3 "$here/mail.py" gates || fail gates; }
 test_responder() { python3 "$here/mail.py" responder || fail responder; }
 test_archive_guard() { python3 "$here/mail.py" archive_guard || fail archive_guard; }
+test_archive_confirmed() { python3 "$here/mail.py" archive_confirmed || fail archive_confirmed; }
 test_moves() { python3 "$here/mail.py" moves || fail moves; }
 test_command_or_task() { python3 "$here/mail.py" commands || fail "a command where a harness is named"; }
 test_history() { python3 "$here/history.py" history || fail history; }
