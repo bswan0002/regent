@@ -42,6 +42,7 @@ case "$*" in *--omit=dev*) echo "npm $1" ;; *) echo "npm $1 with tools" ;; esac 
 rm -rf node_modules; mkdir -p node_modules/.bin node_modules/@anthropic-ai/claude-agent-sdk
 touch node_modules/@anthropic-ai/claude-agent-sdk/LICENSE.md
 case "$*" in *--omit=dev*) exit ;; esac
+mkdir -p node_modules/typescript node_modules/@types/node
 printf '#!/bin/sh\\n[ -z "$TYPES" ] || { echo "$TYPES"; exit 1; }\\n' > node_modules/.bin/tsc; chmod +x node_modules/.bin/tsc
 """)
 for name, body in fakes.items():
@@ -72,6 +73,8 @@ assert ran("scripts/build.sh", "--dev")[0] == ["blood build --dev -o build/regen
 assert ran("scripts/build.sh")[0][:2] == fetches
 (copy / "package.lock").write_text(lock)
 ran("scripts/build.sh")
+shutil.rmtree(copy / ".blood/pkgs")
+assert ran("scripts/build.sh")[0][:2] == fetches
 
 # So does a manifest that the lock may not fit, and a lost package. An upgrade's build has its own.
 package = (copy / "package.json").read_text()

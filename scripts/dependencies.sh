@@ -4,7 +4,8 @@
 # rewritten lockfile.
 set -eu
 cd "$(dirname "$0")/.."
-stamp=.blood/regent-lock
+# Beside the packages, so that it goes when they do.
+stamp=.blood/pkgs/.regent-lock
 if cat .blood-version package.blood package.lock | cmp -s - "$stamp"; then exit; fi
 blood=$(scripts/blood.sh)
 saved=$(mktemp "${TMPDIR:-/tmp}/regent-lock.XXXXXX")
@@ -13,5 +14,5 @@ cp package.lock "$saved"
 "$blood" pkg fetch
 cmp "$saved" package.lock || { echo "blood pkg fetch changed package.lock" >&2; exit 1; }
 "$blood" pkg fetch --frozen
-mkdir -p .blood
+mkdir -p .blood/pkgs
 cat .blood-version package.blood package.lock > "$stamp"

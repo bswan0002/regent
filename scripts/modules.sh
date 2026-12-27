@@ -4,10 +4,14 @@
 #   scripts/modules.sh          what a build needs to run
 #   scripts/modules.sh --dev    the typechecker too
 set -eu
-case ${1:-} in "") omit=--omit=dev tool=. ;; --dev) omit= tool=node_modules/.bin/tsc ;; *) echo "usage: scripts/modules.sh [--dev]" >&2; exit 2 ;; esac
+needs=node_modules/@anthropic-ai/claude-agent-sdk
+case ${1:-} in
+  "") omit=--omit=dev ;;
+  --dev) omit='' needs="$needs node_modules/typescript node_modules/@types/node" ;;
+  *) echo "usage: scripts/modules.sh [--dev]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$0")/.."
 stamp=node_modules/.regent-lock
-if [ -d node_modules/@anthropic-ai/claude-agent-sdk ] && [ -e "$tool" ] &&
-  cat package.json package-lock.json | cmp -s - "$stamp"; then exit; fi
+if ls -d $needs > /dev/null 2>&1 && cat package.json package-lock.json | cmp -s - "$stamp"; then exit; fi
 npm ci --ignore-scripts --legacy-peer-deps --omit=optional $omit --no-audit --no-fund --loglevel=error
 cat package.json package-lock.json > "$stamp"
