@@ -157,6 +157,7 @@ priv fn App.project_row(app: App, r: ViewRow, selected: bool) -> Vec<Part> {
 /// A group's title and counts, or an item: its mark, its Thread, its text and its age.
 priv fn App.item_row(app: App, r: ViewRow, c: Columns, selected: bool) -> Vec<Part> {
     if r.heading {
+        if r.label.is_empty() { return [] }
         let dot = if app.ascii { " - " } else { " · " }
         let title: Vec<Part> = [strong(" ${r.label}", TEXT), ink("$dot${r.children}", MUTED)]
         if r.news > 0 { title.push(ink(dot, MUTED)); title.push(strong("${r.news} new", ACCENT)) }

@@ -56,6 +56,16 @@ pub fn App.current(app: App) -> Option<ViewRow> { app.scroll.visible(app.rows, a
 pub fn App.rebuild(mut app: App) {
     let scope = app.scope()
     app.rows = if app.inbox { inbox_rows(app.frame, scope) } else { tree_rows(app.frame, scope, app.folded) }
+    // A blank row parts the Inbox's groups when everything fits with it.
+    let titles = [i for i in 1..app.rows.len() if app.rows[i].heading]
+    if app.rows.len() + titles.len() <= app.height {
+        let spaced: Vec<ViewRow> = []
+        for i in 0..app.rows.len() {
+            if titles.contains(i) { spaced.push(ViewRow { key: "gap/$i", heading: true }) }
+            spaced.push(app.rows[i].clone())
+        }
+        app.rows = move spaced
+    }
     app.scroll.tick(app.rows, app.height)
 }
 

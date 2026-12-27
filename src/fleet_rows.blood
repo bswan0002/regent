@@ -241,8 +241,8 @@ pub fn Scroll.step(mut s: Scroll, rows: [ViewRow], code: u32, height: u64) -> bo
     else if code == terminal.KEY_PAGE_UP { s.top = offset(s.top, height); return true }
     else if code == terminal.KEY_PAGE_DOWN { s.top = std.num.min(offset(n, height), s.top + height); return true }
     else { return false }
-    // A title is passed over. An item always follows it.
-    if rows[i].heading { i = if i > 0 && (code == 'k' || code == terminal.KEY_UP) { i - 1 } else { i + 1 } }
+    // A title and the gap above it are passed over. An item always follows them.
+    while rows[i].heading { i = if i > 0 && (code == 'k' || code == terminal.KEY_UP) { i - 1 } else { i + 1 } }
     s.select(rows, i, height)
     true
 }
