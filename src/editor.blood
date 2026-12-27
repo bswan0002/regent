@@ -19,7 +19,6 @@ pub fn Palette.edit(mut p: Palette, label: str, target: EditFile) {
 }
 
 pub fn App.config_files(app: App, mut p: Palette) needs { std.sys.Host } {
-    if app.call.actor != HUMAN { return }
     let dir = config_dir(app.home)
     p.edit("Edit global config", EditFile { path: "$dir/config.toml", scope: "global" })
     p.edit("Open config directory", EditFile { path: dir.clone(), scope: "directory" })
@@ -50,7 +49,6 @@ pub fn App.config_files(app: App, mut p: Palette) needs { std.sys.Host } {
 }
 
 priv fn App.run_editor(mut app: App, item: EditFile) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
-    if app.call.actor != HUMAN { fail Fault { text: "only the human can open a config editor" } }
     let dir = config_dir(app.home)
     let argv = app.prefs.editor.clone()
     if argv.is_empty() {

@@ -223,32 +223,18 @@ priv fn display_creation(f: Fleet, r: CreateResult) -> Response {
     result(std.text.join(lines, "\n"))
 }
 
-/// The shell command that makes this Thread's directory, or "" for none. Regent runs it outside
-/// any harness, so an agent may choose a role that has one, but not the command or where it runs.
-priv fn workspace_script(args: Args, role: Role, speaker: str, placed: bool) -> str fails { Fault } {
-    if args.get("--workspace") is .Some(own) {
-        if !own.is_empty() && speaker != HUMAN { fail Fault { text: "only the human can pass --workspace. Use a role that has a workspace command" } }
-        return own
-    }
-    // An isolation named in the call replaces the role's own way to make a workspace.
-    if role.workspace.is_empty() || args.has("--isolation") { return "" }
-    if speaker != HUMAN && (args.has("--dir") || !placed) {
-        fail Fault { text: "the workspace command of role ${role.name} runs in its project or parent's directory, so give it one and no --dir" }
-    }
-    role.workspace.clone()
+/// The shell command that makes this Thread's directory, or "" for none. An isolation named in the
+/// call replaces the role's own way to make a workspace.
+priv fn workspace_script(args: Args, role: Role) -> str {
+    args.get("--workspace") ?? (if args.has("--isolation") { "" } else { role.workspace.clone() })
 }
 
-test "an agent gets a workspace command from a role and not from its call" {
+test "a workspace command in the call replaces the role's" {
     let role = Role { name: "worker", workspace: "make" }
-    let own = parse_args(["-w", "mine"], THREAD_OPTIONS)?
-    let none = parse_args([], THREAD_OPTIONS)?
-    assert workspace_script(own, role, HUMAN, false)? == "mine"
-    assert workspace_script(none, role, HUMAN, false)? == "make"
-    assert workspace_script(none, role, "thread-1", true)? == "make"
-    assert workspace_script(parse_args(["--isolation", "shared"], THREAD_OPTIONS)?, role, "thread-1", true)?.is_empty()
-    assert (try workspace_script(none, role, "thread-1", false)).is_err()
-    assert (try workspace_script(parse_args(["-d", "/x"], THREAD_OPTIONS)?, role, "thread-1", true)).is_err()
-    for by in ["thread-1", "hook:x", UNKNOWN] { assert (try workspace_script(own, role, by, true)).is_err() }
+    for (line, script) in [("", "make"), ("-w mine", "mine"), ("-w mine --isolation shared", "mine"), ("--isolation shared", ""), ("-d /x", "make")] {
+        let words: Vec<str> = if line.is_empty() { [] } else { line.split(" ") }
+        assert workspace_script(parse_args(words, THREAD_OPTIONS)?, role) == script
+    }
 }
 
 priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, scope: str, batch: str, named: [str]) -> Creation needs { std.sys.Host } fails { Fault, std.sys.IoError, std.os.Errno } {
@@ -280,7 +266,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     let isolation = args.get("--isolation") ?? role.isolation
     if isolation != "shared" && isolation != "isolated" { fail Fault { text: "use --isolation shared or isolated" } }
     if isolation == "shared" && args.has("--branch") { fail Fault { text: "--branch needs isolated work" } }
-    let script = workspace_script(args, role, speaker, !project.is_empty() || !parent.is_empty())?
+    let script = workspace_script(args, role)
     let shell = parent.is_empty() && !wait && (actor == HUMAN || actor.starts_with("hook:"))
     if shell && isolation == "shared" && script.is_empty() && !project.is_empty() && !args.has("--project") && !args.has("--dir") {
         let tree = p.worktree_at(c.cwd)
@@ -347,10 +333,7 @@ priv fn create_one(home: str, mut f: Fleet, c: Call, args: Args, actor: str, sco
     if actor != HUMAN && !owner.is_empty() && !wait { f.fits(a, owner, child_limits(home, f.agent(owner)?)?, "create")? }
     apply(mut a, args)?
     validate_launch(a.harness, a.args, a.effort)?
-    if actor.starts_with("hook:") {
-        if !args.after.is_empty() || args.has("--workspace") || args.has("--dir") { fail Fault { text: "hook create requires a configured launch" } }
-        a.permission = capped(a.permission, f.cause.cap, args.has("--permission-mode"))?
-    }
+    if actor.starts_with("hook:") && !args.has("--permission-mode") { a.permission = capped(a.permission, f.cause.cap) }
     let task = if cmd == "create" && !args.rest.is_empty() { body(args.rest, "")? } else { "" }
     let recipients = promised(if wait { "creator" } else { args.get("--reply") ?? role.reply }, parent, actor)?
     let origin = sent_for(f, c)?

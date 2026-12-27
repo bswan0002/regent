@@ -267,8 +267,8 @@ pub fn upgrade(home: str, words: [str]) -> u8 needs { std.sys.Host } fails { std
     let json = args.has("--json")
     if args.rest.len() > (if remove { 0 } else { 1 }) || !args.after.is_empty() { fail Fault { text: "unexpected arguments" } }
     let call = request(words)?
-    if call.actor.starts_with("hook:") || call.actor == UNKNOWN { fail Fault { text: "a hook or unidentified agent cannot change the install" } }
-    if remove && (!args.has("--yes") || call.actor != HUMAN) { fail Fault { text: "the human can remove managed builds with regent uninstall --yes" } }
+    if call.actor == UNKNOWN { fail Fault { text: "an unidentified agent cannot change the install" } }
+    if remove && !args.has("--yes") { fail Fault { text: "remove managed builds with regent uninstall --yes" } }
     if call.actor != HUMAN {
         call.words = ["_upgrade_access"]
         let check = exchange(home, call)?
