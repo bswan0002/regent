@@ -266,10 +266,7 @@ pub fn App.draw_hover(app: App, mut g: terminal.Grid) {
         if app.pane() > 0 { to = app.width - app.pane() - 1 }
         if y > app.height || x >= to || app.scroll.top + y - 1 >= app.rows.len() || app.rows[app.scroll.top + y - 1].heading { return }
     }
-    let tint = app.prefs.colors.lookup("hover") ?? terminal.Color.Rgb { r: 0x23, g: 0x27, b: 0x2e }
-    for i in y * g.cols + from..y * g.cols + std.num.min(to, g.cols) {
-        g.next_b.set(i, terminal.pack_cell_b(terminal.unpack_fg(g.next_b.get(i)), tint))
-    }
+    tint(mut g, y, from, to, hovering())
 }
 
 test "a wait keeps its age and limit beside a long command" {

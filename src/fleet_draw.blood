@@ -6,8 +6,8 @@ pub fn put(mut screen: terminal.Screen, x: u64, y: u64, text: str, color: u8, se
     if y >= screen.rows.to_u64() || x >= screen.cols.to_u64() { return x }
     let style = terminal.Style {
         fg: if color == 255 { .Default } else { .Ansi { idx: color } }
-        bg: .Default
-        attr: if selected { terminal.ATTR_REVERSE } else { terminal.ATTR_NONE }
+        bg: if selected { selection() } else { .Default }
+        attr: terminal.ATTR_NONE
     }
     let safe = terminal.sanitize(text.replace("\n", " "))
     terminal.put_str_clipped(mut screen.grid, x, y, screen.cols.to_u64() - x, safe, style)

@@ -1,0 +1,53 @@
+namespace regent
+
+// What a colour says. Every view draws with these numbers, and `Preferences.theme`
+// alone turns them into the terminal's own bright colours or the user's. Text that
+// matters takes TEXT, what explains it MUTED, and ACCENT only the focus and the keys.
+pub const ERR: u8 = 1
+pub const OK: u8 = 2
+pub const WARN: u8 = 3
+pub const LINK: u8 = 4
+pub const INFO: u8 = 5
+pub const ACCENT: u8 = 6
+pub const MUTED: u8 = 8
+pub const MERGED: u8 = 13
+pub const TEXT: u8 = 255
+
+/// The selected row's tint. State colours stay readable on it, which inverse video loses.
+pub fn selection() -> terminal.Color { .Rgb { r: 0x2c, g: 0x31, b: 0x3a } }
+
+/// Fainter, for what a click would act on.
+pub fn hovering() -> terminal.Color { .Rgb { r: 0x23, g: 0x27, b: 0x2e } }
+
+/// Tints the cells from `from` up to `to`, whatever is drawn on them and in the gaps between.
+pub fn tint(mut g: terminal.Grid, y: u64, from: u64, to: u64, color: terminal.Color) {
+    if y >= g.rows { return }
+    for i in y * g.cols + from..y * g.cols + std.num.min(to, g.cols) {
+        g.next_b.set(i, terminal.pack_cell_b(terminal.unpack_fg(g.next_b.get(i)), color))
+    }
+}
+
+/// The user's colour for `role`, or one of the numbers above.
+pub fn Preferences.ink(p: Preferences, role: str, fallback: u8) -> terminal.Color {
+    p.colors.lookup(role) ?? (if fallback == TEXT { .Default } else { .Ansi { idx: fallback } })
+}
+
+/// Runs last, on the finished frame.
+pub fn Preferences.theme(p: Preferences, mut g: terminal.Grid) {
+    // By role number. The rest are drawn as they are.
+    let inks: [terminal.Color; 9] = [
+        .Ansi { idx: 0 }, .Ansi { idx: 9 }, .Ansi { idx: 10 }, .Ansi { idx: 11 },
+        p.ink("link", 12), p.ink("info", 14), p.ink("accent", 12),
+        .Ansi { idx: 7 }, p.ink("muted", 8)
+    ]
+    let selected = p.colors.lookup("selection") ?? selection()
+    let hovered = p.colors.lookup("hover") ?? hovering()
+    for i in 0..g.cols * g.rows {
+        let b = g.next_b.get(i)
+        let fg = terminal.unpack_fg(b)
+        let bg = terminal.unpack_bg(b)
+        if fg is .Ansi { idx } && idx < 9 { fg = inks[idx.to_u64()] }
+        if bg == selection() { bg = selected } else if bg == hovering() { bg = hovered }
+        g.next_b.set(i, terminal.pack_cell_b(fg, bg))
+    }
+}
