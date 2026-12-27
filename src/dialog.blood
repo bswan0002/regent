@@ -1,0 +1,120 @@
+namespace regent
+
+/// A bounded frame in the middle of the dimmed screen: the palette, Settings and the question
+/// before a move. What is drawn in it is addressed by content row, so a click finds what was drawn.
+pub struct Dialog {
+    pub left: u64
+    pub top: u64
+    pub width: u64
+    pub height: u64
+    /// A small screen does without the border first.
+    pub bordered: bool
+    /// The columns and rows for content.
+    pub inner: u64
+    pub room: u64
+}
+
+/// The largest dialog a screen takes, or one with `want` content rows when that is less.
+pub fn dialog(cols: u64, rows: u64, want: u64) -> Dialog {
+    let width = if cols < 24 { cols } else { std.num.min(64u64, cols - 2) }
+    let most = if rows <= 12 { rows } else { std.num.min(rows - 4, 24u64) }
+    let bordered = most >= 5 && width >= 12
+    let edge = if bordered { 2u64 } else { 0u64 }
+    let height = std.num.min(most, want + edge)
+    Dialog {
+        left: (cols - width) / 2, top: (rows - height) / 2, width, height, bordered,
+        inner: std.num.max(1u64, width - edge * 2), room: std.num.max(1u64, offset(height, edge))
+    }
+}
+
+/// The first content column and row.
+pub fn Dialog.x(d: Dialog) -> u64 { d.left + if d.bordered { 2 } else { 0 } }
+
+pub fn Dialog.y(d: Dialog) -> u64 { d.top + if d.bordered { 1 } else { 0 } }
+
+/// Whether a click there is meant for the dialog. Outside it, a click closes it.
+pub fn Dialog.holds(d: Dialog, x: u64, y: u64) -> bool {
+    x >= d.left && x < d.left + d.width && y >= d.top && y < d.top + d.height
+}
+
+/// Adds an attribute to what is already drawn.
+pub fn mark(mut g: terminal.Grid, y: u64, from: u64, to: u64, attr: terminal.Attr) {
+    if y >= g.rows { return }
+    for i in y * g.cols + from..y * g.cols + std.num.min(to, g.cols) {
+        let a = g.next_a.get(i)
+        g.next_a.set(i, terminal.pack_cell_a_flags(terminal.unpack_glyph(a), terminal.attr_with(terminal.unpack_attr(a), attr), terminal.unpack_width(a), terminal.cell_link(a).to_u16()))
+    }
+}
+
+/// An empty box with a rounded border, over whatever was there.
+pub fn boxed(mut u: terminal.Screen, x: u64, y: u64, w: u64, h: u64, title: str, ascii: bool) {
+    let area = ui.tokens.Area { x: x.to_u16(), y: y.to_u16(), w: w.to_u16(), h: h.to_u16() }
+    let plain = terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_NONE }
+    terminal.fill_rect(mut u.grid, area, std.text.Char(' '), plain)
+    if w < 2 || h < 2 { return }
+    let (a, b, c, d, across, down) = if ascii { ("+", "+", "+", "+", "-", "|") } else { ("╭", "╮", "╰", "╯", "─", "│") }
+    let _ = put(mut u, x, y, "$a${across.repeat(w - 2)}$b", MUTED, false)
+    for i in y + 1..y + h - 1 {
+        let _ = put(mut u, x, i, down, MUTED, false)
+        let _ = put(mut u, x + w - 1, i, down, MUTED, false)
+    }
+    let _ = put(mut u, x, y + h - 1, "$c${across.repeat(w - 2)}$d", MUTED, false)
+    if !title.is_empty() && w > 6 { let _ = put_line(mut u, x + 2, y, x + w - 2, fitted([ink(" $title ", MUTED)], w - 4)) }
+}
+
+/// Dims the frame under the dialog, and draws the empty dialog.
+pub fn Dialog.open(d: Dialog, mut u: terminal.Screen, title: str, ascii: bool) {
+    for y in 0..u.grid.rows { mark(mut u.grid, y, 0, u.grid.cols, terminal.ATTR_DIM) }
+    if d.bordered { boxed(mut u, d.left, d.top, d.width, d.height, title, ascii) }
+    else {
+        let blank = " ".repeat(d.width)
+        for y in 0..d.height { let _ = put(mut u, d.left, d.top + y, blank, TEXT, false) }
+    }
+}
+
+/// A content row. Short of room, what the row is comes before what is at its right edge.
+pub fn Dialog.line(d: Dialog, mut u: terminal.Screen, row: u64, left: [Part], right: [Part]) {
+    if row >= d.room { return }
+    let (x, y) = (d.x(), d.y() + row)
+    let tail = cols(right)
+    let room = d.inner
+    if tail > 0 && tail + 2 + std.num.min(cols(left), 12u64) <= d.inner {
+        room = d.inner - tail - 2
+        let _ = put_line(mut u, x + d.inner - tail, y, x + d.inner, right)
+    }
+    let _ = put_line(mut u, x, y, x + room, fitted(left, room))
+}
+
+/// Marks a content row as the chosen one, or as the one a click would choose.
+pub fn Dialog.choose(d: Dialog, mut u: terminal.Screen, row: u64, chosen: bool) {
+    if row >= d.room { return }
+    let (from, y) = (d.x(), d.y() + row)
+    if chosen { mark(mut u.grid, y, from, from + d.inner, terminal.ATTR_BOLD) }
+    tint(mut u.grid, y, from, from + d.inner, if chosen { selection() } else { hovering() })
+}
+
+/// One line of text being typed, with its caret as a cell in reverse. It scrolls to keep the caret in sight.
+pub fn put_field(mut u: terminal.Screen, x: u64, y: u64, p: TextPoint, room: u64) {
+    if room == 0 { return }
+    let before = p.text[0..p.at].clone()
+    let cut = byte_at_column(before, offset(text_cols(before) + 1, room))
+    // A wide character that is half out of the field goes whole.
+    if text_cols(before[cut..].clone()) >= room { cut = grapheme_step(before, cut) }
+    let caret = x + text_cols(before[cut..].clone())
+    let _ = put_line(mut u, x, y, x + room, [ink(p.text[cut..].clone(), TEXT)])
+    mark(mut u.grid, y, caret, caret + 1, terminal.ATTR_REVERSE)
+}
+
+test "a dialog stays on the screen, and gives up its border before its content" {
+    for (cols, rows) in [(1u64, 1u64), (11, 4), (24, 8), (40, 12), (80, 24), (178, 16), (300, 90)] {
+        for want in [1u64, 9, 1000] {
+            let d = dialog(cols, rows, want)
+            assert d.left + d.width <= cols && d.top + d.height <= rows
+            assert d.x() + d.inner <= cols && d.y() + d.room <= rows && d.inner > 0 && d.room > 0
+        }
+    }
+    let shallow = dialog(178, 16, 1000)
+    assert shallow.bordered && shallow.width == 64 && shallow.top == 2 && shallow.height == 12
+    assert !dialog(80, 4, 1000).bordered && dialog(80, 24, 5).height == 7
+    assert shallow.holds(57, 2) && !shallow.holds(56, 2) && !shallow.holds(57, 14)
+}

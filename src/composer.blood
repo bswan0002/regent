@@ -171,10 +171,6 @@ pub fn TextBox.edit(mut box: TextBox, code: u32, mods: u8, multiline: bool) {
     }
 }
 
-pub fn TextPoint.caret(p: TextPoint) -> str {
-    "${p.text[0..p.at]}▏${p.text[p.at..]}"
-}
-
 test "composer edits whole graphemes and keeps multiline selections through undo" {
     let box = TextBox {}
     box.insert("ab界👨‍👧")

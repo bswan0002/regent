@@ -180,6 +180,7 @@ priv fn App.project_row(app: App, r: ViewRow, selected: bool) -> Vec<Part> {
 /// A group's title and counts, or an item: its mark, its Thread, its text and its age.
 priv fn App.item_row(app: App, r: ViewRow, c: Columns, selected: bool) -> Vec<Part> {
     if r.heading {
+        if r.label.is_empty() { return [] }
         let dot = if app.ascii { " - " } else { " · " }
         let title: Vec<Part> = [strong(" ${r.label}", TEXT), ink("$dot${r.children}", MUTED)]
         if r.news > 0 { title.push(ink(dot, MUTED)); title.push(strong("${r.news} new", ACCENT)) }
@@ -271,11 +272,12 @@ priv fn App.hints(app: App) -> Vec<Hint> {
 const PALETTE: str = "ctrl+p"
 
 /// Where the footer offers the palette: against the right edge, and only its key when narrow.
-/// Nowhere during a move, which takes every key.
+/// Nowhere during a move, a reply or the question before an archive, which take every key.
 pub fn App.palette_span(app: App) -> (u64, u64) {
     let wide = app.width >= 60
     let size = text_cols(PALETTE) + if wide { text_cols(" commands") } else { 0 }
-    if !app.prefs.hints || app.width < 30 || !(app.moving.mode.is_empty() || app.moving.mode == "press") { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
+    let busy = !app.compose.purpose.is_empty() || app.menu.kind == "archive"
+    if busy || !app.prefs.hints || app.width < 30 || !(app.moving.mode.is_empty() || app.moving.mode == "press") { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
 }
 
 priv fn App.draw_footer(app: App, mut u: terminal.Screen) {
@@ -300,11 +302,14 @@ priv fn App.draw_status(app: App, mut u: terminal.Screen) {
     let _ = put_line(mut u, if app.ruled() { 1 } else { 0 }, y, app.width, [ink(" ${ui.tokens.fit(text.replace("\n", " "), offset(app.width, 4), .Middle)} ", color)])
 }
 
+/// Whether the screen has room for a view and what is open over it. What is not drawn takes no answer.
+pub fn App.legible(app: App) -> bool { app.lines >= 3 || !app.chat.id.is_empty() }
+
 pub fn App.draw(mut app: App, mut u: terminal.Screen) {
     terminal.clear(mut u.grid)
     app.view = Preview {}
     if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
-    if u.rows < 3 { let _ = put_line(mut u, 0, 0, app.width, [strong(" Regent", ACCENT), ink("  q quit", MUTED)]); return }
+    if !app.legible() { let _ = put_line(mut u, 0, 0, app.width, [strong(" Regent", ACCENT), ink("  q quit", MUTED)]); return }
     app.draw_header(mut u)
     if app.ruled() { rule(mut u, 1, if app.pane() > 0 { app.list_width() } else { 0 }, true, app.ascii) }
     if app.rows.is_empty() { app.draw_empty(mut u) } else { app.draw_rows(mut u) }

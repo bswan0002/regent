@@ -375,7 +375,7 @@ side = ["rex-side", "--right"]
 float = "layouts/float.sh"
 ```
 
-A role's `layout` can name one too: `layout = "float"`. A name that names no layout fails, and the message lists the names. In `regent tui`, Open in > in a Thread's menu lists them all.
+A role's `layout` can name one too: `layout = "float"`. A name that names no layout fails, and the message lists the names. In `regent tui`, Open in ▸ in a Thread's menu lists them all.
 
 ## `.regent.toml`
 

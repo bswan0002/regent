@@ -6,6 +6,9 @@ pub struct Choice {
     pub file: u64 = 0
     pub action: str
     pub title: str
+    /// What a command applies to, and its key outside the palette.
+    pub about: str = ""
+    pub key: str = ""
     pub target: str = ""
     pub aliases: str = ""
     pub group: str = "Commands"
@@ -19,21 +22,22 @@ pub struct Palette {
     pub query: TextBox = TextBox {}
     pub scope: str = ""
     pub all: bool = false
+    /// Threads that began to wait since the list was made. Their row is at `matches.len()`.
     pub more: u64 = 0
     pub at: u64 = 0
-    pub top: u64 = 0
 }
 
-pub fn Palette.add(mut p: Palette, action: str, title: str, aliases: str, target: str) {
-    p.entries.push(Choice { action: action.clone(), title: title.clone(), aliases: aliases.clone(), target: target.clone() })
+pub fn Palette.add(mut p: Palette, action: str, title: str, about: str, key: str, aliases: str, target: str) {
+    p.entries.push(Choice { action: action.clone(), title: title.clone(), about: about.clone(), key: key.clone(), aliases: aliases.clone(), target: target.clone() })
 }
+
+priv fn Choice.full(c: Choice) -> str { if c.about.is_empty() { c.title.clone() } else { "${c.title} ${c.about}" } }
 
 /// What an entry is called. A command goes by its title, with or without what it applies to, and
 /// by its aliases. A Thread goes by its name alone.
 priv fn Choice.names(c: Choice) -> Vec<str> {
-    let head = c.title.split("  ")[0].lower()
-    if c.action == "open" { return [head] }
-    let names = [c.title.lower(), head]
+    if c.action == "open" { return [c.title.lower()] }
+    let names = [c.full().lower(), c.title.lower()]
     for alias in c.aliases.lower().split(" ") { names.push(alias.clone()) }
     names
 }
@@ -59,16 +63,14 @@ priv fn Choice.rank(c: Choice, query: str) -> Option<u64> {
     let words = [w.clone() for w in query.split(" ") if !w.is_empty()]
     if words.all({ w => names.any({ n => starts_word(n, w) }) }) { return .Some(2) }
     if words.all({ w => names.any({ n => n.contains(w) }) }) { return .Some(3) }
-    let all = "${c.title} ${c.aliases}".lower()
+    let all = "${c.full()} ${c.aliases} ${c.key}".lower()
     if words.all({ w => all.contains(w) }) { .Some(4) } else { .None }
 }
 
 pub fn Palette.thread(mut p: Palette, t: Status, group: str) {
-    let place = if t.project.is_empty() { "" } else { "    ${t.project}" }
-    let state = if !t.approvals.is_empty() { "approval" } else { t.turn_state.clone() }
     p.entries.push(Choice {
-        action: "open", target: t.id.clone(), title: "${t.name}$place    $state", project: t.project.clone(),
-        group: group.clone(), aliases: "${t.role} ${t.harness} ${t.id} ${t.first_line}"
+        action: "open", target: t.id.clone(), title: t.name.clone(), project: t.project.clone(),
+        group: group.clone(), aliases: "${t.project} ${t.turn_state} ${t.role} ${t.harness} ${t.id} ${t.first_line}"
     })
 }
 
@@ -95,27 +97,34 @@ pub fn Palette.search(mut p: Palette) {
             if visible[i].rank(typed) is .Some(rank) { hits.push((rank, i)) } else { left.push(i) }
         }
         let matcher = fuzzy.Matcher.new(.Insensitive)
-        let names = [if visible[i].action == "open" { visible[i].names()[0].clone() } else { visible[i].title.clone() } for i in left]
+        let names = [if visible[i].action == "open" { visible[i].title.clone() } else { visible[i].full() } for i in left]
         let named: Vec<u64> = []
         for found in matcher.rank_lines(query, names, 200, .Fuzzy) {
             hits.push((5, left[found.index]))
             named.push(left[found.index])
         }
-        let lines = ["${visible[i].title} ${visible[i].aliases}" for i in left]
+        let lines = ["${visible[i].full()} ${visible[i].aliases}" for i in left]
         for found in matcher.rank_lines(query, lines, 200, .Fuzzy) {
             if !named.contains(left[found.index]) { hits.push((6, left[found.index])) }
         }
-        // Between equals, a Thread comes before a command about it.
+        // Each group is one block, and the one with the best match comes first. Between equals,
+        // a Thread comes before a command about it.
+        let ranked: Vec<Choice> = []
         for rank in 0..7 {
-            for thread in [true, false] {
+            for group in ["Waiting for you", "Recent", "Threads", "Commands"] {
                 for (at, i) in hits {
-                    if at == rank && (visible[i].action == "open") == thread { p.matches.push(visible[i].clone()) }
+                    if at != rank || visible[i].group != group { continue }
+                    let found = visible[i].clone()
+                    if found.group == "Recent" { found.group = "Threads" }
+                    ranked.push(found)
                 }
             }
         }
+        let groups: Vec<str> = []
+        for each in ranked { if !groups.contains(each.group) { groups.push(each.group.clone()) } }
+        for group in groups { for each in ranked { if each.group == group { p.matches.push(each.clone()) } } }
     }
     p.at = 0
-    p.top = 0
 }
 
 priv fn Palette.first(p: Palette, query: str) -> str {
@@ -127,25 +136,28 @@ priv fn Palette.first(p: Palette, query: str) -> str {
 
 test "a name outranks whatever else a query matches" {
     let p = Palette {}
-    p.add("view", "Open Inbox  i", "questions messages approvals", "")
-    p.add("chat", "Chat    lead  C", "conversation", "a1")
-    p.add("quit", "Quit  q", "exit close", "")
+    p.add("view", "Open Inbox", "", "i", "questions messages approvals", "")
+    p.add("chat", "Chat", "lead", "C", "conversation", "a1")
+    p.add("quit", "Quit", "", "q", "exit close", "")
     // This directory holds the letters of the query below, in order and close together.
     let dir = "/tmp/regent-e2e.tlC0tr/palette"
-    p.edit("Edit global config", EditFile { path: "$dir/config/config.toml", scope: "global" })
-    p.edit("Edit workspace .regent.toml    lead", EditFile { path: "$dir/one/.regent.toml", scope: "workspace" })
+    p.edit("Edit global config", "", EditFile { path: "$dir/config/config.toml", scope: "global" })
+    p.edit("Edit workspace .regent.toml", "lead", EditFile { path: "$dir/one/.regent.toml", scope: "workspace" })
     for (id, name, line) in [("a1", "lead", "fix the quit key"), ("a2", "caterpillar", "read the lead's inbox"), ("a3", "exit-codes", ""), ("a4", "misled", "")] {
-        p.entries.push(Choice { action: "open", target: id.clone(), title: "$name    one    idle", project: "one", group: "Threads", aliases: "worker none $id $line" })
+        p.entries.push(Choice { action: "open", target: id.clone(), title: name.clone(), project: "one", group: "Threads", aliases: "one idle worker none $id $line" })
     }
-    assert p.first("ctplr") == "caterpillar    one    idle"
-    assert p.first("lead") == "lead    one    idle"
-    assert p.first("chat lead") == "Chat    lead  C"
-    assert p.first("quit") == "Quit  q" && p.first("exit") == "Quit  q"
-    assert p.first("inbox") == "Open Inbox  i"
-    assert p.first("codes") == "exit-codes    one    idle"
+    assert p.first("ctplr") == "caterpillar"
+    assert p.first("lead") == "lead"
+    assert p.first("chat lead") == "Chat"
+    assert p.first("quit") == "Quit" && p.first("exit") == "Quit"
+    assert p.first("inbox") == "Open Inbox"
+    assert p.first("codes") == "exit-codes"
     assert p.first("config") == "Edit global config" && p.first("config.toml") == "Edit global config"
-    assert p.first("led") == "misled    one    idle"
-    assert p.first("worker the lead's") == "caterpillar    one    idle"
+    assert p.first("led") == "misled"
+    p.add("keys", "Keyboard shortcuts", "", "?", "help bindings", "")
+    p.search()
+    assert p.first(">?") == "Keyboard shortcuts"
+    assert p.first("worker the lead's") == "caterpillar"
     assert p.first("tlC0tr/palette") == "" && p.first(">ctplr") == ""
 }
 
@@ -162,7 +174,7 @@ pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
     for a in app.frame.alerts {
         if a.resolved != 0 || seen.contains(a.thread) { continue }
         if app.frame.thread(a.thread) is .Some(t) && t.state != "archived" {
-            p.thread(t, "Waiting")
+            p.thread(t, "Waiting for you")
             seen.push(a.thread.clone())
         }
     }
@@ -173,37 +185,36 @@ pub fn App.palette_start(mut app: App, keep: bool) needs { std.sys.Host } {
             seen.push(id.clone())
         }
     }
-    if app.inbox { p.add("view", "Open Fleet  i", "tree threads", "") }
-    else { p.add("view", "Open Inbox  i", "questions messages approvals", "") }
+    if app.inbox { p.add("view", "Open Fleet", "", "i", "tree threads", "") }
+    else { p.add("view", "Open Inbox", "", "i", "questions messages approvals", "") }
     if app.current() is .Some(row) {
         if app.frame.thread(row.thread) is .Some(t) && t.state != "archived" {
             let name = t.name.clone()
-            p.add("chat", "Chat    $name  C", "conversation", t.id)
-            p.add("menu", "Menu    $name  m", "layouts actions", t.id)
-            let open = if t.mode == "attached" { "Focus" } else { "Attach" }
-            p.add("attach", "$open    $name  o", "native terminal", t.id)
-            if !app.frame.waits_on(t.id).is_empty() { p.add("cancel", "Cancel oldest wait    $name  c", "command", app.frame.waits_on(t.id)[0].id) }
-            p.add("archive", "Archive…    $name  X", "close", t.id)
-            p.add("move", "Move Thread…    $name  M", "reorder parent", t.id)
+            p.add("chat", "Chat", name, "C", "conversation", t.id)
+            p.add("menu", "Menu", name, "m", "layouts actions", t.id)
+            p.add("attach", if t.mode == "attached" { "Focus" } else { "Attach" }, name, "o", "native terminal", t.id)
+            if !app.frame.waits_on(t.id).is_empty() { p.add("cancel", "Cancel oldest wait", name, "c", "command", app.frame.waits_on(t.id)[0].id) }
+            p.add("archive", "Archive…", name, "X", "close", t.id)
+            p.add("move", "Move Thread…", name, "M", "reorder parent", t.id)
         }
         if app.inbox && app.frame.item(row.key) is .Some(a) {
-            if a.kind == "message" && a.resolved == 0 { p.add("read", "Mark Message read  x", "", a.id) }
-            if a.kind == "budget" { p.add("budget", "Reset Wake budget  b", "", a.id) }
-            p.add("reply", if a.kind == "question" { "Answer question  r" } else { "Reply  r" }, "message", a.id)
+            if a.kind == "message" && a.resolved == 0 { p.add("read", "Mark Message read", "", "x", "", a.id) }
+            if a.kind == "budget" { p.add("budget", "Reset Wake budget", "", "b", "", a.id) }
+            p.add("reply", if a.kind == "question" { "Answer question" } else { "Reply" }, "", "r", "message", a.id)
         }
     }
-    p.add("next", "Select next Thread that needs you  n", "attention", "")
-    p.add("scope", if app.scope().is_empty() { "Show this project  p" } else { "Show all projects  p" }, "scope", "")
-    p.add("archive-view", if app.inbox { "Toggle read Messages  a" } else { "Toggle archived Threads  a" }, "show hide", "")
-    p.add("refresh", "Refresh pull requests  R", "github", "")
-    if app.offline { p.add("retry", "Reconnect to the daemon  r", "retry lost", "") }
-    p.add("settings", "Settings", "preferences", "")
-    p.add("open-pref", "Setting   Enter opens", "return key chat attach", "")
-    p.add("click-pref", "Setting   Click", "mouse", "")
-    p.add("hint-pref", "Setting   Shortcut hints", "footer keys", "")
+    p.add("next", "Select next Thread that needs you", "", "n", "attention", "")
+    p.add("scope", if app.scope().is_empty() { "Show this project" } else { "Show all projects" }, "", "p", "scope", "")
+    p.add("archive-view", if app.inbox { "Toggle read Messages" } else { "Toggle archived Threads" }, "", "a", "show hide", "")
+    p.add("refresh", "Refresh pull requests", "", "R", "github", "")
+    if app.offline { p.add("retry", "Reconnect to the daemon", "", "r", "retry lost", "") }
+    p.add("settings", "Settings", "", "", "preferences", "")
+    p.add("open-pref", "Setting: Enter opens", "", "", "return key chat attach", "")
+    p.add("click-pref", "Setting: Click", "", "", "mouse", "")
+    p.add("hint-pref", "Setting: Shortcut hints", "", "", "footer keys", "")
     app.config_files(mut p)
-    p.add("keys", "Keyboard shortcuts  ?", "help bindings", "")
-    p.add("quit", "Quit  q", "exit close", "")
+    p.add("keys", "Keyboard shortcuts", "", "?", "help bindings", "")
+    p.add("quit", "Quit", "", "q", "exit close", "")
     for t in app.frame.rows {
         if !seen.contains(t.id) && t.state != "archived" { p.thread(t, "Threads") }
     }
@@ -217,33 +228,120 @@ pub fn App.palette_tick(mut app: App) {
     if app.menu.kind != "palette" { return }
     let p = app.palette
     let new: Vec<str> = []
-    let known = [e.target.clone() for e in p.entries if e.group == "Waiting"]
-    let typed = p.query.current.text.trim()
+    let known = [e.target.clone() for e in p.entries if e.group == "Waiting for you"]
     for a in app.frame.alerts {
         if a.resolved > 0 || known.contains(a.thread) || new.contains(a.thread) { continue }
         let .Some(t) = app.frame.thread(a.thread) else { continue }
         if !p.all && !p.scope.is_empty() && p.scope != t.project { continue }
         new.push(a.thread.clone())
     }
-    app.palette.more = if typed.is_empty() { new.len() } else { 0u64 }
+    app.palette.more = if p.query.current.text.is_empty() { new.len() } else { 0u64 }
 }
 
-pub fn App.draw_palette(app: App, mut screen: terminal.Screen) {
-    terminal.clear(mut screen.grid)
-    let p = app.palette
-    let scope = if p.all || p.scope.is_empty() { "All projects" } else { p.scope.clone() }
-    paint(mut screen, 0, " Search  ${p.query.current.caret()}", 6, true)
-    paint(mut screen, 1, " $scope    Tab scope    > commands    Esc close", 8, false)
-    let n = p.matches.len() + if p.more == 0 { 0u64 } else { 1u64 }
-    if n == 0 { paint(mut screen, 2, " No matches", 8, false) }
-    for i in p.top..std.num.min(n, p.top + offset(app.lines, 3)) {
-        let active = p.at == i
-        let cursor = if active { ">" } else { " " }
-        let line = if i == p.matches.len() { "Show ${p.more} new results" }
-            else { "${p.matches[i].group}    ${p.matches[i].title}" }
-        paint(mut screen, 2+i-p.top, " $cursor $line", 255, active)
+/// The most urgent thing a Thread waits for, and how many more there are.
+priv fn App.reason(app: App, id: str) -> str {
+    let kinds = [a.kind.clone() for a in app.frame.alerts if a.thread == id && a.resolved == 0]
+    if kinds.is_empty() { return "" }
+    let first = if kinds.contains("approval") { "needs approval" } else if kinds.contains("question") { "asks you" }
+        else if kinds.contains("message") { "Message" } else if kinds.contains("budget") { "Wake budget spent" } else { "problem" }
+    if kinds.len() == 1 { first } else { "$first +${kinds.len() - 1}" }
+}
+
+/// Where everything in the palette is, for the drawing, the mouse and a page of keys alike.
+priv struct PaletteView {
+    dialog: Dialog
+    /// The list from its first visible line: a group's title, a blank line, or the index of a match.
+    lines: Vec<(str, Option<u64>)> = []
+    /// The content row of that line, and the rows the list has.
+    from: u64
+    room: u64
+    footer: Option<u64>
+    /// Offers the new results, at the right of the search line. No row of the list ever moves for them.
+    news: str
+}
+
+priv fn Palette.view(p: Palette, cols: u64, rows: u64) -> PaletteView {
+    let d = dialog(cols, rows, std.u64.MAX / 2)
+    let gap = d.height >= 12
+    let roomy = d.height >= 16
+    let footer: Option<u64> = if d.height >= 7 { .Some(d.room - 1) } else { .None }
+    let from = if gap { 2u64 } else { 1u64 }
+    let below = if roomy { 2u64 } else if footer.is_some() { 1u64 } else { 0u64 }
+    let room = std.num.max(1u64, offset(d.room, from + below))
+    let all: Vec<(str, Option<u64>)> = []
+    let at = 0u64
+    for i in 0..p.matches.len() {
+        if i == 0 || p.matches[i].group != p.matches[i - 1].group {
+            if i > 0 && roomy { all.push(("", .None)) }
+            all.push((p.matches[i].group.clone(), .None))
+        }
+        if i == p.at { at = all.len() }
+        all.push(("", .Some(i)))
     }
-    paint(mut screen, offset(app.lines, 1), " ${app.notice}", 3, false)
+    let news = if p.more == 0 { "" } else if d.inner < 48 { "+${p.more} new" } else { "Show ${p.more} new result${if p.more == 1 { "" } else { "s" }}" }
+    if d.inner < text_cols(news) + 6 { news = "" }
+    let first = std.num.min(offset(at, room / 2), offset(all.len(), room))
+    PaletteView {
+        dialog: d, from, room, footer, lines: all.slice(first, std.num.min(all.len(), first + room))
+        news
+    }
+}
+
+/// The match drawn there, or `matches.len()` for the new results.
+priv fn Palette.hit(p: Palette, v: PaletteView, x: u64, y: u64) -> Option<u64> {
+    let d = v.dialog
+    if x < d.x() || x >= d.x() + d.inner || y < d.y() { return .None }
+    let row = y - d.y()
+    if row == 0 { return if x < d.x() + d.inner - text_cols(v.news) { .None } else { .Some(p.matches.len()) } }
+    if row < v.from || row - v.from >= v.lines.len() { return .None }
+    v.lines[row - v.from].1
+}
+
+pub fn App.draw_palette(app: App, mut u: terminal.Screen) {
+    let p = app.palette
+    let v = p.view(app.width, app.lines)
+    let d = v.dialog
+    let everywhere = p.all || p.scope.is_empty()
+    d.open(mut u, if everywhere { "All projects" } else { p.scope.clone() }, app.ascii)
+    let prompt = if app.ascii { "> " } else { "› " }
+    let over: Option<u64> = if app.hover is .Some((x, y)) { p.hit(v, x, y) } else { .None }
+    // New results are offered only while nothing is typed.
+    let ask = if p.query.current.text.is_empty() { "Find a Thread or command" } else { "" }
+    let left: Vec<Part> = [strong(prompt, ACCENT), ink(" ", TEXT), ink(ask, MUTED)]
+    d.line(mut u, 0, if v.news.is_empty() { left } else { fitted(left, offset(d.inner, text_cols(v.news) + 2)) }, [ink(v.news, MERGED)])
+    let offer = d.x() + d.inner - text_cols(v.news)
+    if p.at == p.matches.len() { tint(mut u.grid, d.y(), offer, d.x() + d.inner, selection()) }
+    else if over == .Some(p.matches.len()) { tint(mut u.grid, d.y(), offer, d.x() + d.inner, hovering()) }
+    put_field(mut u, d.x() + 2, d.y(), p.query.current, offset(d.inner, 2))
+    if p.matches.is_empty() { d.line(mut u, v.from, [ink("No matches", MUTED)], []) }
+    for i in 0..v.lines.len() {
+        let row = v.from + i
+        let .Some(at) = v.lines[i].1 else { d.line(mut u, row, [strong(v.lines[i].0, INFO)], []); continue }
+        let c = p.matches[at]
+        if c.action == "open" {
+            let left: Vec<Part> = []
+            if app.frame.thread(c.target) is .Some(t) {
+                left.push(ink("${ui_mark(t, app.ascii)} ", state_color(t.turn_state)))
+            }
+            left.push(ink(c.title, TEXT))
+            let why = app.reason(c.target)
+            if !why.is_empty() { left.push(ink("  $why", MUTED)) }
+            d.line(mut u, row, left, [ink(if everywhere { c.project } else { "" }, MUTED)])
+        } else {
+            let left: Vec<Part> = [ink(c.title, TEXT)]
+            if !c.about.is_empty() { left.push(ink("  ${c.about}", MUTED)) }
+            d.line(mut u, row, left, [ink(c.key, MUTED)])
+        }
+        if at == p.at { d.choose(mut u, row, true) } else if over == .Some(at) { d.choose(mut u, row, false) }
+    }
+    if v.footer is .Some(row) {
+        let keys: Vec<Hint> = [hint("Enter", "open", 2)]
+        if !p.scope.is_empty() { keys.push(hint("Tab", if p.all { p.scope } else { "all projects" }, 0)) }
+        keys.push(hint(">", "commands", 3))
+        keys.push(hint("Esc", "close", 1))
+        let foot = if app.notice.is_empty() { fit_hints(keys, d.inner) } else { fitted([ink(app.notice, WARN)], d.inner) }
+        d.line(mut u, row, foot, [])
+    }
 }
 
 priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
@@ -282,7 +380,7 @@ priv fn App.choose(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
         "archive-view" => app.key('a', 0, false)?
         "refresh" => app.refresh_pulls()?
         "retry" => app.retry = true
-        "keys" => app.menu = if app.chat.id.is_empty() { help_panel() } else { chat_keys() }
+        "keys" => app.menu = if app.chat.id.is_empty() { help_panel(app.ascii) } else { chat_keys(app.ascii) }
         "quit" => app.quit = true
         _ => ()
     }
@@ -292,31 +390,70 @@ pub fn App.palette_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host }
     if code == terminal.KEY_ESCAPE || (code == 'p' && mods & terminal.MOD_CTRL != 0) { app.menu = Panel {}; return }
     if code == terminal.KEY_ENTER && mods == 0 { app.choose()?; return }
     if code == terminal.KEY_TAB { app.palette.all = !app.palette.all; app.palette.search(); return }
-    let step = std.num.max(1u64, offset(app.lines, 3))
-    let n = app.palette.matches.len() + if app.palette.more == 0 { 0u64 } else { 1u64 }
-    let last = offset(n, 1)
-    let i = app.palette.at
-    if code == terminal.KEY_UP { i = offset(i, 1) }
-    else if code == terminal.KEY_DOWN { i = std.num.min(last, i+1) }
-    else if code == terminal.KEY_PAGE_UP { i = offset(i, step) }
-    else if code == terminal.KEY_PAGE_DOWN { i = std.num.min(last, i+step) }
+    let v = app.palette.view(app.width, app.lines)
+    if code == terminal.KEY_UP { app.palette.step(v, 1, true) }
+    else if code == terminal.KEY_DOWN { app.palette.step(v, 1, false) }
+    else if code == terminal.KEY_PAGE_UP { app.palette.step(v, v.room, true) }
+    else if code == terminal.KEY_PAGE_DOWN { app.palette.step(v, v.room, false) }
     else {
         app.palette.query.edit(code, mods, false)
         app.palette.search()
-        return
     }
-    app.palette.at = i
-    if i < app.palette.top { app.palette.top = i }
-    if i >= app.palette.top+step { app.palette.top = i+1-step }
 }
 
-pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN {
-        app.palette_key(if kind == terminal.MOUSE_SCROLL_UP { terminal.KEY_UP } else { terminal.KEY_DOWN }, 0)?
-    }
+/// New results are offered above the list, so going up from the first match reaches them.
+priv fn Palette.step(mut p: Palette, v: PaletteView, by: u64, up: bool) {
+    let extra = if v.news.is_empty() { 0u64 } else { 1u64 }
+    let n = p.matches.len()
+    if n + extra == 0 { return }
+    let at = if p.at >= n { 0u64 } else { p.at + extra }
+    at = if up { offset(at, by) } else { std.num.min(n + extra - 1, at + by) }
+    p.at = if at < extra { n } else { at - extra }
+}
+
+pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    let v = app.palette.view(app.width, app.lines)
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { app.palette.step(v, 1, kind == terminal.MOUSE_SCROLL_UP) }
     if kind != terminal.MOUSE_PRESS || button != 0 { return }
-    let n = app.palette.matches.len() + if app.palette.more == 0 { 0u64 } else { 1u64 }
-    if y < 2 || y+1 >= app.lines || y-2+app.palette.top >= n { app.menu = Panel {}; return }
-    app.palette.at = y-2+app.palette.top
+    if !v.dialog.holds(x, y) { app.menu = Panel {}; return }
+    let .Some(at) = app.palette.hit(v, x, y) else { return }
+    app.palette.at = at
     app.choose()?
+}
+
+test "results come in one block a group, and new ones move none of them" {
+    let p = Palette {}
+    for (name, group) in [("lead", "Waiting for you"), ("scout", "Recent")] {
+        p.entries.push(Choice { action: "open", target: name.clone(), title: name.clone(), group: group.clone() })
+    }
+    for i in 0..30 { p.add("a$i", "Command $i", "", "x", "", "") }
+    p.search()
+    for (cols, rows) in [(7u64, 12u64), (20, 5), (40, 11), (80, 24), (178, 16)] {
+        p.at = 0
+        let before = p.view(cols, rows)
+        let titles = [line.0.clone() for line in before.lines if !line.0.is_empty()]
+        for i in 0..titles.len() { assert !titles.slice(0, i).contains(titles[i]) }
+        p.more = 2
+        let after = p.view(cols, rows)
+        assert after.from == before.from && after.lines == before.lines
+        p.step(after, 1, true)
+        assert p.at == if after.news.is_empty() { 0 } else { p.matches.len() }
+        // Only the offer takes a click. The rest of its line is for typing.
+        let d = after.dialog
+        assert p.hit(after, d.x() + 2, d.y()) is .None && p.hit(after, d.x() + d.inner - 1, d.y()).is_some() == !after.news.is_empty()
+        p.step(after, 1, false)
+        p.at = 0
+        p.more = 0
+        // The selection is in sight wherever it goes, and a click on its row finds it.
+        for i in 0..p.matches.len() {
+            p.at = i
+            let v = p.view(cols, rows)
+            let seen = false
+            for y in 0..rows { if p.hit(v, v.dialog.x(), y) == .Some(i) { seen = true } }
+            assert seen
+        }
+    }
+    p.query.insert("scout")
+    p.search()
+    assert p.matches.len() == 1 && p.matches[0].group == "Threads"
 }

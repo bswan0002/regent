@@ -140,7 +140,7 @@ priv fn App.run_slash(mut app: App, name: str) needs { std.sys.Host } fails { st
     app.notice = ""
     let id = app.chat.id.clone()
     match name {
-        "keys" => app.menu = chat_keys()
+        "keys" => app.menu = chat_keys(app.ascii)
         // Closing them comes back here, not to a palette nobody opened.
         "settings" => { app.open_settings(0); app.menu.target = "chat" }
         "attach" => { app.visit(id); let _ = app.command(["attach",id.clone()])? }

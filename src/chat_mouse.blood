@@ -77,19 +77,21 @@ pub fn App.chat_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs 
     app.chat.select.end = at
 }
 
-pub fn chat_keys() -> Panel {
-    Panel { kind: "help", title: "Chat keys", lines: [
-        "Esc   Back   Ctrl+P   Commands and Threads",
-        "PgUp PgDn   Wheel   Scroll   Ctrl+L Ctrl+End   Latest",
-        "Enter   Send    Ctrl+J Alt+Enter   New line",
-        "Tab   Next question, approval or Message, otherwise indent",
-        "y Y d   Allow once / for session / deny   Enter confirm   Esc cancel",
-        "Ctrl+Z Ctrl+Y   Undo / redo   Shift+arrows   Select text",
-        "Ctrl+A Ctrl+E   Start / end    Ctrl+U Ctrl+K   Cut to start / end",
-        "Ctrl+G   Copy selection    Ctrl+T   Toggle mouse",
-        "Ctrl+R   Retry failed Messages or reconnect   Up   Edit last failure",
-        "@   Mention a skill or file    /   Commands    Tab   Complete"
-    ] }
+pub fn chat_keys(ascii: bool) -> Panel {
+    let out: Vec<HelpKey> = []
+    help_group(mut out, "Read", ascii, [
+        ("Pg↑↓", "scroll, or the wheel"), ("Ctrl+L", "latest, or Ctrl+End"), ("Ctrl+R", "retry failed Messages, or reconnect"),
+        ("Ctrl+T", "let the terminal select text"), ("Ctrl+P", "find a Thread or command"), ("Esc", "back")])
+    help_group(mut out, "Write", ascii, [
+        ("Enter", "send"), ("Ctrl+J", "new line, or Alt+Enter"), ("Up", "edit the last failure"),
+        ("@", "mention a skill or file"), ("/", "commands"), ("Tab", "complete, or indent")])
+    help_group(mut out, "Answer", ascii, [
+        ("Tab", "next question, approval or Message"), ("y  Y", "allow once / for the session"), ("d", "deny"),
+        ("Enter", "confirm"), ("Esc", "cancel")])
+    help_group(mut out, "Edit", ascii, [
+        ("Ctrl+Z", "undo, Ctrl+Y redo"), ("Shift+arrows", "select"), ("Ctrl+G", "copy the selection"),
+        ("Ctrl+A", "start, Ctrl+E end"), ("Ctrl+U", "cut to start, Ctrl+K to end")])
+    Panel { kind: "help", title: "Chat keys", keys: out }
 }
 
 test "chat selection is directional and counts whole graphemes" {

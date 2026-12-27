@@ -1,0 +1,158 @@
+namespace regent
+
+/// A line of help: a group, the keys it is about, and what they do.
+pub struct HelpKey {
+    pub group: str
+    pub keys: str
+    pub text: str
+    pub color: u8 = ACCENT
+}
+
+/// Lines of `keys  what they do`, under the title of their group.
+pub fn help_group(mut out: Vec<HelpKey>, group: str, ascii: bool, lines: [(str, str)]) {
+    for (keys, text) in lines {
+        let spelt = if ascii { keys.replace("Pg↑↓", "PgUp/Dn").replace("↑↓", "up/down").replace("←→", "left/right") } else { keys.clone() }
+        out.push(HelpKey { group: group.clone(), keys: spelt, text: text.clone() })
+    }
+}
+
+pub fn help_panel(ascii: bool) -> Panel {
+    let out: Vec<HelpKey> = []
+    help_group(mut out, "Move", ascii, [
+        ("↑↓ jk", "previous / next row"), ("←→ hl", "fold / unfold / parent"), ("Space", "fold or unfold"),
+        ("n  N", "next / previous to act on"), ("g  G", "first / last row"),
+        ("Pg↑↓", "scroll, or the wheel"), ("Home", "scroll to top, End last")])
+    help_group(mut out, "Act on the selected Thread", ascii, [
+        ("Enter", "open, in Chat by default"), ("o", "attach or focus its TUI"), ("C", "Chat here, Esc to return"),
+        ("c", "cancel its oldest wait"), ("m", "menu, or right-click a row"), ("X", "archive, once you confirm"),
+        ("M", "move it, or drag its row")])
+    help_group(mut out, "Inbox", ascii, [
+        ("i Tab", "Fleet / Inbox"), ("y  Y", "allow once / this session"), ("d", "deny, with a reason"),
+        ("r", "reply, or answer"), ("x", "mark a Message read"), ("b", "reset the wake budget"), ("a", "show read Messages")])
+    help_group(mut out, "View", ascii, [
+        ("Ctrl+P", "find a Thread or command"), ("p", "one project / all"), ("a", "show archived Threads"),
+        ("R", "refresh pull requests"), ("r", "retry a lost connection"), ("?", "this help"), ("q Esc", "quit")])
+    let legend = [("working", "working"), ("waiting", "waiting"), ("idle", "idle"), ("cut-off", "cut off"), ("approval", "needs approval")]
+    for (state, text) in legend { out.push(HelpKey { group: "Legend", keys: state_mark(state, ascii), text: text.clone(), color: state_color(state) }) }
+    if attached_mark("attached", ascii) is .Some(part) { out.push(HelpKey { group: "Legend", keys: part.text.clone(), text: "attached", color: part.color }) }
+    out.push(HelpKey { group: "Legend", keys: "!2", text: "open items in your Inbox", color: WARN })
+    out.push(HelpKey { group: "Legend", keys: new_mark(ascii), text: "new to you" })
+    for state in ["open", "draft", "merged", "closed"] {
+        let badge = pull_badge(Pull { state: state.clone() }, ascii)
+        out.push(HelpKey { group: "Pull requests", keys: badge[0].text.trim(), text: state.clone(), color: badge[0].color })
+    }
+    Panel { kind: "help", title: "Fleet keys", keys: out }
+}
+
+/// Each group as lines of at most `width` columns, its title first.
+priv fn sections(keys: [HelpKey], width: u64) -> Vec<Vec<Vec<Part>>> {
+    let out: Vec<Vec<Vec<Part>>> = []
+    for i in 0..keys.len() {
+        let group = keys[i].group
+        if i > 0 && keys[i - 1].group == group { continue }
+        let mine = [k.clone() for k in keys if k.group == group]
+        let edge = 0u64
+        for k in mine { edge = std.num.max(edge, text_cols(k.keys) + 2) }
+        edge = std.num.min(edge, width / 2)
+        let lines: Vec<Vec<Part>> = [fitted([strong(group, TEXT)], width)]
+        for k in mine {
+            let words = wrapped(k.text, offset(width, edge))
+            for n in 0..words.len() {
+                let lead = if n == 0 { k.keys.clone() } else { "" }
+                lines.push([strong(ui.tokens.fit("$lead${" ".repeat(offset(edge, text_cols(lead)))}", edge, .Right), k.color), ink(words[n], TEXT)])
+            }
+        }
+        out.push(lines)
+    }
+    out
+}
+
+/// The groups in order, in at most `n` columns that are as short as they can be.
+priv fn columned(groups: Vec<Vec<Vec<Part>>>, n: u64) -> Vec<Vec<Vec<Part>>> {
+    let limit = 1u64
+    loop {
+        let out: Vec<Vec<Vec<Part>>> = []
+        let tall = false
+        for group in groups {
+            let last = offset(out.len(), 1)
+            if group.len() > limit { tall = true }
+            if out.is_empty() || out[last].len() + 1 + group.len() > limit { out.push(group.clone()); continue }
+            out[last].push([])
+            for line in group { out[last].push(line.clone()) }
+        }
+        if !tall && out.len() <= n { return out }
+        limit += 1
+    }
+}
+
+/// Side by side in as few columns as show it all in `room` rows, or as many as fit in `width`.
+pub fn help_text(keys: [HelpKey], width: u64, room: u64) -> Vec<Vec<Part>> {
+    let best = columned(sections(keys, width), 1)
+    let whole = sections(keys, 1000)
+    for n in 2..=std.num.max(2u64, whole.len()) {
+        if best.len() == 1 && best[0].len() <= room { break }
+        if best.len() > 1 && !(best.any { column => column.len() > room }) { break }
+        let next = columned(whole, n)
+        let wide = offset(next.len(), 1) * 3
+        for column in next { wide += widest(column) }
+        if wide <= width { best = next }
+    }
+    let out: Vec<Vec<Part>> = []
+    let height = 0u64
+    for column in best { height = std.num.max(height, column.len()) }
+    for row in 0..height {
+        let line: Vec<Part> = []
+        for i in 0..best.len() {
+            let here: Vec<Part> = if row < best[i].len() { best[i][row].clone() } else { [] }
+            let pad = if i + 1 == best.len() { 0 } else { widest(best[i]) + 3 - cols(here) }
+            line = together(line, here)
+            line.push(ink(" ".repeat(pad), TEXT))
+        }
+        out.push(line)
+    }
+    out
+}
+
+priv fn widest(lines: Vec<Vec<Part>>) -> u64 {
+    let n = 0u64
+    for line in lines { n = std.num.max(n, cols(line)) }
+    n
+}
+
+/// Help takes the place of the list and what is beside it. Its first row, and its rows of text.
+pub fn App.help_area(app: App) -> (u64, u64) {
+    let chat = !app.chat.id.is_empty()
+    let top = if chat { 1 } else { app.list_top() }
+    (top, std.num.max(1u64, offset(app.lines, top + if !chat && app.ruled() { 4 } else { 3 })))
+}
+
+pub fn App.help_lines(app: App) -> Vec<Vec<Part>> { help_text(app.menu.keys, std.num.max(1u64, offset(app.width, 6)), app.help_area().1) }
+
+pub fn App.draw_help(app: App, mut u: terminal.Screen) {
+    let lines = app.help_lines()
+    let (top, room) = app.help_area()
+    for y in top..app.lines { paint(mut u, y, "", TEXT, false) }
+    if app.chat.id.is_empty() && app.ruled() { rule(mut u, 1, 0, true, app.ascii); rule(mut u, app.lines - 2, 0, false, app.ascii) }
+    let shown = std.num.min(lines.len(), room)
+    // A resize can leave the first line past the last one that can be first.
+    let first = std.num.min(app.menu.top, lines.len() - shown)
+    let width = std.num.min(app.width, std.num.max(widest(lines), text_cols(app.menu.title) + 4) + 4)
+    let left = (app.width - width) / 2
+    boxed(mut u, left, top, width, shown + 2, app.menu.title, app.ascii)
+    for i in 0..shown { let _ = put_line(mut u, left + 2, top + 1 + i, left + width - 1, lines[first + i]) }
+    let keys: Vec<Hint> = [hint("Esc", "close help", 0)]
+    if lines.len() > room { keys.push(hint(if app.ascii { "up/down" } else { "↑↓" }, "read the rest", 0)) }
+    app.draw_keys(mut u, keys)
+}
+
+test "help shows every key in as few columns as fit" {
+    let keys = help_panel(false).keys
+    for (width, room) in [(74u64, 18u64), (172, 11), (46, 12), (10, 4), (1, 1)] {
+        let lines = help_text(keys, width, room)
+        let text = std.text.join([std.text.join([p.text.clone() for p in line], "") for line in lines], "\n")
+        for line in lines { assert cols(line) <= width }
+        if width >= 46 { for k in keys { assert text.contains(k.text) } }
+        // A shallow, wide screen shows every key at once. Only the legend's end scrolls.
+        if width == 172 { for k in keys { if k.group != "Pull requests" { assert std.text.join(text.split("\n").slice(0, room), "").contains(k.text) } } }
+    }
+}
