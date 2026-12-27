@@ -227,7 +227,7 @@ pub fn App.draw_settings(app: App, mut u: terminal.Screen) {
         let lines = shorten(wrapped(note, d.inner), std.num.max(1u64, offset(last, from + 1)), d.inner)
         for i in 0..lines.len() { d.line(mut u, from + i, [ink(lines[i], color)], []) }
     }
-    if last >= 3 { d.line(mut u, last, fit_hints([hint("Enter", "next", 2), hint(if app.ascii { "left/right" } else { "←→" }, "change", 1), hint("esc", "back", 0)], d.inner), []) }
+    if last >= 3 { d.line(mut u, last, fit_hints([hint("Enter", "next", 2), hint(if app.ascii { "left/right" } else { "←→" }, "change", 1), hint("Esc", "back", 0)], d.inner), []) }
 }
 
 test "TOML preferences retain syntax and refuse conflicting writes" {

@@ -328,10 +328,10 @@ pub fn App.draw_palette(app: App, mut u: terminal.Screen) {
         if at == p.at { d.choose(mut u, row, true) } else if over == .Some(at) { d.choose(mut u, row, false) }
     }
     if v.footer is .Some(row) {
-        let keys: Vec<Hint> = [hint(if app.ascii { "enter" } else { "⏎" }, "open", 2)]
-        if !p.scope.is_empty() { keys.push(hint("tab", if p.all { p.scope } else { "all projects" }, 0)) }
+        let keys: Vec<Hint> = [hint("Enter", "open", 2)]
+        if !p.scope.is_empty() { keys.push(hint("Tab", if p.all { p.scope } else { "all projects" }, 0)) }
         keys.push(hint(">", "commands", 3))
-        keys.push(hint("esc", "close", 1))
+        keys.push(hint("Esc", "close", 1))
         let foot = if app.notice.is_empty() { fit_hints(keys, d.inner) } else { fitted([ink(app.notice, WARN)], d.inner) }
         if v.news != .Some(row) || !app.notice.is_empty() { d.line(mut u, row, foot, []) }
     }

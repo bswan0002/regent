@@ -44,7 +44,8 @@ pub fn App.draw_keys(app: App, mut u: terminal.Screen, keys: [Hint]) {
 priv fn App.draw_archive(app: App, mut u: terminal.Screen) {
     let y = offset(app.lines, 2)
     paint(mut u, y, "", TEXT, false)
-    let _ = put_line(mut u, 1, y, app.width, fitted([strong("? ", WARN), ink(app.menu.title, TEXT)], offset(app.width, 2)))
+    if app.ruled() { rule(mut u, y, if app.pane() > 0 { app.list_width() } else { 0 }, false, app.ascii) }
+    let _ = put_line(mut u, 1, y, app.width, fitted([strong(" ? ", WARN), ink("${app.menu.title} ", TEXT)], offset(app.width, 2)))
     app.draw_keys(mut u, [hint("y", "archive", 0), hint("n", "keep it", 0)])
 }
 
@@ -100,8 +101,8 @@ priv fn App.draw_menu_box(app: App, mut u: terminal.Screen, b: MenuBox, items: V
 priv fn App.draw_menu(app: App, mut u: terminal.Screen) {
     let p = app.menu
     let (main, sub) = p.boxes(app.width, app.lines)
-    app.draw_keys(mut u, if sub.is_some() { [hint("⏎", "choose", 0), hint("←", "back", 1), hint("Esc", "close", 0)] }
-        else { [hint("⏎", "choose", 0), hint("→", "open in", 2), hint("Esc", "close", 0)] })
+    app.draw_keys(mut u, if sub.is_some() { [hint("Enter", "choose", 0), hint("h", "back", 1), hint("Esc", "close", 0)] }
+        else { [hint("Enter", "choose", 0), hint("l", "open in", 2), hint("Esc", "close", 0)] })
     app.draw_menu_box(mut u, main, p.lines, p.at)
     if sub is .Some(b) { app.draw_menu_box(mut u, b, p.sub, p.sub_at) }
 }
