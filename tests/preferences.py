@@ -3,7 +3,6 @@ import json
 import os
 import stat
 import sys
-import time
 from scratch import config, home, read, run, until
 from terminal import Tui
 
@@ -81,7 +80,7 @@ with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor
     t.resize(80,2)
     t.expect("Regent")
     t.click(30,0)
-    time.sleep(.4)  # nothing shows that the click was read at this size
+    t.settle()
     t.resize(104,30)
     t.expect("Shortcut hints")
     t.click(*t.at("Shortcut hints"))

@@ -159,6 +159,11 @@ class Tui:
         self.send(keys)
         self.check(lambda t: not t.box())
 
+    def settle(self):
+        """Wait until the client has read its input, before a resize gives that another meaning."""
+        waiting = lambda: struct.unpack("i", fcntl.ioctl(self.slave, termios.FIONREAD, b"\0"*4))[0]
+        self.check(lambda t: not waiting())
+
     def mouse(self, x, y, button=0, release=False):
         self.send(f"\x1b[<{button};{x+1};{y+1}{'m' if release else 'M'}")
 
