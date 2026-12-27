@@ -75,29 +75,34 @@ pub fn App.focus(mut app: App, key: str) {
     }
 }
 
-pub fn App.command(mut app: App, words: [str]) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+pub fn App.command(mut app: App, words: [str]) -> bool needs { std.sys.Host } fails { std.os.Errno } { app.ask(words)?.code == 0 }
+
+/// As `command`, for a caller that needs the answer.
+pub fn App.ask(mut app: App, words: [str]) -> Response needs { std.sys.Host } fails { std.os.Errno } {
     let call = app.call.clone()
     call.id = new_session("claude")?
     call.words = words.to_vec()
-    app.submit(call)?
+    app.answer(call)?
 }
 
-pub fn App.submit(mut app: App, c: Call) -> bool needs { std.sys.Host } fails { std.os.Errno } {
+pub fn App.submit(mut app: App, c: Call) -> bool needs { std.sys.Host } fails { std.os.Errno } { app.answer(c)?.code == 0 }
+
+/// What the daemon says to a call, which the notice then tells.
+priv fn App.answer(mut app: App, c: Call) -> Response needs { std.sys.Host } fails { std.os.Errno } {
     let r = exchange(app.home, c, 1200) catch {
         std.sys.IoError { .. } => {
             app.offline = true
-            app.notice = "Connection lost. Check the result after reconnecting."
-            return false
+            problem("Connection lost. Check the result after reconnecting.")
         }
     }
-    if r.code != 0 { app.notice = r.error; return false }
+    if r.code != 0 { app.notice = r.error.clone(); return r }
     if !r.work.is_empty() || r.again {
         let next = c.clone()
         if r.again { next.repeat(r)? }
         app.pending.push(next)
         app.notice = "Working on ${c.words[0]}…"
     } else if c.words[0] != "seen" && c.words[0] != "read" { app.notice = clip(r.output, 256) }
-    true
+    r
 }
 
 pub fn App.refresh(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {

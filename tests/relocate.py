@@ -1,5 +1,5 @@
 """Two terminal clients and the CLI share one tree. Each uses stable ids."""
-from scratch import home, read, run, until
+from scratch import home, read, relay, run, until
 from terminal import Tui
 
 for project in ["team", "other"]:
@@ -149,3 +149,28 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     left.expect("second")
     parent("first","second")
     assert read("show",outside)["parent"] == ""
+
+# Another client moves a Thread after the last frame and before the archive reaches the daemon.
+top = read("new","top","--project","team","-H","none")["id"]
+below = read("new","below","--project","team","-H","none","--parent",top)["id"]
+seen = []
+
+
+def move_first(words):
+    if words[0] == "archive":
+        if not seen:
+            run("set",ids["third"],"--parent",top)
+        seen.append(words)
+
+
+with relay(move_first) as through, Tui("--project","team","--ascii",REGENT_HOME=through) as t:
+    t.expect("more0")
+    t.send("G")
+    t.check(lambda t: any(line.startswith("> ` . below") for line in t.lines))
+    t.send("kX","Archive top and the Thread below it?")
+    t.send("y","Archive top and the 2 Threads below it?")
+    assert not any(read("show",id)["archived"] for id in [top,below,ids["third"]])
+    t.send("y")
+    until(lambda: all(read("show",id)["archived"] for id in [top,below,ids["third"]]))
+    t.check(lambda t: "Archive top" not in t.text)
+    assert len(seen) == 2

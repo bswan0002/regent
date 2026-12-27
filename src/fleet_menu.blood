@@ -121,10 +121,26 @@ pub fn App.menu_for(mut app: App, id: str) {
     app.menu = Panel { kind: "actions", target: id.clone(), lines, x: 3, y }
 }
 
-pub fn App.ask_archive(mut app: App, id: str) {
+pub fn App.ask_archive(mut app: App, id: str) { app.propose_archive(id, app.frame.descendants(id)) }
+
+/// The question keeps the Threads that it names, so that `y` archives those or none.
+priv fn App.propose_archive(mut app: App, id: str, below: Vec<str>) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread not found"; return }
     if t.state == "archived" { app.notice = "Already archived"; return }
-    app.menu = Panel { kind: "archive", title: t.name.clone(), target: t.id.clone(), lines: app.frame.descendants(t.id) }
+    app.menu = Panel { kind: "archive", title: t.name.clone(), target: t.id.clone(), lines: below.clone() }
+}
+
+priv fn App.archive(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
+    let asked = std.mem.replace(mut app.menu, Panel {})
+    let id = asked.target.clone()
+    // The question named it, so another name is another question.
+    if app.frame.name(id) != asked.title { app.ask_archive(id); return }
+    asked.lines.push(id.clone())
+    let r = app.ask(["archive", id.clone(), "--expect=${std.text.join(asked.lines, ",")}"])?
+    if r.format != STALE { return }
+    let now = std.json.decode<Vec<str>>(r.output) catch { std.json.Bad { .. } => return }
+    app.notice = ""
+    app.propose_archive(id, [other.clone() for other in now if other != id])
 }
 
 /// Short of room, how many Threads go is said in fewer words, and the name is cut before that.
@@ -170,16 +186,10 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
         app.menu.top = moved(code, app.menu.top, offset(app.help_lines().len(), room) + 1, room)
         return
     }
-    if kind == "archive" && code == 'y' && app.menu.shown { app.refresh()? }
     if app.offline { return }
     if app.frame.thread(id) is .None { app.menu = Panel {}; app.notice = "That Thread is no longer available"; return }
     if kind == "archive" {
-        if code == 'y' && app.menu.shown {
-            // The answer is to the question that was read. When other Threads would go, ask again.
-            if app.frame.name(id) != app.menu.title || app.frame.descendants(id) != app.menu.lines { app.ask_archive(id); return }
-            app.menu = Panel {}
-            let _ = app.command(["archive", id])?
-        }
+        if code == 'y' && app.menu.shown { app.archive()? }
         return
     }
     let right = code == terminal.KEY_RIGHT || code == 'l'

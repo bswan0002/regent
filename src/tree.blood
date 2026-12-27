@@ -1,5 +1,8 @@
 namespace regent
 
+/// The format of an answer that refuses a confirmed archive. Its output is the ids to confirm instead.
+pub const STALE: str = "stale"
+
 /// Names may be reused. Edges and promised deliveries always refer to immutable ids.
 pub fn Fleet.subtree(f: Fleet, root: str) -> Vec<str> {
     let ids: Vec<str> = [root.clone()]
@@ -12,6 +15,18 @@ pub fn Fleet.subtree(f: Fleet, root: str) -> Vec<str> {
         at += 1
     }
     ids
+}
+
+/// None while the Threads that an archive takes are those that a person confirmed. Otherwise the
+/// refusal, with the ones to confirm instead. A command that an agent waits on is not among them, as
+/// the Fleet has no row for it. On a retry, a hook may have archived some while their TUIs closed.
+priv fn Fleet.stale(f: Fleet, root: str, confirmed: str, retry: bool) -> Option<Response> {
+    let asked = [id.clone() for id in confirmed.split(",") if !(retry && f.agents.get_view(id) is .Some(a) && a.archived)]
+    let now = [id.clone() for id in f.subtree(root) if !(f.agents.get_view(id) is .Some(a) && a.once)]
+    asked.sort()
+    now.sort()
+    if asked == now { return .None }
+    .Some(Response { code: 1, format: STALE, output: std.json.encode(now), error: "Nothing was archived: the Threads that would go have changed" })
 }
 
 pub fn Fleet.siblings(f: Fleet, project: str, parent: str) -> Vec<str> {
@@ -141,7 +156,8 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
         "stop" => parse_args(w, ["--json", "--reason="])?
         "rename" => parse_args(w, ["--json"])?
         // --retry is what the daemon tells a client to add once it has asked TUIs to close.
-        _ => parse_args(w, ["--json", "--force", "--if-idle", "--retry"])?
+        // --expect is the TUI's: the ids that a person confirmed, with commas between them.
+        _ => parse_args(w, ["--json", "--force", "--if-idle", "--retry", "--expect="])?
     }
     if !args.after.is_empty() { fail Fault { text: "unexpected arguments after --" } }
     if args.rest.len() != (if cmd == "rename" { 2 } else { 1 }) { fail Fault { text: "expected a thread${if cmd == "rename" { " and new name" } else { "" }}" } }
@@ -162,6 +178,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
     let archiving = cmd == "archive" || cmd == "rm"
     let idle = args.has("--if-idle") || (cmd == "rm" && !force)
     let restoring = f.jobs.get_view(a.barrier) is .Some(job) && job.op == "restore"
+    if archiving && !a.archived && args.get("--expect") is .Some(confirmed) && f.stale(a.id, confirmed, args.has("--retry")) is .Some(refusal) { return refusal }
     if archiving && a.archived && !restoring {
         // A hook's archive may run twice, and one may archive a Thread whose TUI this archive closed.
         if !idle && !args.has("--retry") { fail Fault { text: "${a.name} (${a.id}) is already archived" } }
@@ -228,6 +245,7 @@ pub fn tree_command(home: str, mut f: Fleet, scope: str, actor: str, cmd: str, w
             // By id, as the name is free once a hook has archived the Thread.
             let words: Vec<str> = [cmd.clone(), a.id.clone(), "--retry"]
             for flag in ["--json", "--force", "--if-idle"] { if args.has(flag) { words.push(flag.clone()) } }
+            if args.get("--expect") is .Some(confirmed) { words.push("--expect=$confirmed") }
             return Response { again: true, output: std.json.encode(words) }
         }
         tree.reverse()
