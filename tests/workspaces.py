@@ -463,10 +463,9 @@ def slashes():
     gone(a, before)
 
     # A role's command puts the name in a path, and git makes a directory for each part.
-    (home / "roles").mkdir(exist_ok=True)
-    (home / "roles/tree.md").write_text("""---
-workspace: git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME" && echo "../tree.$REGENT_NAME"
----
+    (config / "roles").mkdir(exist_ok=True)
+    (config / "roles/tree.toml").write_text("""
+workspace = 'git worktree add -q "../tree.$REGENT_NAME" -b "$REGENT_NAME" && echo "../tree.$REGENT_NAME"'
 """)
     run("new", "lead", "-H", "none", cwd=root)
     def role(thread, **opts):
