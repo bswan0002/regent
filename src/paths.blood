@@ -1,0 +1,224 @@
+namespace regent
+
+/// The files and directories that Chat's @ picker offers. Git lists them, so
+/// its ignore rules apply. A typed prefix that names a directory is searched
+/// on its own, even an ignored one.
+priv const PATHS_SHOWN: u64 = 20
+priv const PATHS_WALKED: u64 = 100000
+
+/// Not `git_in`, which trims: a name can start or end with a space. Nor
+/// `run_status`, whose deadline puts git in a group of its own: ending a
+/// search ends this process's group, and its git with it.
+priv fn path_git(dir: str, args: [str]) -> std.sys.Output needs { std.sys.Process, std.sys.Env } fails { Fault } {
+    let cmd = captured(["git", "-C", dir.clone()])
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.env = .Some(clean_env())
+    cmd.timeout_ns = 15_000_000_000
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true }
+    try { std.sys.IoChild.close(std.sys.spawn_io(cmd, options)?)? } catch {
+        std.sys.IoError { kind, .. } => fail Fault { text: "git in $dir: $kind" }
+    }
+}
+
+priv fn git_files(dir: str) -> Vec<str> needs { std.sys.Process, std.sys.Env } fails { Fault } {
+    let out = path_git(dir, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])?
+    if !(out.status is .Code(0)) { fail Fault { text: "git ls-files in $dir: ${clip(out.stderr.trim(), 600)}" } }
+    let names = out.stdout.split("\0")
+    names.retain { name => !name.is_empty() }
+    names
+}
+
+/// A directory that git does not list: an ignored one, or one outside any
+/// repository. The limit cuts the deepest files. A repository inside keeps
+/// its own rules, and links are not followed.
+priv fn walk_paths(root: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    let queue: Vec<str> = [""]
+    let at = 0u64
+    while at < queue.len() && files.len() < PATHS_WALKED {
+        let dir = queue[at].clone()
+        at += 1
+        let entries = std.sys.Fs.list("$root/$dir") catch {
+            // A directory the user cannot read hides only itself.
+            std.sys.IoError { kind, path } => {
+                if dir.is_empty() { fail std.sys.IoError { kind, path } }
+                continue
+            }
+        }
+        if !dir.is_empty() && entries.any({ e => e.name == ".git" }) {
+            if (try git_files("$root/$dir")) is .Ok(nested) {
+                for file in nested { files.push("$dir$file") }
+                continue
+            }
+        }
+        for e in entries {
+            if e.name == ".git" { continue }
+            if e.kind is .Dir { queue.push("$dir${e.name}/") } else { files.push("$dir${e.name}") }
+        }
+    }
+    files
+}
+
+/// Paths relative to `dir`, each after the directories that hold it.
+priv fn path_listing(dir: str) -> Set<str> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Fault, std.sys.IoError } {
+    // 0: ignored. 1: not ignored. 128: not a repository.
+    let files = if path_git(dir, ["check-ignore", "-q", "."])?.status is .Code(1) { git_files(dir)? } else { walk_paths(dir)? }
+    let paths: Set<str> = Set.new()
+    for file in files {
+        if !writable_name(file) { continue }
+        for i in 0..file.len() {
+            if file.byte(i) == '/' { let _ = paths.insert_str_view(file[0..i+1]) }
+        }
+        let _ = paths.insert_str_view(file)
+    }
+    paths
+}
+
+/// Each lower-case Latin letter, then its accented forms: every one that
+/// Unicode decomposes to that letter and marks from U+0300 to U+036F.
+priv const ACCENTS: str = """
+aàáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ bḃḅḇ cçćĉċčḉ dďḋḍḏḑḓ
+eèéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ fḟ gĝğġģǧǵḡ hĥȟḣḥḧḩḫẖ
+iìíîïĩīĭįǐȉȋḭḯỉị jĵǰ kķǩḱḳḵ lĺļľḷḹḻḽ
+mḿṁṃ nñńņňǹṅṇṉṋ oòóôõöōŏőơǒǫǭȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ pṕṗ
+rŕŗřȑȓṙṛṝṟ sśŝşšșṡṣṥṧṩ tţťțṫṭṯṱẗ uùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự
+vṽṿ wŵẁẃẅẇẉẘ xẋẍ yýÿŷȳẏẙỳỵỷỹ
+zźżžẑẓẕ æǣǽ øǿ ſẛ
+ʒǯ
+"""
+
+priv fn accents() -> Map<u32, u32> {
+    let bases: Map<u32, u32> = Map.new()
+    for row in ACCENTS.replace("\n", " ").split(" ") {
+        if row.is_empty() { continue }
+        let base: u32 = std.text.decode_char(row, 0).c
+        for c in row.chars() {
+            let accented: u32 = c
+            if accented != base { bases.insert(accented, base) }
+        }
+    }
+    bases
+}
+
+/// What to match on: `cafe` finds `café`, whether its name holds one
+/// character for the last letter or two. Case does not matter here.
+priv fn unaccented(text: str, bases: Map<u32, u32>) -> str {
+    if !(std.bytes.of_str(text).any { b => b >= 128 }) { return text.clone() }
+    let plain = ""
+    for c in text.chars() {
+        if c >= 0x300 && c <= 0x36f { continue }
+        let small: u32 = std.text.lower_char(c)
+        std.text.push_char(mut plain, std.text.Char(bases.lookup(small) ?? small))
+    }
+    plain
+}
+
+priv struct PathHit {
+    path: str
+    score: i64
+}
+
+/// Every word has to match. Not `rank_lines`, whose query syntax would read
+/// `!`, `^`, `$` and `'` in a file's name as operators.
+priv fn rank_paths(paths: [str], query: str) -> Vec<str> {
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let bases = accents()
+    let words = unaccented(query, bases).split(" ")
+    words.retain { word => !word.is_empty() }
+    let hits: Vec<PathHit> = []
+    for path in paths {
+        let score = 0i64
+        let plain = unaccented(path, bases)
+        let all = for word in words {
+            let .Some(n) = matcher.score_only(word, plain) else { break false }
+            score += n
+        } else { true }
+        if all { hits.push(PathHit { path: path.clone(), score }) }
+    }
+    hits.sort_by { a, b =>
+        if a.score != b.score { b.score.cmp(a.score) }
+        else if a.path.len() != b.path.len() { a.path.len().cmp(b.path.len()) }
+        else { a.path.cmp(b.path) }
+    }
+    [hit.path.clone() for hit in hits]
+}
+
+/// Before anything is typed: what the directory holds, its own directories
+/// before its files, then everything deeper.
+priv fn first_paths(paths: [str]) -> Vec<str> {
+    let dirs: Vec<str> = []
+    let files: Vec<str> = []
+    let deeper: Vec<str> = []
+    for path in paths {
+        let slash = path.find("/") ?? path.len()
+        if slash == path.len() { files.push(path.clone()) }
+        else if slash == path.len()-1 { dirs.push(path.clone()) }
+        else { deeper.push(path.clone()) }
+    }
+    dirs.sort_by { a, b => by_name(a, b) }
+    files.sort_by { a, b => by_name(a, b) }
+    dirs.append_move(move files)
+    dirs.append_move(move deeper)
+    dirs
+}
+
+priv fn by_name(a: str, b: str) -> Ordering {
+    let order = a.lower().cmp(b.lower())
+    if order is .Equal { b.cmp(a) } else { order }
+}
+
+priv enum PathPlace {
+    Missing
+    Outside
+    File
+    Directory(str)
+}
+
+/// Where a path leads with its links followed. Git's own files are outside,
+/// in any case: a Mac opens `.GIT` too.
+priv fn path_place(root: str, path: str) -> PathPlace needs { std.sys.Fs } {
+    let full = std.path.join(root, path)
+    let real = std.sys.Fs.resolve(full) catch { std.sys.IoError { .. } => return .Missing }
+    let stat = std.sys.Fs.stat(real) catch { std.sys.IoError { .. } => return .Missing }
+    if stat.kind is .Symlink { return .Missing }
+    if root != "/" && !beneath(real, root) { return .Outside }
+    let inner = if real == root { "" } else { real[root.len()..].lower() }
+    if inner.split("/").contains(".git") { return .Outside }
+    if stat.kind is .Dir { .Directory(real) } else { .File }
+}
+
+/// At most 20 paths below `dir`, best first. A directory ends in a slash.
+pub fn discover_paths(dir: str, query: str) -> Vec<Mention> needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Fault, std.sys.IoError } {
+    let root = directory(dir)?
+    let typed = query.clone()
+    while typed.starts_with("./") {
+        typed = typed[2..].clone()
+        while typed.starts_with("/") { typed = typed[1..].clone() }
+    }
+    let cut = typed.len()
+    while cut > 0 && typed.byte(cut-1) != '/' { cut -= 1 }
+    let prefix = typed[0..cut].clone()
+    if typed.starts_with("/") || prefix.split("/").contains("..") { return [] }
+    let base = root.clone()
+    match path_place(root, prefix) {
+        .Outside => { return [] }
+        .Directory(real) => { base = real }
+        // Only part of what to match.
+        _ => { prefix = "" }
+    }
+    let word = typed[prefix.len()..].clone()
+    let paths = path_listing(base)?
+    let found: Vec<Mention> = []
+    for path in if word.trim().is_empty() { first_paths(paths.items_view()) } else { rank_paths(paths.items_view(), word) } {
+        if found.len() == PATHS_SHOWN { break }
+        // Git can name a file that is gone, and a submodule or a link to a
+        // directory as a file.
+        let plain = "$prefix${if path.ends_with("/") { path[0..path.len()-1] } else { path[0..] }}"
+        match path_place(root, plain) {
+            .File => found.push(Mention { kind: "file", target: plain })
+            .Directory(_) => found.push(Mention { kind: "directory", target: "$plain/" })
+            _ => {}
+        }
+    }
+    found
+}

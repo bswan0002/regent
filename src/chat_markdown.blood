@@ -1,0 +1,212 @@
+namespace regent
+
+/// The text alone defines selection, wrapping and clipboard content.
+/// Styles and checked links refer to byte ranges within it.
+pub struct InkSpan {
+    pub start: u64
+    pub end: u64
+    pub role: str
+    pub url: str = ""
+}
+
+pub struct ChatLine {
+    pub text: str = ""
+    pub key: str = ""
+    pub offset: u64 = 0
+    pub receipt: str = ""
+    pub role: str = ""
+    pub spans: Vec<InkSpan> = []
+}
+
+pub fn wrapped(s: str, width: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in s.split("\n") {
+        let at = 0u64
+        if line.is_empty() { out.push("") }
+        while at < line.len() {
+            let br = ui.tokens.wrap_break(line, at, line.len(), std.num.max(1u64,width))
+            let end = if br.end <= at { grapheme_step(line, at) } else { br.end }
+            out.push(line[at..end].clone())
+            at = std.num.max(end, br.next)
+        }
+    }
+    out
+}
+
+priv fn ChatLine.rich(mut line: ChatLine, text: str, role: str, url: str) {
+    let start = line.text.len()
+    line.text.push(text)
+    if !role.is_empty() { line.spans.push(InkSpan { start, end: line.text.len(), role: role.clone(), url: url.clone() }) }
+}
+
+pub fn inline_markdown(text: str) -> ChatLine {
+    let line = ChatLine {}
+    let at = 0u64
+    let plain = 0u64
+    while at < text.len() {
+        let b = text.byte(at)
+        let tail: view str = text[at..]
+        let token = if b == 96 { "\u{60}" } else if tail.starts_with("**") { "**" }
+            else if tail.starts_with("__") { "__" } else if b == '*' && !tail.starts_with("* ") { "*" } else { "" }
+        let from = at + token.len()
+        if !token.is_empty() && (try text[from..].find(token)) is .Ok(n) && n > 0 {
+            line.rich(text[plain..at].clone(), "", "")
+            line.rich(text[from..from+n].clone(), if b == 96 { "code" } else if token == "*" { "italic" } else { "bold" }, "")
+            at = from + n + token.len()
+            plain = at
+            continue
+        }
+        if b == '[' && (try tail.find("](")) is .Ok(split) && split > 1 {
+            let url = at + split + 2
+            if (try text[url..].find(")")) is .Ok(n) && text[url..url+n].starts_with("https://") {
+                line.rich(text[plain..at].clone(), "", "")
+                line.rich(text[at+1..at+split].clone(), "link", text[url..url+n].clone())
+                at = url+n+1
+                plain = at
+                continue
+            }
+        }
+        at += std.text.decode_char_bounded(text, at, text.len()).len
+    }
+    line.rich(text[plain..].clone(), "", "")
+    line
+}
+
+priv fn wrap_rich(mut out: Vec<ChatLine>, line: ChatLine, width: u64, prefix: str) {
+    let available = std.num.max(1u64, offset(width,text_cols(prefix)))
+    let start = 0u64
+    if line.text.is_empty() { out.push(ChatLine { text: prefix.clone() }); return }
+    while start < line.text.len() {
+        let br = ui.tokens.wrap_break(line.text, start, line.text.len(), available)
+        let end = if br.end <= start { grapheme_step(line.text, start) } else { br.end }
+        let piece = ChatLine { text: "$prefix${line.text[start..end]}", role: line.role.clone() }
+        for span in line.spans {
+            if span.start >= end || span.end <= start { continue }
+            let left = prefix.len()+offset(span.start,start)
+            let right = prefix.len()+std.num.min(span.end,end)-start
+            piece.spans.push(InkSpan { start: left, end: right, role: span.role.clone(), url: span.url.clone() })
+        }
+        out.push(piece)
+        start = std.num.max(end,br.next)
+    }
+}
+
+priv fn cells_in(line: str) -> Vec<str> {
+    let cells = line.trim().split("|")
+    let from = if cells.len() > 1 && cells[0].is_empty() { 1u64 } else { 0u64 }
+    let end = if cells.len() > from && cells[cells.len()-1].is_empty() { cells.len()-1 } else { cells.len() }
+    [c.trim() for c in cells[from..end]]
+}
+
+priv fn delimiter(text: str) -> bool {
+    let cells = cells_in(text)
+    if cells.len() < 2 || cells.len() > 24 { return false }
+    for cell in cells {
+        let rule = cell.replace(":", "")
+        if rule.len() < 3 || !rule.replace("-", "").is_empty() { return false }
+    }
+    true
+}
+
+priv fn spaces(n: u64) -> str {
+    let out = ""
+    for i in 0..n { out.push(" ") }
+    out
+}
+
+priv fn table_row(mut out: Vec<ChatLine>, headers: [str], cells: [str], width: u64, heading: bool) {
+    let n = headers.len()
+    if n == 0 { return }
+    if width < 11*n-3 {
+        if heading { return }
+        for i in 0..n {
+            let value = if i < cells.len() { cells[i].clone() } else { "" }
+            wrap_rich(mut out, inline_markdown("**${headers[i]}**  $value"), width, "")
+        }
+        out.push(ChatLine {})
+        return
+    }
+    let w = (width - 3*(n-1))/n
+    let cols: Vec<Vec<str>> = []
+    let count = 1u64
+    for i in 0..n {
+        let text = if i < cells.len() { inline_markdown(cells[i]).text } else { "" }
+        let parts = wrapped(text,w)
+        count = std.num.max(count,parts.len())
+        cols.push(parts)
+    }
+    for k in 0..count {
+        let values: Vec<str> = []
+        for i in 0..n {
+            let value = cols[i].get_cloned(k) ?? ""
+            let pad = if i+1 == n { "" } else { spaces(offset(w,text_cols(value))) }
+            values.push("$value$pad")
+        }
+        out.push(ChatLine { text: std.text.join(values," │ "), role: if heading { "heading" } else { "" } })
+    }
+}
+
+pub fn chat_blocks(text: str, width: u64, markdown: bool) -> Vec<ChatLine> {
+    let lines = clean_input(text,true).split("\n")
+    let out: Vec<ChatLine> = []
+    let fence = ""
+    let pos = 0u64
+    while pos < lines.len() {
+        let line = lines[pos].clone()
+        pos += 1
+        if !markdown { wrap_rich(mut out, ChatLine { text: line }, width, ""); continue }
+        if !fence.is_empty() {
+            if line.trim().starts_with(fence) { fence = "" }
+            else { wrap_rich(mut out, ChatLine { text: line, role: "code" }, width, "") }
+            continue
+        }
+        if line.trim().starts_with("~~~") || line.trim().starts_with("\u{60}\u{60}\u{60}") {
+            fence = line.trim()[0..3].clone()
+            continue
+        }
+        if line.contains("|") && pos < lines.len() && delimiter(lines[pos]) {
+            let headers = cells_in(line)
+            if headers.len() == cells_in(lines[pos]).len() {
+                pos += 1
+                table_row(mut out, headers, headers, width, true)
+                while pos < lines.len() && lines[pos].contains("|") {
+                    table_row(mut out, headers, cells_in(lines[pos]), width, false)
+                    pos += 1
+                }
+                continue
+            }
+        }
+        let role = ""
+        let prefix = ""
+        if line.starts_with("#") {
+            let heading = 0u64
+            while heading < line.len() && line.byte(heading) == '#' { heading += 1 }
+            if heading <= 6 && heading < line.len() && line.byte(heading) == ' ' {
+                line = line[heading+1..].clone()
+                role = "heading"
+            }
+        } else if line.starts_with("- ") || line.starts_with("* ") || line.starts_with("+ ") {
+            line = line[2..].clone()
+            prefix = "• "
+        } else if line.starts_with("> ") { prefix = "│ "; line = line[2..].clone(); role = "muted" }
+        let rendered = inline_markdown(line)
+        rendered.role = role
+        wrap_rich(mut out, rendered, std.num.min(94u64,width), prefix)
+    }
+    out
+}
+
+test "chat keeps code and human prompts literal and wraps table cells" {
+    let text = "# Head\n- **hello** [web](https://example.org)\n~~~\n**code**\n~~~"
+    let formatted = chat_blocks(text, 70, true)
+    assert formatted[0].text == "Head" && formatted[0].role == "heading"
+    assert formatted[1].text == "• hello web" && formatted[1].spans.len() == 2
+    assert formatted[2].text == "**code**"
+    assert chat_blocks(text, 70, false)[0].text == "# Head"
+    let table = "| Name | State |\n|---|---|\n| Andy | ready to start |\n| イヌ | done |"
+    let wide = chat_blocks(table, 24, true)
+    let small = chat_blocks(table, 16, true)
+    assert wide[0].text.contains("│") && wide.len() > 3
+    assert small[0].text == "Name  Andy"
+    for row in small { assert text_cols(row.text) <= 16 }
+}

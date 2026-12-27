@@ -66,26 +66,26 @@ regent roles
 ```text
 Roles in project demo:
 
-general (default): The creator's harness, model, effort, and permission mode in its own project, else the project's, in a shared workspace. The default role.
+general (default)
   …
 
 reviewer: Reviews a change and reports problems. Edits nothing.
-  harness          claude                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
-  model            opus                                                                                        global (/Users/you/.config/regent/roles/reviewer.toml)
-  effort           high                                                                                        global (/Users/you/.config/regent/roles/reviewer.toml)
-  permission_mode  manual                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
-  isolation        shared                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
-  instructions     "Review the change you are given. Read the code and run the tests, but don't edit files."…  global (/Users/you/.config/regent/roles/reviewer.toml)
-  layout           (the project's)                                                                             -
+  harness          claude                    global (/Users/you/.config/regent/roles/reviewer.toml)
+  model            opus                      global (/Users/you/.config/regent/roles/reviewer.toml)
+  effort           high                      global (/Users/you/.config/regent/roles/reviewer.toml)
+  permission_mode  manual                    global (/Users/you/.config/regent/roles/reviewer.toml)
+  isolation        shared                    global (/Users/you/.config/regent/roles/reviewer.toml)
+  layout           (the project's)           -
+  instructions     "Review the change you are given. Read the code and run the t"…  global (/Users/you/.config/regent/roles/reviewer.toml)
 ```
 
 Each line shows a field, its value, and the file it came from. A field in parentheses is one the role leaves out.
 
-If the role has a mistake, `regent roles` lists it under **Disabled** with the file, the key, and the problem. Other roles keep working:
+If the role has a mistake, `regent roles` lists it under `Disabled:` with the file, the key, and the problem. Other roles keep working:
 
 ```text
 Disabled:
-  reviewer: /Users/you/.config/regent/roles/reviewer.toml: permission_mode: Expected "manual" | "acceptEdits" | "auto" | "plan" | "dontAsk" | "bypassPermissions"
+  reviewer: /Users/you/.config/regent/roles/reviewer.toml.permission_mode: choose from auto manual acceptEdits plan dontAsk bypassPermissions
 ```
 
 Fix the file and run `regent roles` again. Regent reads role files on every use, so you never restart anything.

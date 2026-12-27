@@ -1,0 +1,280 @@
+namespace regent
+
+/// What the last frame showed of the selected Inbox item. A key that allows a
+/// call, and a seen receipt, must both refer to this and not to newer state.
+pub struct Preview {
+    pub id: str = ""
+    pub action: str = ""
+    pub lines: Vec<str> = []
+    pub whole: bool = false
+    pub legible: bool = false
+}
+
+/// How long the selection has rested on one legible item.
+pub struct Rest {
+    pub id: str = ""
+    pub since: u64 = 0
+    pub tries: u64 = 0
+}
+
+const REST_NS: u64 = 500_000_000
+
+/// The rows under the list. The size depends on the screen alone, so the list
+/// never moves under the selection when a longer item takes its place.
+pub fn strip_rows(lines: u64) -> u64 { if lines < 8 { 0 } else { std.num.max(3u64, lines / 4) } }
+
+/// Spell out what a terminal would hide, reorder or act on.
+pub fn literal(s: str) -> str {
+    let out = ""
+    let at = 0u64
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        let next = at + d.len
+        let c = d.c
+        if c < 32 || (c >= 0x7f && c < 0xa0) || c == 0x61c || c == 0x200e || c == 0x200f ||
+            (c >= 0x2028 && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) {
+            out.push("\\u")
+            for shift in [12u32, 8, 4, 0] { out.push("0123456789abcdef"[((c >> shift) & 15).to_u64()..((c >> shift) & 15).to_u64() + 1]) }
+        } else { out.push(s[at..next]) }
+        at = next
+    }
+    out
+}
+
+/// Codex can name a directory for one command. Otherwise a call runs in the Thread's.
+pub fn call_dir(p: Approval, dir: str) -> str {
+    let named = try { std.json.Cursor.new(std.bytes.of_str(p.detail)).str_or("cwd", "")? } catch { std.json.Bad { .. } => "" }
+    if named.is_empty() { dir.clone() } else { named }
+}
+
+/// The input stays JSON, which reads only one way. A shortened call keeps its
+/// directory in view and can only be decided in Chat.
+pub fn call_preview(p: Approval, dir: str, width: u64, room: u64) -> Preview {
+    let call = wrapped(literal("${p.tool}: ${p.detail}"), width)
+    let place = broken(literal("in ${call_dir(p, dir)}"), width)
+    if width >= 16 && call.len() + place.len() <= room {
+        for line in place { call.push(line.clone()) }
+        return Preview { lines: call, whole: true, legible: true }
+    }
+    let foot = std.num.min(place.len(), if room > 2 { 2u64 } else { offset(room, 1) })
+    let lines = shorten(call, room - foot, width)
+    for line in shorten(place, foot, width) { lines.push(line.clone()) }
+    Preview { lines, legible: width >= 16 && room > 0 }
+}
+
+/// A path or URL has no spaces to wrap at, so it fills each row.
+pub fn broken(s: str, width: u64) -> Vec<str> {
+    let (rows, _) = TextPoint { text: s.clone() }.rows(width)
+    [row.text.clone() for row in rows if !row.text.is_empty()]
+}
+
+pub fn shorten(lines: Vec<str>, room: u64, width: u64) -> Vec<str> {
+    if lines.len() <= room { return lines.clone() }
+    if room == 0 { return [] }
+    let out = lines.slice(0, room)
+    let last = out[room - 1].clone()
+    out[room - 1] = if text_cols(last) + 2 <= width { "$last …" } else { ui.tokens.fit(last, offset(width, 2), .Right) }
+    out
+}
+
+/// An item's own text. Its summary may stand in until the text is loaded, but
+/// reading that is not reading the item.
+pub fn App.preview(app: App, a: Alert, width: u64, room: u64) -> Preview {
+    let view = Preview {}
+    if a.kind == "approval" {
+        view.lines = ["Approval unavailable"]
+        if app.frame.thread(a.thread) is .Some(t) {
+            for p in t.approvals { if p.id == a.action { view = call_preview(p, t.dir, width, room); break } }
+        }
+    } else {
+        let loaded = app.detail_id == a.id
+        let text = if loaded { app.detail.clone() } else { a.summary.clone() }
+        view.lines = shorten(wrapped(text, width), room, width)
+        view.legible = room > 0 && width >= 4 && (loaded || (a.kind != "question" && a.kind != "message"))
+    }
+    view.id = a.id.clone()
+    view.action = a.action.clone()
+    view
+}
+
+/// Seen is an observation about a presented frame. It is independent of the
+/// read receipt that a deliberate Inbox action or visible Chat message issues.
+/// A Message has only that receipt, and stays new until it is read.
+pub fn App.rest_on(mut app: App, now: u64) needs { std.sys.Host } fails { std.os.Errno } {
+    let id = app.view.id.clone()
+    let ready = app.view.legible && !app.scroll.arrived && app.frame.item(id) is .Some(a) &&
+        a.seen == 0 && a.resolved == 0 && a.kind != "message"
+    if !ready { app.rest = Rest {}; return }
+    if app.rest.id != id { app.rest = Rest { id, since: now }; return }
+    // Only an item whose report failed waits longer.
+    if now - app.rest.since < REST_NS << std.num.min(app.rest.tries, 6u64) { return }
+    app.rest.since = now
+    app.rest.tries += 1
+    let _ = app.command(["seen", id])?
+}
+
+test "a call can be allowed only while all of it is shown" {
+    let p = Approval { id: "a", key: "k", tool: "Bash", detail: "{\"command\":\"make test\",\"cwd\":\"/other\"}", at: 1 }
+    let full = call_preview(p, "/work", 60, 3)
+    assert full.whole && full.legible && full.lines.len() == 2 && full.lines[1] == "in /other"
+    assert !call_preview(p, "/work", 60, 1).whole
+    assert !call_preview(p, "/work", 15, 40).whole
+    assert !call_preview(p, "/work", 60, 0).legible
+    p.detail = "{\"command\":\"${"long words ".replace(" ", " and ")}rm -rf /tail\"}"
+    let cut = call_preview(p, "/work", 20, 3)
+    assert !cut.whole && cut.legible && cut.lines.len() == 3
+    assert cut.lines[1].ends_with("…") && cut.lines[2] == "in /work"
+    assert !(cut.lines.any { line => line.contains("tail") })
+}
+
+test "a call spells out what a terminal would hide" {
+    assert literal("a\u{202e}b\n\u{1b}[8m é界") == "a\\u202eb\\u000a\\u001b[8m é界"
+    let p = Approval { id: "a", key: "k", tool: "x\ny", detail: "\u{2066}", at: 1 }
+    assert call_preview(p, "/w", 40, 3).lines[0] == "x\\u000ay: \\u2066"
+}
+
+/// One line of the detail area. A URL is whole across the lines that share it.
+pub struct DetailLine {
+    pub text: str
+    pub color: u8 = 255
+    pub url: str = ""
+}
+
+/// Beside the list on a wide screen, else a strip under it.
+pub fn App.pane(app: App) -> u64 {
+    if app.width < 120 || app.lines < 11 { 0 } else { std.num.clamp(app.width * 34 / 100, 40u64, 52u64) }
+}
+
+pub fn App.strip(app: App) -> u64 { if app.pane() > 0 { 0 } else { strip_rows(app.lines) } }
+
+priv fn add(mut out: Vec<DetailLine>, lines: Vec<str>, color: u8) {
+    for text in lines { out.push(DetailLine { text: text.clone(), color }) }
+}
+
+pub fn ui_span(ms: u64) -> str {
+    let s = ms / 1000
+    if s >= 3600 && s % 3600 == 0 { "${s / 3600}h" } else if s >= 60 && s % 60 == 0 { "${s / 60}m" } else { "${s}s" }
+}
+
+/// The age and limit always show. A long command gives way in its middle.
+pub fn wait_line(w: CommandWait, now: u64, width: u64) -> str {
+    let limit = if w.timeout == 0 { "" } else { " of ${ui_span(w.timeout)}" }
+    let age = " · ${ui_age(now, w.created)}$limit"
+    "${ui.tokens.fit(w.name.replace("\n", " "), offset(width, text_cols(age)), .Middle)}$age"
+}
+
+/// What needs the user comes first, because a short strip shows only the top.
+pub fn App.thread_detail(app: App, a: Status, r: ViewRow, width: u64) -> Vec<DetailLine> {
+    let out: Vec<DetailLine> = []
+    let state = if a.state == "archived" { "archived" } else { a.turn_state.clone() }
+    let head = "${a.name}  $state  ${a.mode}"
+    let facts = std.text.join([part.clone() for part in [a.role.clone(), a.harness.clone(), a.model.clone(), a.effort.clone(), a.permission.clone(), ui_age(app.frame.now, a.created)] if !part.is_empty()], " · ")
+    if text_cols(head) + text_cols(facts) + 3 <= width { add(mut out, ["$head   $facts"], 6) }
+    else { add(mut out, shorten(wrapped(head, width), 1, width), 6); add(mut out, shorten(wrapped(facts, width), 2, width), 8) }
+    let items = [item.clone() for item in app.frame.alerts if item.thread == a.id && item.resolved == 0]
+    for i in 0..std.num.min(items.len(), 3u64) {
+        let wide = app.pane() > 0
+        let kind = items[i].kind
+        add(mut out, shorten(wrapped("! ${literal(items[i].summary.replace("\n", " "))}", width), if wide { 2 } else { 1 }, width), if kind == "approval" { 1 } else { 3 })
+        // A command cut off in a strip is no way to review a call, so point to the way.
+        if wide { add(mut out, shorten(wrapped("  ${items[i].how}", width), 2, width), 8) }
+        else if kind == "approval" || kind == "question" { add(mut out, ["  C review in Chat   i Inbox"], 8) }
+    }
+    if items.len() > 3 { add(mut out, ["+${items.len() - 3} more   i Inbox"], 3) }
+    let folded = offset(r.attention, a.attention)
+    if folded > 0 { add(mut out, ["! $folded in folded Threads"], 3) }
+    let waits = app.frame.waits_on(a.id)
+    if !waits.is_empty() {
+        add(mut out, ["${waits.len()} waits   c cancels the oldest"], 8)
+        for w in waits { add(mut out, [wait_line(w, app.frame.now, width)], 255) }
+    }
+    if !a.first_line.is_empty() {
+        let text = "${a.serving} · ${ui_age(app.frame.now, a.started)}   ${a.first_line}"
+        add(mut out, shorten(wrapped(text, width), if app.pane() > 0 { 5 } else { 2 }, width), 255)
+    }
+    if !a.activity.is_empty() { add(mut out, shorten(wrapped(literal(a.activity), width), 2, width), 255) }
+    if !a.branch.is_empty() { add(mut out, broken("${if app.ascii { "branch" } else { "⎇" }} ${a.branch}", width), 8) }
+    for p in a.pulls {
+        add(mut out, ["${ui_badge(p, app.ascii)} ${p.state}  ${p.repo}"], 255)
+        let checked = (try link_url(p.url)) is .Ok(_)
+        for line in broken(literal(p.url), width) { out.push(DetailLine { text: line.clone(), color: 4, url: if checked { p.url.clone() } else { "" } }) }
+    }
+    add(mut out, ["${a.budget} wakes left   ${a.held} held   ${a.open} queued"], 8)
+    add(mut out, broken(literal(a.dir), width), 8)
+    out
+}
+
+/// Also records what the frame shows of an Inbox item, for `y` and for seen.
+pub fn App.detail_lines(mut app: App, r: ViewRow, width: u64, room: u64) -> Vec<DetailLine> {
+    let out: Vec<DetailLine> = []
+    if !app.inbox {
+        let .Some(t) = app.frame.thread(r.thread) else { return out }
+        out = app.thread_detail(t, r, width)
+    } else {
+        let .Some(a) = app.frame.item(r.key) else { return out }
+        let title = "${r.label}   ${a.kind}   ${ui_age(app.frame.now, a.created)}"
+        let how = shorten(wrapped(a.how, width), 3, width)
+        let wide = app.pane() > 0
+        add(mut out, shorten(wrapped(if wide { title } else { "$title   ${a.how}" }, width), 1, width), 6)
+        let view = app.preview(a, width, offset(room, if wide { how.len() + 2 } else { 1 }))
+        add(mut out, view.lines, 255)
+        if wide { add(mut out, [""], 8); add(mut out, how, 8) }
+        // An overlay covers the item, so it offers no decision and is not seen.
+        if app.menu.kind.is_empty() { app.view = move view }
+    }
+    if out.len() > room && room > 0 {
+        out = out.slice(0, room)
+        out[room - 1].text = shorten([out[room - 1].text.clone(), ""], 1, width)[0].clone()
+    }
+    out
+}
+
+pub fn App.draw_detail(mut app: App, mut u: terminal.Screen) {
+    let .Some(r) = app.current() else { return }
+    let pane = app.pane()
+    let left = if pane > 0 { app.width - pane } else { 0u64 }
+    let top = if pane > 0 { 1u64 } else { offset(app.lines, 2 + app.strip()) }
+    let room = if pane > 0 { app.height } else { app.strip() }
+    if room == 0 { return }
+    let lines = app.detail_lines(r, offset(app.width - left, 2), room)
+    if pane > 0 {
+        let area = ui.tokens.Area { x: (left - 1).to_u16(), y: 1, w: (pane + 1).to_u16(), h: room.to_u16() }
+        terminal.fill_rect(mut u.grid, area, std.text.Char(' '), terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_NONE })
+        for y in 1..=room { let _ = put(mut u, left - 1, y, if app.ascii { "|" } else { "│" }, 8, false) }
+    }
+    for i in 0..lines.len() {
+        let end = put(mut u, left + 1, top + i, lines[i].text, if app.offline { 8 } else { lines[i].color }, false)
+        if !lines[i].url.is_empty() { linked(mut u.grid, left + 1, end, top + i, lines[i].url) }
+    }
+}
+
+/// Tint what a click would act on. The pointer reports nothing when it leaves
+/// the window, so a key or a scroll ends the hover until it moves again.
+pub fn App.draw_hover(app: App, mut g: terminal.Grid) {
+    if app.offline || !app.chat.id.is_empty() || !app.compose.purpose.is_empty() || !app.moving.mode.is_empty() || app.hover.is_none() { return }
+    let (x, y) = app.hover.unwrap_or((0u64, 0u64))
+    let (from, to) = (0u64, app.width)
+    if app.menu.kind == "actions" || app.menu.kind == "layouts" {
+        if y == 0 || y + 1 >= app.lines || y - 1 + app.menu.top >= app.menu.lines.len() { return }
+    } else if !app.menu.kind.is_empty() { return }
+    else if y == 0 {
+        let .Some((_, start, end)) = tab_at(app.header(), x) else { return }
+        from = start
+        to = end
+    } else if y + 1 == app.lines && x < 18 && app.prefs.hints { from = 1; to = 16 }
+    else {
+        if app.pane() > 0 { to = app.width - app.pane() - 1 }
+        if y > app.height || x >= to || app.scroll.top + y - 1 >= app.rows.len() || app.rows[app.scroll.top + y - 1].heading { return }
+    }
+    let tint = app.prefs.colors.lookup("hover") ?? terminal.Color.Rgb { r: 0x23, g: 0x27, b: 0x2e }
+    for i in y * g.cols + from..y * g.cols + std.num.min(to, g.cols) {
+        g.next_b.set(i, terminal.pack_cell_b(terminal.unpack_fg(g.next_b.get(i)), tint))
+    }
+}
+
+test "a wait keeps its age and limit beside a long command" {
+    let w = CommandWait { from: "a", id: "w", name: "scripts/land.sh ${"part ".replace("part ", "part part part part part ")}764", created: 60_000, timeout: 7_200_000 }
+    let line = wait_line(w, 300_000, 32)
+    assert text_cols(line) <= 32 && line.ends_with(" · 4m of 2h") && line.starts_with("scripts") && line.contains("764")
+    assert ui_span(5_400_000) == "90m" && ui_span(10_000) == "10s"
+}

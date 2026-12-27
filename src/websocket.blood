@@ -1,0 +1,73 @@
+namespace regent
+
+// Codex serves WebSocket messages on an AF_UNIX socket. Blood's pure codec owns
+// framing, masks and the upgrade. This loop owns nonblocking I/O on that socket.
+pub struct Web {
+    pub client: http.WsClient
+    pub open: bool = false
+    pub buffer: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+priv fn mask() -> [u8; 4] needs { std.sys.Random } fails { Fault } {
+    let b = std.sys.Random.bytes(4) catch { std.os.Errno { code } => fail Fault { text: "random mask failed: $code" } }
+    [b[0], b[1], b[2], b[3]]
+}
+
+pub fn Web.start() -> Web needs { std.sys.Random } fails { Fault } {
+    let nonce: [u8; 16] = [0; 16]
+    let bytes = std.sys.Random.bytes(16) catch { std.os.Errno { code } => fail Fault { text: "random nonce failed: $code" } }
+    for i in 0..16 { nonce[i] = bytes[i] }
+    let limits = http.WsClientConfig { max_message_bytes: FRAME_LIMIT, max_frame_bytes: FRAME_LIMIT }
+    let client = http.WsClient.connect("localhost", "/", nonce, [], .None, limits) catch {
+        e => fail Fault { text: "WebSocket upgrade failed: $e" }
+    }
+    Web { client }
+}
+
+pub fn Web.flush(mut w: Web, fd: std.os.Fd) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    while w.client.has_tx() {
+        let n = std.sys.Net.send_vectored2(fd, w.client.tx_view(), b"") catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => {
+                if !wait_fd(fd, true, 5000)? { fail Fault { text: "Codex stopped reading" } }
+                continue
+            }
+            _ => ?
+        }
+        if n == 0 { fail Fault { text: "Codex closed its socket" } }
+        w.client.consume_tx(n)
+    }
+}
+
+pub fn Web.write(mut w: Web, fd: std.os.Fd, line: str) needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    w.client.send_text(line, mask()?) catch {
+        Fault { text } => fail Fault { text }
+        e => fail Fault { text: "WebSocket send: $e" }
+    }
+    w.flush(fd)?
+}
+
+pub fn Web.read(mut w: Web, fd: std.os.Fd) -> Vec<str> needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let out: Vec<str> = []
+    if !wait_fd(fd, false, 40)? { return out }
+    w.buffer.clear()
+    let n = std.sys.Net.recv(fd, mut w.buffer) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return out
+        _ => ?
+    }
+    if n == 0 { fail Fault { text: "Codex socket ended" } }
+    let events: Vec<http.WsEvent> = []
+    w.client.receive(w.buffer.view_of(), mut events) catch { e => fail Fault { text: "WebSocket receive: $e" } }
+    for event in events {
+        match event {
+            .Opened { .. } => w.open = true
+            .Message(.Text(line)) => out.push(line.clone())
+            .Closed(_) => fail Fault { text: "Codex closed its socket" }
+            _ => ()
+        }
+    }
+    if w.client.has_pending_reply() {
+        let _ = w.client.encode_next_reply(mask()?)
+        w.flush(fd)?
+    }
+    out
+}

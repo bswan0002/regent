@@ -24,7 +24,7 @@ Each field is optional:
 
 When a role leaves out the harness, model, effort, or permission mode, the new Thread usually takes the creating Thread's. Then come the [project](../reference/glossary.md#project)'s defaults, then Regent's and the harness's own.
 
-These are defaults. A create can override all but the description, instructions, `[launch]`, and `[hooks]`, whether you or an agent runs it. A role's model and effort suit its own harness, so give both when you change the harness.
+These are defaults. A create can override all but the description, `[hooks]`, and launch environment, whether you or an agent runs it. A role's model and effort suit its own harness, so give both when you change the harness.
 
 ## The built-in role is `general`
 
@@ -35,7 +35,7 @@ Regent ships one role, `general`. It sets no harness, model, effort, or permissi
 - **Global**. One file per role, at `roles/<name>.toml` in Regent's config directory (`~/.config/regent` by default). Every project sees it.
 - **Project**. A `[roles.<name>]` table in the project's file. It overrides the global role of the same name key by key, or defines a role only that project has.
 
-When both set a field, the project's value wins. A global `general.toml` replaces the built-in `general`.
+When both set a field, the project's value wins. A global `general.toml` replaces the built-in `general`. A role's instructions can be in [a file of their own](../reference/config.md#instructions-file).
 
 An edit applies at the next command. A mistake disables only its role.
 

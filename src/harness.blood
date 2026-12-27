@@ -1,0 +1,147 @@
+namespace regent
+
+// How to open each harness's TUI, the settings that Claude and pi take as arguments, and how to read
+// the lines that pi and commands print. The other drivers have their own files.
+
+pub const HARNESSES: [str; 6] = ["claude", "pi", "codex", "opencode", "exec", "none"]
+
+pub struct Launch { pub program: str, pub args: Vec<str> }
+
+/// What a turn's output has said so far.
+pub struct Turn {
+    pub text: str = ""
+    pub error: str = ""
+    /// The harness said that the turn ended.
+    pub ended: bool = false
+}
+
+/// A session id to give a new session, or "" for a harness that chooses its own.
+pub fn new_session(harness: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    if harness == "codex" || harness == "exec" { return "" }
+    let b = std.sys.Random.bytes(16)?
+    b[6] = (b[6] & 0x0f) | 0x40
+    b[8] = (b[8] & 0x3f) | 0x80
+    let hex = "0123456789abcdef"
+    let out = if harness == "opencode" { "ses_" } else { "" }
+    for i in 0..b.len() {
+        if harness != "opencode" && (i == 4 || i == 6 || i == 8 || i == 10) { out.push("-") }
+        let hi = (b[i] >> 4).to_u64()
+        let lo = (b[i] & 15).to_u64()
+        out.push(hex[hi..hi + 1])
+        out.push(hex[lo..lo + 1])
+    }
+    out
+}
+
+/// The command line of the harness's own TUI on the same session.
+pub fn tui_launch(a: Agent, guide: str) -> Launch {
+    let args: Vec<str> = []
+    if a.harness == "claude" {
+        args = [if a.born { "--resume" } else { "--session-id" }, a.session.clone()]
+    } else if a.harness == "pi" {
+        args = ["--session", a.session.clone()]
+    } else if a.harness == "codex" {
+        args = ["resume", a.session.clone(), "--remote", a.endpoint.clone(), "-C", a.dir.clone(), "-c", "check_for_update_on_startup=false"]
+        if !a.model.is_empty() { flag(mut args, "-m", a.model) }
+        if !a.effort.is_empty() { flag(mut args, "-c", "model_reasoning_effort=${std.json.encode(a.effort)}") }
+        return Launch { program: a.harness.clone(), args }
+    } else {
+        return Launch { program: "opencode", args: ["--server", a.endpoint.clone(), "--session", a.session.clone(), a.dir.clone()] }
+    }
+    settings(a, guide, mut args)
+    Launch { program: a.harness.clone(), args }
+}
+
+/// The model, the effort, the guide and the agent's own arguments, in the words of Claude or pi.
+pub fn settings(a: Agent, guide: str, mut args: Vec<str>) {
+    let (own, guide) = joined_guide(a, guide)
+    if !a.model.is_empty() { flag(mut args, "--model", a.model) }
+    // Without it Claude opens in its own default, which may be looser.
+    if a.harness == "claude" { flag(mut args, "--permission-mode", if a.permission == "default" { "manual" } else { a.permission }) }
+    if !a.effort.is_empty() { flag(mut args, if a.harness == "pi" { "--thinking" } else { "--effort" }, a.effort) }
+    flag(mut args, "--append-system-prompt", guide)
+    for extra in own { args.push(extra.clone()) }
+}
+
+/// Claude keeps only its last --append-system-prompt, so a role's text joins the guide. Answers the
+/// arguments left and the guide. pi takes the option again and again.
+pub fn joined_guide(a: Agent, guide: str) -> (Vec<str>, str) {
+    if a.harness != "claude" { return (a.args.clone(), guide.clone()) }
+    let name = "--append-system-prompt"
+    let args: Vec<str> = []
+    let text = guide.clone()
+    let i = 0u64
+    while i < a.args.len() {
+        let arg = a.args[i].clone()
+        i += 1
+        if arg.starts_with("$name=") { text.push("\n\n${arg[name.len() + 1..]}") }
+        else if arg == name && i < a.args.len() { text.push("\n\n${a.args[i]}"); i += 1 }
+        else { args.push(arg) }
+    }
+    (args, text)
+}
+
+priv fn flag(mut args: Vec<str>, name: str, value: str) {
+    args.push(name.clone())
+    args.push(value.clone())
+}
+
+/// Reads one line of output from pi or a command into `t`. Answers what it says for a person to read, or "".
+pub fn read_line(harness: str, line: str, mut t: Turn) -> str {
+    if harness == "exec" {
+        t.text.push(line)
+        t.text.push("\n")
+        return line.clone()
+    }
+    // A line that is not the JSON it should be is still worth showing: harnesses print warnings.
+    read_event(line, mut t) catch { std.json.Bad { .. } => line.clone() }
+}
+
+priv fn read_event(line: str, mut t: Turn) -> str fails { std.json.Bad } {
+    let c = std.json.Cursor.new(line)
+    let kind = c.str_or("type", "")?
+    if kind == "message_end" {
+        let m = c.field("message")?
+        if m.str_or("role", "")? != "assistant" { return "" }
+        // pi retries by itself, so only the last message says whether the turn failed.
+        t.error = ""
+        let stop = m.str_or("stopReason", "")?
+        if stop == "error" || stop == "aborted" { t.error = m.str_or("errorMessage", stop)? }
+        return content(m, mut t)?
+    }
+    if kind == "agent_settled" { t.ended = true }
+    ""
+}
+
+/// The text and tool calls of an assistant message, for the log. Its text is also the turn's
+/// text so far.
+priv fn content(m: std.json.Cursor, mut t: Turn) -> str fails { std.json.Bad } {
+    let shown: Vec<str> = []
+    let said: Vec<str> = []
+    let items = m.field("content")?
+    while items.next_elem()? is .Some(e) {
+        let kind = e.str_or("type", "")?
+        if kind == "text" {
+            let text = e.str_or("text", "")?
+            said.push(text.clone())
+            shown.push(move text)
+        } else if kind == "toolCall" {
+            let input = if e.opt_field("arguments")? is .Some(i) { i.raw()? } else { b"" }
+            shown.push("> ${e.str_or("name", "")?} ${clip(std.sys.decode_utf8_lossy(input.to_vec()), 200)}")
+        }
+    }
+    t.text = std.text.join(said, "\n\n")
+    std.text.join(shown, "\n")
+}
+
+/// The first `max` bytes of `s`, cut between characters.
+pub fn clip(s: str, max: u64) -> str {
+    if s.len() <= max { return s.clone() }
+    let head: view str = s[0..s.floor_char_boundary(max)]
+    "$head…"
+}
+
+pub fn session_ref(home: str, a: Agent) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let id = new_session(a.harness)?
+    if a.harness == "pi" { "$home/hosts/${a.id}-$id.jsonl" } else if a.harness == "opencode" { id[0..30].clone() } else { id }
+}

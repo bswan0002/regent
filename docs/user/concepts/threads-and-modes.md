@@ -4,7 +4,7 @@ A Thread is one agent that keeps working after you close its window. Regent's [d
 
 ## A Thread outlives any one process
 
-Each Thread runs in one harness and continues one [harness session](../reference/glossary.md#harness-session), the harness's own conversation. Its process can stop, crash, or restart, and the Thread stays. `regent show` names the process that holds the session as the [lease](../reference/glossary.md#lease) holder.
+Each Thread runs in one harness and continues one [harness session](../reference/glossary.md#harness-session), the harness's own conversation. Its process can stop, crash, or restart, and the Thread stays. `regent show` gives its process id.
 
 A Thread's name is unique within its [project](../reference/glossary.md#project) and follows git's branch-name rules, so `feat/login` is valid. Address a Thread by that name, by `project:name`, or by its id. `regent rename` changes the name.
 
@@ -25,7 +25,7 @@ Moving between them has three verbs:
 
 Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. A Codex or OpenCode TUI joins the running turn instead.
 
-Mid-turn, the attach's tab shows the command the Thread is running, and the TUI starts when it ends. Press Ctrl-C to stop the command now, or close the tab to call the attach off.
+Mid-turn, the attach's tab shows the command the Thread is running, and the TUI starts when it ends. Press Ctrl-C to stop the command now, or Esc to call the attach off.
 
 If a Thread can't continue on its own, Regent raises an [attention item](../reference/glossary.md#attention-item) that says what to do.
 
@@ -35,7 +35,7 @@ If a Thread can't continue on its own, Regent raises an [attention item](../refe
 | ------------------------------------------ | ------------------------------------------ |
 | Create a Thread, optionally with a task    | `regent create [task]`                     |
 | Create one and open it straight in its TUI | `regent create --attach`                   |
-| See every live Thread                      | `regent list`                              |
+| See the project's live Threads, or all     | `regent list`, `regent list --all`         |
 | Read one Thread's record                   | `regent show <thread>`                     |
 | See what a Thread is doing                 | `regent peek <thread>`                     |
 | Take over in the native TUI                | `regent attach <thread>`                   |
@@ -51,4 +51,4 @@ A Thread that has replied stays in `regent list`, and a [Message](../reference/g
 
 An archived Thread is never deleted, and its name is free for a new Thread. `regent unarchive <id>` restores it, with `--no-parent` if its [parent](../reference/glossary.md#parent) stays archived.
 
-To see every Thread, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).
+To watch the project's Threads live, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).

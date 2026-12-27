@@ -1,0 +1,19 @@
+namespace regent
+
+priv fn said(session: str, text: str) -> str { "{\"debug\":\"$text\",\"sessionId\":\"$session\",\"timestamp\":\"1970-01-01T00:00:05.000Z\"}\n" }
+
+test "only Claude's own word about this session refuses a channel" {
+    let skipped = "Channel notifications skipped: channels feature is not currently available"
+    let taken = "Channel notifications registered"
+    assert channel_verdict(said("a", skipped), "a", 5000) == "off"
+    assert channel_verdict(said("a", taken), "a", 5000) == "on"
+    assert channel_verdict(said("b", skipped), "a", 5000) == ""
+    assert channel_verdict(said("a", skipped), "", 5000) == ""
+    assert channel_verdict(said("a", "Server stderr: $skipped"), "a", 5000) == ""
+    assert channel_verdict("{\"debug\":\"$skipped", "a", 5000) == ""
+    // An earlier server of the same session.
+    assert channel_verdict(said("a", skipped), "a", 5001) == ""
+    // Taken at any time means that a push may have been read.
+    assert channel_verdict("${said("a", skipped)}${said("a", taken)}", "a", 5000) == "on"
+    assert channel_verdict("${said("a", taken)}${said("a", skipped)}", "a", 5000) == "on"
+}

@@ -1,6 +1,6 @@
 # Harnesses
 
-A harness is the agent program a [Thread](../reference/glossary.md#thread) runs in: Claude Code, pi, Codex, or OpenCode. You pick one per Thread with `--harness`, or let the Thread's [role](../reference/glossary.md#role) or [project](../reference/glossary.md#project) pick it.
+A harness is the agent program a [Thread](../reference/glossary.md#thread) runs in: Claude Code, pi, Codex, or OpenCode. You pick one per Thread with `--harness`, or let the Thread's [role](../reference/glossary.md#role) or [project](../reference/glossary.md#project) pick it. A Thread can also run a [command of yours](../reference/cli/create.md).
 
 Each harness runs as itself, with its own tools and settings. Regent adds messaging, creating Threads, and the handoff between [headless](../reference/glossary.md#headless) and [attached](../reference/glossary.md#attached).
 
@@ -40,10 +40,10 @@ An attached Claude Code Thread lists its live [children](../reference/glossary.m
 
 ## pi has no permission prompts
 
-pi never asks before it acts, so a pi Thread's permission mode has no effect. `regent set` says so when you give a pi Thread one.
+pi never asks before it acts, so a pi Thread's permission mode has no effect.
 
 ## Why each harness works this way
 
-Regent talks to an attached TUI through the harness's own interfaces, never through typed keystrokes. Claude models run only in Claude Code, because Anthropic's terms allow a Claude subscription only there.
+Regent talks to an attached TUI through the harness's own interfaces, never through typed keystrokes. Use a Claude subscription only in Claude Code, because Anthropic's terms allow it only there.
 
 Choose a harness for a new Thread with `regent create --harness <claude|pi|codex|opencode>`. `regent doctor` checks that each one is installed and that its adapter works.

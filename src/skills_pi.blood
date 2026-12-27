@@ -1,0 +1,112 @@
+namespace regent
+
+/// The skills pi has in `dir`, with their descriptions. Asks a pi of its own, as the Thread's may be
+/// gone or be a TUI. `args` are the role's and `env` is all that pi gets.
+pub fn discover_pi(dir: str, args: [str], env: [str]) -> Vec<(Mention, str)> needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    pi_skills_within(dir, args, env, 30_000)?
+}
+
+pub fn pi_skills_within(dir: str, args: [str], env: [str], timeout_ms: u64) -> Vec<(Mention, str)> needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    // `env` finds pi on the PATH it is given, which can be the role's and not this process's.
+    let cmd = captured(["/usr/bin/env", "pi", "--mode", "rpc", "--no-session"])
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, dir)
+    cmd.env = .Some(env.to_vec())
+    // pi stays in the caller's process group, so that killing the group stops both.
+    // What pi writes to stderr can hold credentials, so it is not part of any error here.
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true
+    })?
+    defer std.sys.IoChild.abort(move child)
+    let queue = bytes_of("{\"id\":\"skills\",\"type\":\"get_commands\"}\n")
+    let sent = 0u64
+    let buf = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    // pi 1.11.0 reads no input until every `session_start` handler returns. One that waits for its
+    // dialog never gets the answer, and pi hangs or exits. Say so, as only its author can fix it.
+    let asked = ""
+    let deadline = std.sys.Clock.now() + timeout_ms * 1_000_000
+    loop {
+        if std.sys.Clock.now() >= deadline { fail Fault { text: "pi did not list its skills in ${timeout_ms / 1000}s$asked" } }
+        if sent < queue.len() {
+            sent += child.write_some(queue.view_of()[sent..]) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => 0u64
+                // It has exited. Reading says so.
+                std.sys.IoError { kind: .BrokenPipe, .. } => queue.len() - sent
+                _ => ?
+            }
+        }
+        buf.clear()
+        let n = child.read_stdout_within(mut buf, 50_000_000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            _ => ?
+        }
+        if n == 0 { fail Fault { text: "pi exited before it listed its skills$asked" } }
+        for b in buf.view_of() {
+            if b != '\n' {
+                if line.len() >= FRAME_LIMIT { fail Fault { text: "pi exceeded the event size limit" } }
+                line.push_byte(b)
+                continue
+            }
+            let text = std.sys.decode_utf8_lossy(line.view_of().to_vec())
+            line.clear()
+            // Extensions can print lines that are not the protocol's.
+            let step = pi_skill_step(text) catch { std.json.Bad { .. } => PiSkillStep {}, _ => ? }
+            if !step.reply.is_empty() {
+                queue.push_str(step.reply)
+                asked = ", after an extension asked a question as it started"
+            }
+            if step.found is .Some(found) {
+                // Extensions clean up when the input ends. `abort` stops what is left.
+                child.close_stdin()
+                let _ = child.wait_within(1_000_000_000)?
+                return found
+            }
+        }
+    }
+}
+
+pub struct PiSkillStep {
+    /// What to answer pi, a line or "".
+    pub reply: str = ""
+    pub found: Option<Vec<(Mention, str)>> = .None
+}
+
+/// What to do about one line from pi.
+pub fn pi_skill_step(line: str) -> PiSkillStep fails { std.json.Bad, Fault } {
+    let c = std.json.Cursor.new(line)
+    let event = c.str_or("type", "")?
+    if event == "extension_ui_request" {
+        // An extension that asks something as it starts holds pi up, and nobody is there to answer.
+        let id = c.str_or("id", "")?
+        let method = c.str_or("method", "")?
+        if id.is_empty() || !(["select", "confirm", "input", "editor"].any { k => k == method }) { return PiSkillStep {} }
+        return PiSkillStep { reply: "{\"type\":\"extension_ui_response\",\"id\":${j(id)},\"cancelled\":true}\n" }
+    }
+    if event != "response" || c.str_or("id", "")? != "skills" { return PiSkillStep {} }
+    if !c.bool_or("success", false)? { fail Fault { text: "pi listed no commands: ${clip(c.str_or("error", "refused")?, 200)}" } }
+    let list = pi_command_list(c) catch { std.json.Bad { .. } => .None }
+    let .Some(commands) = list else { fail Fault { text: "pi sent no command list" } }
+    let found: Vec<(Mention, str)> = []
+    while commands.next_elem()? is .Some(command) {
+        if (try pi_skill(command)) is .Ok(.Some(skill)) { found.push(skill) }
+    }
+    PiSkillStep { found: .Some(found) }
+}
+
+priv fn pi_command_list(c: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let list = c.field("data")?.field("commands")?
+    if list.kind()? is .Array { .Some(list) } else { .None }
+}
+
+/// The path is pi's own word for the skill's file, unchanged. pi does not tell its model of a skill
+/// that only a person may start, so a prompt that names one as text has to say where it is.
+priv fn pi_skill(command: std.json.Cursor) -> Option<(Mention, str)> fails { std.json.Bad } {
+    let name = command.str_or("name", "")?
+    if command.str_or("source", "")? != "skill" || !name.starts_with("skill:") || name.len() == 6 { return .None }
+    let about = command.str_or("description", "") catch { std.json.Bad { .. } => "" }
+    let path = try { command.field("sourceInfo")?.str_or("path", "")? } catch { std.json.Bad { .. } => "" }
+    // A Message cannot hold such a path. The name alone still works as pi's command.
+    if !writable_name(path) { path = "" }
+    .Some((Mention { kind: "skill", target: name[6..].clone(), path, harness: "pi" }, about))
+}

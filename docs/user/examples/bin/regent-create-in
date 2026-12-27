@@ -9,11 +9,17 @@ set -eu
 project=$1
 shift
 main=$project-main
-# Each regent call gets its own line, not a pipe into jq, so set -e stops on its failure.
-threads=$(regent list --project "$project" --json)
-id=$(printf '%s' "$threads" | jq -r --arg name "$main" '.threads[] | select(.name == $name) | .id')
+# Sets out to a command's JSON. With --json, regent says why it failed on stdout too.
+ask() {
+  out=$(regent "$@" --json) || {
+    printf '%s\n' "$out" >&2
+    exit 1
+  }
+}
+ask list --project "$project"
+id=$(printf '%s' "$out" | jq -r --arg name "$main" '.[] | select(.name == $name) | .id')
 if [ -z "$id" ]; then
-  created=$(regent create --project "$project" --name "$main" --no-parent --json)
-  id=$(printf '%s' "$created" | jq -r .thread.id)
+  ask create --project "$project" --name "$main" --no-parent
+  id=$(printf '%s' "$out" | jq -r .id)
 fi
 exec regent create --parent "$id" "$@"

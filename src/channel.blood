@@ -1,0 +1,42 @@
+namespace regent
+
+/// Claude keeps a log for each MCP server and says there whether it listens to
+/// the server's channel. It tells the server nothing, and the person only on screen.
+pub fn channel_log(since: u64) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.starts_with("/") { return "" }
+    let mac = "$home/Library/Caches"
+    let cache = if std.sys.Fs.exists(mac) ?? false { mac } else { std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? "$home/.cache" }
+    let cwd = std.sys.Fs.resolve(".") ?? ""
+    let dir = "$cache/claude-cli-nodejs/${project_key(cwd)}/mcp-logs-plugin-regent-regent"
+    let rows = ""
+    try {
+        for e in std.sys.Fs.list(dir)? {
+            if !e.name.ends_with(".jsonl") { continue }
+            let path = "$dir/${e.name}"
+            if std.sys.Fs.stat(path)?.modified.ns / 1_000_000 < since.to_i64() { continue }
+            rows.push(small_file(path))
+            rows.push("\n")
+        }
+    } catch { std.sys.IoError { .. } => () }
+    rows
+}
+
+/// `on`, `off`, or nothing while Claude has not said. A log that says both is
+/// about more than one connection, so it proves no refusal. Rows from before
+/// `since` are about an earlier server.
+pub fn channel_verdict(log: str, session: str, since: u64) -> str {
+    let on = false
+    let off = false
+    for line in log.lines() {
+        if session.is_empty() || !line.contains("Channel notifications ") { continue }
+        let (who, text, at) = try {
+            let row = std.json.Cursor.new(line)
+            (row.str_or("sessionId", "")?, row.str_or("debug", "")?, std.time.parse_rfc3339(row.str_or("timestamp", "")?)?.ns / 1_000_000)
+        } catch { std.json.Bad { .. } | std.Malformed { .. } => continue }
+        if who != session || at < since.to_i64() { continue }
+        if text.starts_with("Channel notifications registered") { on = true }
+        if text.starts_with("Channel notifications skipped") { off = true }
+    }
+    if on { "on" } else if off { "off" } else { "" }
+}

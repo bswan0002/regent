@@ -3,8 +3,8 @@
 // headline experience. Run: a Claude Thread works headless. Create: it hands
 // a review to a Codex Child and gets the Reply. Attach: its native TUI opens in
 // a new Rex tab. Detach: the TUI closes and the Thread carries on headless.
-// The panes copy the shape of `regent tui` and `regent peek` as the guides show
-// them. Keep them in step when that output changes.
+// The panes copy the shape of `regent tui` and `regent peek`, less the ids and
+// dates in peek's lines. Keep them in step when that output changes.
 import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
 
 type Mode = "headless" | "attached";
@@ -12,14 +12,13 @@ type State = "working" | "waiting" | "idle";
 interface Row {
   name: string;
   depth: number;
-  role: string;
   harness: "claude" | "codex" | "pi";
   mode: Mode;
   state: State;
   serving: string;
 }
 interface FeedLine {
-  time?: string;
+  time: string;
   text: string;
   kind?: "reply" | "done" | "turn";
 }
@@ -56,7 +55,7 @@ const LEAD_HISTORY: TuiLine[] = [
   { kind: "tool", text: "Bash(pnpm vitest run checkout)" },
   { kind: "result", text: "12 passed (1.38s)" },
   { kind: "tool", text: 'Bash(regent create --harness codex --role reviewer "Review…")' },
-  { kind: "result", text: "Created storefront/reviewer-1" },
+  { kind: "result", text: "reviewer-1 m4" },
   { kind: "say", text: "reviewer-1 approves, with two nits. Fixing both." },
   { kind: "tool", text: "Update(src/checkout/ApplePayButton.tsx)" },
   { kind: "result", text: "Updated with 4 additions and 2 removals" },
@@ -72,20 +71,18 @@ function reset() {
     {
       name: "lead",
       depth: 0,
-      role: "general",
       harness: "claude",
       mode: "headless",
       state: "working",
-      serving: "Add Apple Pay to the checkout sheet · 6m",
+      serving: "m1  6m  Add Apple Pay to the checkout sheet",
     },
     {
       name: "pi-1",
       depth: 0,
-      role: "general",
       harness: "pi",
       mode: "headless",
       state: "working",
-      serving: "Fix the flaky cart test · 11m",
+      serving: "m2  11m  Fix the flaky cart test",
     },
   ];
   s.feed = [];
@@ -97,10 +94,13 @@ function reset() {
   s.selectPulse = false;
 }
 
+let at = 0; // ms into the loop of the event being fired
+const stamp = () => `14:06:${String(10 + Math.floor(at / 1000)).padStart(2, "0")}`;
+
 const feed =
   (text: string, extra: Partial<FeedLine> = {}) =>
   () => {
-    s.feed.push({ text, ...extra });
+    s.feed.push({ time: stamp(), text, ...extra });
     if (s.feed.length > 9) s.feed.shift();
   };
 
@@ -110,16 +110,16 @@ const PROMPT = "Looks good. Open a PR.";
 const timeline: { t: number; step?: number; run: () => void }[] = [
   { t: 0, step: 0, run: reset },
   { t: 500, run: feed('tool Read {"file_path":"src/checkout/CheckoutSheet.tsx"}') },
-  { t: 1100, run: feed("tool Read done", { kind: "done" }) },
+  { t: 1100, run: feed("tool-end tool complete", { kind: "done" }) },
   {
     t: 1700,
     run: feed(
       'tool Write {"file_path":"src/checkout/ApplePayButton.tsx","content":"export function ApplePayButton…',
     ),
   },
-  { t: 2300, run: feed("tool Write done", { kind: "done" }) },
+  { t: 2300, run: feed("tool-end tool complete", { kind: "done" }) },
   { t: 2900, run: feed('tool Bash {"command":"pnpm vitest run checkout"}') },
-  { t: 3800, run: feed("tool Bash done", { kind: "done" }) },
+  { t: 3800, run: feed("tool-end tool complete", { kind: "done" }) },
   {
     t: 4600,
     step: 1,
@@ -133,14 +133,13 @@ const timeline: { t: number; step?: number; run: () => void }[] = [
       s.rows.splice(1, 0, {
         name: "reviewer-1",
         depth: 1,
-        role: "reviewer",
         harness: "codex",
         mode: "headless",
         state: "working",
-        serving: "Review the Apple Pay button · now from lead",
+        serving: "m4  0s  Review the Apple Pay button",
       });
       row("lead").state = "waiting";
-      feed("tool Bash done", { kind: "done" })();
+      feed("tool-end tool complete", { kind: "done" })();
     },
   },
   {
@@ -154,15 +153,15 @@ const timeline: { t: number; step?: number; run: () => void }[] = [
     t: 7600,
     run: () => {
       row("reviewer-1").state = "idle";
+      row("reviewer-1").serving = "";
       row("lead").state = "working";
-      feed("Reply from reviewer-1: approve, with two nits in ApplePayButton.tsx", {
-        time: "14:06:12",
+      feed("in reviewer-1 m4.r queued Approve, with two nits in ApplePayButton.tsx", {
         kind: "reply",
       })();
     },
   },
   { t: 8300, run: feed('tool Edit {"file_path":"src/checkout/ApplePayButton.tsx"}') },
-  { t: 8900, run: feed("tool Edit done", { kind: "done" }) },
+  { t: 8900, run: feed("tool-end tool complete", { kind: "done" }) },
   {
     t: 9800,
     step: 2,
@@ -180,7 +179,7 @@ const timeline: { t: number; step?: number; run: () => void }[] = [
       const lead = row("lead");
       lead.mode = "attached";
       lead.state = "idle";
-      s.status = "Opened storefront/lead in a new tab.";
+      s.status = "lead (thread-1)";
     },
   },
   ...Array.from(PROMPT).map((_, i) => ({
@@ -210,18 +209,17 @@ const timeline: { t: number; step?: number; run: () => void }[] = [
       s.tab = false;
       s.view = "fleet";
       row("lead").mode = "headless";
-      s.status = "storefront/lead detached. It carries on headless.";
+      s.status = "lead is headless again. It carries on.";
       feed('tool Bash {"command":"gh pr create --title \\"Add Apple Pay to checkout\\""}')();
     },
   },
-  { t: 16000, run: feed("tool Bash done", { kind: "done" }) },
+  { t: 16000, run: feed("tool-end tool complete", { kind: "done" }) },
   {
     t: 17000,
     run: () => {
       row("lead").state = "idle";
       row("lead").serving = "";
-      feed("turn completed: Opened PR #318, Add Apple Pay to checkout.", {
-        time: "14:07:40",
+      feed("turn human m1 done Opened PR #318, Add Apple Pay to checkout.", {
         kind: "turn",
       })();
     },
@@ -239,6 +237,7 @@ let raf = 0;
 function fireUntil(t: number) {
   while (next < timeline.length && timeline[next].t <= t) {
     const e = timeline[next++];
+    at = e.t;
     e.run();
     if (e.step !== undefined) {
       s.step = e.step;
@@ -289,6 +288,8 @@ onMounted(() => {
 });
 onBeforeUnmount(() => cancelAnimationFrame(raf));
 
+const peekHeader = () =>
+  `Following lead (thread-1): ${s.rows[0]?.state === "idle" ? "idle" : "working"}, pid 48213. Ctrl-C stops.`;
 const MARK: Record<State, string> = { working: "●", waiting: "◐", idle: "○" };
 const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
 </script>
@@ -321,12 +322,10 @@ const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
           <section class="rx-block rx-tree">
             <header class="rx-block-title">regent tui <span>~/code/storefront</span></header>
             <div class="rx-term">
-              <div class="t-dim">Regent fleet · Project storefront</div>
-              <div class="rx-grid t-dim">
-                <span>THREAD</span><span>ROLE</span><span>HARNESS</span><span>MODE</span
-                ><span>STATE</span><span>SERVING</span>
+              <div>
+                <b class="t-paper">Regent</b> <span class="t-dim">· storefront&nbsp;&nbsp;&nbsp;</span>Fleet<span class="t-dim">&nbsp;&nbsp;Inbox</span>
               </div>
-              <div class="t-dim">▾ storefront ({{ s.rows.length }})</div>
+              <div class="t-dim"> - storefront&nbsp;&nbsp;({{ s.rows.length }})</div>
               <TransitionGroup name="rx-row">
                 <div
                   v-for="r in s.rows"
@@ -335,32 +334,28 @@ const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
                   :class="{ sel: r.name === 'lead', pulse: r.name === 'lead' && s.selectPulse }"
                 >
                   <span
-                    ><i class="t-dim">{{ r.name === "lead" ? "› " : "  " }}</i
-                    ><i>{{ "  ".repeat(r.depth) }}</i>{{ r.name }}</span
+                    ><i>{{ r.name === "lead" ? "▌ " : "  " }}{{ "  ".repeat(r.depth) }}</i
+                    ><i :class="'st-' + r.state">{{ MARK[r.state] }}</i> {{ r.name
+                    }}<i class="t-brass">{{ r.mode === "attached" ? " ◆" : "" }}</i></span
                   >
-                  <span class="t-dim">{{ r.role }}</span>
+                  <span :class="'st-' + r.state">{{ r.state }}</span>
                   <span
                     ><b :class="'g-' + r.harness">{{ GLYPH[r.harness] }}</b> {{ r.harness }}</span
                   >
-                  <span :class="r.mode === 'attached' ? 't-brass' : 't-seal'">{{ r.mode }}</span>
-                  <span :class="'st-' + r.state">{{ MARK[r.state] }} {{ r.state }}</span>
                   <span class="t-dim rx-serving">{{ r.serving }}</span>
                 </div>
               </TransitionGroup>
-              <div class="rx-foot t-dim">Attention: 0 open · ↑↓ move ⏎ chat ctrl+p commands</div>
+              <div class="rx-foot t-dim">ctrl+p commands   i inbox  Enter chat  o attach  ? help  q quit</div>
               <div class="rx-status">{{ s.status }}</div>
             </div>
           </section>
           <section class="rx-block rx-peek">
             <header class="rx-block-title">regent peek lead <span>~/code/storefront</span></header>
             <div class="rx-term">
-              <div class="t-dim">
-                Peeking at storefront/lead: {{ s.rows[0]?.state }}, pid 48213, 0 in inbox. Ctrl-C
-                stops.
-              </div>
+              <div class="t-dim">{{ peekHeader() }}</div>
               <TransitionGroup name="rx-line" tag="div" class="rx-feed">
                 <div v-for="(l, i) in s.feed" :key="l.text + i" class="rx-feedline" :class="l.kind">
-                  <span class="t-dim rx-time">{{ l.time ?? "" }}</span
+                  <span class="t-dim rx-time">{{ l.time }}</span
                   ><span class="rx-feedtext">{{ l.text }}</span>
                 </div>
               </TransitionGroup>
@@ -519,18 +514,12 @@ const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
 }
 .rx-grid {
   display: grid;
-  grid-template-columns: 16ch 9ch 10ch 10ch 11ch minmax(0, 1fr);
+  grid-template-columns: 20ch 11ch 12ch minmax(0, 1fr);
   white-space: pre;
 }
 .rx-grid > span {
   overflow: hidden;
   text-overflow: ellipsis;
-}
-.rx-grid > span:first-child {
-  padding-left: 2ch;
-}
-.rx-row > span:first-child {
-  padding-left: 0;
 }
 .rx-row i {
   font-style: normal;
@@ -716,7 +705,7 @@ const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
     height: 360px;
   }
   .rx-grid {
-    grid-template-columns: 14ch 0 9ch 9ch 10ch 0;
+    grid-template-columns: 18ch 10ch 10ch 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

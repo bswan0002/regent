@@ -1,24 +1,38 @@
 ---
 name: upgrade
-description: "Upgrade Ben's packaged regent to the latest main, restart the Daemon onto it, and run the live suite. Use when no worker Requests are open and either the merged batch changes packaged runtime behavior or Ben explicitly asks."
+description: "Move the owner's running Regent to the latest main and verify it there. For the lead alone, when a merged batch changes what the installed Regent does and no worker Requests are open, or when the owner asks."
 ---
 
-Workers land their own PRs, and a merge never touches Ben's running regent: his CLI, Daemon, and plugins run from a packaged install that changes only when you upgrade it (#555). You upgrade per batch, not per PR, and the live suite then checks the batch against the version that actually runs. An upgrade changes Ben's live install, so it is yours only under the live-install grant AGENTS.md names, and you log it as that grant asks.
+A merge changes nothing that runs. The CLI on the owner's PATH, the daemon and Claude Code's plugin all come from the managed install, which only `regent upgrade` moves. Upgrade once for a batch, not for each pull request. Any other agent puts what should change in its Reply and leaves the install to the lead.
 
-`upgrade.sh` beside this file runs `regent upgrade` as Ben, clearing every `REGENT_*` variable except `REGENT_DAEMON_IDLE_SECONDS`. It installs the latest main and restarts the Daemon onto it without waiting for Threads to go idle. A turn the restart cuts off, yours included, resumes through continuation. The script then waits for the Daemon to report the build of the CLI on PATH.
+1. **Decide.** Go on when the owner asked, or when both hold:
+   - `regent requests` shows no open Request of yours to a worker. While one is open, end your turn: its Reply wakes you.
+   - The batch on `main` changes **runtime behavior**: the program, an adapter, the plugin, or what agents read. Judge by effect, from the merged diff. For docs, tests, CI and development tools you are done here.
 
-## Steps
+2. **Upgrade.** Run `regent upgrade`, with a timeout of 10 minutes. Running turns survive the restart. If it exits nonzero, the new build may be current or the one before: send the owner its output with what `regent --version`, `regent daemon status` and `regent doctor` say, and stop.
 
-1. Check `regent_request` lists no open Requests of yours to workers. While one is open, end your turn: its Reply wakes you, and you come back here.
+3. **Check one build.** `regent --version` and `regent daemon status` name the same new commit, and `regent doctor` says `ok` for `install` and `claude-plugin`. For a stale plugin, run the command that doctor prints. It is the one change to the owner's Claude settings that this skill allows, because an old plugin cannot talk to the new daemon. Record it as below.
 
-   Then decide whether the batch earns an upgrade. It does when it changes **packaged runtime behavior** (what Ben's installed CLI, Daemon, or plugins do) or when Ben explicitly asked for one: go on to step 2. Otherwise, as for a batch of only docs, research, agent guidance, tests, CI, or development tooling, you are done here, with no install, restart, or live suite. Judge by effect, not by path; when the effect is unclear, read the merged diff.
+4. **Verify the installed program**, from a checkout of the same commit:
 
-2. Note the build running now, from `regent daemon status`, for the review log.
+   ```sh
+   REGENT_TEST_BINARY=$(readlink -f "$(command -v regent)") python3 tests/live.py claude pi codex opencode --tools --attach
+   ```
 
-3. Run `upgrade.sh` from this skill's directory in the foreground, with a Bash timeout of 600000. If the restart cut your turn off before the script printed its result, run `upgrade.sh --check` instead: it confirms the Daemon runs the CLI's build without upgrading again.
+   This runs the real harnesses in scratch homes with a scripted **loopback model**. It costs nothing, and it says nothing about how a model behaves.
 
-4. On exit 1 (`regent upgrade` failed) or 2 (the Daemon doesn't report the new build), send Ben the script's output and what `regent doctor` reports once, with `regent_send` to "human", and stop here.
+   Then have an **actual model** take one turn on the live install, through each harness whose driver or agent-facing text the batch changed, or Claude Code if none did. `new` refuses a name that is taken, and then nothing else runs:
 
-5. On exit 0, confirm `regent doctor` reports the live install at the new commit and nothing loading from elsewhere. Then add the upgrade to the open review log (`gh issue list --search "Review log in:title"`): the old and new builds, and that `regent upgrade <old commit>` undoes it.
+   ```sh
+   check=upgrade-check-$(git rev-parse --short HEAD)
+   regent new "$check" -H claude -m haiku && {
+     regent send "$check" "Use your Regent tools to list the Threads, then reply with your own Thread's name." --wait
+     regent archive "$check" --if-idle
+   }
+   ```
 
-6. In `~/Dev/regent`, check out `main`, run `git pull --ff-only` and `vp i`, then run `vp run test:live` with `run_in_background`, so Ben can reach you while it runs. Rerun each failure on a quiet machine before calling it real. A real failure becomes a ticket for a worker: fix forward.
+   Run a failure again on a quiet machine before you call it real. A real one becomes a ticket for a worker: fix forward.
+
+5. **Report** the build and, separately, what ran on the loopback model and what ran on an actual model. Name what you skipped.
+
+A routine upgrade needs no log entry and no rollback plan: `regent upgrade COMMIT` returns to an installed build. Record only an exceptional change to the owner's settings, such as Claude Code's marketplace or managed settings, with the old value, in the open review log (`gh issue list --search "Review log in:title"`).

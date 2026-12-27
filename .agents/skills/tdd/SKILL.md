@@ -1,38 +1,26 @@
 ---
 name: tdd
-description: Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions "red-green-refactor", or wants integration tests.
+description: "Write the failing test first, then the code. Use when you add behaviour or fix a bug, or when you judge whether a test is worth keeping."
 ---
 
-# Test-Driven Development
+Prefer this for any change in behaviour. Skip it for prose, layout and code that you will throw away.
 
-TDD is the red → green loop. This skill is the reference that makes that loop produce tests worth keeping: what a good test is, where tests go, the anti-patterns, and the rules of the loop. Every section applies on every cycle: consult them before and during the loop, not after.
+**The loop.** Write one test and see it fail for the reason you expect. Write only enough code to pass it. Repeat. Each test answers what the last one taught you, so do not write them all first. Clean up when it is green.
 
-When exploring the codebase, read `GLOSSARY.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
+**Where the test goes.** At the highest seam that shows the behaviour quickly:
 
-## What a good test is
+| Behaviour | Test |
+| --- | --- |
+| what happens to a message, or another pure decision | `src/*_tests.blood` |
+| processes, files, the CLI, a harness's protocol | a case in `tests/e2e.sh`, with a stand-in harness |
+| what a real harness does | `tests/live*.py` |
 
-Tests verify behavior through public interfaces, not implementation details. Code can change entirely; tests shouldn't. A good test reads like a specification: "user can checkout with valid cart" tells you exactly what capability exists, and it survives refactors because it doesn't care about internal structure.
+If none fits, the interface may be wrong: see `codebase-design`.
 
-See [tests.md](tests.md) for examples and [mocking.md](mocking.md) for mocking guidelines.
+**A test worth keeping**
 
-## Seams: where tests go
-
-A **seam** is the public boundary you test at: the interface where you observe behavior without reaching inside. Tests live at seams, never against internals.
-
-**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user. No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
-
-Ask: "What's the public interface, and which seams should we test?" Give each proposed seam a one-line note on what it catches and what it misses.
-
-When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), call the Skill tool with "codebase-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
-
-## Anti-patterns
-
-- **Implementation-coupled**: mocks internal collaborators, tests private methods, or verifies through a side channel (querying the database instead of using the interface). The tell: the test breaks when you refactor but behavior hasn't changed.
-- **Tautological**: the assertion recomputes the expected value the way the code does (`expect(add(a, b)).toBe(a + b)`, a snapshot derived by hand the same way, a constant asserted equal to itself), so it passes by construction and can never disagree with the code. Expected values must come from an independent source of truth: a known-good literal, a worked example, the spec.
-- **Horizontal slicing**: writing all tests first, then all implementation. Bulk tests verify _imagined_ behavior: you test the _shape_ of things rather than user-facing behavior, the tests go insensitive to real changes, and you commit to test structure before understanding the implementation. Work in **vertical slices** instead: one test → one implementation → repeat, each test a **tracer bullet** that responds to what the last cycle taught you.
-
-## Rules of the loop
-
-- **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
-- **One slice at a time.** One seam, one test, one minimal implementation per cycle.
-- **Refactoring is not part of the loop.** It belongs to the review stage (see the `code-review` skill), not the red → green implementation cycle.
+- Says what a user or caller sees: "a Reply reaches the parent after a restart". It survives a rewrite of what is inside.
+- Checks through the same interface that callers use, and not through a table or a private function.
+- Has an expected value from outside the code: a literal, a worked example, a captured record. One that repeats the calculation can never fail.
+- Replaces only what we do not control: the harness, GitHub, the clock. Our own modules are real.
+- Waits for a condition with a limit, and never for a fixed time. To show that something did not happen, wait for a later event that would follow it.

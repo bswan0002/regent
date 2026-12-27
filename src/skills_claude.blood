@@ -1,0 +1,48 @@
+namespace regent
+
+// The skills Claude Code has in a workspace, asked of Claude Code itself: its precedence and its
+// plugins decide what a folder scan cannot. The Agent SDK needs Node, so a short helper asks.
+
+@derive(std.Json)
+priv struct ClaudeSkill {
+    pub target: str
+    pub description: str = ""
+}
+
+@derive(std.Json)
+priv struct ClaudeSearch {
+    pub dir: str
+    pub args: Vec<str>
+    pub timeout: u64
+}
+
+/// `env` is the Thread's launch environment. A failure is not an empty list. The helper gives up
+/// first, so that it can stop its Claude.
+pub fn discover_claude(dir: str, args: [str], env: [str]) -> Vec<(Mention,str)> needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let own = [v.clone() for v in env if !v.starts_with("REGENT_CLAUDE_SDK=")]
+    if std.sys.Env.var_non_empty("REGENT_CLAUDE_SDK") is .Some(path) { own.push("REGENT_CLAUDE_SDK=$path") }
+    let input = std.json.encode(ClaudeSearch { dir: dir.clone(), args: args.to_vec(), timeout: 30000 })
+    let output = run_script(Script {
+        args: ["node", "${assets()?}/adapters/claude-skills.mjs"], cwd: dir.clone(), env: own, input, limit: 4194304, timeout_ms: 33000
+    }) catch {
+        Fault { text } => fail Fault { text: "cannot list Claude's skills: $text" }
+        _ => ?
+    }
+    claude_skills(output)?
+}
+
+priv fn claude_skills(output: str) -> Vec<(Mention,str)> fails { Fault } {
+    let found = std.json.decode<Vec<ClaudeSkill>>(output) catch {
+        std.json.Bad { .. } => fail Fault { text: "cannot list Claude's skills: no list" }
+    }
+    [(Mention { kind: "skill", target: s.target.clone(), harness: "claude" }, s.description.clone()) for s in found]
+}
+
+test "Claude's skills are native names, and a missing list is not an empty one" {
+    let found = claude_skills("[{\"target\":\"plugin:docs\",\"description\":\"Write docs\"},{\"target\":\"hidden\",\"description\":\"\"}]")?
+    assert found.len() == 2 && found[0].1 == "Write docs" && found[1].1.is_empty()
+    assert found[0].0.kind == "skill" && found[0].0.harness == "claude" && found[0].0.target == "plugin:docs"
+    assert claude_skills("[]")?.is_empty()
+    assert (try claude_skills("")).is_err()
+    assert (try claude_skills("null")).is_err()
+}

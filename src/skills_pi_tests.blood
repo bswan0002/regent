@@ -1,0 +1,67 @@
+namespace regent
+
+/// Runs `body` as pi, found only on the PATH that discovery is given.
+priv fn fake_pi(body: str, args: [str], timeout: u64) -> Vec<(Mention, str)> needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("regent-pi-skills")?
+    defer { std.r#test.TempDir.close(move tmp) catch { std.sys.IoError { .. } => () } }
+    let dir = tmp.path().clone()
+    let bin = "$dir/bin"
+    std.sys.Fs.make_dir_all(bin)?
+    std.sys.write_text("$bin/pi", "#!/bin/sh\n$body\n")?
+    let _ = std.sys.Process.run_status(captured(["/bin/chmod", "755", "$bin/pi"]))?
+    pi_skills_within(dir, args, ["PATH=$bin:/usr/bin:/bin", "ONLY=this"], timeout)?
+}
+
+const LISTING: str = "{\"id\":\"skills\",\"type\":\"response\",\"command\":\"get_commands\",\"success\":true,\"data\":{\"commands\":[{\"name\":\"browser\",\"source\":\"extension\",\"description\":\"Not a skill\"},{\"name\":\"fix\",\"source\":\"prompt\"},{\"name\":\"skill:fake\",\"source\":\"prompt\"},{\"name\":\"plain\",\"source\":\"skill\"},{\"name\":\"skill:\",\"source\":\"skill\"},7,{\"name\":\"skill:tdd\",\"source\":\"skill\",\"description\":\"Test first\",\"sourceInfo\":{\"path\":\"/a b/tdd/SKILL.md\",\"source\":\"local\"}},{\"name\":\"skill:bare\",\"source\":\"skill\"},{\"name\":\"skill:odd\",\"source\":\"skill\",\"sourceInfo\":{\"path\":\"/a\\nb\"}}]}}"
+
+test "pi skills: only skill commands, by the name after the prefix" {
+    let .Some(found) = pi_skill_step(LISTING)?.found else { assert false; return }
+    assert found.len() == 3
+    assert found[0].0.kind == "skill" && found[0].0.target == "tdd" && found[0].0.harness == "pi" && found[0].0.path == "/a b/tdd/SKILL.md"
+    assert found[0].1 == "Test first" && found[1].0.target == "bare" && found[1].1.is_empty() && found[1].0.path.is_empty()
+    assert found[2].0.target == "odd" && found[2].0.path.is_empty()
+}
+
+test "pi skills: no list is an error and an empty list is not" {
+    let head = "{\"id\":\"skills\",\"type\":\"response\",\"success\":"
+    assert pi_skill_step("${head}true,\"data\":{\"commands\":[]}}")?.found is .Some(none) && none.is_empty()
+    for bad in ["true}", "true,\"data\":{}}", "true,\"data\":{\"commands\":{}}}", "true,\"data\":null}", "false,\"error\":\"no\"}"] {
+        let failed = try { let _ = pi_skill_step("$head$bad")?; false } catch { Fault { .. } => true, std.json.Bad { .. } => false }
+        assert failed
+    }
+    assert pi_skill_step("{\"id\":\"other\",\"type\":\"response\",\"success\":false}")?.found is .None
+}
+
+test "pi skills: dialogs are cancelled and notices are not answered" {
+    let ask = "{\"type\":\"extension_ui_request\",\"id\":\"a\\\"1\",\"method\":"
+    for method in ["select", "confirm", "input", "editor"] {
+        assert pi_skill_step("$ask\"$method\"}")?.reply == "{\"type\":\"extension_ui_response\",\"id\":\"a\\\"1\",\"cancelled\":true}\n"
+    }
+    assert pi_skill_step("$ask\"notify\"}")?.reply.is_empty()
+}
+
+test "pi skills: a pi that waits for an answer still lists them, with no session" {
+    // Lists only after the dialog is cancelled, and only with the right directory, args and environment.
+    let found = provide { std.sys.Host } { fake_pi("""
+[ "$$*" = "--mode rpc --no-session --skill /extra dir" ] && [ "$$ONLY" = this ] && [ -z "$$HOME" ] && [ -x bin/pi ] || exit 3
+echo 'starting up'
+echo '{"type":"extension_ui_request","id":"ask-1","method":"confirm"}'
+read -r one; read -r two
+case "$$one$$two" in *get_commands*'"id":"ask-1","cancelled":true'*) ;; *) exit 4 ;; esac
+printf '%s\\n' '$LISTING'
+cat > /dev/null
+""", ["--skill", "/extra dir"], 20_000)? }
+    assert found.len() == 3 && found[0].0.target == "tdd"
+}
+
+test "pi skills: an exit, a missing pi and silence are errors" {
+    for body in ["exit 1", "exec sleep 60"] {
+        let text = try { let _ = provide { std.sys.Host } { fake_pi(body, [], 1500)? }; "" } catch { Fault { text } => text, std.sys.IoError { .. } => "io" }
+        assert text == (if body == "exit 1" { "pi exited before it listed its skills" } else { "pi did not list its skills in 1s" })
+    }
+    let asked = "echo '{\"type\":\"extension_ui_request\",\"id\":\"a\",\"method\":\"input\"}'"
+    let text = try { let _ = provide { std.sys.Host } { fake_pi(asked, [], 5000)? }; "" } catch { Fault { text } => text, std.sys.IoError { .. } => "io" }
+    assert text == "pi exited before it listed its skills, after an extension asked a question as it started"
+    let missing = try { let _ = provide { std.sys.Host } { pi_skills_within("/", [], ["PATH=/usr/bin:/bin"], 5000)? }; false } catch { Fault { .. } => true, std.sys.IoError { .. } => true }
+    assert missing
+}

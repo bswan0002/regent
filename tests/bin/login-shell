@@ -1,0 +1,12 @@
+#!/bin/sh
+# A predictable login with no personal startup files, including under CI.
+if [ "${1:-}" = -ilc ]; then
+  echo 'login banner printed before PATH'
+  if [ -d "$HOME/login" ]; then
+    PATH="$HOME/login:$PATH:$HOME/login"
+    __MISE_DIFF=scratch
+    export PATH __MISE_DIFF
+  fi
+  exec /bin/sh -c "$2"
+fi
+exec /bin/sh "$@"

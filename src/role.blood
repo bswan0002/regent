@@ -1,0 +1,306 @@
+namespace regent
+
+/// A starting point for an agent. The user's TOML file and the project's table can each describe it,
+/// and each one changes only the keys that it sets.
+@derive(std.Json)
+pub struct Role {
+    pub name: str
+    pub description: str = ""
+    pub harness: str = ""
+    pub model: str = ""
+    pub effort: str = ""
+    pub args: Vec<str> = []
+    pub workspace: str = ""
+    pub instructions: str = ""
+    pub instructions_file: str = ""
+    pub permission: str = ""
+    pub isolation: str = "shared"
+    pub parent: str = "creator"
+    pub reply: str = "parent"
+    pub attach: bool = false
+    pub layout: Vec<str> = []
+    pub launch_env: Vec<str> = []
+    pub sources: Vec<str> = []
+    pub hooks: Vec<str> = []
+    pub error: str = ""
+}
+
+/// The files that describe a role, the project's last because it counts most. A checkout has no say:
+/// a role's workspace command runs outside any harness.
+/// It reads none of them, so a broken one can still be found and edited.
+pub fn role_files(home: str, p: Project, name: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    if !valid_name(name) { fail Fault { text: "invalid role name $name" } }
+    let out: Vec<str> = []
+    let global = "${config_dir(home)}/roles/$name.toml"
+    if std.sys.Fs.exists(global)? { out.push(global) }
+    if p.file.sub("roles")?.has(name) { out.push(p.file.origin.clone()) }
+    out
+}
+
+priv fn overlay(mut r: Role, t: Table) fails { Fault } {
+    t.check("description harness model effort permission_mode isolation attach layout workspace instructions instructions_file parent reply launch hooks")?
+    r.description = t.string("description", r.description)?
+    r.harness = t.choice("harness", std.text.join(HARNESSES.to_vec(), " "), r.harness)?
+    r.model = t.string("model", r.model)?
+    r.effort = t.string("effort", r.effort)?
+    r.permission = t.choice("permission_mode", MODES, r.permission)?
+    r.isolation = t.choice("isolation", "shared isolated", r.isolation)?
+    r.attach = t.flag("attach", r.attach)?
+    r.workspace = t.string("workspace", r.workspace)?
+    // They are two ways to set one thing, so a later file that uses either replaces both.
+    if t.has("instructions") || t.has("instructions_file") {
+        if t.has("instructions") && t.has("instructions_file") { fail Fault { text: "${t.origin}: set instructions or instructions_file, not both" } }
+        r.instructions = t.string("instructions", "")?
+        r.instructions_file = t.string("instructions_file", "")?
+        r.sources = [s.clone() for s in r.sources if !s.starts_with("instructions=") && !s.starts_with("instructions_file=")]
+    }
+    r.parent = t.choice("parent", "creator none", r.parent)?
+    if t.has("layout") { r.layout = t.argv("layout")? }
+    if t.has("reply") {
+        let replies = t.strings("reply")?
+        for item in replies {
+            if item != "creator" && item != "human" && item != "parent" { fail Fault { text: "${t.origin}.reply: invalid recipient $item" } }
+        }
+        r.reply = std.text.join(replies, ",")
+    }
+    if t.has("launch") {
+        let launch = t.sub("launch")?
+        launch.check("args env")?
+        r.args = launch.strings("args")?
+        r.launch_env = []
+        let env = launch.sub("env")?
+        for key in env.keys() {
+            if key.starts_with("REGENT_") || key.contains("=") || key.is_empty() || key.contains("\u{0}") {
+                fail Fault { text: "${env.origin}: invalid or reserved environment name $key" }
+            }
+            r.launch_env.push("$key=${env.string(key, "")?}")
+        }
+    }
+    for event in t.sub("hooks")?.keys() { if !r.hooks.contains(event) { r.hooks.push(event.clone()) } }
+    for key in t.keys() {
+        r.sources = [s.clone() for s in r.sources if !s.starts_with("$key=")]
+        r.sources.push("$key=${t.origin}")
+    }
+}
+
+/// Refuses arguments that Regent sets itself or cannot pass on. `effort` is the Thread's, which has one source.
+pub fn validate_launch(driver: str, args: [str], effort: str) fails { Fault } {
+    let reserved = match driver {
+        "pi" => "--continue -c --export --fork --list-models --mode --model --provider --no-extensions -ne --no-session --print -p --resume -r --session --session-id"
+        "codex" => "--listen --stdio --remote --ws-auth --ws-token-file --ws-token-sha256 --ws-shared-secret-file --ws-issuer --ws-audience --ws-max-clock-skew-seconds -C --cd -m --model --print-startup-config --startup-sign-out --startup-client-info"
+        "opencode" => "--hostname --port --cors --service --stdio --standalone --server --session -s --continue -c --prompt -p --auto --wizard --completions"
+        "claude" => "--session-id --resume -r --continue -c --fork-session --resume-session-at --no-session-persistence --from-pr --remote --teleport --model --permission-mode --dangerously-skip-permissions --allow-dangerously-skip-permissions --permission-prompt-tool --setting-sources --settings --system-prompt --system-prompt-file --channels --dangerously-load-development-channels --print -p --output-format --input-format --include-partial-messages --replay-user-messages --sdk-url --bare --worktree -w --tmux"
+        _ => return
+    }
+    let controlled = "--help -h --version -v -V $reserved".split(" ")
+    let thinking = if driver == "claude" { "--effort" } else if driver == "pi" { "--thinking" } else { "" }
+    let seen: Vec<str> = []
+    let i = 0u64
+    while i < args.len() {
+        let a = args[i].clone()
+        let flag = a.split("=")[0].clone()
+        if !flag.starts_with("-") || flag == "-" || flag == "--" || flag.contains(" ") { fail Fault { text: "launch.args: unexpected positional argument $a" } }
+        if controlled.contains(flag) { fail Fault { text: "launch.args: Regent sets $flag on $driver" } }
+        if flag == thinking && !effort.is_empty() { fail Fault { text: "launch.args: $flag and the effort $effort both set the effort. Use one" } }
+        if driver == "claude" {
+            if flag == "--append-system-prompt-file" { fail Fault { text: "launch.args: use --append-system-prompt for $flag" } }
+            if !flag.starts_with("--") { fail Fault { text: "launch.args: use a long option for $flag" } }
+            if seen.contains(flag) && flag != "--add-dir" && flag != "--plugin-dir" { fail Fault { text: "launch.args: repeated $flag" } }
+        }
+        seen.push(flag)
+        i += 1
+        if !a.contains("=") && i < args.len() && !args[i].starts_with("-") { i += 1 }
+    }
+}
+
+pub fn role_table(home: str, name: str) -> Table needs { std.sys.Env, std.sys.Fs } fails { Fault } {
+    if !valid_name(name) { fail Fault { text: "invalid role name $name" } }
+    read_table("${config_dir(home)}/roles/$name.toml")?
+}
+
+/// The role as its TOML files give it, with the path of its instructions file but not the text. So a
+/// file that cannot be read can still be found and edited.
+pub fn layered_role(home: str, p: Project, name: str) -> Role needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let files = role_files(home, p, name)?
+    if files.is_empty() && name != "general" { fail Fault { text: "no role named $name" } }
+    let r = Role { name: name.clone() }
+    if name == "general" { r.sources.push("isolation=built-in") }
+    for path in files {
+        if path == p.file.origin { overlay(mut r, p.file.sub("roles")?.sub(name)?)? }
+        else { overlay(mut r, read_table(path)?)? }
+    }
+    if !r.instructions_file.is_empty() {
+        let path = expand_path(r.instructions_file)?
+        if !path.starts_with("/") { path = std.path.join(config_dir(home), path) }
+        r.instructions_file = path
+    }
+    if !r.harness.is_empty() {
+        validate_launch(r.harness, r.args, r.effort) catch { Fault { text } => fail Fault { text: "role $name (${std.text.join(files, ", ")}): $text" } }
+    }
+    r
+}
+
+pub fn resolve_role(home: str, p: Project, name: str) -> Role needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let r = layered_role(home, p, name)?
+    if !r.instructions_file.is_empty() {
+        r.instructions = read_regular(r.instructions_file) catch {
+            Fault { text } => fail Fault { text: "role $name: instructions_file ${r.instructions_file}: $text" }
+        }
+    }
+    r
+}
+
+/// A pipe or a device would hold up the daemon, so only a file will do.
+priv fn read_regular(path: str) -> str needs { std.sys.Fs } fails { Fault } {
+    try {
+        let fd = std.sys.Fs.open(std.sys.Fs.resolve(path)?, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let st = std.sys.Fs.stat_fd(fd)?
+        if !(st.kind is .File) { fail Fault { text: "not a file" } }
+        std.text.from_utf8(std.sys.Fs.read_exact_at(fd, 0, st.len)?)?.trim()
+    } catch {
+        std.Malformed { .. } => fail Fault { text: "not UTF-8" }
+        std.sys.IoError { kind, .. } => fail Fault { text: "$kind" }
+        _ => ?
+    }
+}
+
+/// Every role with its values and where each came from. Of the launch environment it keeps only the
+/// names, because the values can be secrets.
+pub fn load_roles(home: str, p: Project) -> Vec<Role> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, Fault } {
+    let names: Vec<str> = ["general"]
+    for name in entries_in("${config_dir(home)}/roles", ".toml")? { if !names.contains(name) { names.push(name.clone()) } }
+    for name in p.file.sub("roles")?.keys() { if !names.contains(name) { names.push(name.clone()) } }
+    names.sort_by { a, b => std.Ord.cmp(a, b) }
+    let out: Vec<Role> = []
+    for name in names {
+        let r = resolve_role(home, p, name) catch {
+            Fault { text } => Role { name: name.clone(), error: text }
+            _ => ?
+        }
+        r.launch_env = [kv.split("=")[0].clone() for kv in r.launch_env]
+        out.push(r)
+    }
+    out
+}
+
+/// The roles as a person reads them: each setting, its value and its source.
+pub fn describe_roles(p: Project, roles: [Role]) -> str fails { Fault } {
+    let first = p.file.string("default_role", "general")?
+    let out: Vec<str> = [if p.info.name.is_empty() { "Global roles (run inside a project's directory, or pass --project, to see its roles):" } else { "Roles in project ${p.info.name}:" }]
+    let broken: Vec<str> = []
+    for r in roles {
+        if !r.error.is_empty() { broken.push("  ${r.name}: ${r.error}"); continue }
+        let mark = if r.name == first { " (default)" } else { "" }
+        out.push("\n${r.name}$mark${if r.description.is_empty() { "" } else { ": ${r.description}" }}")
+        let rows: Vec<(str, str, str)> = []
+        for (key, value, unset) in [
+            ("harness", r.harness.clone(), "the creator's when it is the parent, else the project's")
+            ("model", r.model.clone(), "the creator's when it is the parent on the same harness, else the project's, else the harness's own")
+            ("effort", r.effort.clone(), "")
+            ("permission_mode", r.permission.clone(), "the creator's when it is the parent, else the project's")
+            ("isolation", r.isolation.clone(), "shared")
+            ("attach", if r.attach { "true" } else { "false" }, "")
+            ("layout", std.json.encode(r.layout), "the project's")
+            ("parent", r.parent.clone(), "")
+            ("reply", r.reply.clone(), "")
+            ("workspace", r.workspace.clone(), "")
+            ("instructions", first_line(r.instructions), "")
+            ("instructions_file", r.instructions_file.clone(), "")
+            ("launch", launch_text(r), "")
+        ] {
+            let from = r.sources.filter { s => s.starts_with("$key=") }
+            if !from.is_empty() { rows.push((key.clone(), if value.is_empty() { "\"\"" } else { value.clone() }, source_text(p, r.name, from[0][key.len() + 1..]))) }
+            else if !unset.is_empty() { rows.push((key.clone(), "($unset)", "-")) }
+        }
+        if !r.hooks.is_empty() { rows.push(("hooks", std.text.join(r.hooks, ", "), "see regent hooks")) }
+        for (key, value, from) in rows { out.push("  ${padded(key, 16)} ${padded(value, 24)}  $from") }
+    }
+    if !broken.is_empty() {
+        out.push("\nDisabled:")
+        for line in broken { out.push(line.clone()) }
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn padded(s: str, width: u64) -> str {
+    let out = s.clone()
+    for _ in text_cols(s)..std.num.max(width, text_cols(s)) { out.push(" ") }
+    out
+}
+
+priv fn first_line(s: str) -> str {
+    let lines = s.lines()
+    if lines.len() > 1 || s.len() > 60 { "${std.json.encode(clip(lines[0], 60).replace("…", ""))}…" } else { s.clone() }
+}
+
+priv fn launch_text(r: Role) -> str {
+    let names = std.text.join(r.launch_env, " ")
+    "args ${std.json.encode(r.args)}${if names.is_empty() { "" } else { ", env $names" }}"
+}
+
+priv fn source_text(p: Project, name: str, origin: str) -> str {
+    if origin == "built-in" { return "built in" }
+    if origin == "${p.file.origin}.roles.$name" { return "project (${p.file.origin})" }
+    "global ($origin)"
+}
+
+test "layer role values and replace launch as a whole" {
+    let r = Role { name: "review" }
+    overlay(mut r, parse_file("global", "harness='pi'\nmodel='a'\n[launch.env]\nEXAMPLE='1'")?)?
+    overlay(mut r, parse_file("project", "model='b'\n[launch]\nargs=['--flag']")?)?
+    assert r.harness == "pi" && r.model == "b" && r.launch_env.is_empty()
+    assert r.sources.contains("model=project") && !r.sources.contains("model=global")
+    assert (try validate_launch("codex", ["--listen=stdio"], "")).is_err()
+    assert (try validate_launch("claude", ["--resume", "a"], "")).is_err()
+    assert (try validate_launch("pi", ["--mode=rpc"], "")).is_err()
+    assert (try validate_launch("opencode", ["--port", "992"], "")).is_err()
+    assert (try validate_launch("claude", ["--add-dir", "a", "--add-dir", "b"], "")).is_ok()
+    assert (try validate_launch("claude", ["--append-system-prompt-file", "a"], "")).is_err()
+    for (driver, flag) in [("claude", "--effort"), ("pi", "--thinking")] {
+        assert (try validate_launch(driver, [flag.clone(), "low"], "")).is_ok()
+        assert (try validate_launch(driver, ["$flag=low"], "high")).is_err()
+    }
+}
+
+/// The role as its files say now. `.None` when it is gone or cannot be read, so that a mistake
+/// in an edit strips nothing from the Threads that have it.
+priv fn role_now(home: str, a: Agent) -> Option<Role> needs { std.sys.Fs, std.sys.Env } {
+    if a.role.is_empty() { return .None }
+    try { .Some(resolve_role(home, project_for(home, a.project, a.dir)?, a.role)?) } catch { std.sys.IoError { .. } | Fault { .. } => .None }
+}
+
+/// Takes the role's current instructions and environment for a launch, whatever harness the Thread
+/// has moved to. Its arguments are the ones the Thread was created with.
+pub fn refresh_role(home: str, mut a: Agent) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
+    let _ = directory(a.dir)?
+    if a.once { return [] }
+    if role_now(home, a) is .Some(r) {
+        if !a.custom_instructions { a.instructions = r.instructions.clone() }
+        a.launch_env = r.launch_env.clone()
+    }
+    a.launch_env.clone()
+}
+
+pub fn launch_env(home: str, a: Agent, extras: [str]) -> Vec<str> needs { std.sys.Env } {
+    let env = [s.clone() for s in child_env(home, a) if !s.starts_with("REX_SERVER=") && !s.starts_with("CLAUDE_CODE_ARTIFACT=") && !s.starts_with("CLAUDE_CODE_BRIDGE_CHILD_ARTIFACT=")]
+    let extra = extras.to_vec()
+    // Claude puts this variable before its --effort, so the Thread's own effort replaces it.
+    if a.harness == "claude" && !a.effort.is_empty() { extra.push("CLAUDE_CODE_EFFORT_LEVEL=${a.effort}") }
+    for kv in extra {
+        let key = kv.split("=")[0].clone()
+        env = [pair.clone() for pair in env if !pair.starts_with("$key=")]
+        if key == "PATH" {
+            let full = "PATH=${search_path(kv[5..].clone(), std.sys.Env.var("PATH") ?? "/usr/bin:/bin")}"
+            env.push(full.clone())
+            if a.harness == "claude" { env.push("REGENT_LAUNCH_$full") }
+        }
+        else { env.push(kv.clone()) }
+    }
+    env
+}
+
+pub fn current_instructions(home: str, a: Agent) -> str needs { std.sys.Fs, std.sys.Env } {
+    if a.custom_instructions { return a.instructions.clone() }
+    if role_now(home, a) is .Some(r) { r.instructions.clone() } else { a.instructions.clone() }
+}

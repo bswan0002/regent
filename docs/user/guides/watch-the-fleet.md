@@ -7,45 +7,45 @@ See a [project](../reference/glossary.md#project)'s [Threads](../reference/gloss
 Run `regent tui` in a Rex pane inside a project's directory. It shows that project's Threads. `--project <name>` shows another project, and `--all`, or running it outside any project, shows every project.
 
 ```text
- regent · demo   Fleet  Inbox 1 · 1 new               ● 2 working  ■ 1 approval
-────────────────────────────────────────────────────────────────────────────────
-  ● lead ◆
-▌ ├ ● general-1  Add tests for the date parser in src/dates.ts.              4m
-  └ ■ reviewer-1 !1•  Review the date parser tests                           1m
-────────────────────────────────────────────────────────────────────────────────
- general-1  ● working  general · claude
- lead · 4m  Add tests for the date parser in src/dates.ts.
-────────────────────────────────────────────────────────────────────────────────
- ⏎ chat  i inbox 1  o attach  n next !  p scope  q quit         ctrl+p commands
+ Regent · demo   Fleet  Inbox 1 · 1 new                      ● 1 working  ◐ 1 waiting  ■ 1 approval
+ - demo  (3) !1•
+▌ -◐ lead   waiting   claude   m5  3s  Ship the date parser.
+     ● general-1   working   claude   m1  3s  Add tests for the date parser in src/dates.ts.
+     ■ reviewer-1 !1•   approval   claude   m2  3s  Review the date parser tests
+…
+ lead  waiting  headless   general · claude · sonnet · auto · 4s
+ m5 · 4s   Ship the date parser.
+ 20 wakes left   0 held   0 queued
+ /Users/you/code/demo
+
+ ctrl+p commands   i inbox  n attention  p project  Enter chat  o attach  m menu  ? help  q quit
 ```
 
-The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item), then the ones that are new to you: `Inbox 4 · 1 new` is four open items, one of which you have yet to see. See [Read your inbox](#_7-read-your-inbox).
+The header names the project shown and counts its Threads by state, such as `● 2 working  ■ 1 approval`. Idle Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item), then the ones that are new to you: `Inbox 4 · 1 new` is four open items, one of which you have yet to see. See [Read your inbox](#_7-read-your-inbox).
 
-Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/creating-threads.md#a-create-sets-a-parent). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
+Each project is a tree under a heading, such as `- demo  (3) !1`: its Threads and its open attention items. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/creating-threads.md#a-create-sets-a-parent). The tree updates live.
 
 Each row leads with what you need most, so it reads at any width:
 
 | Part          | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Mark          | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` cut off, or `■` blocked on an [approval](../reference/glossary.md#approval). Each state has its own shape, so you can tell them apart without colour                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Name          | The Thread's name, in bold when it needs you                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Mark | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` stopped or cut off, `■` blocked on an [approval](../reference/glossary.md#approval), or `□` archived. Each state has its own shape, so you can tell them apart without colour |
+| Name | The Thread's name, in the warning colour when it needs you, then `[+3]` when three children are folded away |
 | Pull requests | On a Thread with its own [workspace](../reference/glossary.md#workspace), its branch's pull request on GitHub or a GitHub Enterprise host: a glyph for its state (open, draft, merged, or closed), then `#12`. Cmd-click `#12` to open it in your browser. Its shared children don't repeat it. A Thread [linked](compose-workflows.md#show-the-pull-request-it-reviews) to a pull request with `regent pr link` shows that one instead, wherever it works, and updates it when that Thread ends a turn. A branch's updates when a Thread in the workspace ends a turn, often while the pull request is open and active, less often once it is quiet or closed, never once it is merged, and at once on `R`, or on Refresh pull requests in its menu. With `--ascii`, the state is a letter instead: `O`, `D`, `M`, or `C`, for a terminal without a Nerd Font |
-| Badges        | `+3` children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), `!2•` when one of them is new to you, and `⏸1` [Messages](../reference/glossary.md#message) held by its [Wake budget](../concepts/messages-and-requests.md#the-wake-budget-stops-runaway-loops)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Request       | What the Request the Thread works on asks: its [summary](./compose-workflows.md#_8-summarize-each-task), or its first line when it has none, cut with `…` when it doesn't fit                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Role, harness | At the right edge, in a wide pane                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| Age           | How long ago the Request came                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Badges | `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), and `!2•` when one of them is new to you |
+| Request | The state, the harness, and the id of the Request the Thread works on, then how long ago it started and the tool the Thread runs now. Between tools, it shows what the Request asks: its [summary](./compose-workflows.md#_8-summarize-each-task), or its first line when it has none |
 
-As the pane narrows, the role goes first, then the harness, the Request, and the age. Pull requests go next, last one first, before the name is cut too short to read. The mark, name, and the other badges always show. In a pane narrower than 72 columns, such as a side pane beside your orchestrator, the Request is left out.
+A row that doesn't fit is cut at the right edge, so the mark, name, and badges always show first.
 
 Every Thread stays in the tree until you archive it, even after it replies. A collapsed Thread counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection leaves Messages unread. Chat marks the Messages you see read. Press `a` to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
+The selected row explains itself. In a pane at least 120 columns wide, a column on the right shows the Thread's state, mode, role, harness, model, and permission mode. Below those, it shows only what is present: each attention item, with how to resolve it; each pending wait, with what it runs, how long it has run, and its timeout; the Request it serves; its branch; and each pull request, with its repo, state, and whole URL. Last come what is left of its Wake budget, the [Messages](../reference/glossary.md#message) the budget holds, and the directory it works in. In a narrower pane, a strip under the tree shows as much of this as fits, what needs you first. In a pane shorter than eight rows, the tree keeps the room and the detail goes. Moving the selection leaves Messages unread. Chat marks the Messages you see read. Press `a` in the Inbox tab to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
 
-The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first. `ctrl+p commands` stays at the bottom right, unless you [turn hints off](#change-a-setting), and [finds a Thread or runs a command](#_3-find-a-thread-or-run-a-command). While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the main keys, and `ctrl+p commands` at its left [finds a Thread or runs a command](#_3-find-a-thread-or-run-a-command). [Turn hints off](#change-a-setting) to hide both. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
-Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent create`.
+A project with no Threads yet says how to start one with `regent create`.
 
-If the [daemon](../reference/glossary.md#daemon) goes away, such as while it restarts, the last tree stays dimmed under a line such as `✗ Lost the Daemon: socket closed  · retrying in 4s`, and the footer offers only `r`, to retry at once, and `q`. The TUI retries, waiting longer each time, until the daemon is back. It reconnects but never starts the daemon, so after `regent daemon stop`, run `regent daemon status` to start it.
+If the [daemon](../reference/glossary.md#daemon) goes away, such as while it restarts, the last tree stays dimmed above the line `Lost connection. Retrying. Press r to retry now.` The TUI retries until the daemon is back. It doesn't start the daemon by itself: after `regent daemon stop`, press `r`, or run any `regent` command.
 
 ## 2. Move around
 
@@ -74,38 +74,29 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | Ctrl+P      | Find a Thread or run a command, from any screen                                          |
 | q, or Esc   | Quit. Esc closes help first. Use q to quit right after returning from chat               |
 
-When the tree is longer than the pane, a `┃` at its right edge shows how far down you are. The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, only brings it back the first time, so you never act on a row you can't see.
+The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, asks you to select a visible row first, so you never act on a row you can't see.
 
-Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Drag a Thread to [move it](#move-a-thread). Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Refresh pull requests, Move Thread or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
+Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Drag a Thread to [move it](#move-a-thread). Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Refresh pull requests, Move Thread or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc to close. On Open in >, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
 ## 3. Find a Thread or run a command
 
-Press Ctrl+P in the tree, the Inbox tab or chat, or click `ctrl+p commands` at the bottom right.
+Press Ctrl+P in the tree, the Inbox tab or chat, or click `ctrl+p commands` at the bottom left.
 
 ```text
-╭─ demo ───────────────────────────────────────────────────────╮
-│ ›  Find a Thread or command                                  │
-│                                                              │
-│ Waiting for you                                              │
-│ ■ reviewer-1  needs approval                                 │
-│                                                              │
-│ Recent                                                       │
-│ ● general-1                                                  │
-│                                                              │
-│ Commands                                                     │
-│ Open Inbox                                                 i │
-│ Open Chat  lead                                            C │
-│ Archive…  lead                                             X │
-│                                                              │
-│ ⏎ open  tab all projects  > commands  esc close              │
-╰──────────────────────────────────────────────────────────────╯
+ Search  ▏
+ demo    Tab scope    > commands    Esc close
+ > Waiting    reviewer-1    demo    approval
+   Recent    general-1    demo    working
+   Commands    Open Inbox  i
+   Commands    Chat    lead  C
+   Commands    Archive…    lead  X
 ```
 
 With nothing typed, it lists the Threads waiting for you, approvals first, then the ones you visited, then the commands that apply now with their keys. Type to search, folded children included. It starts in this project each time. Press Tab to search every project, and again to come back. Start with `>` to search commands only.
 
-Enter or a click opens the Thread as [Enter does in the tree](../reference/config.md#tui), or runs the command. Going to another Thread keeps the draft you were writing. Esc, Ctrl+P or a click outside closes the list.
+Enter or a click opens the Thread as [Enter does in the tree](../reference/config.md#tui), or runs the command. Going to another Thread keeps the draft you were writing. Esc or Ctrl+P closes the list.
 
-If another Thread starts waiting for you while the list is open, nothing moves. Choose `↓ Show 1 new result` to add it.
+If another Thread starts waiting for you while the list is open, nothing moves. Choose `Show 1 new results` at the end of the list to add it.
 
 ### Change a setting
 
@@ -113,8 +104,8 @@ Press Ctrl+P and choose Settings, or search for a setting by its name.
 
 | Setting        | What it does                                                        |
 | -------------- | ------------------------------------------------------------------- |
-| Enter opens    | Chat, or Attach for the native TUI                                  |
-| Click          | Follow Enter, Chat, Attach, or Select to move the selection only    |
+| Enter opens | `chat`, or `attach` for the native TUI |
+| Click | `Follow Enter`, `chat`, `attach`, or `select` to move the selection only |
 | Shortcut hints | Whether screens remind you of keys. Approvals and dialogs always do |
 
 Enter or → takes the next value, and ← the one before. Each change applies at once and is saved in [`config.toml`](../reference/config.md#tui). If it can't be saved, Settings says why and keeps the saved value. Esc or Ctrl+P goes back to your search.
@@ -179,7 +170,7 @@ Type `/` at the start of a Message for Regent's own commands:
 
 Tab completes the highlighted name without running it. Enter runs a full name, or a row you moved to with ↑ ↓, and so does a click. Esc closes the list and keeps your text. Anything else, such as `/compact` or a half-typed name, goes to the agent as you wrote it, and what that does depends on the harness. An answer to a question is always sent as text. These commands take no arguments. To send one of these names to the agent, put a space before it.
 
-Some terminals can't tell Shift+Enter from Enter. The key list shows Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
+Some terminals can't tell Shift+Enter from Enter. Ctrl+J and Alt+Enter always add a line.
 
 An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab until the line above the draft starts with Message. Tab also moves between several questions and approvals. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox tab, you reply to that Message.
 
@@ -195,17 +186,17 @@ Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layo
 
 ### Act from the menu
 
-Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Refresh pull requests on a Thread with its own workspace, Move Thread, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in >, Refresh pull requests, Move Thread, and Archive. An archived Thread offers Unarchive and Chat. Move with ↑ ↓, open Open in > with →, run an item with Enter or a click, and close the menu with Esc. Open in > lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
 Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
 
 ### Move a Thread
 
-Drag a Thread's row to change its order among its siblings. The Threads below it go along. Let go anywhere on another row, its name included: going up, it goes above the sibling that row is in, and going down, below it. Above the first sibling it goes first, and below the last one, last. A line across the list shows the place, on the rule above the list when it's the top.
+Drag a Thread's row to change its order among its siblings. The Threads below it go along. Let go anywhere on another row, its name included: going up, it goes above the sibling that row is in, and going down, below it. Above the first sibling it goes first, and below the last one, last. `↑` marks the Thread it would go above.
 
 Press Tab while you drag to change its [parent](../reference/glossary.md#parent) instead. Let go anywhere on a Thread's row to put it inside that Thread, last, or on its project's heading or under the tree to give it no parent. Tab again goes back to reordering, without moving the pointer.
 
-The status line says which you're doing, what letting go would do, and that Esc cancels. `≡` marks the Thread you hold and `▸` the parent it would have. `✗` marks a row that can't take it: one in another project, or, when you change the parent, one below it or archived. Rest on a folded Thread to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click. Each drag starts as a reorder.
+The status line says which you're doing, what letting go would do, and that Esc cancels. `≡` marks the Thread you hold and `▸` the parent it would have. `X` marks a row that can't take it: one in another project, or, when you change the parent, one below it or archived. Rest on a folded Thread to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click. Each drag starts as a reorder.
 
 With the keys, press `M`, or choose Move Thread in the menu or Ctrl+P. Use ↑ ↓ to go through the places, ← and → to go a level out or in, and Enter to move it there.
 
@@ -226,40 +217,38 @@ regent requests
 ```
 
 ```text
-ID          FROM            TO               STATE  AGE  TASK
-request-…   demo:lead       demo:general-1   open   4m   Add tests for the date parser in src/dates.ts.
-request-…   demo:lead       demo:reviewer-1  open   62s  Review the date parser tests
-question-…  demo:general-1  demo:lead        open   30s  Should the parser accept two-digit years?
+m1 lead → general-1 running 4m Add tests for the date parser in src/dates.ts.
+m2 lead → reviewer-1 running 1m Review the date parser tests
+m6 general-1 → lead queued 30s Should the parser accept two-digit years?
 ```
 
-Add `--all` to include Requests that ended. For an ended Request, AGE says how long it ran, such as `ran 39s`.
+Add `--all` to include Requests that ended. For an ended Request, the age says how long it ran, such as `ran 39s`.
 
 ## 7. Read your inbox
 
-Press `i` or Tab. The Inbox tab lists every open attention item in the projects shown, in two groups. **For you** holds what only you can answer: [approvals](../reference/glossary.md#approval) (`■`), then [questions](../reference/glossary.md#question) (`?`), then Messages Threads sent you (`»`). **Problems** holds the rest, such as a spent Wake budget (`⏸`) or a failed delivery (`✗`). Older items come first in each group.
+Press `i` or Tab. The Inbox tab lists every open attention item in the projects shown, in two groups. **For you** holds what only you can answer: [approvals](../reference/glossary.md#approval) (`■`), then [questions](../reference/glossary.md#question) (`?`), then Messages Threads sent you (`»`). **Problems** holds the rest, such as a spent Wake budget (`⏸`) or a failed turn (`✗`). Older items come first in each group.
 
 ```text
- regent · all projects   Fleet  Inbox 4     1 Message · 2 to answer · 1 problem
-────────────────────────────────────────────────────────────────────────────────
+ Regent · demo   Fleet  Inbox 4 · 1 new                              1 Message · 2 to answer · 1 problem
  For you · 3 · 1 new
-  ■  reviewer-1  Bash: vp test run test/dates.test.ts                        1m
-  ?  general-1   Should the parser accept two-digit years?                  30s
-▌ »• lead        The date parser tests pass. Ready for you to merge.         2m
+  ■  reviewer-1  Bash: {"command":"vp test run test/dates.test.ts"}                                 1m
+  ?  general-1   Should the parser accept two-digit years?                                         30s
+▌ »• lead        The date parser tests pass. Ready for you to merge.                                2m
  Problems · 1
-  ✗  band-dots   A delivery failed after every retry: claude exited 1       20m
-────────────────────────────────────────────────────────────────────────────────
- » lead  Message · 2m ago
+  ✗  band-dots   claude exited 1                                                                   20m
+…
+ lead   message   2m   open inbox
  The date parser tests pass. Ready for you to merge.
-────────────────────────────────────────────────────────────────────────────────
- r reply  x read  ⏎ chat  o open  i fleet  a read  q quit       ctrl+p commands
+
+ ctrl+p commands   i tree  r reply  x read  C Chat  a history  ? help
 ```
 
-Select an item to see its details beside the list or underneath it. Check the command and its working directory before you allow a call. If the details are cut off, press `C` to review the call in chat. The Inbox enables `y` and `Y` once the pending call loads and there's room to show its details.
+Select an item to see its details beside the list or underneath it. Check the command and its working directory before you allow a call. If the details are cut off, press `C` to review the call in chat. `y` and `Y` work only while the whole call is in view.
 
 | Key       | Action                                                                                                      |
 | --------- | ----------------------------------------------------------------------------------------------------------- |
 | y         | Allow the approval's call                                                                                   |
-| Y         | Allow it, and the same call for the rest of the [harness session](../reference/glossary.md#harness-session) |
+| Y         | Allow it, and [calls like it](./triage.md#_2-answer-approvals) for the rest of the [harness session](../reference/glossary.md#harness-session) |
 | d         | Deny it. Type a reason for the agent, or press Enter for none                                               |
 | r         | Answer the question, reply to the Message, or else message the Thread the item is about                     |
 | x         | Mark the selected Message read                                                                              |
@@ -272,16 +261,14 @@ Select an item to see its details beside the list or underneath it. Check the co
 
 Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer shows only the keys for the selected item.
 
-`r` and `d` open a line above the footer to type in:
+`r` and `d` open a line to type in:
 
 ```text
- reply to lead › Merged. Retry band-dots now, and archive the reviewer when it's
-                 done.
-────────────────────────────────────────────────────────────────────────────────
- ⏎ send  Esc cancel                                             ctrl+p commands
+ Reply to lead > Merged. Retry band-dots now, and archive the reviewer when it's done.▏
+ Enter send   Esc cancel
 ```
 
-Enter sends it, and Esc closes it without sending anything. While it's open, every other key, `q` included, is text, and pasted text never acts as a key. The status line says how it went, such as `✓ Sent your reply to lead, which wakes for it.`
+Enter sends it, and Esc closes it without sending anything. While it's open, every other key, `q` included, is text, and pasted text never acts as a key. The status line then says `Sent`, or why it failed.
 
 A `•` marks an item that is new to you. A question, an approval or a problem stops being new once you choose it here and its details stay in view for a moment, or once you see a question or approval in chat. It stays in the list and in the counts until it's resolved, and looking never answers or allows anything. What you've seen is kept for every TUI and your next visit.
 

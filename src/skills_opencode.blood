@@ -1,0 +1,108 @@
+namespace regent
+
+priv const READ_MS: u64 = 30_000
+/// Reads equal to the one before, for external plugins that come later.
+priv const SAME_READS: u64 = 9
+
+/// The skills OpenCode has in `dir`, from a server of its own without a session.
+/// `env` is the whole environment and `args` are the role's. The server stays in
+/// the caller's process group, which whoever cancels the search kills. A Fault
+/// repeats none of the server's output.
+pub fn discover_opencode(dir: str, args: [str], env: [str]) -> Vec<(Mention, str)> needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let deadline = now_ms() + READ_MS
+    let password = new_session("claude") catch { std.os.Errno { code } => fail Fault { text: "no random password: $code" } }
+    // The shell finds the program on the PATH in `env`.
+    let argv: Vec<str> = ["/bin/sh", "-c", "exec \"$$0\" \"$$@\"", "opencode", "serve", "--hostname", "127.0.0.1", "--port", "0"]
+    for arg in args { argv.push(arg.clone()) }
+    let cmd = captured(argv)
+    std.sys.in_dir(mut cmd, dir)
+    let vars = [item.clone() for item in env if !item.starts_with("OPENCODE_PASSWORD=") && !item.starts_with("OPENCODE_SERVER_PASSWORD=")]
+    vars.push("OPENCODE_PASSWORD=$password")
+    cmd.env = .Some(move vars)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: false, reset_sigpipe: true
+    })?
+    defer std.sys.IoChild.abort(move child)
+    let port = open_port(mut child) catch { Fault { .. } => fail Fault { text: "OpenCode did not start" }, _ => ? }
+    let local = Local { port, auth: std.enc.base64_str(std.bytes.of_str("opencode:$password"), .Standard) }
+    let place = "location%5Bdirectory%5D=${query_arg(dir)}"
+    let last = ""
+    let same = 0u64
+    while now_ms() < deadline {
+        let plugins = local.listed("/api/plugin?$place")?
+        quiet_wait(mut child, 50)?
+        let skills = local.listed("/api/skill?$place")?
+        let found = open_catalog(plugins, skills) catch { std.json.Bad { .. } => fail Fault { text: "OpenCode sent no skill list" } }
+        let state = "$plugins$skills"
+        same = if found is .Some(_) && state == last { same + 1 } else { 0 }
+        if same == SAME_READS { return found ?? [] }
+        last = state
+        quiet_wait(mut child, 50)?
+    }
+    fail Fault { text: "OpenCode's skills did not settle in ${READ_MS / 1000} seconds" }
+}
+
+priv fn Local.listed(l: Local, path: str) -> str needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    l.call("GET", path, "") catch { Fault { .. } => fail Fault { text: "OpenCode did not list its skills" }, _ => ? }
+}
+
+/// The skills in the answers of /api/plugin and then /api/skill, or `.None` while
+/// an absent skill proves nothing. A new server lists its own skills seconds
+/// before the workspace's when the machine is busy. Plugins add them, all in one
+/// step, and it lists no plugin until then. Config cannot remove every plugin:
+/// 2.5.1 keeps two, so the list stays empty only when their start failed.
+pub fn open_catalog(plugins: str, skills: str) -> Option<Vec<(Mention, str)>> fails { std.json.Bad } {
+    let found = opencode_skills(skills)?
+    let active = std.json.Cursor.new(plugins).field("data")?
+    if active.next_elem()? is .Some(_) { .Some(found) } else { .None }
+}
+
+/// The id is what a prompt names. `name` is only how OpenCode shows it.
+priv fn opencode_skills(raw: str) -> Vec<(Mention, str)> fails { std.json.Bad } {
+    let out: Vec<(Mention, str)> = []
+    let rows = std.json.Cursor.new(raw).field("data")?
+    while rows.next_elem()? is .Some(row) {
+        let id = row.str_or("id", "")?
+        if writable_name(id) { out.push((Mention { kind: "skill", target: id, harness: "opencode" }, row.str_or("description", "")?)) }
+    }
+    out
+}
+
+/// Waits while it reads the server's log, which would otherwise fill the pipe.
+/// The log can hold private text, so it goes nowhere.
+priv fn quiet_wait(mut child: std.sys.IoChild, ms: u64) needs { std.sys.Host } fails { Fault, std.sys.IoError } {
+    let until = now_ms() + ms
+    let log = std.bytes.Bytes.new()
+    loop {
+        let now = now_ms()
+        if now >= until { return }
+        log.clear()
+        let n = child.read_stdout_within(mut log, (until - now) * 1_000_000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => return
+            _ => ?
+        }
+        if n == 0 { fail Fault { text: "OpenCode server exited" } }
+    }
+}
+
+test "OpenCode's skills are named by id, and a missing list is not an empty one" {
+    let found = opencode_skills("{\"data\":[{\"id\":\"report\",\"name\":\"Report\",\"description\":\"Report a bug\"},{\"id\":\"tdd\",\"name\":\"TDD\"},{\"name\":\"no id\"},{\"id\":\"bad\\nname\"}]}")?
+    assert found.len() == 2
+    assert found[0].0.target == "report" && found[0].0.kind == "skill" && found[0].0.harness == "opencode" && found[0].1 == "Report a bug"
+    assert found[1].0.target == "tdd" && found[1].1.is_empty()
+    assert opencode_skills("{\"data\":[]}")?.is_empty()
+    assert (try opencode_skills("{}")).is_err()
+    assert (try opencode_skills("{\"data\":null}")).is_err()
+}
+
+test "OpenCode's skills count only once its plugins are listed" {
+    let own = "{\"data\":[{\"id\":\"report\"}]}"
+    let ready = "{\"data\":[{\"id\":\"config.skill\",\"state\":{\"status\":\"active\"}}]}"
+    assert open_catalog("{\"data\":[]}", own)? is .None
+    let .Some(found) = open_catalog(ready, own)? else { assert false; return }
+    assert found.len() == 1 && found[0].0.target == "report"
+    let .Some(none) = open_catalog(ready, "{\"data\":[]}")? else { assert false; return }
+    assert none.is_empty()
+    assert (try open_catalog("{}", own)).is_err()
+    assert (try open_catalog("{\"data\":[]}", "{}")).is_err()
+}

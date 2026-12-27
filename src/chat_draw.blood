@@ -1,0 +1,230 @@
+namespace regent
+
+priv fn Preferences.segment(p: Preferences, mut u: terminal.Screen, x: u64, y: u64, body: str, role: str, reverse: bool) -> u64 {
+    if x >= u.grid.cols || y >= u.grid.rows || body.is_empty() { return x }
+    let fg: u8 = match role {
+        "muted" => 8
+        "heading" | "human" | "skill" => 6
+        "agent" | "code" => 5
+        "link" | "file" => 4
+        "speaker" => 2
+        _ => 255
+    }
+    let attr = if reverse { terminal.ATTR_REVERSE }
+        else if role == "italic" { terminal.ATTR_ITALIC }
+        else if role == "bold" || role == "heading" || role == "speaker" { terminal.ATTR_BOLD }
+        else if role == "link" { terminal.ATTR_UNDERLINE } else { terminal.ATTR_NONE }
+    let style = terminal.Style { fg: p.ink(role,fg), bg: .Default, attr }
+    terminal.put_str_clipped(mut u.grid, x, y, u.grid.cols-x, terminal.sanitize(body.replace("\n"," ")), style)
+}
+
+priv fn Preferences.rich_line(p: Preferences, mut u: terminal.Screen, row: ChatLine, col: u64, y: u64, a: u64, b: u64) {
+    let x = col
+    let pos = 0u64
+    while pos < row.text.len() && x < u.grid.cols {
+        let end = row.text.len()
+        let role = row.role.clone()
+        let url = ""
+        for span in row.spans {
+            if span.start > pos { end = std.num.min(span.start,end); break }
+            if span.end > pos { end = std.num.min(end,span.end); role = span.role.clone(); url = span.url.clone(); break }
+        }
+        if a > pos { end = std.num.min(end,a) }
+        if b > pos { end = std.num.min(end,b) }
+        let next = p.segment(mut u,x,y,row.text[pos..end],role,pos >= a && pos < b)
+        if !url.is_empty() { linked(mut u.grid, x, next, y, url) }
+        x = next
+        pos = end
+    }
+}
+
+/// Keep whitespace in the editor. The wrapped rows are also the hit map for
+/// selection, so two identical lines or two adjacent spaces remain distinct.
+pub fn TextPoint.rows(p: TextPoint, width: u64) -> (Vec<ChatLine>,u64) {
+    let lines: Vec<ChatLine> = []
+    let col = 0u64
+    let start = 0u64
+    let i = 0u64
+    let caret = 0u64
+    let w = std.num.max(1u64,width)
+    while i < p.text.len() {
+        let br = p.text.byte(i) == '\n'
+        let next = grapheme_step(p.text,i)
+        let size = if br { 0u64 } else { ui.tokens.cluster_width_with(p.text,i,next,.Unicode) }
+        if br || (i > start && col+size > w) {
+            lines.push(ChatLine { text: p.text[start..i].clone(), offset: start })
+            col = 0
+            start = if br { next } else { i }
+            if p.at >= start { caret = lines.len() }
+        }
+        col += size
+        i = next
+    }
+    if col >= w && p.at == p.text.len() {
+        lines.push(ChatLine { text: p.text[start..].clone(), offset: start })
+        start = p.text.len()
+        caret = lines.len()
+    }
+    lines.push(ChatLine { text: p.text[start..].clone(), offset: start })
+    // A selection stands out from a name that was only typed.
+    for line in mut lines {
+        for m in p.mentions {
+            if m.end <= line.offset || m.start >= line.offset+line.text.len() { continue }
+            let role = if m.kind == "skill" { "skill" } else { "file" }
+            line.spans.push(InkSpan { start: offset(m.start,line.offset), end: std.num.min(m.end-line.offset,line.text.len()), role })
+        }
+    }
+    (lines,caret)
+}
+
+priv fn App.draw_input(app: App, mut u: terminal.Screen, caret: u64) {
+    if !app.chat.editable() { return }
+    let p = app.chat.drafts.active.box.current
+    let first = app.chat.input_top
+    for i in first..app.chat.input.len() {
+        let y = app.chat.input_row + i-first
+        if y+1 >= app.lines { break }
+        let line = app.chat.input[i]
+        if i == first { paint(mut u,y,"> ",6,false) }
+        let a = offset(p.first(),line.offset)
+        let b = offset(p.last(),line.offset)
+        if i == caret && !p.marked {
+            a = offset(p.at,line.offset)
+            b = grapheme_step(line.text,a)
+            if a == line.text.len() { let _ = put(mut u,2+text_cols(line.text),y,"▏",6,false) }
+        }
+        app.prefs.rich_line(mut u,line,2,y,a,b)
+    }
+}
+
+priv fn App.card(app: App, t: Status) -> Vec<str> {
+    let c = app.chat.drafts.active
+    let lines: Vec<str> = []
+    if c.is_card() {
+        for request in t.approvals {
+            if request.id != c.action { continue }
+            for line in wrapped(literal("${request.tool}  ${request.detail}"),app.width) { lines.push(line.clone()) }
+            for line in broken(literal("Working directory  ${call_dir(request,t.dir)}"),app.width) { lines.push(line.clone()) }
+        }
+    } else {
+        for request in t.approvals { lines.push(literal("Approval waiting   ${request.tool}  ${request.detail}   Tab to review")) }
+        if c.purpose == "answer" && app.frame.item(c.alert) is .Some(a) {
+            let text = a.summary.clone()
+            for entry in app.chat.log.rows { if entry.message == c.action && entry.event == "out" { text = entry.text.clone() } }
+            for line in wrapped(text, app.width) { lines.push(line.clone()) }
+        }
+    }
+    lines
+}
+
+priv fn App.caption(app: App) -> str {
+    let c = app.chat.drafts.active
+    if c.closed(app.frame) { return "Already closed. Tab to move on." }
+    if c.is_card() {
+        if !app.chat.decision.is_empty() {
+            let choice = match app.chat.decision { "deny" => "Deny (optional reason)", "session" => "Allow for session", _ => "Allow once" }
+            return "$choice    Enter confirm   Esc cancel"
+        }
+        if !app.card_fits() { return "Approval  d deny" }
+        if app.chat.card.from > 0 { return "Approval  PgUp read it all  d deny    Tab next" }
+        return "Approval    y once   Y session   d deny    Tab next"
+    }
+    let suffix = if app.chat.targets.len() > 1 && app.prefs.hints { "   Tab next" } else { "" }
+    if c.purpose == "answer" { "Answer ${c.action}$suffix" }
+    else if c.purpose == "reply" { "Reply to ${c.action}$suffix" }
+    else { "Message$suffix" }
+}
+
+priv fn App.chat_footer(app: App, t: Status) -> str {
+    if app.offline { return "Offline   Ctrl+R reconnect" }
+    if !app.chat.drafts.active.error.is_empty() { return app.chat.drafts.active.error.clone() }
+    if !app.notice.is_empty() { return app.notice.clone() }
+    if !app.chat.mouse { return "Mouse off   Ctrl+T enable" }
+    if app.chat.list.open() { return app.chat.list.hints.clone() }
+    if !app.chat.log.follow { return "↓ Jump to latest   Ctrl+L" }
+    let status = ""
+    if t.turn_state == "waiting" {
+        let waits = app.frame.waits_on(t.id)
+        status = if app.chat.targets.len() > 1 { "◐ Waiting for you" }
+            else if waits.len() == 1 { "◐ Waiting for ${waits[0].name}" } else { "◐ Waiting" }
+    }
+    if !app.chat.log.saved.warning.is_empty() { status = "$status ${app.chat.log.saved.warning}" }
+    let keys = if app.prefs.hints { "Esc back   Ctrl+P commands   Ctrl+J newline   Enter send" } else { "" }
+    if status.is_empty() { keys }
+    else if app.prefs.hints && app.width < 28 { "Esc back   Ctrl+P" }
+    else { "$status   $keys" }
+}
+
+pub fn App.draw_chat(mut app: App, mut u: terminal.Screen) {
+    let h = app.lines
+    app.chat.shown = 0
+    app.chat.card.ready = false
+    app.chat.list = ChatList {}
+    let .Some(t) = app.frame.thread(app.chat.id) else { paint(mut u,0,"Thread unavailable. Esc back.",3,true); return }
+    let busy = t.turn_state == "working"
+    let spin = ["◐","◓","◑","◒"][(app.frame.now/250)%4]
+    let progress = if busy && h < 7 { "$spin Working   " } else { "" }
+    let name = if h < 7 { "$progress${t.name}" } else { "${t.name}   ${t.harness}   ${t.mode}   ${t.turn_state}" }
+    paint(mut u,0," $name",6,true)
+    if h <= 1 { return }
+    // Too short for a list, so no hidden one may take the keys.
+    if h < 4 { app.chat.picker = Picker { round: app.chat.picker.round } }
+    defer paint(mut u,h-1,app.chat_footer(t),if app.offline || !app.notice.is_empty() { 3 } else { 8 },false)
+    if h < 3 { return }
+    let (input,caret) = app.chat.drafts.active.box.current.rows(offset(app.width,3))
+    app.chat.input = input
+    let size = if app.chat.editable() { std.num.min(app.chat.input.len(),std.num.max(1u64,h/3)) } else { 0u64 }
+    app.chat.input_row = h-1-size
+    app.chat.input_top = offset(caret+1,size)
+    app.draw_input(mut u,caret)
+    let y = app.chat.input_row
+    if y <= 1 { return }
+    y -= 1
+    let edge = y
+    let panel = app.card(t)
+    let limit = if app.chat.drafts.active.is_card() { offset(y,2) } else { std.num.min(offset(y,2),std.num.max(1u64,h/4)) }
+    let shown = std.num.min(limit,panel.len())
+    app.chat.review = std.num.min(app.chat.review,panel.len()-shown)
+    let start = panel.len()-shown-app.chat.review
+    y -= shown
+    for i in 0..shown { paint(mut u,y+i,panel[start+i],3,false) }
+    if app.chat.drafts.active.is_card() && app.card_fits() {
+        app.chat.card.show(app.chat.drafts.active.action.clone(),app.width,panel.len(),start,shown)
+    }
+    paint(mut u,edge,app.caption(),if app.chat.drafts.active.is_card() { 3 } else { 6 },false)
+    if !app.chat.drafts.failed.is_empty() && y >= 3 {
+        let failed = app.chat.drafts.failed
+        let last = failed[failed.len()-1]
+        y -= 2
+        paint(mut u,y,"Unsent (${failed.len()})   ${last.box.current.text}",3,false)
+        paint(mut u,y+1,"${last.error}   Ctrl+R retry",1,false)
+    }
+    if busy && h >= 7 && y > 2 { y -= 1; paint(mut u,y,"$spin Working   ${t.activity}",6,false) }
+    app.place_list(if y > 1 { y } else { app.chat.input_row })
+    defer app.draw_list(mut u)
+    if y <= 1 { return }
+    let height = y-1
+    // A refresh leaves a drag alone while it still holds the same text.
+    let held = if app.chat.select.area == "history" { app.chat.selection() } else { "" }
+    app.chat.log.layout(app.frame,t,app.width,height)
+    if app.chat.select.area == "history" && (app.chat.paging || app.chat.selection() != held) { app.chat.select = ChatSelection {} }
+    if app.chat.paging {
+        app.chat.log.top = offset(app.chat.log.top,height)
+        app.chat.paging = false
+    }
+    let log = app.chat.log
+    app.chat.shown = std.num.min(height,offset(log.lines.len(),log.top))
+    for i in 0..app.chat.shown {
+        let row = log.lines[i+log.top]
+        let (a,b) = app.chat.select.range(i+log.top,row.text.len())
+        app.prefs.rich_line(mut u,row,0,i+1,a,b)
+    }
+}
+
+test "chat drafts retain exact byte offsets across wraps and hard newlines" {
+    let p = TextPoint { text: "ab界\n \n", at: 5 }
+    let (lines,caret) = p.rows(2)
+    assert caret == 1 && lines.len() == 4
+    assert lines[1].text == "界" && lines[1].offset == 2
+    assert lines[2].text == " " && lines[3].text == ""
+}

@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" SessionStart",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" SessionStart",
             "timeout": 5
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" UserPromptSubmit",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" UserPromptSubmit",
             "timeout": 5
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" Stop",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" Stop",
             "timeout": 5
           }
         ]
@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" StopFailure",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" StopFailure",
             "timeout": 5
           }
         ]
@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" SubagentStart",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" SubagentStart",
             "timeout": 5
           }
         ]
@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" SubagentStop",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" SubagentStop",
             "timeout": 5
           }
         ]
@@ -71,7 +71,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" SessionEnd",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" SessionEnd",
             "timeout": 5
           }
         ]
@@ -82,12 +82,14 @@
         "hooks": [
           {
             "type": "command",
-            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" PermissionRequest",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/launch.sh\" PermissionRequest",
             "timeout": 5
           }
         ]
       }
     ]
   },
-  "modules": ["./band.tsx"]
+  "modules": [
+    "./band.tsx"
+  ]
 }

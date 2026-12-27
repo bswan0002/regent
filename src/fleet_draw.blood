@@ -1,0 +1,145 @@
+namespace regent
+
+// Only text, sanitized by the terminal library, can reach the grid. Link ids
+// are encoded on the cells of a checked URL, never in a label or a log.
+pub fn put(mut screen: terminal.Screen, x: u64, y: u64, text: str, color: u8, selected: bool) -> u64 {
+    if y >= screen.rows.to_u64() || x >= screen.cols.to_u64() { return x }
+    let style = terminal.Style {
+        fg: if color == 255 { .Default } else { .Ansi { idx: color } }
+        bg: .Default
+        attr: if selected { terminal.ATTR_REVERSE } else { terminal.ATTR_NONE }
+    }
+    let safe = terminal.sanitize(text.replace("\n", " "))
+    terminal.put_str_clipped(mut screen.grid, x, y, screen.cols.to_u64() - x, safe, style)
+}
+
+pub fn paint(mut screen: terminal.Screen, y: u64, text: str, color: u8, selected: bool) {
+    let _ = put(mut screen, 0, y, text, color, selected)
+}
+
+pub fn linked(mut g: terminal.Grid, start: u64, end: u64, row: u64, url: str) {
+    if row >= g.rows || start >= end || end > g.cols || !url.starts_with("https://") { return }
+    let slot = terminal.link_slot(mut g, url).to_u16()
+    for col in start..end {
+        let i = row * g.cols + col
+        let a = g.next_a.get(i)
+        g.next_a.set(i, terminal.pack_cell_a_flags(terminal.unpack_glyph(a), terminal.unpack_attr(a), terminal.unpack_width(a), slot))
+    }
+}
+
+/// What needs the user on this row, and whether any of it is new.
+priv fn App.put_badge(app: App, mut u: terminal.Screen, r: ViewRow, x: u64, y: u64, selected: bool) -> u64 {
+    let (count, new) = r.badge(app.ascii)
+    let end = put(mut u, x, y, count, if app.offline { 8 } else if r.approval { 1 } else { 3 }, selected)
+    put(mut u, end, y, new, if app.offline { 8 } else { 6 }, selected)
+}
+
+/// A group's title and counts, or an item: its mark, its Thread, its text and its age.
+priv fn App.item_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, mark: str, selected: bool) {
+    if r.heading {
+        let dot = if app.ascii { " - " } else { " · " }
+        let x = put(mut u, 0, y, " ${r.label}$dot${r.children}", if app.offline { 8 } else { 255 }, false)
+        if r.news > 0 { let _ = put(mut u, x, y, "$dot${r.news} new", if app.offline { 8 } else { 6 }, false) }
+        return
+    }
+    let .Some(a) = app.frame.item(r.key) else { return }
+    let quiet = app.offline || a.resolved > 0
+    let (glyph, color) = item_mark(a.kind, app.ascii)
+    let x = put(mut u, 0, y, "$mark ", if quiet { 8 } else { 6 }, selected)
+    x = put(mut u, x, y, glyph, if quiet { 8 } else { color }, selected)
+    x = put(mut u, x, y, if r.fresh { new_mark(app.ascii) } else { " " }, if quiet { 8 } else { 6 }, selected)
+    let names = 0u64
+    for each in app.rows { if !each.heading { names = std.num.max(names, text_cols(each.label)) } }
+    let age = ui_age(app.frame.now, a.created)
+    let room = offset(if app.pane() > 0 { app.width - app.pane() - 1 } else { app.width }, 1)
+    let name = " ${r.label}${" ".repeat(names - text_cols(r.label))}  "
+    let taken = x + text_cols(name) + std.num.max(text_cols(age), 3) + 2
+    // Too narrow for the text: the name, and its age if that fits.
+    let text = if taken + 4 > room { "" } else { ui.tokens.fit(terminal.sanitize(a.summary.replace("\n", " ")), room - taken, .Right) }
+    let line = if text.is_empty() { ui.tokens.fit("$name$age", offset(room, x), .Right) }
+        else { "$name$text${" ".repeat(room - x - text_cols(name) - text_cols(text) - text_cols(age))}$age" }
+    let _ = put(mut u, x, y, line, if quiet { 8 } else { 255 }, selected)
+}
+
+priv fn App.row_line(app: App, mut u: terminal.Screen, r: ViewRow, y: u64, selected: bool) {
+    let mark = if selected { if app.ascii { ">" } else { "▌" } } else { " " }
+    if !app.moving.mode.is_empty() {
+        if app.moving.id == r.key { mark = if app.ascii { "=" } else { "≡" } }
+        else if app.moving.over == r.key && !app.moving.error.is_empty() { mark = "X" }
+        else if app.moving.place.before == r.key { mark = if app.ascii { "^" } else { "↑" } }
+        else if app.moving.place.parent == r.key { mark = if app.ascii { ">" } else { "▸" } }
+    }
+    if app.inbox {
+        app.item_line(mut u, r, y, mark, selected)
+        return
+    }
+    let fold = if r.children == 0 { " " } else if r.collapsed { "+" } else { "-" }
+    if r.thread.is_empty() {
+        let x = put(mut u, 0, y, "$mark$fold ${r.label}  (${r.children})", if app.offline { 8 } else { 6 }, selected)
+        let _ = app.put_badge(mut u, r, x, y, selected)
+        return
+    }
+    let .Some(row) = app.frame.thread(r.thread) else { return }
+    let pad = ""
+    for i in 0..std.num.min(row.depth, 24u64) { pad = "$pad  " }
+    let status = ui_mark(row, app.ascii)
+    let count = if r.collapsed { " [+${r.children}]" } else { "" }
+    let shade: u8 = if app.offline || row.state == "archived" { 8 } else if r.attention > 0 { 3 } else { 255 }
+    let x = put(mut u, 0, y, "$mark $pad$fold$status ${row.name}$count${ui_attached(row, app.ascii)}", shade, selected)
+    // Counts what a fold hides too, so folding never hides a request for input.
+    x = app.put_badge(mut u, r, x, y, selected)
+    for p in row.pulls {
+        let parts = ui_badge(p, app.ascii).split(" ")
+        x = put(mut u, x, y, "  ${parts[0]} ", shade, selected)
+        let start = x
+        x = put(mut u, x, y, parts[1], if app.offline { 8 } else { 4 }, selected)
+        if (try link_url(p.url)) is .Ok(_) { linked(mut u.grid, start, x, y, p.url) }
+    }
+    let age = ui_age(app.frame.now, if row.started == 0 { row.last } else { row.started })
+    let detail = if !row.activity.is_empty() { row.activity.clone() } else { row.first_line.clone() }
+    let pending = if row.open > 0 { " +${row.open}" } else { "" }
+    let mode = if row.mode == "headless" { "" } else { " ${row.mode}" }
+    let _ = put(mut u, x, y, "   ${row.turn_state}$mode$pending   ${row.harness}   ${row.serving}  $age  $detail", shade, selected)
+}
+
+/// Offer only what the selected item takes, and an allow only for a whole call.
+priv fn App.item_hint(app: App) -> str {
+    let kind = if app.current() is .Some(r) && app.frame.item(r.key) is .Some(a) && a.resolved == 0 { a.kind.clone() } else { "" }
+    match kind {
+        "approval" => if app.view.whole { "y/Y allow  d deny  r reply" } else { "C review in Chat  d deny  r reply" }
+        "question" => "r answer  C Chat"
+        "message" => "r reply  x read  C Chat"
+        "budget" => "b reset  r message  C Chat"
+        "" => "Enter open"
+        _ => "r message  C Chat"
+    }
+}
+
+pub fn App.draw(mut app: App, mut u: terminal.Screen) {
+    terminal.clear(mut u.grid)
+    app.view = Preview {}
+    if !app.chat.id.is_empty() { app.draw_chat(mut u); app.draw_overlay(mut u); return }
+    let h = u.rows.to_u64()
+    if h < 3 { paint(mut u, 0, " Regent  q quit", 6, false); return }
+    app.draw_header(mut u)
+    if app.rows.is_empty() {
+        paint(mut u, 1, if app.inbox { " Inbox clear" } else { " No Threads here. Use regent create to start one." }, 8, false)
+    }
+    for i in app.scroll.top..std.num.min(app.rows.len(), app.scroll.top + app.height) {
+        let row = app.rows[i]
+        app.row_line(mut u, row, i - app.scroll.top + 1, !app.scroll.stale && row.key == app.scroll.key)
+    }
+    app.draw_detail(mut u)
+    let hint = if app.inbox { " i tree  ${app.item_hint()}  a history  ? help" }
+        else { " i inbox  n attention  p project  Enter chat  o attach  m menu  ? help  q quit" }
+    if app.offline { paint(mut u, h-2, " Lost connection. Retrying. Press r to retry now.", 3, false) }
+    else if !app.moving.mode.is_empty() && app.moving.mode != "press" {
+        paint(mut u, h-2, app.move_hint(), 3, true)
+        hint = if app.moving.mode == "drag" { "Tab switch reorder / reparent   release to drop" } else { "arrows place   Enter move   Esc cancel" }
+    }
+    else if !app.notice.is_empty() { paint(mut u, h-2, ui.tokens.fit(" ${app.notice}", app.width, .Middle), 3, false) }
+    else if app.scroll.stale { paint(mut u, h-2, " Selection changed. Choose a row.", 3, false) }
+    if app.prefs.hints || !app.moving.mode.is_empty() { paint(mut u, h-1, " ctrl+p commands  $hint", 6, false) }
+    app.draw_overlay(mut u)
+    app.draw_hover(mut u.grid)
+}

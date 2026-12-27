@@ -1,0 +1,32 @@
+namespace regent
+
+/// Rex shows this in its tab, sidebar and notifications (OSC 7501). A Thread's
+/// own TUI reports itself, so Regent reports only what needs the user.
+pub fn program_status(open: u64) -> str {
+    if open == 0 { return "\u{1b}]7501;state=clear\u{1b}\\" }
+    let text = "$open need${if open == 1 { "s" } else { "" }} you"
+    let msg = ""
+    std.enc.push_base64(mut msg, text, text.len(), std.enc.Base64.Standard)
+    "\u{1b}]7501;state=blocked:kind=question:app=regent:msg=$msg\u{1b}\\"
+}
+
+/// The next report, or nothing when the last still holds. While the daemon is
+/// away the last report stands. Nothing is cleared that was never reported.
+pub fn App.status_report(mut app: App) -> str {
+    if app.offline { return "" }
+    let open = app.frame.open_items(app.scope()).len()
+    if open == app.reported { return "" }
+    app.reported = open
+    program_status(open)
+}
+
+/// On every way out, including a signal, a lost terminal and an error.
+pub fn App.clear_status(app: App) needs { std.sys.Host } {
+    if app.reported > 0 { std.sys.Stdio.write_out(program_status(0)) catch { std.sys.IoError { .. } => () } }
+}
+
+test "a program status names the count and is removed at zero" {
+    assert program_status(1) == "\u{1b}]7501;state=blocked:kind=question:app=regent:msg=MSBuZWVkcyB5b3U=\u{1b}\\"
+    assert program_status(2).contains("msg=MiBuZWVkIHlvdQ==")
+    assert program_status(0) == "\u{1b}]7501;state=clear\u{1b}\\"
+}

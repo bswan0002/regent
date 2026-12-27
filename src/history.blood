@@ -1,0 +1,167 @@
+namespace regent
+
+// Only the daemon appends here, in the transaction that changes the inbox. Readers
+// carry a row id, so a slow terminal doesn't hold a queue, a socket or a writer.
+@derive(std.Json)
+pub struct Entry {
+    pub seq: u64 = 0
+    pub at: u64 = 0
+    pub thread: str
+    pub event: str
+    pub source: str = ""
+    pub message: str = ""
+    pub text: str = ""
+    pub detail: str = ""
+    pub status: str = ""
+}
+
+@derive(std.Json)
+pub struct Page {
+    pub thread: str
+    pub rows: Vec<Entry> = []
+    pub more: bool = false
+}
+
+@derive(std.Json)
+pub struct HistoryQuery {
+    pub thread: str
+    pub before: u64 = 0
+    pub after: u64 = 0
+    pub forward: bool = false
+    pub limit: u64 = 64
+    pub turns: bool = false
+}
+
+pub fn Fleet.record(mut f: Fleet, entry: Entry) {
+    if entry.thread == HUMAN || entry.thread.is_empty() || !f.agents.contains(entry.thread) { return }
+    let event = entry.clone()
+    event.at = f.now
+    event.text = clip(event.text, 32768)
+    event.detail = clip(event.detail, 4096)
+    f.changes.push(move event)
+}
+
+pub fn Fleet.record_mail(mut f: Fleet, m: Message) {
+    let prior = f.messages.get_view(m.id)
+    let kind = if m.question { "question" } else if m.kind is .Reply { "reply" } else if m.kind is .Request { "request" } else { "note" }
+    let first = prior is .None
+    if prior is .Some(p) && p.state == m.state && p.delivery == m.delivery && p.read_at == m.read_at { return }
+    let status = if !m.state.is_open() || m.state is .Waiting { m.state.label() } else { m.delivery.clone() }
+    let text = if first { clip(m.body, 32768) } else { "" }
+    for thread in [m.to.clone(), m.from.clone()] {
+        if thread == HUMAN { continue }
+        let other = if thread == m.to { m.from.clone() } else { m.to.clone() }
+        let event = if first { if thread == m.to { "in" } else { "out" } } else { "delivery" }
+        f.record(Entry { thread: thread.clone(), event, source: other, message: m.id.clone(), status: status.clone(), text: text.clone(), detail: kind.clone() })
+        if m.from == m.to { break }
+    }
+}
+
+/// Every turn's end comes here, so the Agent keeps how its last one ended. The caller saves it.
+pub fn Fleet.record_turn(mut f: Fleet, mut a: Agent, status: str, text: str) {
+    if status != "started" { a.cut = status == "interrupted" || status == "crashed" }
+    let mid = a.turn.get_cloned(0) ?? ""
+    let source = if mid.is_empty() { if a.turn_origin.is_empty() { HUMAN.clone() } else { a.turn_origin.clone() } } else if f.messages.get_view(mid) is .Some(m) { m.from.clone() } else { "" }
+    f.record(Entry { thread: a.id.clone(), event: "turn", message: mid, source, text: clip(text, 32768), status: status.clone(), detail: a.session.clone() })
+}
+
+pub fn history_request(args: Args, id: str) -> Response fails { Fault } {
+    let q = HistoryQuery { thread: id.clone(), forward: args.has("--since") }
+    for key in ["--before", "--since", "--limit"] {
+        if args.get(key) is .Some(text) {
+            let n = std.num.parse_u64(text) catch { std.Malformed { .. } | std.Overflow { .. } => fail Fault { text: "bad $key" } }
+            if n > 9223372036854775807 { fail Fault { text: "bad $key" } }
+            if key == "--since" { q.after = n }
+            if key == "--before" { q.before = n }
+            if key == "--limit" { q.limit = n }
+        }
+    }
+    if q.forward && args.has("--before") { fail Fault { text: "choose --since or --before" } }
+    if q.limit > 128 || q.limit == 0 { fail Fault { text: "history limit is 1 to 128" } }
+    Response { format: "history", output: std.json.encode(q) }
+}
+
+pub fn read_page(mut db: bsqlite.Database, q: HistoryQuery) -> Page needs { std.sys.Fs } fails { bsqlite.Error } {
+    let page = Page { thread: q.thread.clone() }
+    let filter = if q.turns { " AND kind='turn'" } else { "" }
+    let order = if q.forward { "> ? ORDER BY rowid" } else { "< ? ORDER BY rowid DESC" }
+    let at = if q.forward { q.after } else if q.before != 0 { q.before } else { 9223372036854775807u64 }
+    let sql = "SELECT rowid,v FROM history WHERE thread=?$filter AND rowid $order LIMIT ${q.limit + 1}"
+    let rows = db.query_params(sql, [db_value(q.thread), .Int(at.to_i64())])?
+    for row in rows.rows {
+        if page.rows.len() == q.limit { page.more = true; break }
+        let .Int(n) = row.vals[0] else { fail .Corrupt }
+        let item = unpack<Entry>(db_text(row.vals[1])?)?
+        item.seq = n.to_u64()
+        page.rows.push(move item)
+    }
+    if !q.forward { page.rows.reverse() }
+    page
+}
+
+pub fn with_history(mut db: bsqlite.Database, r: Response) -> Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let q = unpack<HistoryQuery>(r.output)?
+    result(std.json.encode(read_page(mut db, q)?))
+}
+
+pub fn recent_turns(mut db: bsqlite.Database, r: Response) -> Response needs { std.sys.Fs } fails { bsqlite.Error } {
+    let id = r.format[6..].clone()
+    let page = read_page(mut db, HistoryQuery { thread: id, turns: true, limit: 12 })?
+    let s = r.output.clone()
+    result("${s[0..s.len()-1].trim()},\n  \"turns\": ${std.json.encode(page.rows)}\n}")
+}
+
+/// A stored time as a person reads it, in this computer's time zone.
+pub fn local_time(ms: u64) -> str needs { std.sys.Clock } {
+    let t = std.time.Timestamp { ns: (std.num.min(ms, 9_223_372_036_854) * 1_000_000).to_i64() }
+    let at = std.time.local(t) catch { std.sys.IoError { .. } => return std.time.format_rfc3339(t) }
+    std.time.format_civil(at, "%Y-%m-%d %H:%M:%S")
+}
+
+pub fn entry_line(entry: Entry) -> str needs { std.sys.Clock } {
+    let key = if entry.message.is_empty() { "" } else { " ${entry.message}" }
+    let source = if entry.source.is_empty() { "" } else { " ${entry.source}" }
+    let detail = if entry.event == "tool" { " ${entry.detail}" } else { "" }
+    terminal.sanitize("${local_time(entry.at)} ${entry.event}$source$key ${entry.status} ${entry.text}$detail".trim())
+}
+
+priv fn peek_header(home: str, call: Call, id: str) -> str needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let show = call.clone()
+    show.words = ["show", id.clone()]
+    let r = rpc(home, show)?
+    let t = std.json.decode<Peeked>(r.output) catch { std.json.Bad { .. } => return "Following $id. Ctrl-C stops." }
+    let state = if t.archived { "archived" } else if t.stopped { "stopped" } else if t.busy || !t.turn.is_empty() { "working" } else { "idle" }
+    terminal.sanitize("Following ${t.name} ($id): $state${if t.pid == 0 { "" } else { ", pid ${t.pid}" }}. Ctrl-C stops.")
+}
+
+/// The fields of `show` that peek's first line needs.
+@derive(std.Json)
+priv struct Peeked { name: str, archived: bool = false, stopped: bool = false, busy: bool = false, turn: Vec<str> = [], pid: u64 = 0 }
+
+pub fn peek(home: str, call: Call) -> u8 needs { std.sys.Host } fails { std.sys.IoError, Fault } {
+    let args = parse_args(call.words[1..], ["--json", "--since=", "--limit=", "--once"])?
+    let json = args.has("--json")
+    let request = call.clone()
+    request.id = ""
+    let thread = one(args, "thread")?
+    let since = args.get("--since") ?? ""
+    let first = true
+    loop {
+        request.words = ["history", thread.clone()]
+        if !since.is_empty() { request.words.push("--since"); request.words.push(since.clone()) }
+        if args.get("--limit") is .Some(max) { request.words.push("--limit"); request.words.push(max) }
+        let r = rpc(home, request)?
+        if r.code != 0 { return report(r, json)? }
+        let page = std.json.decode<Page>(r.output) catch { std.json.Bad { .. } => fail Fault { text: "invalid history response" } }
+        thread = page.thread.clone()
+        if first && !json { say(peek_header(home, request, thread)?)? }
+        if since.is_empty() { since = "0" }
+        for row in page.rows {
+            say(if json { std.json.encode(row) } else { entry_line(row) })?
+            since = "${row.seq}"
+        }
+        if args.has("--once") { return 0 }
+        if first || !page.more { std.sys.Clock.sleep(std.time.millis(250)) }
+        first = false
+    }
+}

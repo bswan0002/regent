@@ -63,7 +63,7 @@ Each command receives one line of JSON on standard input. For example, entering 
   "event": "enter",
   "origin": { "block": "block:7" },
   "project": { "name": "demo" },
-  "thread": { "id": "thread-123", "name": "editor" },
+  "thread": { "id": "thread-12", "name": "editor" },
   "state": null
 }
 ```
@@ -84,7 +84,7 @@ chat_leave = "chat-zoom.sh"
 
 #### Choose your editor {#tui-editor}
 
-`editor` is what the TUI [opens config files](../guides/watch-the-fleet.md#edit-a-config-file) with. Without it, Regent uses `VISUAL`, then `EDITOR`.
+`editor` is what the TUI [opens config files](../guides/watch-the-fleet.md#edit-a-config-file) with. Without it, Regent uses `VISUAL`, then `EDITOR`, then `vi`.
 
 ```toml
 [tui]
@@ -110,7 +110,7 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | `heading`   | Headings in chat                                                                |
 | `code`      | Inline code in chat                                                             |
 | `link`      | Links in chat, which are also underlined                                        |
-| `list`      | Bullets and list numbers in chat                                                |
+| `list`      | Accepted, but has no effect yet                                                |
 | `info`      | Status: waiting, running, unread and questions                                  |
 | `muted`     | Tool calls, times, hints, borders and other detail                              |
 | `selection` | The background of the selected row or text                                      |
@@ -169,7 +169,7 @@ A [hook](glossary.md#hook) reads one line of JSON on stdin, and runs in the Thre
   "version": 1,
   "event": "post-detach",
   "hook": "archive",
-  "thread": { "id": "019…", "name": "advisor-1" },
+  "thread": { "id": "thread-9", "name": "advisor-1" },
   "parent": null,
   "attach": { "requestedBy": "human", "origin": "block:…", "block": "block:…", "detachedBy": null },
   "depth": 0
@@ -179,9 +179,9 @@ A [hook](glossary.md#hook) reads one line of JSON on stdin, and runs in the Thre
 | Field              | What it holds                                                                                                                                                                                                                                                                                                                                                                     |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `event`, `hook`    | The event, and this hook's name                                                                                                                                                                                                                                                                                                                                                   |
-| `thread`, `parent` | The Thread and its parent, as `regent show --json` gives them, or `null`                                                                                                                                                                                                                                                                                                          |
-| `request`          | The Request, as `regent requests <id> --json` gives it. For `post-request-start` and `post-request-end`, and for `post-attention` when the item is about a Request                                                                                                                                                                                                                |
-| `attention`        | The item, as `regent inbox --json` lists its `item`                                                                                                                                                                                                                                                                                                                               |
+| `thread`, `parent` | The Thread and its parent, as `regent show` gives them, or `null`                                                                                                                                                                                                                                                                                                          |
+| `request`          | The Request, as `regent requests <id> --json` lists it. For `post-request-start` and `post-request-end`, and for `post-attention` when the item is about a Request                                                                                                                                                                                                                |
+| `attention`        | The item, as `regent inbox --json` lists it under `items`                                                                                                                                                                                                                                                                                                                               |
 | `attach`           | Who asked (`requestedBy`), the block it was asked from (`origin`), and the TUI's block (`block`). After a [detach](glossary.md#detach), `detachedBy` is who asked to close the TUI, with `regent detach` or `regent archive`, `daemon` when a workspace that couldn't be made archived the Thread or Rex reported the TUI's block closed, or `null` when the TUI closed by itself |
 | `pullRequest`      | The pull request: its `repo`, `number`, `url`, `title`, `state` (`open`, `draft`, `merged`, or `closed`), `headBranch`, and `baseBranch`, and its `previousState`, or `null` when Regent first sees it on the branch                                                                                                                                                              |
 | `depth`            | How many hooks led to this event                                                                                                                                                                                                                                                                                                                                                  |
@@ -195,7 +195,7 @@ What to expect, beyond what [hooks](../concepts/hooks.md) explains:
 - A Thread linked to a pull request with `regent pr link` shows that one instead of its workspace's. `post-pr-change` doesn't run for a link.
 - `pre-start` runs once for each new Thread, in its workspace once it is made. The Thread's first turn, and any [attach](glossary.md#attach) of it, waits for it, for up to 30 seconds. If it fails or times out, the Thread starts anyway.
 - A hook that fails, times out, or names a script that doesn't exist raises one attention item for that hook and Thread. It clears when the hook next succeeds there, or when the [daemon](glossary.md#daemon) restarts. `post-attention` runs for that item too.
-- Besides [approvals](glossary.md#approval), questions, and Wake budgets, a hook can't change a Thread's settings or remove a workspace. `regent inbox` run by a hook leaves your Messages unread.
+- A hook can run every `regent` command except the few that [Callers](cli/index.md#callers) lists. `regent inbox` run by a hook leaves your Messages unread.
 - A hook's `regent attach` takes focus only with `--focus`. Its `regent detach` closes a TUI you opened or typed in only with `--force`.
 
 [Compose workflows](../guides/compose-workflows.md) has hook scripts to start from.
@@ -236,7 +236,24 @@ The `[defaults]` table sets what a new Thread uses when its role and its creator
 | `effort`          | none     | The effort. With no effort anywhere, the harness runs its own default      |
 | `permission_mode` | `auto`   | `manual`, `acceptEdits`, `auto`, `plan`, `dontAsk`, or `bypassPermissions` |
 
-The `[workspace]` table sets how isolated workspaces are made:
+### Permission modes {#permission-modes}
+
+`permission_mode` takes Claude Code's names. The other harnesses map them to what they have:
+
+| Mode | Codex | OpenCode |
+| --- | --- | --- |
+| `auto` | workspace-write sandbox, with Codex's own reviewer for approvals | allows shell commands and edits |
+| `manual` | workspace-write sandbox, asks before an untrusted command | asks for shell commands and edits |
+| `acceptEdits` | workspace-write sandbox, asks when Codex requests it | allows edits, asks for shell commands |
+| `plan` | read-only sandbox, asks when Codex requests it | denies edits, asks for shell commands |
+| `dontAsk` | workspace-write sandbox, never asks | allows shell commands and edits |
+| `bypassPermissions` | no sandbox | allows everything |
+
+OpenCode also asks before it uses a directory outside the Thread's own. With `dontAsk` it refuses, and with `bypassPermissions` it doesn't ask. pi has no permission modes: Regent shows a pi Thread's mode and doesn't enforce it.
+
+### `[workspace]` {#workspaces}
+
+This table sets how isolated workspaces are made:
 
 | Key       | Default                                               | What it sets                                                                          |
 | --------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
@@ -273,7 +290,7 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | Key               | When the role leaves it out                                          | What it sets                                                                                                                                                                                                                         |
 | ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `description`     | none                                                                 | One line on what the role is for                                                                                                                                                                                                     |
-| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, `codex`, or `opencode`                                                                                                                                                                                               |
+| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, `codex`, or `opencode`, or `exec` or `none`, below                                                                                                                                                                                               |
 | `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                                                                                                                                            |
 | `effort`          | the creating Thread's if the harness is the same, else the project's | The effort: `claude` takes `low`, `medium`, `high`, `xhigh`, or `max`; `pi` takes `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; `codex` takes any level its model has; `opencode` takes any variant its model has    |
 | `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                                                                                                                |
@@ -281,6 +298,8 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | `attach`          | `false`                                                              | Whether a new Thread opens straight in its TUI, as `regent create --attach` does                                                                                                                                                     |
 | `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name                                                                                         |
 | `instructions`    | none                                                                 | Standing instructions, sent with the Thread's first prompt, a Message or one you type                                                                                                                                                |
+| `instructions_file` | none                                                                 | A file that holds the `instructions`. [Set one or the other](#instructions-file)                                                                                                                                                     |
+| `workspace`       | none                                                                 | A [command that makes the Thread's directory](#workspace-command)                                                                                                                                                                    |
 | `parent`          | `creator`                                                            | The parent of a Thread an agent creates from the role without naming one: `creator`, the agent itself, or `none`. With `none`, stopping or archiving the agent leaves the Thread alone. A Thread you create has no parent either way |
 | `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the create doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                                                                               |
 
@@ -295,13 +314,30 @@ A Thread reads `env` and `instructions` from its role as you last saved it, so a
 
 A `[hooks]` table adds [hooks](#hooks) for Threads started from this role.
 
+Two more values of `harness` start no coding agent. `"exec"` runs a command of yours for each turn, which you give when you create the Thread: `regent new <name> --role <role> -- <command>`. `"none"` starts nothing, and your own program takes the turns with [`regent next`](cli/next.md) and [`regent settle`](cli/settle.md).
+
 The built-in `general` role sets `isolation = "shared"`. A global `general.toml` replaces it.
 
-A create may override `harness`, `model`, `effort`, `permission_mode`, `isolation`, `layout`, and `attach` on any role, whether you or an agent runs it. Roles had an `overridable` key that limited an agent's create. Delete it before you upgrade: Regent now disables a role that sets it, as for any unknown key.
+A create may override `harness`, `model`, `effort`, `permission_mode`, `isolation`, `layout`, and `attach` on any role, whether you or an agent runs it.
+
+### Instructions in a file {#instructions-file}
+
+Long instructions are easier to write as Markdown. Name the file in the role:
+
+```toml
+harness = "codex"
+instructions_file = "roles/reviewer.md"
+```
+
+The path is absolute, `~/`, or relative to the config directory. The whole file is text for the agent, so settings in it have no effect. Regent reads it as it reads the role, so an edit reaches the role's existing Threads.
+
+### A workspace command {#workspace-command}
+
+`workspace` is a shell command that makes the Thread's directory and prints it on its last line. `--isolation` on a create replaces it. For most projects, `isolation = "isolated"` and the project's [`[workspace]`](#workspaces) table are enough.
 
 ## Layouts
 
-A layout is a command that places an attached TUI in Rex. Write it as a script path (`layout = "layouts/float.sh"`) or an argv (`layout = ["rex-float", "--minimized"]`). A path is absolute, `~/`, or relative to the project's root; a bare command is found on `PATH`.
+A layout is a command that places an attached TUI in Rex. Write it as a script path (`layout = "layouts/float.sh"`) or an argv (`layout = ["rex-float", "--minimized"]`). A path is absolute, `~/`, or relative to the project's root. In an argv with more than one element, a bare command is found on `PATH`; a bare word alone is the name of a [layout](#named-layouts).
 
 Without a layout, the TUI opens in a new tab named after the Thread. If you asked from a tab in the project's Rex session, the new tab goes right after yours. Otherwise it goes at the end of that session, and Regent creates the session if it is missing. A Thread outside any project has no session of its own, so its tab goes right after yours in whichever session you asked from, or with no tab to follow, in a session named `regent`. When the attach asks for focus, as yours do and an agent's doesn't, your Rex app switches to the new tab, even in another session. Regent can't tell which Rex app you asked from, so if you run Rex on more than one device, each one switches.
 
@@ -320,7 +356,7 @@ Regent runs the layout with the layout request, one line of JSON, on stdin:
 | `focus`       | Whether to take focus                                                                            |
 | `command`     | The `regent attach <thread> --here` command to run, as an array, with absolute paths to `regent` |
 
-Start `command` in the block you choose, passing each element as its own argument, not as one shell line. Pass `focus` on to Rex as `--focus=<focus>`. When `focus` is true, Regent switches each connected Rex app to the TUI's tab once it starts, so your layout doesn't need to. The block needs no PATH, and its PATH is ignored. The TUI gets the environment the Thread has headless: the daemon's, whose PATH is your login shell's, plus Rex's own directory when `rex` isn't on it, with the role's `[launch] env` over it and the role's PATH first. The block adds only its terminal's own variables, such as `TERM` and Rex's `REX_*`. If the layout exits with an error, or never starts `command`, the attach fails and an attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example layouts.
+Start `command` in the block you choose, passing each element as its own argument, not as one shell line. Pass `focus` on to Rex as `--focus=<focus>`. When `focus` is true, Regent switches each connected Rex app to the TUI's tab once it starts, so your layout doesn't need to. The block needs no PATH, and its PATH is ignored. The TUI gets the environment the Thread has headless: the daemon's, whose PATH is your login shell's, plus Rex's own directory when `rex` isn't on it, with the role's `[launch] env` over it and the role's PATH first. The block adds only its terminal's own variables, such as `TERM` and Rex's `REX_*`. If the layout exits with an error, or doesn't start `command` within 30 seconds, the attach fails and an attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example layouts.
 
 To see the request without attaching, run `regent attach <thread> --dry-run`. It names the layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
 
@@ -339,7 +375,7 @@ side = ["rex-side", "--right"]
 float = "layouts/float.sh"
 ```
 
-A role's `layout` can name one too: `layout = "float"`. A name that names no layout fails, and the message lists the names. In `regent tui`, Open in ▸ in a Thread's menu lists them all.
+A role's `layout` can name one too: `layout = "float"`. A name that names no layout fails, and the message lists the names. In `regent tui`, Open in > in a Thread's menu lists them all.
 
 ## `.regent.toml`
 
@@ -359,8 +395,13 @@ An agent's child gets the mode the role says, as yours does, even one broader th
 
 ## Environment variables
 
-| Variable                     | Default                                                | What it sets                                                                                                                                         |
-| ---------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `REGENT_CONFIG_DIR`          | `$XDG_CONFIG_HOME/regent`, else `~/.config/regent`     | The config directory                                                                                                                                 |
-| `REGENT_DAEMON_IDLE_SECONDS` | `600`                                                  | Idle interval in seconds. With no clients, live Threads or pending work, the daemon exits after one to two intervals. Set to `0` to keep it running. |
-| `REGENT_STATE_DIR`           | `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the daemon keeps its state                                                                                                                     |
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `REGENT_STATE_DIR` | `$REGENT_HOME`, else `$XDG_STATE_HOME/regent`, else `~/.local/state/regent` | Where the [daemon](glossary.md#daemon) keeps its state. `REGENT_HOME` wins over it |
+| `REGENT_HOME` | none | One directory for the state, with the config directory at `config` in it. Use it for a scratch Regent, and unset `REGENT_CONFIG_DIR`, which an agent's shell has |
+| `REGENT_CONFIG_DIR` | `$REGENT_HOME/config` if you set `REGENT_HOME`, else `$XDG_CONFIG_HOME/regent`, else `~/.config/regent` | The config directory |
+| `REGENT_DAEMON_IDLE_SECONDS` | `600` | How long an idle daemon stays, in seconds. `0` keeps it running |
+| `REGENT_REX` | `rex` on `PATH`, then in `~/.local/bin`, then the CLI inside `~/Applications/Rex.app` or `/Applications/Rex.app` | The Rex program |
+| `REGENT_INSTALL_DIR` | `$XDG_DATA_HOME/regent`, else `~/.local/share/regent`, or where the running build is if `regent upgrade` made it | Where `regent upgrade` keeps its builds |
+
+The daemon keeps the environment of the command that started it. After you change one of these, run `regent daemon restart`.

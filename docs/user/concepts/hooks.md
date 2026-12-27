@@ -20,11 +20,11 @@ Hooks come from `config.toml` for every Thread, a [project](../reference/glossar
 
 ## A hook acts as itself
 
-A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook can attach, [detach](../reference/glossary.md#detach), archive, send, [create](../reference/glossary.md#create), and stop. It can't answer an [approval](../reference/glossary.md#approval) or a [question](../reference/glossary.md#question), or reset a [Wake budget](../reference/glossary.md#wake-budget). Its [Messages](../reference/glossary.md#message) use up the receiving Thread's Wake budget, as an agent's do.
+A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook can do what you can, and Regent records that the hook did it. So a hook can answer an [approval](../reference/glossary.md#approval) or a [question](../reference/glossary.md#question) if you write one that does. It can't reset or raise a [Wake budget](../reference/glossary.md#wake-budget), which is what stops hooks that wake each other, and it can't stop the [daemon](../reference/glossary.md#daemon), which waits for the hook. Its [Messages](../reference/glossary.md#message) use up the receiving Thread's Wake budget, as an agent's do.
 
-A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, so an agent can't gain a mode through a hook. Your own events leave it uncapped.
+A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, unless the hook passes `--permission-mode`. Your own events leave it uncapped.
 
-A hook never takes over your screen: its `regent attach` doesn't take focus.
+A hook's `regent attach` doesn't take focus unless it passes `--focus`.
 
 ## Make every hook safe to run twice
 

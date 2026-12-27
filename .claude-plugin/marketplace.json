@@ -1,11 +1,13 @@
 {
   "name": "regent",
-  "owner": { "name": "regent" },
+  "owner": {
+    "name": "regent"
+  },
   "plugins": [
     {
       "name": "regent",
       "source": "./plugins/regent",
-      "description": "Regent's Claude Code adapter: hooks that report turn boundaries to the Regent daemon, and a channel server with the regent_send and regent_threads tools. Inert unless Regent launched the session."
+      "description": "Regent tools, incoming messages and live children for Claude Code. Inactive outside a Regent attach."
     }
   ]
 }
