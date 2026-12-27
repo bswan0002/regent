@@ -4,7 +4,10 @@ pub struct Panel {
     pub kind: str = ""
     pub title: str = ""
     pub target: str = ""
+    /// The items of a menu, or the Threads that go with the one to archive.
     pub lines: Vec<str> = []
+    /// Whether it was drawn. An answer typed before that is to no question.
+    pub shown: bool = false
     pub at: u64 = 0
     /// The first line shown of help.
     pub top: u64 = 0
@@ -36,8 +39,7 @@ pub fn App.draw_overlay(app: App, mut u: terminal.Screen) {
 pub fn App.draw_keys(app: App, mut u: terminal.Screen, keys: [Hint]) {
     let y = offset(app.lines, 1)
     let (from, _) = app.palette_span()
-    let busy = !app.moving.mode.is_empty() || !app.compose.purpose.is_empty() || app.menu.kind == "archive"
-    let end = if from == 0 || busy || !app.chat.id.is_empty() { app.width } else { from - 1 }
+    let end = if from == 0 || !app.chat.id.is_empty() { app.width } else { from - 1 }
     let _ = put(mut u, 0, y, " ".repeat(end), TEXT, false)
     let _ = put_line(mut u, 1, y, end, fit_hints(keys, offset(end, 2)))
 }
@@ -46,7 +48,7 @@ priv fn App.draw_archive(app: App, mut u: terminal.Screen) {
     let y = offset(app.lines, 2)
     paint(mut u, y, "", TEXT, false)
     if app.ruled() { rule(mut u, y, if app.pane() > 0 { app.list_width() } else { 0 }, false, app.ascii) }
-    let _ = put_line(mut u, 1, y, app.width, fitted([strong(" ? ", WARN), ink("${app.menu.title} ", TEXT)], offset(app.width, 2)))
+    let _ = put_line(mut u, 1, y, app.width, [strong(" ? ", WARN), ink("${app.archive_question(offset(app.width, 6))} ", TEXT)])
     app.draw_keys(mut u, [hint("y", "archive", 0), hint("n", "keep it", 0)])
 }
 
@@ -122,12 +124,15 @@ pub fn App.menu_for(mut app: App, id: str) {
 pub fn App.ask_archive(mut app: App, id: str) {
     let .Some(t) = app.frame.thread(id) else { app.notice = "Thread not found"; return }
     if t.state == "archived" { app.notice = "Already archived"; return }
-    app.menu = Panel { kind: "archive", title: app.frame.archive_question(t), target: t.id.clone() }
+    app.menu = Panel { kind: "archive", title: t.name.clone(), target: t.id.clone(), lines: app.frame.descendants(t.id) }
 }
 
-priv fn FleetFrame.archive_question(f: FleetFrame, t: Status) -> str {
-    let n = f.descendants(t.id)
-    "Archive ${t.name}${if n == 0 { "" } else if n == 1 { " and the Thread below it" } else { " and the $n Threads below it" }}?"
+/// Short of room, how many Threads go is said in fewer words, and the name is cut before that.
+priv fn App.archive_question(app: App, width: u64) -> str {
+    let n = app.menu.lines.len()
+    let rest = if n == 0 { "?" } else if n == 1 { " and the Thread below it?" } else { " and the $n Threads below it?" }
+    if n > 0 && text_cols("Archive ${app.menu.title}$rest") > width { rest = " +$n?" }
+    "Archive ${ui.tokens.fit(app.menu.title, offset(width, 8 + text_cols(rest)), .Right)}$rest"
 }
 
 pub fn App.refresh_pulls(mut app: App) needs { std.sys.Host } fails { std.os.Errno } {
@@ -163,13 +168,13 @@ pub fn App.menu_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host } fa
         app.menu.top = moved(code, app.menu.top, offset(app.help_lines().len(), room) + 1, room)
         return
     }
+    if kind == "archive" && code == 'y' && app.menu.shown { app.refresh()? }
     if app.offline { return }
     if app.frame.thread(id) is .None { app.menu = Panel {}; app.notice = "That Thread is no longer available"; return }
     if kind == "archive" {
-        if code == 'y' {
-            app.refresh()?
-            // The answer is to the question that was read. When more or fewer Threads would go, ask again.
-            if app.frame.thread(id) is .Some(t) && app.frame.archive_question(t) != app.menu.title { app.ask_archive(id); return }
+        if code == 'y' && app.menu.shown {
+            // The answer is to the question that was read. When other Threads would go, ask again.
+            if app.frame.descendants(id) != app.menu.lines { app.ask_archive(id); return }
             app.menu = Panel {}
             let _ = app.command(["archive", id])?
         }

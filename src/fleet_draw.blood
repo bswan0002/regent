@@ -272,11 +272,12 @@ priv fn App.hints(app: App) -> Vec<Hint> {
 const PALETTE: str = "ctrl+p"
 
 /// Where the footer offers the palette: against the right edge, and only its key when narrow.
-/// Nowhere during a move, which takes every key.
+/// Nowhere during a move, a reply or the question before an archive, which take every key.
 pub fn App.palette_span(app: App) -> (u64, u64) {
     let wide = app.width >= 60
     let size = text_cols(PALETTE) + if wide { text_cols(" commands") } else { 0 }
-    if !app.prefs.hints || app.width < 30 || !(app.moving.mode.is_empty() || app.moving.mode == "press") { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
+    let busy = !app.compose.purpose.is_empty() || app.menu.kind == "archive"
+    if busy || !app.prefs.hints || app.width < 30 || !(app.moving.mode.is_empty() || app.moving.mode == "press") { (0, 0) } else { (app.width - 1 - size, app.width - 1) }
 }
 
 priv fn App.draw_footer(app: App, mut u: terminal.Screen) {

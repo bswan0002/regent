@@ -74,7 +74,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | C           | Chat here                                                                                |
 | o           | [Attach](../reference/glossary.md#attach) or focus its native TUI                        |
 | ?           | Show every key and what each mark means. Press ? or Esc to close it                      |
-| Ctrl+P      | Find a Thread or run a command, from any screen                                          |
+| Ctrl+P      | Find a Thread or run a command                                                           |
 | q, or Esc   | Quit. Esc closes help first. Use q to quit right after returning from chat               |
 
 The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, asks you to select a visible row first, so you never act on a row you can't see.

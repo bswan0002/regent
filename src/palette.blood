@@ -279,10 +279,12 @@ priv fn Palette.view(p: Palette, cols: u64, rows: u64) -> PaletteView {
         if i == p.at { at = all.len() }
         all.push(("", .Some(i)))
     }
+    let news = if p.more == 0 { "" } else if d.inner < 48 { "+${p.more} new" } else { "Show ${p.more} new result${if p.more == 1 { "" } else { "s" }}" }
+    if d.inner < text_cols(news) + 6 { news = "" }
     let first = std.num.min(offset(at, room / 2), offset(all.len(), room))
     PaletteView {
         dialog: d, from, room, footer, lines: all.slice(first, std.num.min(all.len(), first + room))
-        news: if p.more == 0 { "" } else if d.inner < 48 { "+${p.more} new" } else { "Show ${p.more} new result${if p.more == 1 { "" } else { "s" }}" }
+        news
     }
 }
 
@@ -291,7 +293,7 @@ priv fn Palette.hit(p: Palette, v: PaletteView, x: u64, y: u64) -> Option<u64> {
     let d = v.dialog
     if x < d.x() || x >= d.x() + d.inner || y < d.y() { return .None }
     let row = y - d.y()
-    if row == 0 { return if v.news.is_empty() { .None } else { .Some(p.matches.len()) } }
+    if row == 0 { return if x < d.x() + d.inner - text_cols(v.news) { .None } else { .Some(p.matches.len()) } }
     if row < v.from || row - v.from >= v.lines.len() { return .None }
     v.lines[row - v.from].1
 }
@@ -308,7 +310,9 @@ pub fn App.draw_palette(app: App, mut u: terminal.Screen) {
     let ask = if p.query.current.text.is_empty() { "Find a Thread or command" } else { "" }
     let left: Vec<Part> = [strong("$prompt ", ACCENT), ink(ask, MUTED)]
     d.line(mut u, 0, if v.news.is_empty() { left } else { fitted(left, offset(d.inner, text_cols(v.news) + 2)) }, [ink(v.news, MERGED)])
-    if !v.news.is_empty() && (p.at == p.matches.len() || over == .Some(p.matches.len())) { d.choose(mut u, 0, p.at == p.matches.len()) }
+    let offer = d.x() + d.inner - text_cols(v.news)
+    if p.at == p.matches.len() { tint(mut u.grid, d.y(), offer, d.x() + d.inner, selection()) }
+    else if over == .Some(p.matches.len()) { tint(mut u.grid, d.y(), offer, d.x() + d.inner, hovering()) }
     put_field(mut u, d.x() + 2, d.y(), p.query.current, offset(d.inner, 2))
     if p.matches.is_empty() { d.line(mut u, v.from, [ink("No matches", MUTED)], []) }
     for i in 0..v.lines.len() {
@@ -388,10 +392,10 @@ pub fn App.palette_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host }
     if code == terminal.KEY_ENTER && mods == 0 { app.choose()?; return }
     if code == terminal.KEY_TAB { app.palette.all = !app.palette.all; app.palette.search(); return }
     let v = app.palette.view(app.width, app.lines)
-    if code == terminal.KEY_UP { app.palette.step(1, true) }
-    else if code == terminal.KEY_DOWN { app.palette.step(1, false) }
-    else if code == terminal.KEY_PAGE_UP { app.palette.step(v.room, true) }
-    else if code == terminal.KEY_PAGE_DOWN { app.palette.step(v.room, false) }
+    if code == terminal.KEY_UP { app.palette.step(v, 1, true) }
+    else if code == terminal.KEY_DOWN { app.palette.step(v, 1, false) }
+    else if code == terminal.KEY_PAGE_UP { app.palette.step(v, v.room, true) }
+    else if code == terminal.KEY_PAGE_DOWN { app.palette.step(v, v.room, false) }
     else {
         app.palette.query.edit(code, mods, false)
         app.palette.search()
@@ -399,8 +403,8 @@ pub fn App.palette_key(mut app: App, code: u32, mods: u8) needs { std.sys.Host }
 }
 
 /// New results are offered above the list, so going up from the first match reaches them.
-priv fn Palette.step(mut p: Palette, by: u64, up: bool) {
-    let extra = if p.more == 0 { 0u64 } else { 1u64 }
+priv fn Palette.step(mut p: Palette, v: PaletteView, by: u64, up: bool) {
+    let extra = if v.news.is_empty() { 0u64 } else { 1u64 }
     let n = p.matches.len()
     if n + extra == 0 { return }
     let at = if p.at >= n { 0u64 } else { p.at + extra }
@@ -409,9 +413,9 @@ priv fn Palette.step(mut p: Palette, by: u64, up: bool) {
 }
 
 pub fn App.palette_mouse(mut app: App, kind: u8, button: u8, x: u64, y: u64) needs { std.sys.Host } fails { std.os.Errno } {
-    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { app.palette.step(1, kind == terminal.MOUSE_SCROLL_UP) }
-    if kind != terminal.MOUSE_PRESS || button != 0 { return }
     let v = app.palette.view(app.width, app.lines)
+    if kind == terminal.MOUSE_SCROLL_UP || kind == terminal.MOUSE_SCROLL_DOWN { app.palette.step(v, 1, kind == terminal.MOUSE_SCROLL_UP) }
+    if kind != terminal.MOUSE_PRESS || button != 0 { return }
     if !v.dialog.holds(x, y) { app.menu = Panel {}; return }
     let .Some(at) = app.palette.hit(v, x, y) else { return }
     app.palette.at = at
@@ -425,7 +429,7 @@ test "results come in one block a group, and new ones move none of them" {
     }
     for i in 0..30 { p.add("a$i", "Command $i", "", "x", "", "") }
     p.search()
-    for (cols, rows) in [(20u64, 5u64), (40, 11), (80, 24), (178, 16)] {
+    for (cols, rows) in [(7u64, 12u64), (20, 5), (40, 11), (80, 24), (178, 16)] {
         p.at = 0
         let before = p.view(cols, rows)
         let titles = [line.0.clone() for line in before.lines if !line.0.is_empty()]
@@ -433,10 +437,13 @@ test "results come in one block a group, and new ones move none of them" {
         p.more = 2
         let after = p.view(cols, rows)
         assert after.from == before.from && after.lines == before.lines
-        p.step(1, true)
-        assert p.at == p.matches.len()
-        p.step(1, false)
-        assert p.at == 0
+        p.step(after, 1, true)
+        assert p.at == if after.news.is_empty() { 0 } else { p.matches.len() }
+        // Only the offer takes a click. The rest of its line is for typing.
+        let d = after.dialog
+        assert p.hit(after, d.x() + 2, d.y()) is .None && p.hit(after, d.x() + d.inner - 1, d.y()).is_some() == !after.news.is_empty()
+        p.step(after, 1, false)
+        p.at = 0
         p.more = 0
         // The selection is in sight wherever it goes, and a click on its row finds it.
         for i in 0..p.matches.len() {

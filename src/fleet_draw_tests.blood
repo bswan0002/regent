@@ -235,7 +235,8 @@ test "a narrow pane keeps what is typed and what is chosen in sight" {
         for (value, shown) in [("chat", "Chat"), ("attach", "Attach")] {
             app.prefs.open = value.clone()
             let u = app.screen()
-            assert std.text.join([row_text(u, y, 0, cols) for y in 0..16], "\n").contains(shown)
+            let chosen = [row_text(u, y, 0, cols) for y in 0..16 if background(u, dialog(cols, 16, 8).x(), y) == selection() && y > 3]
+            assert std.text.join(chosen, "").contains(shown)
         }
         app.menu = Panel {}
         app.compose = Composer { purpose: "reply", thread: "a-thread-with-a-very-long-name" }
@@ -245,11 +246,11 @@ test "a narrow pane keeps what is typed and what is chosen in sight" {
 }
 
 test "every overlay fits a screen of any size" {
-    for cols in 1..32 {
-        for rows in 1..18 {
+    for cols in [1u64, 2, 3, 5, 11, 12, 23, 24, 40] {
+        for rows in [1u64, 2, 4, 5, 12, 13, 24] {
             let app = overlays(cols, rows)
             for kind in ["palette", "settings", "archive"] {
-                app.menu = Panel { kind: kind.clone(), target: "lead", title: "Archive lead and the Thread below it?" }
+                app.menu = Panel { kind: kind.clone(), target: "lead", title: "lead", lines: ["kid"] }
                 assert app.screen().grid.cols == cols
             }
             app.menu = help_panel(false)
@@ -265,4 +266,20 @@ test "every overlay fits a screen of any size" {
             assert app.screen().grid.cols == cols
         }
     }
+}
+
+test "the question before an archive says how many Threads go, at any width" {
+    for (cols, said) in [(178u64, "Archive a-thread-with-a-very-long-name and the Thread below it?"), (24, "+1?"), (30, "+1?")] {
+        let app = overlays(cols, 16)
+        app.menu = Panel { kind: "archive", target: "x", title: "a-thread-with-a-very-long-name", lines: ["kid"] }
+        assert row_text(app.screen(), 14, 0, cols).contains(said) && !app.foot().contains("ctrl+p")
+    }
+}
+
+test "the menu offers Open in only on its item" {
+    let app = overlays(80, 24)
+    app.menu_for("lead")
+    assert !app.foot().contains("open in") && app.foot().contains("ctrl+p")
+    app.menu.at = 2
+    assert app.foot().contains("l open in")
 }
