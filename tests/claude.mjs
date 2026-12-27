@@ -84,7 +84,9 @@ export function query({ prompt, options }) {
           const id = "call-" + n++
           const part = step.tool ? { type: "tool_use", name: step.tool, id, input: step.input || {} } : { type: "text", text: step.text }
           emit({ type: "assistant", message: { content: [part] } })
-          if (step.sh) await new Promise(resolve => spawn("/bin/sh", ["-c", step.sh], { env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, stdio: "ignore" }).on("exit", resolve))
+          // A real call is on record well before it runs. One that never is does not run.
+          const recorded = `n=0; until "$REGENT_CLI" history "$REGENT_AGENT" --limit 100 --json | grep -q '"${id}"'; do n=$((n+1)); [ $n -lt 100 ] || exit 1; sleep .05; done\n`
+          if (step.sh) await new Promise(resolve => spawn("/bin/sh", ["-c", recorded + step.sh], { env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, stdio: "ignore" }).on("exit", resolve))
           if (step.tool && !step.open) emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !!step.error }] } })
         }
         while (!closed && !existsSync(home + "/finish-calls")) await new Promise(resolve => setTimeout(resolve, 30))

@@ -1,7 +1,7 @@
 """How Chat shows a busy Claude turn, at four sizes: a line per tool, a gap per turn, no Message twice."""
 from base64 import b64encode
 import json
-from scratch import home, read, run, until
+from scratch import home, read, recorded, run, until
 from terminal import Tui
 
 ESC = "\x1b"
@@ -12,9 +12,7 @@ steps = [
     dict(tool="Read",input=dict(file_path=str(home/"src/list.ts"))),
     dict(tool="Bash",input=dict(command=long,timeout=400000,description="Fill the scratch file")),
     dict(tool="mcp__regent__regent_threads"),
-    dict(tool="mcp__regent__regent_send",input=dict(to="human",body=note),
-         # A real call is on record well before it runs.
-         sh=f'until "$REGENT_CLI" history bot --limit 100 | grep -q regent_send; do sleep .05; done; "$REGENT_CLI" send human "{note}"'),
+    dict(tool="mcp__regent__regent_send",input=dict(to="human",body=note),sh=f'"$REGENT_CLI" send human "{note}"'),
     dict(text="Two steps:\n\n- one\n- two\n\n| File | Risk |\n|---|---|\n| list.ts | low |"),
     dict(tool="Bash",input=dict(command=f"cd {home} && npm test\nexit 1",timeout=400000),error=True),
     dict(tool="Bash",input=dict(command="npm test",description="Run the tests again"),open=True),
@@ -22,7 +20,7 @@ steps = [
 (home/"calls").write_text(json.dumps(steps))
 run("new","bot")
 run("send","bot","Go: scripted fixture")
-until(lambda: sum(e["event"] == "tool" for e in read("history","bot","--limit","100")["rows"]) == 6)
+recorded("bot",6)
 
 
 def body(t):

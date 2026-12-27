@@ -308,9 +308,11 @@ def archive_guard():
         child = read("create", "--name", "brief", "--parent", parent)["id"]
         late = []
 
-        def arrive(words):
+        def arrive(call, forward):
+            words = call["words"]
             if words[0] == "archive" and "--retry" in words and not late:
                 late.append(read("new", "late", "-H", "none", "--parent", parent)["id"])
+            return forward()
 
         wrapper = subprocess.Popen([cli, "attach", "brief", "--here"], cwd=home,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)

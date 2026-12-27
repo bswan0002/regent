@@ -1,10 +1,5 @@
 """Scrollback, read receipts and exactly-once retry on a severed response."""
-import json
-from pathlib import Path
-import socket
-import tempfile
-import threading
-from scratch import home, read, run, until
+from scratch import home, read, relay, run, until
 from terminal import Tui
 
 run("new","reader","-H","none")
@@ -42,73 +37,39 @@ with Tui(rows=14, cols=72, cwd=home) as t:
     t.send("\x1b","all projects")
 
 
-def frame(conn):
-    data = bytearray()
-    while not data.endswith(b"\n"):
-        block = conn.recv(65536)
-        assert block
-        data.extend(block)
-    return data
-
-
-# A socket in a different private home so the actual daemon, its lock and
-# its path are left untouched. Forward through the normal daemon protocol.
-endpoint = (home/"endpoint").read_text() if (home/"endpoint").exists() else str(home/"api.sock")
-done = threading.Event()
 attempts = []
 
 
-def forward(proxy):
-    while not done.is_set():
-        try:
-            client, _ = proxy.accept()
-        except socket.timeout:
-            continue
-        with client:
-            request = frame(client)
-            command = json.loads(request)
-            if command["words"][0] == "send":
-                attempts.append(command)
-                if len(attempts) in (3,4,5):
-                    client.sendall(b'{"code":2,"error":"explicit rejection"}\n')
-                    continue
-            with socket.socket(socket.AF_UNIX) as server:
-                server.connect(endpoint)
-                server.sendall(request)
-                reply = frame(server)
-            if command["words"][0] == "send" and len(attempts) == 1:
-                assert not json.loads(reply)["code"]
-                continue  # committed to the daemon but lost on the way back
-            client.sendall(reply)
+def lossy(call, forward):
+    if call["words"][0] != "send":
+        return forward()
+    attempts.append(call)
+    if len(attempts) in (3,4,5):
+        return dict(code=2,error="explicit rejection")
+    reply = forward()
+    if len(attempts) == 1:
+        assert not reply["code"]
+        return None  # committed to the daemon but lost on the way back
+    return reply
 
 
-with tempfile.TemporaryDirectory(dir="/tmp",prefix="rgt-retry-") as second, socket.socket(socket.AF_UNIX) as proxy:
-    proxy.bind(str(Path(second)/"api.sock"))
-    proxy.listen()
-    proxy.settimeout(.1)
-    worker = threading.Thread(target=forward,args=(proxy,),daemon=True)
-    worker.start()
-    try:
-        with Tui(cwd=home,REGENT_HOME=second) as t:
-            t.expect("reader")
-            t.send("C","Message")
-            t.send("send-just-once\r","Delivery unknown")
-            t.send("\x1b[A","Use Ctrl+R")
-            t.send("\x1b","Fleet")
-            t.send("C","Delivery unknown")
-            t.send("\x12","Sent")
-            assert len(attempts) == 2 and attempts[0]["id"] and attempts[0] == attempts[1]
-            t.send("batch-first\r","explicit rejection")
-            t.send("batch-second\r","Unsent (2)")
-            t.send("amended\r","Unsent (3)")
-            t.send("\x1b[A","amended▏")
-            t.send(" now","amended now")
-            t.send("\x12","Sent")
-            t.send("\r")
-            until(lambda:len(attempts)==8)
-            t.send("\x1b","Fleet")
-    finally:
-        done.set()
-        worker.join(timeout=2)
+with relay(lossy) as through, Tui(cwd=home,REGENT_HOME=through) as t:
+    t.expect("reader")
+    t.send("C","Message")
+    t.send("send-just-once\r","Delivery unknown")
+    t.send("\x1b[A","Use Ctrl+R")
+    t.send("\x1b","Fleet")
+    t.send("C","Delivery unknown")
+    t.send("\x12","Sent")
+    assert len(attempts) == 2 and attempts[0]["id"] and attempts[0] == attempts[1]
+    t.send("batch-first\r","explicit rejection")
+    t.send("batch-second\r","Unsent (2)")
+    t.send("amended\r","Unsent (3)")
+    t.send("\x1b[A","amended▏")
+    t.send(" now","amended now")
+    t.send("\x12","Sent")
+    t.send("\r")
+    until(lambda:len(attempts)==8)
+    t.send("\x1b","Fleet")
 texts = [m["text"] for m in read("history","reader")["rows"] if m["event"]=="in"]
 assert texts.count("send-just-once") == 1 and texts[-3:] == ["batch-first","batch-second","amended now"], texts[-5:]

@@ -7,13 +7,9 @@ import os
 from pathlib import Path
 import re
 import signal
-import socket
-import socketserver
 import sys
-import tempfile
-import threading
 import time
-from scratch import home, read, repo, run, until
+from scratch import home, read, recorded, relay, repo, run, still, until
 from terminal import Tui
 
 # A pattern that the page has when the scene is ready, also on a small screen, the keys that open it, and the arguments of `regent tui`.
@@ -34,37 +30,11 @@ out = os.environ.get("SHOTS_OUT")
 project, other = repo(home / "regent"), repo(home / "website")
 
 
-class Still(socketserver.StreamRequestHandler):
-    """The daemon as a photograph: at one moment some minutes on, in a home that is always the same.
-    What it is asked to record, such as what the user has seen, does not reach it."""
-    def handle(self):
-        request = self.rfile.readline()
-        word = json.loads(request)["words"][0]
-        if word in ("seen", "read"):
-            self.wfile.write(b"{}\n")
-            return
-        if word not in ("_fleet", "_native", "history", "show"):
-            refused.append(word)
-            return
-        with socket.socket(socket.AF_UNIX) as daemon:
-            daemon.connect((home / "endpoint").read_text() if (home / "endpoint").exists() else str(home / "api.sock"))
-            daemon.sendall(request)
-            reply = json.loads(daemon.makefile("rb").readline())
-        if word == "_fleet" and not reply.get("code"):
-            reply["output"] = json.dumps(dict(json.loads(reply["output"]), now=now))
-        text = json.dumps(reply)
-        # The client opens the transcript that this names. The other paths it only shows.
-        if word != "_native":
-            text = text.replace(str(home), "/Users/you/Dev")
-        self.wfile.write(text.encode() + b"\n")
-
-
-def look(asked):
-    """What a scene shows at a size: its text, and the style of every cell."""
-    scene, size = asked
+def look(scene, size, now):
+    """What a scene shows at a size and a moment: its text, and the style of every cell."""
     ready, keys, args = SCENES[scene]
     cols, rows = map(int, size.split("x"))
-    with Tui(*args, cols=cols, rows=rows, cwd=project, REGENT_HOME=front.name) as t:
+    with relay(still(now)) as through, Tui(*args, cols=cols, rows=rows, cwd=project, REGENT_HOME=through) as t:
         t.expect("Regent")
         for key in keys:
             t.rest(.3)
@@ -82,22 +52,17 @@ def look(asked):
     return frame
 
 
-refused = []
-
-
 def shoot(scenes):
     """Looks at each scene at each size, as the Fleet is now."""
-    global now
     # Whole tens of seconds, so that a spinner is always at the same step.
     now = (int(time.time()) // 10 + 1) * 10_000 + 7 * 60_000
-    looks = [(scene, size) for scene in scenes for size in sizes]
+    looks = [(scene, size, now) for scene in scenes for size in sizes]
     # Each look mostly waits, and has a client and a terminal of its own.
     with ThreadPoolExecutor(6) as pool:
-        frames = list(pool.map(look, looks))
+        frames = list(pool.map(look, *zip(*looks)))
         if not out:
-            for asked, first, again in zip(looks, frames, pool.map(look, looks)):
+            for asked, first, again in zip(looks, frames, pool.map(look, *zip(*looks))):
                 assert first == again, (asked, first[0], again[0])
-    assert not refused, f"a scene may only look, and one tried to {refused}"
 
 
 def new(name, *args, **opts):
@@ -108,12 +73,8 @@ def bash(command, about, **more):
     return dict(tool="Bash", input=dict(command=command, description=about, timeout=400000), **more)
 
 
-# End in order when terminated, which removes the directory below.
+# End in order when terminated, which removes the relays' directories.
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-front = tempfile.TemporaryDirectory(dir="/tmp", prefix="regent-shots.")
-server = socketserver.ThreadingUnixStreamServer(f"{front.name}/api.sock", Still)
-server.daemon_threads = True
-threading.Thread(target=server.serve_forever, daemon=True).start()
 run("project", "add", str(project), "--name", "regent")
 lead = new("lead", "-H", "none", cwd=project)
 if "fleet-sparse" in names:
@@ -169,7 +130,7 @@ steps = [
 ]
 (home / "calls").write_text(json.dumps(steps))
 run("send", parser, "The parser drops trailing commas. Find out why and fix it. (scripted fixture)", actor=lead)
-until(lambda: sum(e["event"] == "tool" for e in read("history", parser, "--limit", "100")["rows"]) == 7)
+recorded(parser, 7)
 # Claude Code would keep a transcript there. An empty line is a whole one with nothing in it.
 transcript = Path(json.loads(run("_native", parser))["path"])
 assert home in transcript.parents
