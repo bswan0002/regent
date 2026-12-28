@@ -24,8 +24,6 @@ CHILD = re.compile(r"CHILD_([A-Z]+[0-9]*)")
 open_gates = {}
 called = set()
 requests = []
-# What `live.codex_sandbox` exits with.
-BLOCKED = 77
 
 
 def main_turn(req):
@@ -512,7 +510,7 @@ def can_run_ps():
         subprocess.run(["/bin/ps", "-o", "pid=", "-p", str(os.getpid())], capture_output=True, check=True, timeout=12)
     except PermissionError as error:
         print("BLOCKED: ps cannot run here:", error, flush=True)
-        raise SystemExit(BLOCKED)
+        raise SystemExit(live.BLOCKED)
 
 
 def run(harness, case):
@@ -548,15 +546,13 @@ def main(args):
     def one(item):
         done = subprocess.run([sys.executable, __file__, item[0], "--only", item[1]], capture_output=True, text=True)
         out = done.stdout.strip().splitlines()
-        if done.returncode == BLOCKED:
+        if done.returncode == live.BLOCKED:
             out = [f"{item[0]} {item[1]} {out[-1]}"]
-        print(*out[-1:] if done.returncode in (0, BLOCKED) else [*out, done.stderr[-2500:], f"{item} FAILED"], sep="\n", flush=True)
+        print(*out[-1:] if done.returncode in (0, live.BLOCKED) else [*out, done.stderr[-2500:], f"{item} FAILED"], sep="\n", flush=True)
         return done.returncode
 
     with ThreadPoolExecutor(jobs) as pool:
-        codes = set(pool.map(one, work)) - {0}
-    # A case that could not run is no pass, and no failure of Regent's either.
-    return 0 if not codes else BLOCKED if codes == {BLOCKED} else 1
+        return live.combined(pool.map(one, work))
 
 
 if __name__ == "__main__":

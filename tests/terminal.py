@@ -246,22 +246,32 @@ class Tui:
         x, y, end, bottom = self.edges()
         return ["".join(row[x+2:end-1]).rstrip() for row in self.cells[y+1:bottom]]
 
-    @property
-    def rows(self):
-        """The rows of the Fleet's list whose names are in sight, from the top."""
-        lines = self.lines
-        left, top, _, bottom = self.edges() or (self.w, self.h, 0, 0)
+    def _layout(self):
+        """The column of the divider beside the Fleet's list, or the width without one, and the line of the
+        rule that ends the list. The details of the selection are right of the one or below the other."""
+        _, top, _, bottom = self.edges() or (0, self.h, 0, 0)
         # The divider is a line from the top of the list to its end, but for a dialog. So can a guide of the
         # tree be, but the pane takes less than half of the screen.
         body = [row for y,row in enumerate(self.cells[2:-2], 2) if not top <= y <= bottom]
         split = next((x for x in range(self.w-1, self.w//2, -1) if body and all(row[x] in "│|" for row in body)), self.w)
+        rule = next((y for y,line in enumerate(self.lines[2:-1], 2)
+                     if len(line) == self.w and not line.strip("─-┬┴+")), self.h-1)
+        return split, rule
+
+    @property
+    def details(self):
+        """The lines that the Fleet says of the selection, from the pane beside the list or the strip below it."""
+        split, rule = self._layout()
+        lines = [line[split+1:] for line in self.lines[2:rule]] if split < self.w else self.lines[rule+1:-2]
+        return [line.strip() for line in lines]
+
+    @property
+    def rows(self):
+        """The rows of the Fleet's list whose names are in sight, from the top."""
+        left, top, _, bottom = self.edges() or (self.w, self.h, 0, 0)
+        split, rule = self._layout()
         found = []
-        for y,line in enumerate(lines[1:-1], 1):
-            if len(line) == self.w and not line.strip("─-┬┴+"):
-                if y > 1:
-                    # The details of the selection come below this rule.
-                    break
-                continue
+        for y,line in enumerate(self.lines[1:rule], 1):
             end = min(split, left) if top <= y <= bottom else split
             text = line[:end].rstrip()
             match = fleet_row.match(text)
@@ -294,6 +304,17 @@ class Tui:
             self.check(lambda t: t.box(), what=f"the menu of {name}")
             self.dismiss("\x1b")
         self.check(lambda t: t.selected == name, what=f"{name} selected")
+
+    def expect_approval(self, name, tool, file):
+        """Wait until the Fleet says that this Thread, and no other, waits for the user to allow one call of a tool
+        on a file. The details must be the Thread's and name the call that waits. Its row need only count it.
+        For a screen with the details below the list, as the pane beside it cuts a call short."""
+        self.select(name)
+        heading = re.compile(rf"{re.escape(name)} .*\bneeds approval\b")
+        call = re.compile(rf"^! {re.escape(tool)}: .*(?<![\w.-]){re.escape(file)}(?![\w.-])", re.M)
+        self.check(lambda t: re.search(r"!1\b", t.row(name)) and re.search(r"\b1 approval\b", t.lines[0])
+                   and heading.match(said := "\n".join(t.details)) and call.search(said),
+                   what=f"{name} waits for approval of {tool} on {file}")
 
     def click_row(self, name, x=None, button=0):
         """Click a row on its name, or at a column. At column 0 that folds a Thread with others below it."""
