@@ -836,7 +836,7 @@ fi
 if [ $status -eq 0 ]; then rm -rf "$root"; exit 0; fi
 # Only the store of what failed is worth keeping. This waits until now, as a large one slows the tests beside it.
 for end in "$root"/*.end; do
-  t=$(basename "$end" .end)
+  t=${end##*/} t=${t%.end}
   case $(cat "$end" 2> /dev/null) in "0 "*) rm -rf "$root/$t" "$root/profile-$t" ;; esac
 done
 echo "kept $root" >&2
