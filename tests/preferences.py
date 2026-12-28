@@ -3,7 +3,7 @@ import json
 import os
 import stat
 import sys
-from scratch import config, home, read, run, until
+from scratch import config, home, read, run
 from terminal import Tui
 
 
@@ -109,7 +109,7 @@ with Tui(cwd=root,VISUAL="./wrong",EDITOR="./wrong",rows=30,COLORTERM="truecolor
         count = 0 if not out.exists() else len(out.read_text().splitlines())
         screens = t.raw.count(b"\x1b[?1049h")
         t.send("\x10>"+label+"\r")
-        until(lambda:out.exists() and len(out.read_text().splitlines())>count)
+        t.check(lambda t:out.exists() and len(out.read_text().splitlines())>count,8,label)
         assert json.loads(out.read_text().splitlines()[-1]) == ["literal *", "$HOME", str(path)]
         # The last editor's notice can still show, so wait for Regent to take the terminal back.
         t.check(lambda t:t.raw.count(b"\x1b[?1049h")>screens)
@@ -130,11 +130,11 @@ target.write_text('[tui]\neditor = "./code --reuse-window"\n')
 with Tui(cwd=root) as t:
     t.expect("worker")
     t.send("\x10>edit global config\r","Opened")
-    until(lambda:(config/"gui-started").exists())
+    t.check(lambda t:(config/"gui-started").exists(),8,"the start of the editor")
     t.send("?","Fleet keys")
     assert not (config/"gui-done").exists()
     (config/"finish").touch()
-    until(lambda:(config/"gui-done").exists())
+    t.check(lambda t:(config/"gui-done").exists(),8,"the end of the editor")
     t.dismiss("?")
     assert json.loads(out.read_text().splitlines()[-1]) == ["--wait","--reuse-window",str(settings)]
 target.write_text("[tui]\nhints=true\n")

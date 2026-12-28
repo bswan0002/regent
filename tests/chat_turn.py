@@ -31,8 +31,8 @@ def body(t):
 
 for cols, rows in [(178,50),(100,40),(178,16),(48,24)]:
     with Tui(cols=cols,rows=rows,cwd=home) as t:
-        t.expect("bot")
-        t.send("jC","Message")
+        t.select("bot")
+        t.send("C","Message")
         t.expect("Run the tests again")
         t.check(lambda t: "↳" in t.text)
         lines = body(t)
@@ -55,7 +55,7 @@ for cols, rows in [(178,50),(100,40),(178,16),(48,24)]:
             assert not lines[said-1] and not lines[said+2], t.text
             assert lines.index("┌─────────┬──────┐")+2 == lines.index("├─────────┼──────┤")
             # Copying takes the words and not the bar in front of them.
-            y = next(i for i,line in enumerate(t.lines) if "┃ Go: scripted" in line)
+            _, y = t.at("┃ Go: scripted")
             t.mouse(0,y)
             t.mouse(40,y,32)
             t.mouse(40,y,release=True)
@@ -66,9 +66,9 @@ for cols, rows in [(178,50),(100,40),(178,16),(48,24)]:
 
 # When the turn ends nothing is left running, and a selected row can become shorter.
 with Tui(cols=100,rows=40,cwd=home) as t:
-    t.expect("bot")
-    t.send("jC","◌ running")
-    y = next(i for i,line in enumerate(t.lines) if "◌ running" in line)
+    t.select("bot")
+    t.send("C","◌ running")
+    _, y = t.at("◌ running")
     t.mouse(0,y)
     t.mouse(90,y,32)
     t.mouse(90,y,release=True)
@@ -78,8 +78,8 @@ with Tui(cols=100,rows=40,cwd=home) as t:
     t.send(ESC,"Fleet  Inbox")
 until(lambda: any(e["event"] == "turn" and e["status"] == "done" for e in read("history","bot","--limit","100")["rows"]))
 with Tui(cols=100,rows=40,cwd=home) as t:
-    t.expect("bot")
-    t.send("jC","calls finished")
+    t.select("bot")
+    t.send("C","calls finished")
     assert "running" not in t.text and "Working" not in t.text, t.text
     # The list's row is tinted, not in inverse video.
     before = len(t.raw)

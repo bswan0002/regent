@@ -45,6 +45,9 @@ priv fn spelled(parts: [Part]) -> str { std.text.join([p.text.clone() for p in p
 pub fn background(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_bg(u.grid.next_b.get(y * u.grid.cols + x)) }
 priv fn colour(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_fg(u.grid.next_b.get(y * u.grid.cols + x)) }
 
+/// For a test over many sizes, whose failure must say which of them it was.
+pub fn assert_case(case: str, said: str, ok: bool) needs { std.test.Asserts } { if !ok { std.test.fail_msg("$case: $said") } }
+
 test "the selection is one tint across the list, over which a state keeps its colour" {
     let app = view([thread("lead", "", 0, "working", "")].to_vec(), 178, 16)
     let u = app.screen()
@@ -91,14 +94,15 @@ test "every size draws, with a click on the row that is drawn there" {
             for lines in 1..32 {
                 let app = view(rows, width, lines)
                 app.ascii = ascii
+                let case = "$width x $lines, ascii $ascii"
                 let u = app.screen()
                 if lines < 3 { continue }
                 let last = app.list_top() + app.height - 1
-                assert app.row_at(app.list_top()) == .Some(app.scroll.top)
-                assert app.row_at(app.list_top() - 1) is .None && app.row_at(last + 1) is .None
+                assert_case(case, "the first row takes a click", app.row_at(app.list_top()) == .Some(app.scroll.top))
+                assert_case(case, "nothing beside the list does", app.row_at(app.list_top() - 1) is .None && app.row_at(last + 1) is .None)
                 if width >= 40 && lines >= 4 {
                     let y = app.list_top() + (app.scroll.index(app.rows) ?? 0) - app.scroll.top
-                    assert background(u, 0, y) == selection() && background(u, app.list_width() - 1, y) == selection()
+                    assert_case(case, "the tint reaches both ends of the selected row", background(u, 0, y) == selection() && background(u, app.list_width() - 1, y) == selection())
                 }
                 app.inbox = true
                 app.rebuild()
@@ -237,12 +241,12 @@ test "a narrow pane keeps what is typed and what is chosen in sight" {
             app.prefs.open = value.clone()
             let u = app.screen()
             let chosen = [row_text(u, y, 0, cols) for y in 0..16 if background(u, dialog(cols, 16, 8).x(), y) == selection() && y > 3]
-            assert std.text.join(chosen, "").contains(shown)
+            assert_case("$cols x 16", "the chosen `$shown` shows", std.text.join(chosen, "").contains(shown))
         }
         let c = Composer { purpose: "reply", thread: "a-thread-with-a-very-long-name" }
         c.box.insert("yes")
         app.over = .Reply(c)
-        assert row_text(app.screen(), 14, 0, cols).contains("yes")
+        assert_case("$cols x 16", "the reply shows", row_text(app.screen(), 14, 0, cols).contains("yes"))
     }
 }
 
@@ -252,11 +256,13 @@ test "every overlay fits a screen of any size" {
             let app = overlays(cols, rows)
             let m = Moving { id: "kid", original: TreeSlot { parent: "lead" }, place: TreeSlot {}, folds: [], scroll: app.scroll.clone() }
             let items: Vec<str> = ["Chat", "Attach", "Open in"]
+            let at = 0u64
             for over in [Overlay.Palette, .Settings(SettingsPage {}), .ArchiveQuestion(ArchiveQuestion { id: "lead", name: "lead", below: ["kid"] }), .Help(fleet_keys(false)),
                 .Menu(ThreadMenu { id: "lead", main: Choices { items: items.clone(), at: 2 } }), .Menu(ThreadMenu { id: "lead", main: Choices { items, at: 2 }, layouts: .Some(Choices { items: ["tab", "float"] }) }),
                 .Place(m.clone()), .MoveQuestion(MoveQuestion { moving: m }), .Reply(Composer { purpose: "reply", thread: "lead" })] {
                 app.over = over.clone()
-                assert app.screen().grid.cols == cols
+                std.test.assert_eq("$cols x $rows, overlay $at of this list", app.screen().grid.cols, cols)
+                at += 1
             }
         }
     }
@@ -266,10 +272,11 @@ test "the question before an archive says how many Threads go, at any width" {
     for (cols, said) in [(178u64, "Archive a-thread-with-a-very-long-name and the Thread below it?"), (30, "Archive a-t"), (30, "+1?"), (24, "+1?"), (14, "a-t… +1?")] {
         let app = overlays(cols, 16)
         app.over = .ArchiveQuestion(ArchiveQuestion { id: "x", name: "a-thread-with-a-very-long-name", below: ["kid"] })
-        assert row_text(app.screen(), 14, 0, cols).contains(said) && app.foot().contains("y archive") && !app.foot().contains("ctrl+p")
+        assert_case("$cols x 16", "it says `$said`", row_text(app.screen(), 14, 0, cols).contains(said))
+        assert_case("$cols x 16", app.foot(), app.foot().contains("y archive") && !app.foot().contains("ctrl+p"))
         app.over = .ArchiveQuestion(ArchiveQuestion { id: "x", name: "a-thread-with-a-very-long-name", below: ["kid"], changed: true })
         let line = row_text(app.screen(), 14, 0, cols)
-        assert line.contains(" ! ") && line.contains(if cols == 178 { "Changed. $said" } else { said })
+        assert_case("$cols x 16, changed", line, line.contains(" ! ") && line.contains(if cols == 178 { "Changed. $said" } else { said }))
     }
 }
 

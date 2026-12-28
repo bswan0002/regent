@@ -91,35 +91,37 @@ test "at every size, what is drawn, what is chosen and what a click runs are one
                 for at in spots {
                     app.palette.at = at
                     let u = app.screen()
-                    let .Some(v) = app.palette.shown else { assert rows < 3 && app.chat.id.is_empty(); continue }
+                    let case = "$cols x $rows, $threads Threads, query `$query`, $more new, ${if at is .Some(i) { "at $i" } else { "at the offer" }}"
+                    let .Some(v) = app.palette.shown else { assert_case(case, "it shows", rows < 3 && app.chat.id.is_empty()); continue }
                     // An offer is there to choose only while it is drawn, and a match while a row can name it.
-                    assert v.chosen.is_some() == if at is .Some(i) { i < n && rows > 1 && cols >= 8 } else { !v.offer.is_empty() }
-                    if !query.is_empty() { assert v.offer.is_empty() }
+                    let can = if at is .Some(i) { i < n && rows > 1 && cols >= 8 } else { !v.offer.is_empty() }
+                    assert_case(case, "only what is drawn is chosen", v.chosen.is_some() == can)
+                    if !query.is_empty() { assert_case(case, "a query hides the offer", v.offer.is_empty()) }
                     for y in 0..rows {
                         let took = 0u64
                         for x in 0..cols {
                             let hit = v.hit(x, y)
                             // The tint is on the selection, and a click takes all of it.
-                            if v.dialog.holds(x, y) { assert (background(u, x, y) == selection()) == (hit.is_some() && hit == v.chosen) }
+                            if v.dialog.holds(x, y) && (background(u, x, y) == selection()) != (hit.is_some() && hit == v.chosen) { std.test.fail_msg("$case: the tint at $x,$y is not that of the choice") }
                             let .Some(row) = hit else { continue }
                             took += 1
-                            assert v.dialog.holds(x, y) && y == v.dialog.y() + row
+                            if !v.dialog.holds(x, y) || y != v.dialog.y() + row { std.test.fail_msg("$case: a click at $x,$y takes row $row of the dialog") }
                         }
                         // A title in sight has a result under it.
-                        if took == 0 && v.dialog.holds(v.dialog.x(), y) && (TITLES.any { title => title == row_text(u, y, v.dialog.x(), v.dialog.x() + v.dialog.inner).trim() }) { assert v.hit(v.dialog.x(), y + 1).is_some() }
+                        if took == 0 && v.dialog.holds(v.dialog.x(), y) && (TITLES.any { title => title == row_text(u, y, v.dialog.x(), v.dialog.x() + v.dialog.inner).trim() }) { assert_case("$case, row $y", "a title has a result under it", v.hit(v.dialog.x(), y + 1).is_some()) }
                         if took == 0 { continue }
                         let row = y - v.dialog.y()
                         let (from, to) = v.span(row)
-                        assert took == to - from
+                        assert_case("$case, row $y", "a click takes the whole row", took == to - from)
                         let text = row_text(u, y, from, to)
                         match v.pick(row) {
-                            .Some(.New) => assert text == v.offer
+                            .Some(.New) => assert_case("$case, row $y", "the offer is whole", text == v.offer)
                             .Some(.Run { choice }) => {
                                 // Its number tells one from another, where there is room for it.
                                 let name = choice.title.split(if choice.action == "open" { "-" } else { " " })[0].clone()
-                                assert text.contains(name)
+                                assert_case("$case, row $y", "it names `$name`", text.contains(name))
                             }
-                            .None => assert false
+                            .None => assert_case("$case, row $y", "what takes a click does something", false)
                         }
                     }
                 }

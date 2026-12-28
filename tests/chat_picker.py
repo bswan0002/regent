@@ -80,9 +80,8 @@ def sent(t, name, n):
 
 
 def chat(t, name):
-    line = next(i for i,line in enumerate(t.lines) if i and f" {name} " in line)
-    # The first row of the tree is under the header and its rule.
-    t.send("g"+"j"*(line-2)+"C","Message")
+    t.select(name)
+    t.send("C","Message")
     assert name+" " in t.lines[0], t.text
 
 
@@ -107,7 +106,6 @@ while pathlib.Path({str(hold)!r}).exists(): time.sleep(.02)
 os.execv({shutil.which("git")!r}, ["git", *sys.argv[1:]])
 """)
     with Tui(cwd=project,rows=20,cols=80,PATH=f"{home/'bin'}:{os.environ['PATH']}") as t:
-        t.expect("reader")
         chat(t,"reader")
         # Accepting never sends. Undo and redo carry the selection.
         choose(t,"Fix 界 @chat","@src/tui/Chat.ts")
@@ -143,7 +141,7 @@ os.execv({shutil.which("git")!r}, ["git", *sys.argv[1:]])
         t.check(lambda t: chosen(t).endswith(last[-5:]))
         t.send(DOWN)
         t.check(lambda t: chosen(t) == first)
-        t.click(6,next(i for i,line in enumerate(t.lines) if "@README.md" in line))
+        t.click(*t.at("@README.md"))
         is_draft(t,"@README.md")
         # Pasted and typed names are text, as is a selection that was edited.
         t.send(paste("not @src/tui/Chat.ts"),"not @src")
@@ -240,7 +238,6 @@ for line in sys.stdin:
     (config/"roles/skilled.toml").write_text(f"harness='pi'\n[launch.env]\nPATH={str(home/'bin')+':'+os.environ['PATH']!r}\n")
     run("new","skilled","--role","skilled")
     with Tui(cwd=project) as t:
-        t.expect("skilled")
         chat(t,"skilled")
         t.send("Use @","Write the test first")
         assert rows(t)[0] == "@tdd" and " skill" in t.text
@@ -286,7 +283,6 @@ sys.exit(3)
     reader = read("new","reader")["id"]
     plain = read("new","plain","-H","none")["id"]
     with Tui(cwd=project) as t:
-        t.expect("reader")
         chat(t,"plain")
         t.send("/","Keyboard shortcuts")
         assert [r.split()[0] for r in rows(t)] == ["/keys","/settings","/attach"], t.text
@@ -309,7 +305,7 @@ sys.exit(3)
         t.dismiss(ESC)
         is_draft(t,"")
         t.send("/","Keyboard shortcuts")
-        t.click(4,next(i for i,line in enumerate(t.lines) if "/keys" in line))
+        t.click(*t.at("/keys"))
         t.expect("Chat keys")
         t.dismiss(ESC)
         is_draft(t,"")
@@ -361,7 +357,6 @@ def retry():
         return reply if len(attempts) != 1 else None
 
     with relay(lossy) as through, Tui(cwd=project,REGENT_HOME=through) as t:
-        t.expect("reader")
         chat(t,"reader")
         choose(t,"@chat","@src/tui/Chat.ts")
         t.send("\r")
