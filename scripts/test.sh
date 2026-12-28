@@ -18,19 +18,20 @@ fi
 blood=$(scripts/blood.sh)
 scripts/dependencies.sh
 if [ $# -eq 0 ]; then exec "$blood" test; fi
+is_source() { case $1 in *.blood) [ -f "$1" ] ;; *) false ;; esac; }
 # Look every name up before the first test or build, so that a wrong one costs nothing.
 wrong=0 e2e=
 for name; do
   shift
   if found=$(tests/e2e.sh --find "$name" 2>&1); then e2e="$e2e $found"
   elif [ -n "$repeat" ]; then echo "$found" >&2; wrong=1
-  elif [ -f "$name" ] || "$blood" test --list -k "$name" > /dev/null 2>&1; then set -- "$@" "$name"
+  elif is_source "$name" || "$blood" test --list -k "$name" > /dev/null 2>&1; then set -- "$@" "$name"
   else printf '%s\n' "$found" "no unit test has it in its name either" >&2; wrong=1; fi
 done
 [ $wrong -eq 0 ] || exit 1
 status=0
 for name; do
-  if [ -f "$name" ]; then "$blood" test "$name" || status=1
+  if is_source "$name"; then "$blood" test "$name" || status=1
   else "$blood" test -k "$name" || status=1; fi
 done
 if [ -n "$e2e" ]; then scripts/build.sh --dev && E2E_REPEAT=$repeat tests/e2e.sh build/regent $e2e || status=1; fi

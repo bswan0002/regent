@@ -137,8 +137,15 @@ shutil.copy(root / "tests/e2e.sh", copy / "tests")
 passes = 'import os\nopen(os.environ["RAN_IN"], "a").write(os.path.basename(os.environ["REGENT_HOME"]) + "\\n")\n'
 (copy / "tests/terminal.py").write_text("Tui = None\n")
 for name, code in dict(desk="from terminal import Tui\n", inbox_guard="from terminal import Tui\n", pulls="",
-                       styles="import os, time\ncopy = os.environ['REGENT_HOME'].split('.')[-1]\n"
-                              "time.sleep(0 if copy == '2' else 1)\nassert copy not in '24', f'copy {copy} broke'\n").items():
+                       double='server = "double_server.py"\n', double_server="", chat="import double\n",
+                       styles="""import os, pathlib, time
+store = pathlib.Path(os.environ["REGENT_HOME"])
+copy, results, end = store.name.split(".")[-1], store.parent / "results", time.monotonic() + 20
+while copy == "2" and "not ok styles.4 " not in (results.read_text() if results.exists() else ""):
+    assert time.monotonic() < end, "copy 4 does not run beside copy 2"
+    time.sleep(.05)
+assert copy not in "24", f"copy {copy} broke"
+""").items():
     (copy / f"tests/{name}.py").write_text(code + passes)
 stores = home / "stores"
 stores.mkdir()
@@ -168,15 +175,32 @@ assert "unknown e2e test: inbox_gard. Like it: inbox_approvals, inbox_seen, inbo
 assert "unknown e2e test: pull. Like it: pull_requests\n" in said, said
 assert not list(stores.iterdir())
 
-# Copies side by side on one build. The first log is of the copy that failed first, and not of the first copy.
+for name in ("tests/double_server.py", "./tests/double.py"):
+    assert subprocess.check_output(["tests/e2e.sh", "--find", name], cwd=copy, env=env, text=True) == "chat\n"
+(copy / "tests/claude.mjs").touch()
+for name in ("tests/claude.mjs", "desk\nbogus"):
+    found, lines, said = tests("desk", name, code=1)
+    assert not found and "unknown e2e test: " + name in said, said
+
+# Copies side by side on one build. Copy 2 waits for copy 4 to fail, so the first log is not of the first number.
 found, lines, said = tests("--repeat", "3", "pull_requests", "desk")
 assert found == [f"{name}.{n}" for name in ("desk", "pull_requests") for n in (1, 2, 3)], found
 assert "pull_requests: 0 of 3 failed\ndesk: 0 of 3 failed\n" in said and not list(stores.iterdir()), said
 found, lines, said = tests("--repeat", "4", "styles", "desk", code=1)
 assert [line for line in lines if "build" in line] == ["blood build --dev -o build/regent"]
-assert "styles: 2 of 4 failed\ndesk: 0 of 4 failed\nthe first to fail was styles.2:\n" in said, said
-assert "copy 2 broke" in said and "copy 4 broke" not in said, said
+assert "styles: 2 of 4 failed\ndesk: 0 of 4 failed\nthe first to fail was styles.4:\n" in said, said
+assert "copy 4 broke" in said and "copy 2 broke" not in said, said
 store, = stores.iterdir()
-assert "copy 4 broke" in (store / "styles.4.out").read_text()
+assert "copy 2 broke" in (store / "styles.2.out").read_text()
 for wrong, code in ((["0", "desk"], 2), (["x", "desk"], 2), (["3"], 2), (["3", "a name"], 1)):
     assert "build" not in "".join(tests("--repeat", *wrong, code=code)[1])
+
+# A test that did not run has not passed, and neither has one that ended its shell.
+assert "skipped hook_timeouts: it needs TEST_SLOW=1\n" in tests("hook_timeouts", TEST_SLOW="")[2]
+said = tests("--repeat", "2", "hook_timeouts", code=1, TEST_SLOW="")[2]
+assert "hook_timeouts: did not run, it needs TEST_SLOW=1\n" in said, said
+script = (copy / "tests/e2e.sh").read_text()
+(copy / "tests/e2e.sh").write_text(script.replace("test_desk() {", "test_desk() { echo ended; exit 0;"))
+said = tests("--repeat", "2", "desk", code=1)[2]
+assert "desk: 2 of 2 failed\nthe first to fail was desk." in said and "ended\n" in said, said
+assert "not ok desk " in tests("desk", code=1)[2]
