@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ from terminal import Tui
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOCKED = 77
+STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 REGENT = Path(os.environ.get("REGENT_TEST_BINARY", ROOT / "build/regent")).resolve()
 seq = itertools.count()
 trace = []
@@ -739,23 +741,46 @@ def check_warm(harness):
             print(harness, "received in private Rex pane and resumed", flush=True)
 
 
+def combined(codes):
+    """The exit code for several runs. One that could not run here is no pass, and no failure of Regent's either."""
+    codes = set(codes) - {0}
+    return 0 if not codes else BLOCKED if codes == {BLOCKED} else 1
+
+
+def stop(number, frame):
+    """End by way of every cleanup, which another signal does not cut short."""
+    for each in STOPS:
+        signal.signal(each, lambda *_: None)
+    sys.exit(128 + number)
+
+
 def main(args):
     flags = [arg for arg in args if arg.startswith("--")]
     names = [arg for arg in args if arg not in flags] or ["claude"]
+    for each in STOPS:
+        signal.signal(each, stop)
     if len(names) == 1:
         check_warm(names[0])
         return 0
 
-    def one(name):
-        done = subprocess.run([sys.executable, __file__, name, *flags], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace")
-        verdict = {0: "passed", BLOCKED: "BLOCKED"}.get(done.returncode, f"FAILED with exit code {done.returncode}")
-        print(f"{done.stdout}{name} {verdict}\n", flush=True)
-        return done.returncode
+    def finish(name, run):
+        out = run.communicate()[0]
+        verdict = {0: "passed", BLOCKED: "BLOCKED"}.get(run.returncode, f"FAILED with exit code {run.returncode}")
+        print(f"{out}{name} {verdict}\n", flush=True)
+        return run.returncode
 
+    runs = []
     with ThreadPoolExecutor(len(names)) as pool:
-        codes = set(pool.map(one, names)) - {0}
-    return 0 if not codes else BLOCKED if codes == {BLOCKED} else 1
+        try:
+            for name in names:
+                runs.append(subprocess.Popen([sys.executable, __file__, name, *flags], stdout=subprocess.PIPE,
+                                             stderr=subprocess.STDOUT, text=True, errors="replace"))
+            return combined(pool.map(finish, names, runs))
+        finally:
+            # Some still run only after a signal. The pool then waits until they have cleaned up.
+            for run in runs:
+                if run.poll() is None:
+                    run.terminate()
 
 
 if __name__ == "__main__":

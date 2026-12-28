@@ -307,11 +307,13 @@ class Tui:
 
     def expect_approval(self, name, tool, file):
         """Wait until the Fleet says that this Thread, and no other, waits for the user to allow one call of a tool
-        on a file. The details must name the call. Its row need only count it."""
+        on a file. The details must be the Thread's and name the call that waits. Its row need only count it.
+        For a screen with the details below the list, as the pane beside it cuts a call short."""
         self.select(name)
-        call = re.compile(rf"\b{re.escape(tool)}: .*(?<![\w.-]){re.escape(file)}(?![\w.-])")
+        heading = re.compile(rf"{re.escape(name)} .*\bneeds approval\b")
+        call = re.compile(rf"^! {re.escape(tool)}: .*(?<![\w.-]){re.escape(file)}(?![\w.-])", re.M)
         self.check(lambda t: re.search(r"!1\b", t.row(name)) and re.search(r"\b1 approval\b", t.lines[0])
-                   and "needs approval" in (said := " ".join(t.details)) and call.search(said),
+                   and heading.match(said := "\n".join(t.details)) and call.search(said),
                    what=f"{name} waits for approval of {tool} on {file}")
 
     def click_row(self, name, x=None, button=0):

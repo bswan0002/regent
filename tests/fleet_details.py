@@ -48,7 +48,7 @@ with Tui(cols=140, rows=30, cwd=root) as t:
 
     # A fold counts what it hides, on the row that hides it.
     # At least as long as the call that tests/live.py has a real harness make, and at its size of screen below.
-    call = {"command": "true", "file_path": "/private/tmp/rgt-fixture1/project/parity-proof.txt"}
+    call = {"command": "true /private/tmp/rgt-fixture1/project/parity-proof.txt"}
     message = run("send", grandkid, "need approval\ncall: " + json.dumps(call), "--ask")
     t.check(lambda s: "grandkid !1" in s.text and "1 approval" in s.lines[0])
     assert "!" not in t.row("lead")
@@ -56,7 +56,7 @@ with Tui(cols=140, rows=30, cwd=root) as t:
     t.click_row("grandkid", x=0)
     t.send("\x1b")
     t.check(lambda s: any(line.startswith("grandkid") for line in s.details))
-    t.check(lambda s: 'Bash: {"command":"true"' in " ".join(s.details) and any(line.startswith("approve approval-") for line in s.details))
+    t.check(lambda s: 'Bash: {"command":"true ' in " ".join(s.details) and any(line.startswith("approve approval-") for line in s.details))
     t.resize(104, 24)
     t.expect_approval("grandkid", "Bash", "parity-proof.txt")
     t.expect("C review in Chat")
