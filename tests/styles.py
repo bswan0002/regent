@@ -58,7 +58,9 @@ with Tui(cols=130, rows=16, cwd=home) as t:
     said = (report / "report.txt").read_text()
     assert "0 of 1 frames differ" in said and "never showed /kid/" in said and "stopped before the end" in said, said
     # The scene that this build did not show fails, and so does one that it has not.
-    assert main(report, after, before) == 1 and main(report, after, report) == 1
+    assert main(report, after, before) == 1
+    Frame(kept.cells, kept.styles, dict(about, missed=False)).save(before / "inbox-130x16.json")
+    assert main(report, before, after) == 1 and "only the other build has inbox-130x16" in (report / "report.txt").read_text()
     # What moves takes its style along, and what is erased has none.
     t.parse(b"\x1b[4;1H\x1b[K\x1b[7mmoved\x1b[0m")
     row = t.lines[3], t.styles[3]
