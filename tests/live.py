@@ -773,12 +773,13 @@ def main(args):
     with ThreadPoolExecutor(len(names)) as pool:
         try:
             for name in names:
-                runs.append(subprocess.Popen([sys.executable, __file__, name, *flags], stdout=subprocess.PIPE,
-                                             stderr=subprocess.STDOUT, text=True, errors="replace"))
-            return combined(pool.map(finish, names, runs))
+                run = subprocess.Popen([sys.executable, __file__, name, *flags], stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True, errors="replace")
+                runs.append((run, pool.submit(finish, name, run)))
+            return combined(job.result() for _, job in runs)
         finally:
             # Some still run only after a signal. The pool then waits until they have cleaned up.
-            for run in runs:
+            for run, _ in runs:
                 if run.poll() is None:
                     run.terminate()
 
