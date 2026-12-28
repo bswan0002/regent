@@ -2,8 +2,10 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
+import sys
 from scratch import git, home, repo
 
 root = Path(__file__).resolve().parents[1]
@@ -124,6 +126,31 @@ ran(*check)
 (copy / "package.lock").write_text(lock + '\n      name: "elsewhere"\n      url: "https://example.invalid/x.git"\n')
 assert "elsewhere from" in ran(*check, code=1)[1]
 (copy / "package.lock").write_text(lock)
+
+# Pictures against a commit: its own source built once, and one set of scenes for both programs.
+commit = git(copy, "rev-parse", "HEAD")
+(copy / "src/some.blood").write_text("not committed")
+(copy / "tests/frames.py").write_text("import os, sys\nprint('frames', len(sys.argv) - 2, file=open(os.environ['RAN'], 'a'))\n")
+(copy / "tests/e2e.sh").write_text('#!/bin/sh\necho "e2e $*${SHOTS+ $SHOTS}" >> "$RAN"\n')
+cache = home / "shots-cache"
+# No library is fetched here: pip only makes the directory it is given.
+(tools / "python3").write_text(f"""#!/bin/sh
+[ "$1 $2" = "-m pip" ] || exec {shlex.quote(sys.executable)} "$@"
+while [ "$1" != --target ]; do shift; done
+mkdir "$2"
+""")
+(tools / "python3").chmod(0o755)
+shots = dict(XDG_CACHE_HOME=str(cache), cwd=copy / "tests")
+base = copy.resolve() / f"build/base/{commit}"
+for builds in (2, 1):
+    lines = ran("../scripts/shots.sh", "--against", "HEAD", "fleet", "80x24", **shots)[0]
+    assert lines.count("blood build --dev -o build/regent") == builds, lines
+    assert sorted(lines[-3:-1]) == [f"e2e {base}/build/regent shots fleet 80x24", "e2e build/regent shots fleet 80x24"], lines
+    assert lines[-1] == "frames 2", lines
+    assert (base / "src/some.blood").read_text() == ""
+assert ran("../scripts/shots.sh", **shots)[0][-2:] == ["e2e build/regent shots ", "frames 1"]
+for unknown in (["no-such-commit"], []):
+    assert "no commit" in ran("../scripts/shots.sh", "--against", *unknown, code=2, **shots)[1]
 
 # All of it, from wherever it is called, fails when one part does.
 (copy / "package-lock.json").write_text(json.dumps(packages))

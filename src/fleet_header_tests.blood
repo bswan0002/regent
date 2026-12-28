@@ -51,7 +51,7 @@ test "the header gives way in whole groups, as main's does" {
     let all = Header { right: sample([1, 0, 0, 0, 0], false) }
     assert line(all.fit(60, false)) == " Regent · all projects   Fleet  Inbox           ● 1 working"
     for width in 30..=140 {
-        for each in [h.clone(), all.clone()] { assert text_cols(line(each.fit(width, false))) <= width }
+        for each in [h.clone(), all.clone()] { assert_case("width $width", line(each.fit(width, false)), text_cols(line(each.fit(width, false))) <= width) }
     }
 }
 

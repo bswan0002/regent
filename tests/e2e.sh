@@ -12,7 +12,7 @@ if [ -z "${REGENT_E2E:-}" ]; then
   exec env -i REGENT_E2E=1 PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
     TERM="${TERM:-dumb}" TEST_SLOW="${TEST_SLOW:-}" TEST_REX="${TEST_REX:-}" TEST_WT="${TEST_WT:-}" \
     ${E2E_JOBS:+"E2E_JOBS=$E2E_JOBS"} ${E2E_REPEAT:+"E2E_REPEAT=$E2E_REPEAT"} \
-    ${SHOTS_OUT:+"SHOTS_OUT=$SHOTS_OUT" "PYTHONPATH=$SHOTS_LIB" "SHOTS=$SHOTS"} \
+    ${SHOTS_OUT:+"SHOTS_OUT=$SHOTS_OUT" "SHOTS=$SHOTS"} \
     ${REGENT_ASSETS:+"REGENT_ASSETS=$REGENT_ASSETS"} /bin/sh "$0" "$@"
 fi
 here=$(cd "$(dirname "$0")" && pwd)
@@ -298,7 +298,7 @@ test_chat_turn() { python3 "$here/chat_turn.py" || fail "Chat with a busy turn";
 test_chat() { python3 "$here/chat.py" || fail "Chat and replies"; }
 test_native() { python3 "$here/native.py" || fail "native history"; }
 test_styles() { python3 "$here/styles.py" || fail "styles of a frame"; }
-# scripts/shots.sh gives this the scenes, a library to draw them with and a place for the pictures.
+# scripts/shots.sh gives this the scenes and a place for their frames.
 test_shots() { python3 "$here/shots.py" ${SHOTS:-} || fail "synthetic frames"; }
 test_fleet() { python3 "$here/fleet.py" || fail "interactive fleet"; }
 test_pi_driver() { python3 "$here/pi_driver.py" || fail "pi driver"; }
@@ -784,7 +784,7 @@ fi
 
 # The longest go first, so that none of them starts last. Each line of the output has its time.
 long='codex_driver package land plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
-  plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
+  shots plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
 if [ $# -eq 0 ]; then
   first=$(printf '%s\n' $long $all | awk '!seen[$0]++') && [ -n "$first" ] || exit 1
   set -- $first
