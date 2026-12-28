@@ -273,7 +273,7 @@ test "the question before an archive says how many Threads go, at any width" {
         let app = overlays(cols, 16)
         app.over = .ArchiveQuestion(ArchiveQuestion { id: "x", name: "a-thread-with-a-very-long-name", below: ["kid"] })
         assert_case("$cols x 16", "it says `$said`", row_text(app.screen(), 14, 0, cols).contains(said))
-        assert app.foot().contains("y archive") && !app.foot().contains("ctrl+p")
+        assert_case("$cols x 16", app.foot(), app.foot().contains("y archive") && !app.foot().contains("ctrl+p"))
         app.over = .ArchiveQuestion(ArchiveQuestion { id: "x", name: "a-thread-with-a-very-long-name", below: ["kid"], changed: true })
         let line = row_text(app.screen(), 14, 0, cols)
         assert_case("$cols x 16, changed", line, line.contains(" ! ") && line.contains(if cols == 178 { "Changed. $said" } else { said }))
