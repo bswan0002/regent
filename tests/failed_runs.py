@@ -46,12 +46,12 @@ def left(script, *tests, code=1, **more):
     return (new.pop() if new else None), done.stdout
 
 
-ours, theirs = checkout("a checkout"), checkout("another checkout")
+ours, theirs = checkout("a checkout"), checkout(r"a checkout\cwith a backslash")
 
 # A failed run keeps the store and the output of what failed, and says where. One that passes keeps nothing.
 left(ours, "passes", code=0)
 failed, said = left(ours, "breaks", "passes")
-assert f"(store: {failed}/breaks)" in said and "FAILED: forced" in said and f"kept {failed}," in said, said
+assert f"(store: {failed}/breaks)" in said and "FAILED: forced" in said and f"kept {failed}\n" in said, said
 assert (failed / "breaks/log").read_text() == "evidence\n" and "forced" in (failed / "breaks.out").read_text()
 assert not (failed / "passes").exists() and not (failed / "profile-passes").exists()
 
@@ -63,11 +63,18 @@ elsewhere = home / "elsewhere"
 shutil.copytree(failed, elsewhere)
 link = tmp / "regent-e2e.linked"
 link.symlink_to(elsewhere)
+borrowed = tmp / "regent-e2e.borrowed"
+borrowed.mkdir()
+(borrowed / ".checkout").symlink_to(elsewhere / ".checkout")
 visited, _ = left(ours, "breaks")
-visitor = subprocess.Popen(["sleep", "120"], cwd=visited / "breaks")
+visitors = [subprocess.Popen(["sleep", "120"], cwd=path) for path in (visited / "breaks", borrowed)]
+# Nobody can say who is in here.
+closed, _ = left(ours, "breaks")
+(closed / "breaks").chmod(0)
 # This run is between two tests: the first has ended, and only the run itself still has its directory in use.
 stopping = home / "stopping"
-stopping.write_text('#!/bin/sh\ntouch "$TMPDIR/holding"\nuntil [ -e "$TMPDIR/release" ]; do sleep .1; done\n')
+stopping.write_text('#!/bin/sh\ntouch "$TMPDIR/holding"\n'
+                    'n=600; until [ -e "$TMPDIR/release" ] || [ $n = 0 ]; do n=$((n - 1)); sleep .1; done\n')
 stopping.chmod(0o755)
 before = runs()
 running = subprocess.Popen([*ours[:2], str(stopping), "passes"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -83,25 +90,28 @@ try:
     orphaned.kill()
     orphaned.wait()
 
-    # Without an lsof that works, nothing goes.
+    # When lsof fails, nothing goes.
     broken = home / "broken"
     broken.mkdir()
-    (broken / "lsof").write_text("#!/bin/sh\nexit 1\n")
+    (broken / "lsof").write_text("#!/bin/sh\necho 1\nexit 1\n")
     (broken / "lsof").chmod(0o755)
     many = [left(ours, "breaks", PATH=f"{broken}:{env['PATH']}")[0] for _ in range(11)]
-    others = {foreign, unmarked, link, visited, live, killed}
+    others = {foreign, unmarked, link, borrowed, closed, visited, live, killed}
     assert runs() == {failed, *others, *many}
+    assert shutil.which("lsof"), "e2e.sh removes old runs only where there is an lsof"
     last, _ = left(ours, "breaks")
-    assert runs() == {*others, *many[2:], last}
+    assert runs() == {*others, *many[2:], last} and (closed / ".checkout").exists()
 finally:
     (tmp / "release").touch()
-    visitor.kill()
-    visitor.wait()
+    (closed / "breaks").chmod(0o700)
+    for visitor in visitors:
+        visitor.kill()
+        visitor.wait()
     assert running.wait(20) == 0
 
 # Once nobody is there, the next run removes them. What was never ours is as it was.
 until(lambda: "released" in (killed / "holds.out").read_text())
 left(ours, "passes", code=0)
-until(lambda: left(ours, "passes", code=0) and not {visited, live, killed} & runs())
-assert runs() == {foreign, unmarked, link, *many[3:], last}
+until(lambda: left(ours, "passes", code=0) and not {closed, visited, live, killed} & runs())
+assert runs() == {foreign, unmarked, link, borrowed, *many[3:], last}
 assert (elsewhere / "breaks/log").exists() and (foreign / "breaks/log").exists() and (unmarked / "breaks").exists()

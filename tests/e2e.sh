@@ -17,17 +17,22 @@ R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 [ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
 # A run that fails or is killed leaves its directory behind. The newest 10 of this checkout stay, this one
-# included. An older one goes when no process has a file or its working directory there. This opens the mark
-# itself, so an lsof that sees nobody at all does not work, and the directory stays.
+# included. An older one goes when no process has a file or its working directory there. This shell opens the
+# mark itself, so lsof must name it and say nothing else: a warning, or no lsof, leaves the directory.
+# So does a place in it that cannot be read, which lsof passes over in silence.
 prune() {
   runs=0
-  ls -t "$(dirname "$root")"/regent-e2e.*/.checkout | while IFS= read -r mark; do
+  while IFS= read -r mark; do
     old=${mark%/.checkout}
-    [ ! -L "$old" ] && [ -O "$old" ] && [ "$(cat "$mark")" = "$checkout" ] || continue
+    [ ! -L "$old" ] && [ -O "$old" ] && [ ! -L "$mark" ] && [ -f "$mark" ] || continue
+    printf '%s\n' "$checkout" | cmp -s - "$mark" || continue
     runs=$((runs + 1))
     [ $runs -gt 10 ] && [ "$old" != "$root" ] || continue
-    { [ "$(exec 9<&-; lsof -t +D "$old" 2> /dev/null | wc -l)" -eq 1 ] && rm -rf "$old"; } 9< "$mark"
-  done
+    find "$old" > /dev/null 2>&1 || continue
+    { [ "$(exec 9<&-; lsof -t +D "$old" 2>&1)" = $$ ] && rm -rf "$old"; } 9< "$mark"
+  done << END
+$(ls -t "$(dirname "$root")"/regent-e2e.*/.checkout)
+END
 }
 if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   # Resolve version-manager shims once, before changing HOME to each fixture.
@@ -37,7 +42,7 @@ if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   root=$(cd "$root" && pwd -P)
   # The mark says whose run this is. The run and its tests hold it open, so that `prune` sees them.
   checkout=$(cd "$here/.." && pwd -P)
-  exec 9> "$root/.checkout" && echo "$checkout" >&9 || exit 1
+  exec 9> "$root/.checkout" && printf '%s\n' "$checkout" >&9 || exit 1
   prune
 else
   root=$REGENT_E2E_ROOT
@@ -728,7 +733,7 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   # Another test may fail, and then only its store is worth keeping.
   trap - EXIT
   "$R" daemon stop > /dev/null 2>&1
-  rm -rf "$REGENT_HOME" "$HOME" "$root/$t.out" 2> /dev/null
+  rm -rf "$REGENT_HOME" "$HOME" 2> /dev/null
   exit 0
 fi
 
@@ -748,5 +753,5 @@ done
 export REGENT_E2E_ROOT="$root"
 printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
 status=$?
-if [ $status -eq 0 ]; then rm -rf "$root"; else echo "kept $root, as one of the newest 10 runs of this checkout" >&2; fi
+if [ $status -eq 0 ]; then rm -rf "$root"; else echo "kept $root" >&2; fi
 exit $status
