@@ -65,18 +65,17 @@ R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 [ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
 # A run that fails or is killed leaves its directory behind. The newest 10 of this checkout stay, this one
 # included. An older one goes when no process has a file or its working directory there. This shell opens the
-# mark itself, so lsof must name it and say nothing else: a warning, or no lsof, leaves the directory.
-# So does a place in it that cannot be read, which lsof passes over in silence.
+# mark itself, so lsof must name it and say nothing else: no lsof, or a warning, as for a place that it cannot
+# read, leaves the directory. Its status says nothing, as it is 1 when any file there is not open.
 prune() {
   runs=0
   while IFS= read -r mark; do
     old=${mark%/.checkout}
-    [ ! -L "$old" ] && [ -O "$old" ] && [ ! -L "$mark" ] && [ -f "$mark" ] || continue
+    [ ! -L "$old" ] && [ -O "$old" ] && [ ! -L "$mark" ] && [ -f "$mark" ] && [ -O "$mark" ] || continue
     printf '%s\n' "$checkout" | cmp -s - "$mark" || continue
     runs=$((runs + 1))
     [ $runs -gt 10 ] && [ "$old" != "$root" ] || continue
-    find "$old" > /dev/null 2>&1 || continue
-    { [ "$(exec 9<&-; lsof -t +D "$old" 2>&1)" = $$ ] && rm -rf "$old"; } 9< "$mark"
+    { [ "$(exec 9<&-; lsof -t +w +D "$old" 2>&1)" = $$ ] && rm -rf "$old"; } 9< "$mark"
   done << END
 $(ls -t "$(dirname "$root")"/regent-e2e.*/.checkout)
 END
