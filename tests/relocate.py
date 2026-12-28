@@ -22,7 +22,7 @@ def parent(name, expected):
 
 def listed(t):
     """The Threads in sight, from the top."""
-    return [row.name for row in t.rows if row.name not in ("team","other")]
+    return [row.name for row in t.rows if not row.project]
 
 
 def drag(t, a, b):

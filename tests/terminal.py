@@ -251,9 +251,10 @@ class Tui:
         """The rows of the Fleet's list whose names are in sight, from the top."""
         lines = self.lines
         left, top, _, bottom = self.edges() or (self.w, self.h, 0, 0)
-        # The divider is the only column that is a line from the top of the list to its end, but for a dialog.
+        # The divider is a line from the top of the list to its end, but for a dialog. So can a guide of the
+        # tree be, but the pane takes less than half of the screen.
         body = [row for y,row in enumerate(self.cells[2:-2], 2) if not top <= y <= bottom]
-        split = next((x for x in range(self.w-1, 0, -1) if body and all(row[x] in "│|" for row in body)), self.w)
+        split = next((x for x in range(self.w-1, self.w//2, -1) if body and all(row[x] in "│|" for row in body)), self.w)
         found = []
         for y,line in enumerate(lines[1:-1], 1):
             if len(line) == self.w and not line.strip("─-┬┴+"):
@@ -449,6 +450,15 @@ i=0; while [ $i -lt 4000 ]; do printf '\\033[1;1Hlast %s, and more to fill the t
             t.check(lambda t: t.box() and all(row.name in names for row in t.rows))
             t.dismiss("\x1b")
     run("stop", mate)
+
+    # The guide of a sibling further down is a line over the whole list, and no divider.
+    for i in range(4):
+        run("new", f"deep{i}", "-H", "none", "--parent", child)
+    with Tui("--project", "pilots", "--ascii", cols=80, rows=7) as t:
+        t.expect("captain")
+        t.send("g" + "j" * 7)
+        t.check(lambda t: [row.name for row in t.rows] == ["deep0", "deep1", "deep2", "deep3"])
+        t.select("deep1")
 
     # Selecting a row neither scrolls the list nor takes a project for the Thread that has its name.
     twin = home/"twin"
