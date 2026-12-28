@@ -31,6 +31,8 @@ build_base() {
   rm -rf build/base
   mkdir -p "$base"
   git archive "$against" | tar -x -C "$base"
+  # A store follows one source at a time. Without BLOOD_DB, Blood has one for each checkout.
+  [ -z "${BLOOD_DB:-}" ] || export BLOOD_DB="$BLOOD_DB-base"
   "$base/scripts/build.sh" --dev
 }
 status=0
