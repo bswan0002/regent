@@ -92,7 +92,8 @@ if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
   root=$(cd "$root" && pwd -P)
   # The mark says whose run this is. The run and its tests hold it open, so that `prune` sees them.
-  checkout=$(cd "$here/.." && pwd -P)
+  # It names tests/, as $() would drop a line break at the end of the checkout's own name.
+  checkout=$(cd "$here" && pwd -P)
   exec 9> "$root/.checkout" && printf '%s\n' "$checkout" >&9 || exit 1
   prune
 else

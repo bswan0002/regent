@@ -21,7 +21,7 @@ def checkout(name):
     tests = home / name / "tests"
     tests.mkdir(parents=True)
     (tests / "e2e.sh").write_text(source.replace(start, start + flows))
-    regent = home / name / "regent"
+    regent = tests / "regent"
     regent.write_text("#!/bin/sh\n")
     regent.chmod(0o755)
     return ["/bin/sh", str(tests / "e2e.sh"), str(regent)]
@@ -46,7 +46,7 @@ def left(script, *tests, code=1, **more):
     return (new.pop() if new else None), done.stdout
 
 
-ours, theirs = checkout("a checkout"), checkout(r"a checkout\cwith a backslash")
+ours, theirs = checkout("a checkout"), checkout("a checkout\n")
 
 # A failed run keeps the store and the output of what failed, and says where. One that passes keeps nothing.
 left(ours, "passes", code=0)
