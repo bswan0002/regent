@@ -24,7 +24,7 @@ This Mac also runs its owner's agents, sessions and Regent.
 - Start with a conversation. Settle what is wanted, then build it: no spec, decision record or ticket is needed first.
 - Split a plan that is too large for one pull request into workstreams that run in parallel. **Shared base first**: one owner lands what they share, such as a style, a layout or a test helper, and the others branch from that commit. Each lands in one integration branch, and the integration pull request stays open for the owner to merge.
 - Compare with a commit's hash and not with `origin/main`: worktrees share their refs, so another Thread's `git fetch` moves it under you.
-- While you work, run only the tests that your change touches: `scripts/test.sh NAME`, where NAME is an end-to-end test, a source file or part of a unit test's name. Before you commit, run `scripts/check.sh quick`.
+- While you work, run only the tests that your change touches: `scripts/test.sh NAME`, where NAME is an end-to-end test, a file in `tests/`, `tui:all`, a source file or part of a unit test's name. Before you commit, run `scripts/check.sh quick`.
 - Load the `blood` skill before you write Blood. It is Blood's own, copied for the version in `.blood-version`; update the two together. Paths it names outside its folder, such as `compiler/`, are in Blood's repository at that tag.
 - `src/prompt.blood` holds every word that agents read. Try a change to it on a real harness.
 - Before you edit `docs/user`, read [docs/user/CONTRIBUTING.md](docs/user/CONTRIBUTING.md).

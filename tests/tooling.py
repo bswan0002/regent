@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,7 @@ for name in (".blood-version", ".gitignore", "package.blood", "package.lock", "p
 (copy / "tests").mkdir()
 (copy / "src").mkdir()
 (copy / "src/some.blood").touch()
-(copy / "tests/e2e.sh").write_text('#!/bin/sh\necho "e2e $*" >> "$RAN"\ntrue || {\ntest_some_flow() { :; }\n}\n')
+(copy / "tests/e2e.sh").write_text('#!/bin/sh\necho "e2e $*" >> "$RAN"\n')
 (copy / "tests/e2e.sh").chmod(0o755)
 git(copy, "add", ".")
 git(copy, "commit", "-m", "tools")
@@ -31,7 +32,8 @@ echo "blood $*" >> "$RAN"
 case "$*" in
   "pkg fetch --frozen") cmp -s package.lock .blood/fetched || exit 1 ;;
   "pkg fetch") mkdir -p .blood; cp package.lock .blood/fetched; [ -z "$REWRITES" ] || echo changed >> package.lock ;;
-  build*) touch build/regent ;;
+  build*) echo "#!/bin/sh" > build/regent; chmod +x build/regent ;;
+  "test --list -k "*) [ "$4" = "a name" ] || exit 2 ;;
   "lint --dead")
     echo "  toml.parse  .blood/pkgs/0/value.blood:1 (5 lines)"; echo "$DEAD"
     echo "only tests use it (1 definitions, 7 lines):"; echo "  regent.helper  src/palette.blood:1 (7 lines)"
@@ -125,21 +127,19 @@ ran(*check)
 assert "elsewhere from" in ran(*check, code=1)[1]
 (copy / "package.lock").write_text(lock)
 
-# One command finds the tests, wherever they are.
-assert ran("scripts/test.sh")[0] == [here, "blood test"]
-assert ran("scripts/test.sh", "some_flow", "src/some.blood", "a name")[0] == [
-    here, "blood test src/some.blood", "blood test -k a name", here, "npm ci", "blood build --dev -o build/regent",
-    "e2e build/regent some_flow"]
-
 # Pictures against a commit: its own source built once, and one set of scenes for both programs.
 commit = git(copy, "rev-parse", "HEAD")
 (copy / "src/some.blood").write_text("not committed")
 (copy / "tests/frames.py").write_text("import os, sys\nprint('frames', len(sys.argv) - 2, file=open(os.environ['RAN'], 'a'))\n")
 (copy / "tests/e2e.sh").write_text('#!/bin/sh\necho "e2e $*${SHOTS+ $SHOTS}" >> "$RAN"\n')
 cache = home / "shots-cache"
-# No library is fetched here. Its directory has the name of its version and of this Python's.
-pillow = "13.0.0" if sys.version_info >= (3, 11) else "11.3.0"
-(cache / f"regent-dev/pillow-{pillow}-{sys.implementation.cache_tag}").mkdir(parents=True)
+# No library is fetched here: pip only makes the directory it is given.
+(tools / "python3").write_text(f"""#!/bin/sh
+[ "$1 $2" = "-m pip" ] || exec {shlex.quote(sys.executable)} "$@"
+while [ "$1" != --target ]; do shift; done
+mkdir "$2"
+""")
+(tools / "python3").chmod(0o755)
 shots = dict(XDG_CACHE_HOME=str(cache), cwd=copy / "tests")
 base = copy.resolve() / f"build/base/{commit}"
 for builds in (2, 1):
@@ -157,3 +157,77 @@ for unknown in (["no-such-commit"], []):
 full = dict(cwd=copy / "scripts", XDG_CACHE_HOME=str(home / "cache"))
 assert {"blood test", "e2e build/regent", "blood build -o build/regent"} <= set(ran("./check.sh", **full)[0])
 ran("./check.sh", code=1, TYPES="broken", **full)
+
+# One command finds the tests, wherever they are. The real tests/e2e.sh runs scripted ones here.
+(copy / "package-lock.json").write_text((root / "package-lock.json").read_text())
+shutil.copy(root / "tests/e2e.sh", copy / "tests")
+passes = 'import os\nopen(os.environ["RAN_IN"], "a").write(os.path.basename(os.environ["REGENT_HOME"]) + "\\n")\n'
+(copy / "tests/terminal.py").write_text("Tui = None\n")
+for name, code in dict(desk="from terminal import Tui\n", inbox_guard="from terminal import Tui\n", pulls="",
+                       double='server = "double_server.py"\n', double_server="", chat="import double\n",
+                       styles="""import os, pathlib, time
+store = pathlib.Path(os.environ["REGENT_HOME"])
+copy, results, end = store.name.split(".")[-1], store.parent / "results", time.monotonic() + 20
+while copy == "2" and "not ok styles.4 " not in (results.read_text() if results.exists() else ""):
+    assert time.monotonic() < end, "copy 4 does not run beside copy 2"
+    time.sleep(.05)
+assert copy not in "24", f"copy {copy} broke"
+""").items():
+    (copy / f"tests/{name}.py").write_text(code + passes)
+stores = home / "stores"
+stores.mkdir()
+env.update(RAN_IN=str(home / "ran-in"), TMPDIR=str(stores))
+names = "scripts/test.sh",
+
+
+def tests(*args, **more):
+    """The end-to-end tests that ran, what else did, and what was printed."""
+    (home / "ran-in").write_text("")
+    lines, said = ran(*names, *args, **more)
+    return sorted((home / "ran-in").read_text().split()), lines, said
+
+
+assert ran(*names)[0] == [here, "blood test"]
+found, lines, _ = tests("pull_requests", "src/some.blood", "a name", "tests/inbox_guard.py", "inbox_seen")
+assert found == ["inbox_approvals", "inbox_seen", "pull_requests"]
+assert lines == [here, "blood test --list -k a name", "blood test src/some.blood", "blood test -k a name", here, "npm ci",
+                 "blood build --dev -o build/regent"], lines
+found = subprocess.check_output(["tests/e2e.sh", "--find", "tui:all"], cwd=copy, env=env, text=True).split()
+assert found == ["desk", "tui", "inbox_approvals", "inbox_seen"], found
+
+# A wrong name is known before anything is tested or built, with the names it may stand for.
+found, lines, said = tests("pull_requests", "inbox_gard", "src/some.blood", "pull", code=1)
+assert not found and not [line for line in lines if "build" in line or "some.blood" in line], lines
+assert "unknown e2e test: inbox_gard. Like it: inbox_approvals, inbox_seen, inbox_groups\n" in said, said
+assert "unknown e2e test: pull. Like it: pull_requests\n" in said, said
+assert not list(stores.iterdir())
+
+for name in ("tests/double_server.py", "./tests/double.py"):
+    assert subprocess.check_output(["tests/e2e.sh", "--find", name], cwd=copy, env=env, text=True) == "chat\n"
+(copy / "tests/claude.mjs").touch()
+for name in ("tests/claude.mjs", "desk\nbogus"):
+    found, lines, said = tests("desk", name, code=1)
+    assert not found and "unknown e2e test: " + name in said, said
+
+# Copies side by side on one build. Copy 2 waits for copy 4 to fail, so the first log is not of the first number.
+found, lines, said = tests("--repeat", "3", "pull_requests", "desk")
+assert found == [f"{name}.{n}" for name in ("desk", "pull_requests") for n in (1, 2, 3)], found
+assert "pull_requests: 0 of 3 failed\ndesk: 0 of 3 failed\n" in said and not list(stores.iterdir()), said
+found, lines, said = tests("--repeat", "4", "styles", "desk", code=1)
+assert [line for line in lines if "build" in line] == ["blood build --dev -o build/regent"]
+assert "styles: 2 of 4 failed\ndesk: 0 of 4 failed\nthe first to fail was styles.4:\n" in said, said
+assert "copy 4 broke" in said and "copy 2 broke" not in said, said
+store, = stores.iterdir()
+assert "copy 2 broke" in (store / "styles.2.out").read_text()
+for wrong, code in ((["0", "desk"], 2), (["x", "desk"], 2), (["3"], 2), (["3", "a name"], 1)):
+    assert "build" not in "".join(tests("--repeat", *wrong, code=code)[1])
+
+# A test that did not run has not passed, and neither has one that ended its shell.
+assert "skipped hook_timeouts: it needs TEST_SLOW=1\n" in tests("hook_timeouts", TEST_SLOW="")[2]
+said = tests("--repeat", "2", "hook_timeouts", code=1, TEST_SLOW="")[2]
+assert "hook_timeouts: did not run, it needs TEST_SLOW=1\n" in said, said
+script = (copy / "tests/e2e.sh").read_text()
+(copy / "tests/e2e.sh").write_text(script.replace("test_desk() {", "test_desk() { echo ended; exit 0;"))
+said = tests("--repeat", "2", "desk", code=1)[2]
+assert "desk: 2 of 2 failed\nthe first to fail was desk." in said and "ended\n" in said, said
+assert "not ok desk " in tests("desk", code=1)[2]
