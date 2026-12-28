@@ -29,12 +29,12 @@ from terminal import Tui
 
 ROOT = Path(__file__).resolve().parents[1]
 BLOCKED = 77
-STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 REGENT = Path(os.environ.get("REGENT_TEST_BINARY", ROOT / "build/regent")).resolve()
 seq = itertools.count()
 trace = []
 slow = threading.Event()
 release = threading.Event()
+ending = threading.Event()  # A run is cleaning up.
 
 
 def script(messages):
@@ -288,6 +288,7 @@ def scratch(harness):
     trace.clear()
     release.clear()
     slow.clear()
+    ending.clear()
     with tempfile.TemporaryDirectory(prefix="rgt-", dir="/tmp") as name, contextlib.ExitStack() as stack:
         root = Path(name).resolve()
         project = root / "project"
@@ -379,6 +380,7 @@ trust_level = "trusted"
                     print(log.name, log.read_text(errors="replace")[-1200:], file=sys.stderr)
                 raise
             finally:
+                ending.set()
                 release.set()
                 cli("daemon", "stop")
                 server.shutdown()
@@ -748,40 +750,41 @@ def combined(codes):
 
 
 def stop(number, frame):
-    """End by way of every cleanup, which another signal does not cut short."""
-    for each in STOPS:
-        signal.signal(each, lambda *_: None)
-    sys.exit(128 + number)
+    """End by way of every cleanup. One that has begun goes on, whatever signal comes."""
+    if not ending.is_set():
+        ending.set()
+        sys.exit(128 + number)
 
 
 def main(args):
     flags = [arg for arg in args if arg.startswith("--")]
     names = [arg for arg in args if arg not in flags] or ["claude"]
-    for each in STOPS:
-        signal.signal(each, stop)
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, stop)
     if len(names) == 1:
         check_warm(names[0])
         return 0
+    runs = []
 
-    def finish(name, run):
+    # Only the main thread takes signals, so none comes between a start and its place in `runs`.
+    def one(name):
+        run = subprocess.Popen([sys.executable, __file__, name, *flags], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, errors="replace")
+        runs.append(run)
+        if ending.is_set():
+            run.terminate()
         out = run.communicate()[0]
         verdict = {0: "passed", BLOCKED: "BLOCKED"}.get(run.returncode, f"FAILED with exit code {run.returncode}")
         print(f"{out}{name} {verdict}\n", flush=True)
         return run.returncode
 
-    runs = []
     with ThreadPoolExecutor(len(names)) as pool:
         try:
-            for name in names:
-                run = subprocess.Popen([sys.executable, __file__, name, *flags], stdout=subprocess.PIPE,
-                                       stderr=subprocess.STDOUT, text=True, errors="replace")
-                runs.append((run, pool.submit(finish, name, run)))
-            return combined(job.result() for _, job in runs)
+            return combined(pool.map(one, names))
         finally:
             # Some still run only after a signal. The pool then waits until they have cleaned up.
-            for run, _ in runs:
-                if run.poll() is None:
-                    run.terminate()
+            for run in runs:
+                run.terminate()
 
 
 if __name__ == "__main__":
