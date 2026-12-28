@@ -1,22 +1,69 @@
 #!/bin/sh
 # Drives a built regent through whole workflows, in a store of its own.
-#   tests/e2e.sh [PATH_TO_REGENT [TEST...]]
+#   tests/e2e.sh [PATH_TO_REGENT [NAME...]]
+#   tests/e2e.sh --find NAME...                prints the tests that the names stand for, and runs none
 #   E2E_JOBS=4 tests/e2e.sh                    runs fewer at once
+#   E2E_REPEAT=30 tests/e2e.sh REGENT NAME     runs 30 copies of each, and says how many failed
+# A NAME is a test, a file in tests/, for the tests that use it, or tui:all, for those that drive a screen.
 set -u
 # Regent gives its environment to every harness, and a failed test leaves its store behind.
 # So a test sees nothing of the caller's but this.
 if [ -z "${REGENT_E2E:-}" ]; then
   exec env -i REGENT_E2E=1 PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
     TERM="${TERM:-dumb}" TEST_SLOW="${TEST_SLOW:-}" TEST_REX="${TEST_REX:-}" TEST_WT="${TEST_WT:-}" \
-    ${E2E_JOBS:+"E2E_JOBS=$E2E_JOBS"} \
+    ${E2E_JOBS:+"E2E_JOBS=$E2E_JOBS"} ${E2E_REPEAT:+"E2E_REPEAT=$E2E_REPEAT"} \
     ${SHOTS_OUT:+"SHOTS_OUT=$SHOTS_OUT" "PYTHONPATH=$SHOTS_LIB" "SHOTS=$SHOTS"} \
     ${REGENT_ASSETS:+"REGENT_ASSETS=$REGENT_ASSETS"} /bin/sh "$0" "$@"
 fi
 here=$(cd "$(dirname "$0")" && pwd)
+
+all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
+# The tests that a name stands for, or nothing.
+tests_of() {
+  if printf '%s\n' "$all" | grep -qxF -e "$1"; then echo "$1"; return; fi
+  file=${1#tests/}
+  [ "$file" != tui:all ] || file=terminal.py
+  [ -f "$here/$file" ] || file=$file.py
+  [ -f "$here/$file" ] || return 0
+  file=${file%.*}
+  case $file in *[!a-z_]*) return 0 ;; esac
+  # A test uses the file when it runs it, or runs one that imports it, or has its name.
+  users=$(cd "$here" && grep -lE "^ *(from|import) $file( |\$)" ./*.py | sed 's/^..//; s/\.py$//' | tr '\n' ' ')
+  awk -v files="$file $users" 'BEGIN { n = split(files, file, " ") }
+    /^test_[a-z_]*\(\)/ { name = $0; sub(/^test_/, "", name); sub(/\(.*/, "", name) }
+    { for (i = 1; i <= n; i++) if (name == file[i] || index($0, "$here/" file[i] ".py\"")) { if (!seen[name]++) print name } }' "$0"
+}
+# The tests with the name in their first line or, when there are none, with one of its words in their name.
+like() {
+  NAME=$1 awk 'BEGIN { n = split(ENVIRON["NAME"], word, /[^a-z]+/) }
+    /^test_[a-z_]*\(\)/ {
+      name = $0; sub(/^test_/, "", name); sub(/\(.*/, "", name)
+      if (index($0, ENVIRON["NAME"])) whole = whole ", " name
+      for (i = 1; i <= n; i++) if (length(word[i]) > 2 && index(name, word[i])) { part = part ", " name; break }
+    }
+    END { print substr(whole ? whole : part, 3) }' "$0"
+}
+# Every name is looked up before anything runs, so that a wrong one costs nothing.
+find_tests() {
+  unknown=0
+  for t in "$@"; do
+    found=$(tests_of "$t")
+    if [ -n "$found" ]; then printf '%s\n' "$found"; continue; fi
+    near=$(like "$t") unknown=1
+    echo "unknown e2e test: $t${near:+. Like it: $near}" >&2
+  done
+  return $unknown
+}
+if [ "${1:-}" = --find ]; then shift; find_tests "$@"; exit; fi
+
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 [ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
 if [ -z "${REGENT_E2E_ROOT:-}" ]; then
+  if [ $# -gt 0 ]; then
+    chosen=$(find_tests "$@") || exit 1
+    set -- $(printf '%s\n' "$chosen" | awk '!seen[$0]++')
+  fi
   root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
   root=$(cd "$root" && pwd -P)
   # Resolve version-manager shims once, before changing HOME to each fixture.
@@ -688,10 +735,10 @@ test_refusals() {
   chmod 700 "$REGENT_HOME"
 }
 
-# One test, as the pool below runs it.
+# One test, as the pool below runs it. A copy of a repeated one has its number after a dot.
 if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   t=$1
-  unset REGENT_E2E_ROOT E2E_JOBS
+  unset REGENT_E2E_ROOT E2E_JOBS E2E_REPEAT
   began=$(date +%s)
   export REGENT_HOME="$root/$t" HOME="$root/profile-$t"
   mkdir -m 700 "$HOME" || exit 1
@@ -703,8 +750,13 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   # looks for Rex unsets this and gives it a fake in its own HOME.
   export REGENT_REX="$HOME/no-rex"
   trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
-  "test_$t" > "$root/$t.out" 2>&1
+  "test_${t%.*}" > "$root/$t.out" 2>&1
   took=$(($(date +%s) - began))s
+  if [ "$t" != "${t%.*}" ]; then
+    [ $failures -eq 0 ] && result="ok $t $took" || result="not ok $t $took (store: $REGENT_HOME)"
+    echo "$result" | tee -a "$root/results"
+    exit $((failures > 0))
+  fi
   if [ $failures -eq 0 ]; then echo "ok $t $took"; else echo "not ok $t $took (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
   exit
 fi
@@ -712,18 +764,24 @@ fi
 # The longest go first, so that none of them starts last. Each line of the output has its time.
 long='codex_driver package land plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
-all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
 if [ $# -eq 0 ]; then
   first=$(printf '%s\n' $long $all | awk '!seen[$0]++') && [ -n "$first" ] || exit 1
   set -- $first
 fi
-for t in "$@"; do
-  case $t in *[!a-z_]*) false ;; *) printf '%s\n' "$all" | grep -qxF -e "$t" ;; esac ||
-    { echo "unknown e2e test: $t" >&2; exit 1; }
-done
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
-printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
+printf '%s\n' "$@" |
+  awk -v copies="${E2E_REPEAT:-0}" '{ name[NR] = $0 } !copies
+    END { for (i = 1; i <= copies; i++) for (j = 1; j <= NR; j++) print name[j] "." i }' |
+  xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
 status=$?
+# A copy that did not get to its end has no result, and failed too.
+if [ -n "${E2E_REPEAT:-}" ]; then
+  touch "$root/results"
+  for t in "$@"; do echo "$t: $((E2E_REPEAT - $(grep -c "^ok $t\." "$root/results"))) of $E2E_REPEAT failed"; done
+  first=$(sed -n 's/^not ok \([^ ]*\) .*/\1/p' "$root/results" | head -n 1)
+  [ -z "$first" ] || { echo "the first to fail was $first:"; cat "$root/$first.out"; }
+  [ $status -eq 0 ] || echo "the logs of all copies: $root/NAME.COPY.out"
+fi
 [ $status -ne 0 ] || rm -rf "$root"
 exit $status
