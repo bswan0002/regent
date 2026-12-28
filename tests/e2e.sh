@@ -802,12 +802,7 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   # The summary of a repeated test shows one log.
   if [ "$t" != "${t%.*}" ]; then echo "$result" >> "$root/results"
   else case $result in "not ok"*) cat "$root/$t.out" ;; esac; fi
-  case $result in "not ok"*) exit 1 ;; esac
-  # Another test may fail, and then only its store is worth keeping.
-  trap - EXIT
-  "$R" daemon stop > /dev/null 2>&1
-  rm -rf "$REGENT_HOME" "$HOME" 2> /dev/null
-  exit 0
+  case $result in "not ok"*) exit 1 ;; *) exit 0 ;; esac
 fi
 
 # The longest go first, so that none of them starts last. Each line of the output has its time.
@@ -838,5 +833,11 @@ if [ -n "${E2E_REPEAT:-}" ]; then
   [ -z "$first" ] || { echo "the first to fail was $first:"; cat "$root/$first.out"; }
   [ $status -eq 0 ] || echo "the logs of all copies: $root/NAME.COPY.out"
 fi
-if [ $status -eq 0 ]; then rm -rf "$root"; else echo "kept $root" >&2; fi
+if [ $status -eq 0 ]; then rm -rf "$root"; exit 0; fi
+# Only the store of what failed is worth keeping. This waits until now, as a large one slows the tests beside it.
+for end in "$root"/*.end; do
+  t=$(basename "$end" .end)
+  case $(cat "$end" 2> /dev/null) in "0 "*) rm -rf "$root/$t" "$root/profile-$t" ;; esac
+done
+echo "kept $root" >&2
 exit $status
