@@ -102,26 +102,26 @@ test "at every size, what is drawn, what is chosen and what a click runs are one
                         for x in 0..cols {
                             let hit = v.hit(x, y)
                             // The tint is on the selection, and a click takes all of it.
-                            if v.dialog.holds(x, y) { assert_case(case, "the tint is on the choice alone", (background(u, x, y) == selection()) == (hit.is_some() && hit == v.chosen)) }
+                            if v.dialog.holds(x, y) && (background(u, x, y) == selection()) != (hit.is_some() && hit == v.chosen) { std.test.fail_msg("$case: the tint at $x,$y is not that of the choice") }
                             let .Some(row) = hit else { continue }
                             took += 1
-                            assert_case(case, "a click takes the row under it", v.dialog.holds(x, y) && y == v.dialog.y() + row)
+                            if !v.dialog.holds(x, y) || y != v.dialog.y() + row { std.test.fail_msg("$case: a click at $x,$y takes row $row of the dialog") }
                         }
                         // A title in sight has a result under it.
-                        if took == 0 && v.dialog.holds(v.dialog.x(), y) && (TITLES.any { title => title == row_text(u, y, v.dialog.x(), v.dialog.x() + v.dialog.inner).trim() }) { assert_case(case, "a title has a result under it", v.hit(v.dialog.x(), y + 1).is_some()) }
+                        if took == 0 && v.dialog.holds(v.dialog.x(), y) && (TITLES.any { title => title == row_text(u, y, v.dialog.x(), v.dialog.x() + v.dialog.inner).trim() }) { assert_case("$case, row $y", "a title has a result under it", v.hit(v.dialog.x(), y + 1).is_some()) }
                         if took == 0 { continue }
                         let row = y - v.dialog.y()
                         let (from, to) = v.span(row)
-                        assert_case(case, "a click takes the whole row", took == to - from)
+                        assert_case("$case, row $y", "a click takes the whole row", took == to - from)
                         let text = row_text(u, y, from, to)
                         match v.pick(row) {
-                            .Some(.New) => assert_case(case, "the offer is whole", text == v.offer)
+                            .Some(.New) => assert_case("$case, row $y", "the offer is whole", text == v.offer)
                             .Some(.Run { choice }) => {
                                 // Its number tells one from another, where there is room for it.
                                 let name = choice.title.split(if choice.action == "open" { "-" } else { " " })[0].clone()
-                                assert_case(case, "the row names `$name`", text.contains(name))
+                                assert_case("$case, row $y", "it names `$name`", text.contains(name))
                             }
-                            .None => assert_case(case, "a row that takes a click does something", false)
+                            .None => assert_case("$case, row $y", "what takes a click does something", false)
                         }
                     }
                 }

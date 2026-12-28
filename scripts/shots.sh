@@ -27,7 +27,7 @@ fi
 base=$PWD/build/base/$against
 build_base() {
   # A build writes its version last.
-  [ ! -f "$base/build/regent.version" ] || return 0
+  [ ! -x "$base/build/regent" ] || [ ! -f "$base/build/regent.version" ] || return 0
   rm -rf build/base
   mkdir -p "$base"
   git archive "$against" | tar -x -C "$base"
@@ -51,8 +51,8 @@ if [ -n "$against" ]; then shoot before "$base/build/regent" > "$frames/log" 2>&
 shoot after build/regent || status=1
 set -- "$frames/after"
 if [ -n "$against" ]; then
-  # It may lack a command that a scene needs. The report says which frames it has not.
-  wait "$other" || { cat "$frames/log"; echo "$against could not play every scene"; }
+  # It may lack a command that a scene needs, which is no fault of this change. The report says so.
+  wait "$other" || { cat "$frames/log"; touch "$frames/before/failed"; }
   echo "against $against:"
   set -- "$frames/before" "$@"
 fi

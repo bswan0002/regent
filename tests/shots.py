@@ -9,7 +9,7 @@ import re
 import signal
 import sys
 import time
-from frames import Frame
+from frames import Frame, change
 from scratch import home, read, recorded, relay, repo, run, still, until
 from terminal import Tui
 
@@ -33,11 +33,12 @@ if set(names) - set(SCENES):
     raise SystemExit(f"no scene {' or '.join(set(names) - set(SCENES))}. There are: {' '.join(SCENES)}")
 sizes = sizes or ["178x16", "80x24", "44x30"]
 out = os.environ.get("SHOTS_OUT")
+left = set(names)
 project, other = repo(home / "regent"), repo(home / "website")
 
 
 def look(scene, size, now):
-    """What a scene shows at a size and a moment: its text, and the style of every cell."""
+    """The frame of a scene at a size and a moment."""
     ready, keys, args = SCENES[scene]
     cols, rows = map(int, size.split("x"))
     missed = False
@@ -49,20 +50,20 @@ def look(scene, size, now):
             for key in keys:
                 t.rest(.3)
                 t.send(key)
-            t.check(lambda t: re.search(ready, t.text), what=f"{scene} at {size} after the keys {keys}: /{ready}/")
+            t.check(lambda t: re.search(ready, t.text), what=f"/{ready}/")
             t.rest()
-        except AssertionError:
-            if not out:
-                raise
-            missed = True
-        if out:
-            about = dict(scene=scene, keys=keys, args=args, ready=ready, missed=missed)
-            Frame(t.cells, t.styles, about).save(Path(out) / f"{scene}-{size}.json")
-        return t.text, t.styles
+        except AssertionError as error:
+            missed = error
+    frame = Frame(t.cells, t.styles, dict(scene=scene, keys=keys, args=args, ready=ready, missed=bool(missed)))
+    if out:
+        frame.save(Path(out) / f"{scene}-{size}.json")
+    elif missed:
+        raise AssertionError(str(frame), *missed.args)
+    return frame
 
 
 def shoot(*scenes):
-    """Looks at those of these scenes that were asked for, at each size, as the Fleet is now."""
+    """Looks at those of these scenes that were asked for, at each size, as the Fleet is now. Ends after the last."""
     # Whole tens of seconds, so that a spinner is always at the same step.
     now = (int(time.time()) // 10 + 1) * 10_000 + 7 * 60_000
     looks = [(scene, size, now) for scene in scenes if scene in names for size in sizes]
@@ -70,8 +71,12 @@ def shoot(*scenes):
     with ThreadPoolExecutor(8) as pool:
         frames = list(pool.map(lambda asked: look(*asked), looks))
         if not out:
-            for asked, first, again in zip(looks, frames, pool.map(lambda asked: look(*asked), looks)):
-                assert first == again, (asked, first[0], again[0])
+            for first, again in zip(frames, pool.map(lambda asked: look(*asked), looks)):
+                assert not change(first, again), f"{first}: {change(first, again)}\n{first.text}\n{again.text}"
+    left.difference_update(scenes)
+    if not left:
+        (home / "finish-calls").touch()
+        sys.exit()
 
 
 def new(name, *args, **opts):
@@ -171,4 +176,3 @@ for i in range(0, 30, 2):
     run("send", "human", f"Caller {i} is done. {wide if i % 4 else ''}\n\n" + "It takes a copy now, and its tests pass. " * (i + 1),
         actor=made["targets"][i]["id"])
 shoot("fleet-busy", "palette-busy", "inbox-busy", "chat-busy")
-(home / "finish-calls").touch()

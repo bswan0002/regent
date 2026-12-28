@@ -1,5 +1,7 @@
 """The fixture keeps how each cell is drawn, and the Fleet's hierarchy shows in it."""
-from frames import Frame, change, differing
+import sys
+from types import SimpleNamespace
+from frames import Frame, change, differing, main
 from scratch import home, read, run
 from terminal import Style, Tui
 
@@ -42,6 +44,21 @@ with Tui(cols=130, rows=16, cwd=home) as t:
     t.parse(f"\x1b[{lead+1};3H\x1b[48;2;{red};{green};{blue+1}m{t.cells[lead][2]}\x1b[0m".encode())
     assert t.text == kept.text and differing(kept, t) == [(2, lead)], differing(kept, t)
     assert f"bg {tint} -> {(red, green, blue+1)}" in change(kept, t), change(kept, t)
+    # The report says so when the other build failed, also where no cell differs.
+    after, before, report = home / "after", home / "before", home / "report"
+    for folder in (after, before, report):
+        folder.mkdir()
+    about["ready"] = "kid"
+    Frame(kept.cells, kept.styles, dict(about, missed=False)).save(after / "fleet-130x16.json")
+    Frame(kept.cells, kept.styles, dict(about, missed=True)).save(before / "fleet-130x16.json")
+    (before / "failed").touch()
+    drawn = []
+    sys.modules["picture"] = SimpleNamespace(draw=lambda frame, path, only=None: (path.touch(), drawn.append(path.name)))
+    assert main(report, before, after) == 0 and drawn == ["fleet-130x16.png"], drawn
+    said = (report / "report.txt").read_text()
+    assert "0 of 1 frames differ" in said and "never showed /kid/" in said and "stopped before the end" in said, said
+    # The scene that this build did not show fails, and so does one that it has not.
+    assert main(report, after, before) == 1 and main(report, after, report) == 1
     # What moves takes its style along, and what is erased has none.
     t.parse(b"\x1b[4;1H\x1b[K\x1b[7mmoved\x1b[0m")
     row = t.lines[3], t.styles[3]

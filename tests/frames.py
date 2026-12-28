@@ -1,6 +1,7 @@
 """The frames that tests/shots.py saves, as pictures or against those of another build. For scripts/shots.sh.
     frames.py OUT DIR              a picture of every frame
-    frames.py OUT BEFORE AFTER     pictures of only the frames in which a cell differs
+    frames.py OUT BEFORE AFTER     pictures of only the frames in which a cell differs. A file BEFORE/failed
+                                   says that its build did not play all of them
 Either way OUT gets a report.txt, and an index.html that holds the pictures too. Exits 1 when the build under
 test did not show a scene. That a frame differs is no failure: a person decides whether it should."""
 import base64
@@ -74,11 +75,13 @@ def main(out, *folders):
         lines.append(line)
         page.append(f"<p>{html.escape(line)}</p>")
 
+    if others and (folders[0] / "failed").exists():
+        say("The other build stopped before the end of the scenes: see the output of the run")
     for name, frame in after.items():
         old = others[0].get(name) if others else None
         what = change(old, frame) if old else "not in the other build" if others else ""
         differ += bool(what)
-        if others and not what and not frame.about["missed"]:
+        if others and not what and not frame.about["missed"] and not (old and old.about["missed"]):
             continue
         page.append(f"<h2>{name}</h2>")
         say(f"{frame}{what and ': '}{what}")

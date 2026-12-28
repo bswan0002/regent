@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,7 @@ echo "blood $*" >> "$RAN"
 case "$*" in
   "pkg fetch --frozen") cmp -s package.lock .blood/fetched || exit 1 ;;
   "pkg fetch") mkdir -p .blood; cp package.lock .blood/fetched; [ -z "$REWRITES" ] || echo changed >> package.lock ;;
-  build*) touch build/regent ;;
+  build*) touch build/regent; chmod +x build/regent ;;
   "lint --dead")
     echo "  toml.parse  .blood/pkgs/0/value.blood:1 (5 lines)"; echo "$DEAD"
     echo "only tests use it (1 definitions, 7 lines):"; echo "  regent.helper  src/palette.blood:1 (7 lines)"
@@ -137,9 +138,13 @@ commit = git(copy, "rev-parse", "HEAD")
 (copy / "tests/frames.py").write_text("import os, sys\nprint('frames', len(sys.argv) - 2, file=open(os.environ['RAN'], 'a'))\n")
 (copy / "tests/e2e.sh").write_text('#!/bin/sh\necho "e2e $*${SHOTS+ $SHOTS}" >> "$RAN"\n')
 cache = home / "shots-cache"
-# No library is fetched here. Its directory has the name of its version and of this Python's.
-pillow = "13.0.0" if sys.version_info >= (3, 11) else "11.3.0"
-(cache / f"regent-dev/pillow-{pillow}-{sys.implementation.cache_tag}").mkdir(parents=True)
+# No library is fetched here: pip only makes the directory it is given.
+(tools / "python3").write_text(f"""#!/bin/sh
+[ "$1 $2" = "-m pip" ] || exec {shlex.quote(sys.executable)} "$@"
+while [ "$1" != --target ]; do shift; done
+mkdir "$2"
+""")
+(tools / "python3").chmod(0o755)
 shots = dict(XDG_CACHE_HOME=str(cache), cwd=copy / "tests")
 base = copy.resolve() / f"build/base/{commit}"
 for builds in (2, 1):
