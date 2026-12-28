@@ -1,7 +1,8 @@
 // SDK test double. Uses the same host and socket as the real SDK, including its
 // asynchronous input stream, interrupts, and canUseTool callback.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
-import { spawn } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
 
 export function query({ prompt, options }) {
   const session = options.resume || options.sessionId
@@ -13,8 +14,17 @@ export function query({ prompt, options }) {
   const emit = message => { queue.push(message); pending?.() }
   const finish = (result, is_error = false) => emit({ type: "result", subtype: is_error ? "error" : "success", result, is_error })
   const log = text => appendFileSync(home + "/prompts-" + name, text + "\n----\n")
+  // Whether the host has stored this tool call. A real call is on record well before it runs.
+  const recorded = async id => {
+    for (let n = 0; n < 100; n++) {
+      const rows = await new Promise(resolve => execFile(process.env.REGENT_CLI, ["history", name, "--limit", "100", "--json"],
+        (error, stdout) => resolve(error ? [] : JSON.parse(stdout).rows)))
+      if (rows.some(row => row.event === "tool" && row.source === id)) return true
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
   void (async () => {
-    for await (const msg of prompt) {
+    turns: for await (const msg of prompt) {
       const text = msg.message.content
       log(text)
       appendFileSync(home + "/turns-" + name, process.pid + "\n")
@@ -79,11 +89,11 @@ export function query({ prompt, options }) {
       }
       // Plays the steps in `calls`: text, and tools that succeed, fail or stay open. `finish-calls` ends it.
       if (text.includes("scripted fixture")) {
-        let n = 0
         for (const step of JSON.parse(readFileSync(home + "/calls", "utf8"))) {
-          const id = "call-" + n++
+          const id = "call-" + randomUUID()
           const part = step.tool ? { type: "tool_use", name: step.tool, id, input: step.input || {} } : { type: "text", text: step.text }
           emit({ type: "assistant", message: { content: [part] } })
+          if (step.sh && !await recorded(id)) { finish(id + " never came on record", true); continue turns }
           if (step.sh) await new Promise(resolve => spawn("/bin/sh", ["-c", step.sh], { env: { ...process.env, CLAUDE_CODE_SESSION_ID: session }, stdio: "ignore" }).on("exit", resolve))
           if (step.tool && !step.open) emit({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !!step.error }] } })
         }

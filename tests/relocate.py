@@ -168,12 +168,13 @@ below = read("new","below","--project","team","-H","none","--parent",top)["id"]
 seen = []
 
 
-def move_first(words):
-    if words[0] == "archive":
+def move_first(call, forward):
+    if call["words"][0] == "archive":
         if not seen:
             run("set",ids["third"],"--parent",top)
             t.send("y")
-        seen.append(words)
+        seen.append(call)
+    return forward()
 
 
 with relay(move_first) as through, Tui("--project","team","--ascii",REGENT_HOME=through) as t:
