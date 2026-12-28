@@ -35,7 +35,8 @@ tests_of() {
   # A test uses a file when it runs it, or has its name.
   awk -v files="$users" 'BEGIN { n = split(files, file, "|") }
     /^test_[a-z_]*\(\)/ { name = $0; sub(/^test_/, "", name); sub(/\(.*/, "", name) }
-    { for (i = 1; i <= n; i++) if (name == file[i] || index($0, "$here/" file[i] ".py\"")) { if (!seen[name]++) print name } }' "$0"
+    { for (i = 1; i <= n; i++) if (name == file[i] || name && index($0, "$here/" file[i] ".py\"")) { if (!seen[name]++) print name } }
+    /^}/ { name = "" }' "$0"
 }
 # The tests with the name in their first line or, when there are none, with one of its words in their name.
 like() {
@@ -63,23 +64,6 @@ if [ "${1:-}" = --find ]; then shift; find_tests "$@"; exit; fi
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 [ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
-# A run that fails or is killed leaves its directory behind. The newest 10 of this checkout stay, this one
-# included. An older one goes when no process has a file or its working directory there. This shell opens the
-# mark itself, so lsof must name it and say nothing else: no lsof, or a warning, as for a place that it cannot
-# read, leaves the directory. Its status says nothing, as it is 1 when any file there is not open.
-prune() {
-  runs=0
-  while IFS= read -r mark; do
-    old=${mark%/.checkout}
-    [ ! -L "$old" ] && [ -O "$old" ] && [ ! -L "$mark" ] && [ -f "$mark" ] && [ -O "$mark" ] || continue
-    printf '%s\n' "$checkout" | cmp -s - "$mark" || continue
-    runs=$((runs + 1))
-    [ $runs -gt 10 ] && [ "$old" != "$root" ] || continue
-    { [ "$(exec 9<&-; lsof -t +w +D "$old" 2>&1)" = $$ ] && rm -rf "$old"; } 9< "$mark"
-  done << END
-$(ls -t "$(dirname "$root")"/regent-e2e.*/.checkout)
-END
-}
 if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   if [ $# -gt 0 ]; then
     chosen=$(find_tests "$@") || exit 1
@@ -90,11 +74,8 @@ if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   export PATH="$here/bin:$(dirname "$node"):$PATH"
   root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
   root=$(cd "$root" && pwd -P)
-  # The mark says whose run this is. The run and its tests hold it open, so that `prune` sees them.
-  # It names tests/, as $() would drop a line break at the end of the checkout's own name.
-  checkout=$(cd "$here" && pwd -P)
-  exec 9> "$root/.checkout" && printf '%s\n' "$checkout" >&9 || exit 1
-  prune
+  # The run and its tests hold its mark open, so that another run sees that this one is in use.
+  exec 9> "$root/.checkout" && python3 "$here/runs.py" start "$root" || exit 1
 else
   root=$REGENT_E2E_ROOT
 fi
@@ -796,7 +777,7 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   case $outcome in
     "0 ") result="ok $t $took" ;;
     "0 "*) result="skipped $t: it needs ${outcome#0 }" ;;
-    *) result="not ok $t $took (store: $REGENT_HOME)" ;;
+    *) result="not ok $t $took" ;;
   esac
   echo "$result"
   # The summary of a repeated test shows one log.
@@ -814,6 +795,8 @@ if [ $# -eq 0 ]; then
 fi
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
+# A signal ends the tests, and this shell then keeps what they left.
+trap : HUP INT TERM
 printf '%s\n' "$@" |
   awk -v copies="${E2E_REPEAT:-0}" '{ name[NR] = $0 } !copies
     END { for (i = 1; i <= copies; i++) for (j = 1; j <= NR; j++) print name[j] "." i }' |
@@ -831,7 +814,6 @@ if [ -n "${E2E_REPEAT:-}" ]; then
   done
   first=$(sed -n 's/^not ok \([^ ]*\) .*/\1/p' "$root/results" | head -n 1)
   [ -z "$first" ] || { echo "the first to fail was $first:"; cat "$root/$first.out"; }
-  [ $status -eq 0 ] || echo "the logs of all copies: $root/NAME.COPY.out"
 fi
 if [ $status -eq 0 ]; then rm -rf "$root"; exit 0; fi
 # Only the store of what failed is worth keeping. This waits until now, as a large one slows the tests beside it.
@@ -839,5 +821,7 @@ for end in "$root"/*.end; do
   t=${end##*/} t=${t%.end}
   case $(cat "$end" 2> /dev/null) in "0 "*) rm -rf "$root/$t" "$root/profile-$t" ;; esac
 done
-echo "kept $root" >&2
+exec 9>&-
+kept=$(python3 "$here/runs.py" end "$root") || kept=$root
+echo "kept $kept, with the store NAME and the log NAME.out of each test that failed" >&2
 exit $status
