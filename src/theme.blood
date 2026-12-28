@@ -14,7 +14,7 @@ pub const MERGED: u8 = 13
 pub const TEXT: u8 = 255
 
 /// The selected row's tint. State colours stay readable on it, which inverse video loses.
-pub fn selection() -> terminal.Color { .Rgb { r: 0x2c, g: 0x31, b: 0x3a } }
+pub fn selection() -> terminal.Color { .Rgb { r: 0x2c, g: 0x31, b: 0x3b } }
 
 /// Fainter, for what a click would act on.
 pub fn hovering() -> terminal.Color { .Rgb { r: 0x23, g: 0x27, b: 0x2e } }
