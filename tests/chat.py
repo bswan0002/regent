@@ -21,7 +21,7 @@ run("new","pilot","-H","none")
 run("new","coauthor","-H","none")
 mid = run("send","human","**Result** [details](https://example.org/test)",actor="pilot")
 with Tui(rows=16,cwd=home) as t:
-    t.expect("pilot")
+    t.select("pilot")
     t.send("\r","Message")
     t.expect("Result details")
     assert "**Result**" not in t.text and b"https://example.org/test" in t.raw
@@ -92,13 +92,13 @@ capture.write_text('#!/bin/sh\ncat > "$REGENT_HOME/attached"\nexit 3\n')
 capture.chmod(0o700)
 run("new","bot")
 with Tui(cwd=home) as t:
-    t.expect("bot")
     t.click_row("coauthor")
     t.check(lambda t: t.selected == "coauthor")
     t.send("C","Message")
     assert "coauthor" in t.lines[0]
     t.send(ESC,"Fleet  Inbox")
-    t.send("G\r")
+    t.select("bot")
+    t.send("\r")
     until(lambda:(home/"attached").exists() and "bot" in (home/"attached").read_text())
     t.send("C","Message")
     for choice in ["y","d","Y"]:

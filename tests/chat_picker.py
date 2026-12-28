@@ -106,7 +106,6 @@ while pathlib.Path({str(hold)!r}).exists(): time.sleep(.02)
 os.execv({shutil.which("git")!r}, ["git", *sys.argv[1:]])
 """)
     with Tui(cwd=project,rows=20,cols=80,PATH=f"{home/'bin'}:{os.environ['PATH']}") as t:
-        t.expect("reader")
         chat(t,"reader")
         # Accepting never sends. Undo and redo carry the selection.
         choose(t,"Fix 界 @chat","@src/tui/Chat.ts")
@@ -239,7 +238,6 @@ for line in sys.stdin:
     (config/"roles/skilled.toml").write_text(f"harness='pi'\n[launch.env]\nPATH={str(home/'bin')+':'+os.environ['PATH']!r}\n")
     run("new","skilled","--role","skilled")
     with Tui(cwd=project) as t:
-        t.expect("skilled")
         chat(t,"skilled")
         t.send("Use @","Write the test first")
         assert rows(t)[0] == "@tdd" and " skill" in t.text
@@ -285,7 +283,6 @@ sys.exit(3)
     reader = read("new","reader")["id"]
     plain = read("new","plain","-H","none")["id"]
     with Tui(cwd=project) as t:
-        t.expect("reader")
         chat(t,"plain")
         t.send("/","Keyboard shortcuts")
         assert [r.split()[0] for r in rows(t)] == ["/keys","/settings","/attach"], t.text
@@ -360,7 +357,6 @@ def retry():
         return reply if len(attempts) != 1 else None
 
     with relay(lossy) as through, Tui(cwd=project,REGENT_HOME=through) as t:
-        t.expect("reader")
         chat(t,"reader")
         choose(t,"@chat","@src/tui/Chat.ts")
         t.send("\r")
