@@ -63,16 +63,38 @@ if [ "${1:-}" = --find ]; then shift; find_tests "$@"; exit; fi
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 [ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
+# A run that fails or is killed leaves its directory behind. The newest 10 of this checkout stay, this one
+# included. An older one goes when no process has a file or its working directory there. This shell opens the
+# mark itself, so lsof must name it and say nothing else: no lsof, or a warning, as for a place that it cannot
+# read, leaves the directory. Its status says nothing, as it is 1 when any file there is not open.
+prune() {
+  runs=0
+  while IFS= read -r mark; do
+    old=${mark%/.checkout}
+    [ ! -L "$old" ] && [ -O "$old" ] && [ ! -L "$mark" ] && [ -f "$mark" ] && [ -O "$mark" ] || continue
+    printf '%s\n' "$checkout" | cmp -s - "$mark" || continue
+    runs=$((runs + 1))
+    [ $runs -gt 10 ] && [ "$old" != "$root" ] || continue
+    { [ "$(exec 9<&-; lsof -t +w +D "$old" 2>&1)" = $$ ] && rm -rf "$old"; } 9< "$mark"
+  done << END
+$(ls -t "$(dirname "$root")"/regent-e2e.*/.checkout)
+END
+}
 if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   if [ $# -gt 0 ]; then
     chosen=$(find_tests "$@") || exit 1
     set -- $(printf '%s\n' "$chosen" | awk '!seen[$0]++')
   fi
-  root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
-  root=$(cd "$root" && pwd -P)
   # Resolve version-manager shims once, before changing HOME to each fixture.
   node=$(node -p process.execPath) || exit 1
   export PATH="$here/bin:$(dirname "$node"):$PATH"
+  root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
+  root=$(cd "$root" && pwd -P)
+  # The mark says whose run this is. The run and its tests hold it open, so that `prune` sees them.
+  # It names tests/, as $() would drop a line break at the end of the checkout's own name.
+  checkout=$(cd "$here" && pwd -P)
+  exec 9> "$root/.checkout" && printf '%s\n' "$checkout" >&9 || exit 1
+  prune
 else
   root=$REGENT_E2E_ROOT
 fi
@@ -346,6 +368,7 @@ test_delegation_rex() {
   needs TEST_REX || return 0
   python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
+test_failed_runs() { python3 "$here/failed_runs.py" || fail "what a failed run leaves"; }
 test_tooling() { python3 "$here/tooling.py" || fail "developer scripts"; }
 test_codex_driver() { python3 "$here/codex_driver.py" || fail "Codex driver"; }
 test_codex_closing() { python3 "$here/codex_driver.py" closing || fail "a daemon that stops as a Codex turn ends"; }
@@ -810,5 +833,11 @@ if [ -n "${E2E_REPEAT:-}" ]; then
   [ -z "$first" ] || { echo "the first to fail was $first:"; cat "$root/$first.out"; }
   [ $status -eq 0 ] || echo "the logs of all copies: $root/NAME.COPY.out"
 fi
-[ $status -ne 0 ] || rm -rf "$root"
+if [ $status -eq 0 ]; then rm -rf "$root"; exit 0; fi
+# Only the store of what failed is worth keeping. This waits until now, as a large one slows the tests beside it.
+for end in "$root"/*.end; do
+  t=${end##*/} t=${t%.end}
+  case $(cat "$end" 2> /dev/null) in "0 "*) rm -rf "$root/$t" "$root/profile-$t" ;; esac
+done
+echo "kept $root" >&2
 exit $status

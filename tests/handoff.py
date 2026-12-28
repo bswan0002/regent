@@ -1,15 +1,13 @@
 """A TUI's side of the handoff, spoken by this test with its own lease and pid."""
 import json
 import os
-import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import uuid
 
-from scratch import cli, home, read, run, until
+from scratch import cli, home, read, relay, run, until
 
 
 class Lease:
@@ -51,60 +49,16 @@ class Lease:
             self.tui.wait()
 
 
-class Proxy:
-    """Another private home whose socket forwards to the daemon and can lose one delivery."""
-
-    def __init__(self):
-        self.dir = tempfile.TemporaryDirectory(dir="/tmp", prefix="rgt-handoff-")
-        self.lost = []
-        self.lose = threading.Event()
-        self.done = threading.Event()
-        self.server = socket.socket(socket.AF_UNIX)
-        self.server.bind(self.dir.name + "/api.sock")
-        self.server.listen()
-        self.server.settimeout(.1)
-        self.worker = threading.Thread(target=self.forward, daemon=True)
-        self.worker.start()
-
-    @staticmethod
-    def frame(conn):
-        data = bytearray()
-        while not data.endswith(b"\n"):
-            block = conn.recv(65536)
-            if not block:
-                break
-            data.extend(block)
-        return bytes(data)
-
-    def forward(self):
-        endpoint = home / "endpoint"
-        path = endpoint.read_text() if endpoint.exists() else str(home / "api.sock")
-        while not self.done.is_set():
-            try:
-                client, _ = self.server.accept()
-            except TimeoutError:
-                continue
-            with client, socket.socket(socket.AF_UNIX) as daemon:
-                client.settimeout(10)
-                request = self.frame(client)
-                daemon.connect(path)
-                daemon.sendall(request)
-                answer = self.frame(daemon)
-                words = json.loads(request)["words"]
-                if self.lose.is_set() and words[:1] == ["_deliver"] and json.loads(answer).get("output"):
-                    self.lose.clear()
-                    self.lost.append(json.loads(answer)["output"])
-                    continue
-                client.sendall(answer)
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.done.set()
-        self.worker.join()
-        self.server.close()
-        self.dir.cleanup()
+def losing(lose, lost):
+    """For `relay`: once `lose` is set, the next delivery goes to `lost` and not to the client."""
+    def answer(call, forward):
+        reply = forward()
+        if lose.is_set() and call["words"][:1] == ["_deliver"] and reply.get("output"):
+            lose.clear()
+            lost.append(reply["output"])
+            return None
+        return reply
+    return answer
 
 
 def prompts(name):
@@ -124,11 +78,12 @@ def born(name, *args):
 def lost_push():
     """The daemon claimed a delivery, and the answer that carried it never arrived."""
     born("pilot")
-    with Proxy() as proxy, Lease("pilot", "--idle-wake", "channel") as tui:
+    lose, lost = threading.Event(), []
+    with relay(losing(lose, lost)) as relayed, Lease("pilot", "--idle-wake", "channel") as tui:
         channel = subprocess.Popen([cli, "_channel"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                                   env=dict(os.environ, **tui.env, REGENT_HOME=proxy.dir.name))
+                                   env=dict(os.environ, **tui.env, REGENT_HOME=relayed))
         try:
-            proxy.lose.set()
+            lose.set()
             mid = run("send", "pilot", "lost once", "--ask")
             behind = run("send", "pilot", "next in line", "--ask")
             pushes = []
@@ -141,7 +96,7 @@ def lost_push():
             channel.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
             channel.stdin.flush()
             until(lambda: pushes)
-            first = json.loads(proxy.lost[0])
+            first = json.loads(lost[0])
             assert first["id"] == pushes[0]["meta"]["id"] and first["prompt"] == pushes[0]["content"]
             assert "lost once" in first["prompt"] and "next in line" not in first["prompt"]
             time.sleep(1)
@@ -155,7 +110,7 @@ def lost_push():
                 assert run("wait", message, "--timeout", "3") == "got " + text
                 assert read("show", message)["deliveries"] == 1
             time.sleep(1)
-            assert len(pushes) == 2 and len(proxy.lost) == 1
+            assert len(pushes) == 2 and len(lost) == 1
         finally:
             channel.stdin.close()
             channel.wait(5)
@@ -165,10 +120,11 @@ def waiter():
     """A hook outlives an answer that brought no delivery but changed what waits."""
     born("pilot", "--wake-budget", "1")
     run("new", "visitor", "-H", "none")
-    with Proxy() as proxy, Lease("pilot", "--idle-wake", "hook") as tui:
+    lose, lost = threading.Event(), []
+    with relay(losing(lose, lost)) as relayed, Lease("pilot", "--idle-wake", "hook") as tui:
         def rewake():
             hook = subprocess.Popen([cli, "_rewake", str(os.getpid())], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                    text=True, env=dict(os.environ, **tui.env, REGENT_HOME=proxy.dir.name))
+                                    text=True, env=dict(os.environ, **tui.env, REGENT_HOME=relayed))
             hook.stdin.write(json.dumps(dict(session_id=tui.session)))
             hook.stdin.close()
             hooks.append(hook)
@@ -187,10 +143,10 @@ def waiter():
             # The waiter's own question marks the second one held, and gets nothing.
             second = rewake()
             until(lambda: read("show", later)["held"])
-            proxy.lose.set()
+            lose.set()
             run("budget", "pilot", "--reset")
             assert second.wait(12) == 2
-            assert "no wake left" in second.stderr.read() and proxy.lost
+            assert "no wake left" in second.stderr.read() and lost
             assert read("show", later)["deliveries"] == 1
         finally:
             for hook in hooks:
