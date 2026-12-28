@@ -42,43 +42,83 @@ def until(fn, seconds=8):
     raise AssertionError(f"condition did not hold within {seconds}s")
 
 
+def recorded(thread, count):
+    """Waits until exactly this many tool calls are in the last 100 rows of the Thread's history.
+    That is later than the harness makes them."""
+    until(lambda: sum(e["event"] == "tool" for e in read("history", thread, "--limit", "100")["rows"]) == count)
+
+
 @contextlib.contextmanager
-def relay(before):
-    """A REGENT_HOME whose calls reach this store's daemon once `before` has seen their words.
-    What `before` does lands after the caller's last look and ahead of its call."""
-    locator, done = home / "endpoint", threading.Event()
+def relay(answer):
+    """A REGENT_HOME whose calls go through `answer(call, forward)`, one at a time.
+    `forward()` has this store's daemon do the call, and returns its reply. What `answer` returns goes
+    to the client: that reply, a changed one or another, or None to lose it. So what `answer` does first
+    lands after the client's last look and ahead of its call. An error in `answer` fails the test on the way out."""
+    locator, done, errors = home / "endpoint", threading.Event(), []
     endpoint = locator.read_text() if locator.exists() else str(home / "api.sock")
 
-    def forward(listener):
+    def serve(client):
+        request = client.makefile("rb").readline()
+        if not request.endswith(b"\n"):
+            return  # The client went away before it had asked.
+
+        def forward():
+            with socket.socket(socket.AF_UNIX) as daemon:
+                daemon.connect(endpoint)
+                daemon.sendall(request)
+                return json.loads(daemon.makefile("rb").readline())
+
+        try:
+            reply = answer(json.loads(request), forward)
+            data = json.dumps(reply).encode() + b"\n"
+        except Exception as error:
+            errors.append(error)
+            return
+        if reply is not None:
+            client.sendall(data)
+
+    def listen(listener):
         while not done.is_set():
             try:
                 client, _ = listener.accept()
             except socket.timeout:
                 continue
-            with client:
-                request = client.makefile("rb").readline()
-                if not request:
-                    continue
-                before(json.loads(request)["words"])
-                with socket.socket(socket.AF_UNIX) as daemon:
-                    daemon.connect(endpoint)
-                    daemon.sendall(request)
-                    reply = daemon.makefile("rb").readline()
-                with contextlib.suppress(BrokenPipeError):
-                    client.sendall(reply)
+            # A client may be gone before its answer.
+            with client, contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                serve(client)
 
     # Short, as a socket's path has a limit.
     with tempfile.TemporaryDirectory(prefix="rgt-relay-", dir="/tmp") as name, socket.socket(socket.AF_UNIX) as listener:
         listener.bind(name + "/api.sock")
         listener.listen()
         listener.settimeout(.1)
-        worker = threading.Thread(target=forward, args=(listener,), daemon=True)
+        worker = threading.Thread(target=listen, args=(listener,), daemon=True)
         worker.start()
         try:
             yield name
         finally:
             done.set()
-            worker.join(timeout=2)
+            worker.join(timeout=10)
+            if errors:
+                raise errors[0]
+            assert not worker.is_alive(), "the relay still answers a call"
+
+
+def still(now):
+    """For `relay`: the daemon as a photograph, at the moment `now` and in a home that is always the same,
+    so that two looks at one screen show the same frame. The client may only look. What it has seen is not stored."""
+    def answer(call, forward):
+        word = call["words"][0]
+        if word in ("seen", "read"):
+            return {}
+        assert word in ("_fleet", "_native", "history", "show"), f"a still client may only look, and it tried to {word}"
+        reply = forward()
+        if word == "_native":
+            return reply  # The client opens the transcript that this names. The other paths it only shows.
+        if word == "_fleet" and not reply.get("code"):
+            reply["output"] = json.dumps(dict(json.loads(reply["output"]), now=now))
+        return json.loads(json.dumps(reply).replace(str(home), "/Users/you/Dev"))
+    return answer
 
 
 def gone(pid):

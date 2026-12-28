@@ -2,13 +2,10 @@
 import json
 from pathlib import Path
 import shutil
-import socket
 import sys
-import tempfile
-import threading
 import os
 import scratch
-from scratch import config, home, repo, until
+from scratch import config, home, relay, repo, until
 from terminal import Tui
 
 ESC, UP, DOWN, BACK = "\x1b", "\x1b[A", "\x1b[B", "\x7f"
@@ -352,67 +349,36 @@ sys.exit(3)
 def retry():
     """The first response is lost after the commit, the second send refused."""
     run("new","reader","-H","none")
-    endpoint = (home/"endpoint").read_text() if (home/"endpoint").exists() else str(home/"api.sock")
-    done = threading.Event()
     attempts = []
 
-    def frame(conn):
-        data = b""
-        while not data.endswith(b"\n"):
-            data += conn.recv(65536) or b"\n"
-        return data
+    def lossy(call, forward):
+        if call["words"][0] != "send":
+            return forward()
+        attempts.append(call)
+        if len(attempts) == 3:
+            return dict(code=2,error="explicit rejection")
+        reply = forward()
+        return reply if len(attempts) != 1 else None
 
-    def forward(proxy):
-        while not done.is_set():
-            try:
-                client, _ = proxy.accept()
-            except socket.timeout:
-                continue
-            with client:
-                request = frame(client)
-                command = json.loads(request)
-                send = command["words"][0] == "send"
-                if send:
-                    attempts.append(command)
-                    if len(attempts) == 3:
-                        client.sendall(b'{"code":2,"error":"explicit rejection"}\n')
-                        continue
-                with socket.socket(socket.AF_UNIX) as server:
-                    server.connect(endpoint)
-                    server.sendall(request)
-                    reply = frame(server)
-                if not send or len(attempts) != 1:
-                    client.sendall(reply)
-
-    with tempfile.TemporaryDirectory(dir="/tmp",prefix="rgt-pick-") as second, socket.socket(socket.AF_UNIX) as proxy:
-        proxy.bind(str(Path(second)/"api.sock"))
-        proxy.listen()
-        proxy.settimeout(.1)
-        worker = threading.Thread(target=forward,args=(proxy,),daemon=True)
-        worker.start()
-        try:
-            with Tui(cwd=project,REGENT_HOME=second) as t:
-                t.expect("reader")
-                chat(t,"reader")
-                choose(t,"@chat","@src/tui/Chat.ts")
-                t.send("\r")
-                is_draft(t,"@src/tui/Chat.ts")
-                t.send("\r","Delivery unknown")
-                t.send("\x12","Sent")
-                assert attempts[0] == attempts[1] and attempts[0]["mentions"]
-                choose(t,"@read","@README.md")
-                t.send("\r")
-                is_draft(t,"@README.md")
-                t.send("\r","explicit rejection")
-                t.send(UP)
-                is_draft(t,"@README.md")
-                t.send("please\r","Sent")
-                until(lambda: len(attempts) == 4)
-                assert attempts[3]["id"] != attempts[2]["id"]
-                t.send(ESC,"Fleet")
-        finally:
-            done.set()
-            worker.join(timeout=2)
+    with relay(lossy) as through, Tui(cwd=project,REGENT_HOME=through) as t:
+        t.expect("reader")
+        chat(t,"reader")
+        choose(t,"@chat","@src/tui/Chat.ts")
+        t.send("\r")
+        is_draft(t,"@src/tui/Chat.ts")
+        t.send("\r","Delivery unknown")
+        t.send("\x12","Sent")
+        assert attempts[0] == attempts[1] and attempts[0]["mentions"]
+        choose(t,"@read","@README.md")
+        t.send("\r")
+        is_draft(t,"@README.md")
+        t.send("\r","explicit rejection")
+        t.send(UP)
+        is_draft(t,"@README.md")
+        t.send("please\r","Sent")
+        until(lambda: len(attempts) == 4)
+        assert attempts[3]["id"] != attempts[2]["id"]
+        t.send(ESC,"Fleet")
     got = messages("reader")
     assert [picks(m) for m in got] == [[("file","src/tui/Chat.ts")],[("file","README.md")]], got
     assert got[1]["body"] == "@README.md please"
