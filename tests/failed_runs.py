@@ -40,7 +40,7 @@ def left(script, *tests, code=1, **more):
     before = runs()
     done = subprocess.run([*script, *tests], env=dict(env, **more), text=True, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=30)
-    assert done.returncode == code, done.stdout
+    assert bool(done.returncode) == code, done.stdout  # GNU xargs has 123 for a failure, and BSD 1.
     new = runs() - before
     assert len(new) == code, (new, done.stdout)
     return (new.pop() if new else None), done.stdout
