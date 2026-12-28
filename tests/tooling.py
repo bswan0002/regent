@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from scratch import git, home, repo
 
 root = Path(__file__).resolve().parents[1]
@@ -129,6 +130,27 @@ assert ran("scripts/test.sh")[0] == [here, "blood test"]
 assert ran("scripts/test.sh", "some_flow", "src/some.blood", "a name")[0] == [
     here, "blood test src/some.blood", "blood test -k a name", here, "npm ci", "blood build --dev -o build/regent",
     "e2e build/regent some_flow"]
+
+# Pictures against a commit: its own source built once, and one set of scenes for both programs.
+commit = git(copy, "rev-parse", "HEAD")
+(copy / "src/some.blood").write_text("not committed")
+(copy / "tests/frames.py").write_text("import os, sys\nprint('frames', len(sys.argv) - 2, file=open(os.environ['RAN'], 'a'))\n")
+(copy / "tests/e2e.sh").write_text('#!/bin/sh\necho "e2e $*${SHOTS+ $SHOTS}" >> "$RAN"\n')
+cache = home / "shots-cache"
+# No library is fetched here. Its directory has the name of its version and of this Python's.
+pillow = "13.0.0" if sys.version_info >= (3, 11) else "11.3.0"
+(cache / f"regent-dev/pillow-{pillow}-{sys.implementation.cache_tag}").mkdir(parents=True)
+shots = dict(XDG_CACHE_HOME=str(cache), cwd=copy / "tests")
+base = copy.resolve() / f"build/base/{commit}"
+for builds in (2, 1):
+    lines = ran("../scripts/shots.sh", "--against", "HEAD", "fleet", "80x24", **shots)[0]
+    assert lines.count("blood build --dev -o build/regent") == builds, lines
+    assert sorted(lines[-3:-1]) == [f"e2e {base}/build/regent shots fleet 80x24", "e2e build/regent shots fleet 80x24"], lines
+    assert lines[-1] == "frames 2", lines
+    assert (base / "src/some.blood").read_text() == ""
+assert ran("../scripts/shots.sh", **shots)[0][-2:] == ["e2e build/regent shots ", "frames 1"]
+for unknown in (["no-such-commit"], []):
+    assert "no commit" in ran("../scripts/shots.sh", "--against", *unknown, code=2, **shots)[1]
 
 # All of it, from wherever it is called, fails when one part does.
 (copy / "package-lock.json").write_text(json.dumps(packages))

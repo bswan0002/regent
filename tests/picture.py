@@ -1,4 +1,4 @@
-"""Draws the page of a Tui as a PNG. Needs Pillow, which scripts/shots.sh installs."""
+"""Draws the page of a Tui, or a Frame of one, as a PNG. Needs Pillow, which scripts/shots.sh installs."""
 import functools
 import os
 import pwd
@@ -56,7 +56,8 @@ def face_for(text, bold, italic):
     return next((face for face in [first, *symbols] if has(face, text)), first)
 
 
-def draw(tui, path):
+def draw(tui, path, only=None):
+    """With `only`, a set of cells, those have a line around them and the others are faint."""
     image = Image.new("RGB", (tui.w * WIDTH, tui.h * HEIGHT), PAGE)
     pen = ImageDraw.Draw(image)
     cells = [(x, y, tui.cells[y][x], tui.style(x, y)) for y in range(tui.h) for x in range(tui.w)]
@@ -75,4 +76,14 @@ def draw(tui, path):
                      font=face_for(text, style.bold, style.italic))
         if style.underline:
             pen.line([x * WIDTH, (y + 1) * HEIGHT - 2, (x + 1) * WIDTH - 1, (y + 1) * HEIGHT - 2], fill=ink)
+    if only is not None:
+        plain, image = image, Image.blend(image, Image.new("RGB", image.size, PAGE), .7)
+        pen = ImageDraw.Draw(image)
+        for x, y in only:
+            left, top, right, bottom = x * WIDTH, y * HEIGHT, (x + 1) * WIDTH - 1, (y + 1) * HEIGHT - 1
+            image.paste(plain.crop((left, top, right + 1, bottom + 1)), (left, top))
+            for beside, side in (((x - 1, y), (left, top, left, bottom)), ((x + 1, y), (right, top, right, bottom)),
+                                 ((x, y - 1), (left, top, right, top)), ((x, y + 1), (left, bottom, right, bottom))):
+                if beside not in only:
+                    pen.line(side, fill=ANSI[9])
     image.save(path)

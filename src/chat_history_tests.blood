@@ -100,9 +100,9 @@ test "no row is wider than the pane, and a failure shows at any width" {
     log.rows[4].message = "m1234"
     for width in 12..70u64 {
         log.layout(FleetFrame {},thread_row("a","","idle"),width,20)
-        for line in log.lines { assert text_cols(line.text) <= width }
-        if width >= 24 { assert drawn(log).any { s => s.starts_with("┃ sender") && s.contains("failed") } && drawn(log).any { s => s.starts_with("a  → You") } }
-        assert log.lines[0].text.ends_with(if width < 20 { "✗" } else { "✗ failed" })
+        for line in log.lines { assert_case("width $width", line.text, text_cols(line.text) <= width) }
+        if width >= 24 { assert_case("width $width", "a failure and the user's copy show", drawn(log).any { s => s.starts_with("┃ sender") && s.contains("failed") } && drawn(log).any { s => s.starts_with("a  → You") }) }
+        assert_case("width $width", log.lines[0].text, log.lines[0].text.ends_with(if width < 20 { "✗" } else { "✗ failed" }))
     }
 }
 

@@ -45,6 +45,9 @@ priv fn spelled(parts: [Part]) -> str { std.text.join([p.text.clone() for p in p
 pub fn background(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_bg(u.grid.next_b.get(y * u.grid.cols + x)) }
 priv fn colour(u: terminal.Screen, x: u64, y: u64) -> terminal.Color { terminal.unpack_fg(u.grid.next_b.get(y * u.grid.cols + x)) }
 
+/// For a test over many sizes, whose failure must say which of them it was.
+pub fn assert_case(case: str, said: str, ok: bool) needs { std.test.Asserts } { if !ok { std.test.fail_msg("$case: $said") } }
+
 test "the selection is one tint across the list, over which a state keeps its colour" {
     let app = view([thread("lead", "", 0, "working", "")].to_vec(), 178, 16)
     let u = app.screen()
@@ -91,14 +94,15 @@ test "every size draws, with a click on the row that is drawn there" {
             for lines in 1..32 {
                 let app = view(rows, width, lines)
                 app.ascii = ascii
+                let case = "$width x $lines, ascii $ascii"
                 let u = app.screen()
                 if lines < 3 { continue }
                 let last = app.list_top() + app.height - 1
-                assert app.row_at(app.list_top()) == .Some(app.scroll.top)
-                assert app.row_at(app.list_top() - 1) is .None && app.row_at(last + 1) is .None
+                assert_case(case, "the first row takes a click", app.row_at(app.list_top()) == .Some(app.scroll.top))
+                assert_case(case, "nothing beside the list does", app.row_at(app.list_top() - 1) is .None && app.row_at(last + 1) is .None)
                 if width >= 40 && lines >= 4 {
                     let y = app.list_top() + (app.scroll.index(app.rows) ?? 0) - app.scroll.top
-                    assert background(u, 0, y) == selection() && background(u, app.list_width() - 1, y) == selection()
+                    assert_case(case, "the tint reaches both ends of the selected row", background(u, 0, y) == selection() && background(u, app.list_width() - 1, y) == selection())
                 }
                 app.inbox = true
                 app.rebuild()
@@ -256,7 +260,7 @@ test "every overlay fits a screen of any size" {
                 .Menu(ThreadMenu { id: "lead", main: Choices { items: items.clone(), at: 2 } }), .Menu(ThreadMenu { id: "lead", main: Choices { items, at: 2 }, layouts: .Some(Choices { items: ["tab", "float"] }) }),
                 .Place(m.clone()), .MoveQuestion(MoveQuestion { moving: m }), .Reply(Composer { purpose: "reply", thread: "lead" })] {
                 app.over = over.clone()
-                assert app.screen().grid.cols == cols
+                std.test.assert_eq("$cols x $rows", app.screen().grid.cols, cols)
             }
         }
     }

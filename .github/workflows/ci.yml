@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [code, e2e]
+        part: [code, e2e, frames]
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -27,6 +27,8 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # With the commit before it, for the frames.
+          fetch-depth: 2
       # What Blood fetched and compiled, which it stores by the hash of what went in. A branch saves it
       # at each push. A pull request starts from its branch's, or saves its own, which no branch can read.
       # The build also keeps its store there, so that it checks only what changed. The unit tests must not:
@@ -49,10 +51,36 @@ jobs:
             { [ "${{ github.event_name }}" = push ] && [ "$size" -ge 800 ]; }; then
             rm -rf ~/.cache/blood
           fi
-      - run: scripts/check.sh ${{ matrix.part }}
+      - if: matrix.part != 'frames'
+        run: scripts/check.sh ${{ matrix.part }}
         env:
           BLOOD_DB: ${{ matrix.part == 'e2e' && '/home/runner/.cache/blood/ci-store' || format('{0}/blood-store', runner.temp) }}
           E2E_JOBS: 24
+      # Which cells of the TUI's screens a change draws in another way. A difference fails nothing: it is for the
+      # reviewer. A pull request is checked out merged, so the commit before is the tip of its base.
+      - if: matrix.part == 'frames'
+        run: |
+          fc-list | grep -q DejaVuSansMono-Oblique || { sudo apt-get update -q && sudo apt-get install -qy fonts-dejavu; }
+          scripts/shots.sh --against HEAD^
+        env:
+          BLOOD_DB: /home/runner/.cache/blood/ci-store
+      - id: changed
+        if: always() && matrix.part == 'frames' && hashFiles('build/shots/*.png') != ''
+        run: mv build/shots/index.html build/shots/changed-frames.html
+      # One page that holds its pictures, which a browser shows without a download.
+      - id: pictures
+        if: always() && steps.changed.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/shots/changed-frames.html
+          archive: false
+          retention-days: 30
+      - if: always() && hashFiles('build/shots/report.txt') != ''
+        run: |
+          { echo "### Frames of the TUI"; echo '```'; cat build/shots/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$PICTURES" ] || echo "[Before, after and the cells that differ]($PICTURES)" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          PICTURES: ${{ steps.pictures.outputs.artifact-url }}
       - if: github.event_name == 'push' || steps.cache.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

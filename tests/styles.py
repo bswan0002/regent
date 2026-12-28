@@ -1,4 +1,5 @@
 """The fixture keeps how each cell is drawn, and the Fleet's hierarchy shows in it."""
+from frames import Frame, change, differing
 from scratch import home, read, run
 from terminal import Style, Tui
 
@@ -32,6 +33,15 @@ with Tui(cols=130, rows=16, cwd=home) as t:
     title = t.lines[0].index("Regent")
     rule = t.style(0, 1)
     assert t.style(title, 0).bold and not rule.bold and rule.fg == 8, (t.style(title, 0), rule)
+    # A frame that is kept is the frame. A tint that is off by one in one cell is a change, and no other cell is.
+    about = dict(scene="fleet", keys=["j"], args=["--all"])
+    Frame(t.cells, t.styles, about).save(home / "frame.json")
+    kept = Frame.load(home / "frame.json")
+    assert kept.text == t.text and change(kept, t) == "" and str(kept) == "fleet at 130x16, `regent tui --all`, keys 'j'"
+    red, green, blue = tint
+    t.parse(f"\x1b[{lead+1};3H\x1b[48;2;{red};{green};{blue+1}m{t.cells[lead][2]}\x1b[0m".encode())
+    assert t.text == kept.text and differing(kept, t) == [(2, lead)], differing(kept, t)
+    assert f"bg {tint} -> {(red, green, blue+1)}" in change(kept, t), change(kept, t)
     # What moves takes its style along, and what is erased has none.
     t.parse(b"\x1b[4;1H\x1b[K\x1b[7mmoved\x1b[0m")
     row = t.lines[3], t.styles[3]

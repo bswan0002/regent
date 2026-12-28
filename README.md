@@ -259,6 +259,7 @@ You need Clang 16 or later, Node 20 or later with npm, Python 3, and macOS 15 on
 | `scripts/build.sh` | builds `build/regent` as a release has it. `--dev` optimizes less and is quicker |
 | `scripts/test.sh NAME...` | runs an end-to-end test by name, such as `codex_driver`, or the unit tests of a file, such as `src/inbox.blood`, or the ones with NAME in their name. Without a name, it runs all unit tests |
 | `scripts/shots.sh` | saves pictures of the TUI's main screens, with synthetic data, in `build/shots`. Name scenes and sizes for only those, such as `scripts/shots.sh inbox 100x30` |
+| `scripts/shots.sh --against COMMIT` | builds COMMIT too, plays the same scenes on both, and saves only the screens in which a character or a style differs: before, after, and with the changed cells marked. It names the size, the keys and the first cell of each. CI does this for each pull request, and links the pictures from the summary of its run |
 | `scripts/check.sh quick` | checks whitespace, types, lint, dead code, the adapters, and licenses, in seconds |
 | `scripts/check.sh` | runs unit, crash, end-to-end and package tests, as CI does on Linux only. On a Mac, checkouts take turns |
 | `cd docs/user && npm ci && npm run build` | builds the docs site, as CI also does |
