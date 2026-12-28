@@ -11,17 +11,24 @@ priv fn desk(cols: u64, rows: u64) -> App {
 }
 
 /// Draws a frame, as the loop does before it reads.
-priv fn App.shows(mut app: App, text: str) -> bool needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+pub fn App.sees(mut app: App) -> terminal.Screen needs { std.sys.Host } fails { std.os.Errno } {
     let u = app.screen()
     app.presented(0)?
-    std.text.join([row_text(u, y, 0, app.width) for y in 0..app.lines], "\n").contains(text)
+    u
 }
 
-priv fn App.types(mut app: App, text: str) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
+/// The cells as they read, each grapheme whole. `row_text` takes only what is one character to a cell.
+pub fn cell_row(u: terminal.Screen, y: u64, from: u64, to: u64) -> str { std.text.join([terminal.cell_text(u.grid, x, y) for x in from..to], "") }
+
+pub fn all_text(u: terminal.Screen) -> str { std.text.join([cell_row(u, y, 0, u.grid.cols) for y in 0..u.grid.rows], "\n") }
+
+priv fn App.shows(mut app: App, text: str) -> bool needs { std.sys.Host } fails { std.os.Errno } { all_text(app.sees()?).contains(text) }
+
+pub fn App.types(mut app: App, text: str) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
     for c in text.chars() { app.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0, false)? }
 }
 
-priv fn App.points(mut app: App, kind: u8, x: u64, y: u64) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } { app.mouse(kind, 0, x, y, 0)? }
+pub fn App.points(mut app: App, kind: u8, x: u64, y: u64) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } { app.mouse(kind, 0, x, y, 0)? }
 
 /// Asks whether `kid` moves to the root, with Move chosen.
 priv fn App.asks_move(mut app: App) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
