@@ -16,12 +16,29 @@ here=$(cd "$(dirname "$0")" && pwd)
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 [ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
+# A run that fails or is killed leaves its directory behind. The newest 10 of this checkout stay, this one
+# included. An older one goes when no process has a file or its working directory there. This opens the mark
+# itself, so an lsof that sees nobody at all does not work, and the directory stays.
+prune() {
+  runs=0
+  ls -t "$(dirname "$root")"/regent-e2e.*/.checkout | while IFS= read -r mark; do
+    old=${mark%/.checkout}
+    [ ! -L "$old" ] && [ -O "$old" ] && [ "$(cat "$mark")" = "$checkout" ] || continue
+    runs=$((runs + 1))
+    [ $runs -gt 10 ] && [ "$old" != "$root" ] || continue
+    { [ "$(exec 9<&-; lsof -t +D "$old" 2> /dev/null | wc -l)" -eq 1 ] && rm -rf "$old"; } 9< "$mark"
+  done
+}
 if [ -z "${REGENT_E2E_ROOT:-}" ]; then
-  root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
-  root=$(cd "$root" && pwd -P)
   # Resolve version-manager shims once, before changing HOME to each fixture.
   node=$(node -p process.execPath) || exit 1
   export PATH="$here/bin:$(dirname "$node"):$PATH"
+  root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
+  root=$(cd "$root" && pwd -P)
+  # The mark says whose run this is. The run and its tests hold it open, so that `prune` sees them.
+  checkout=$(cd "$here/.." && pwd -P)
+  exec 9> "$root/.checkout" && echo "$checkout" >&9 || exit 1
+  prune
 else
   root=$REGENT_E2E_ROOT
 fi
@@ -287,6 +304,7 @@ test_delegation_shared() { python3 "$here/delegation.py" shared || fail "delegat
 test_delegation_rex() {
   [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
+test_failed_runs() { python3 "$here/failed_runs.py" || fail "what a failed run leaves"; }
 test_tooling() { python3 "$here/tooling.py" || fail "developer scripts"; }
 test_codex_driver() { python3 "$here/codex_driver.py" || fail "Codex driver"; }
 test_codex_closing() { python3 "$here/codex_driver.py" closing || fail "a daemon that stops as a Codex turn ends"; }
@@ -705,8 +723,13 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
   "test_$t" > "$root/$t.out" 2>&1
   took=$(($(date +%s) - began))s
-  if [ $failures -eq 0 ]; then echo "ok $t $took"; else echo "not ok $t $took (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
-  exit
+  if [ $failures -ne 0 ]; then echo "not ok $t $took (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
+  echo "ok $t $took"
+  # Another test may fail, and then only its store is worth keeping.
+  trap - EXIT
+  "$R" daemon stop > /dev/null 2>&1
+  rm -rf "$REGENT_HOME" "$HOME" "$root/$t.out" 2> /dev/null
+  exit 0
 fi
 
 # The longest go first, so that none of them starts last. Each line of the output has its time.
@@ -725,5 +748,5 @@ done
 export REGENT_E2E_ROOT="$root"
 printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
 status=$?
-[ $status -ne 0 ] || rm -rf "$root"
+if [ $status -eq 0 ]; then rm -rf "$root"; else echo "kept $root, as one of the newest 10 runs of this checkout" >&2; fi
 exit $status
