@@ -119,20 +119,16 @@ test "paging up and down passes every word of a busy conversation" {
             // Shorter, the conversation has no row.
             if rows < 5 { continue }
             let app = chatting(cols, rows, log)
-            for code in [terminal.KEY_PAGE_UP, terminal.KEY_PAGE_DOWN] {
+            for (name, code, end) in [("up", terminal.KEY_PAGE_UP, all[0].clone()), ("down", terminal.KEY_PAGE_DOWN, all[all.len() - 1].clone())] {
                 let met: Set<str> = Set.new()
-                let last = ""
-                // The end is where a page changes nothing.
-                loop {
-                    let u = app.sees()?
-                    for w in heard(u) { met.insert(w.clone()) }
-                    let now = "${app.chat.log.top}"
-                    if now == last { break }
-                    last = now
+                // One row a page would take fewer.
+                for _ in 0..1000 {
+                    for w in heard(app.sees()?) { met.insert(w.clone()) }
+                    if met.contains(end) { break }
                     app.presses(code, 0, 1)?
                 }
                 let unseen = std.text.join([w.clone() for w in all if !met.contains(w)], " ")
-                std.test.assert_eq("$cols x $rows, page ${if code == terminal.KEY_PAGE_UP { "up" } else { "down" }}, never on the screen: $unseen", unseen, "")
+                std.test.assert_eq("$cols x $rows, page $name, never on the screen: $unseen", unseen, "")
             }
         }
     }
@@ -190,9 +186,11 @@ test "a call is allowed only after all of it was on the screen, and denied at an
                 let app = chatting(cols, rows, busy_log(6))
                 app.asks_to_run(length)
                 let case = "$cols x $rows, $length words, $pages pages up${if back { " and back" } else { "" }}"
-                let missing = chat_words("s", length).split(" ")
+                let missing: Vec<str> = [w.clone() for w in chat_words("s", length).split(" ")]
+                missing.push("┌ Approval · Bash")
                 let u = app.sees()?
                 if rows >= 4 { assert_shows(case, u, "d deny") }
+                let at_once = not_in(u, missing).is_empty()
                 for i in 0..(if back { 2 * pages } else { pages }) {
                     missing = not_in(u, missing)
                     app.presses(if i < pages { terminal.KEY_PAGE_UP } else { terminal.KEY_PAGE_DOWN }, 0, 1)?
@@ -200,7 +198,10 @@ test "a call is allowed only after all of it was on the screen, and denied at an
                 }
                 missing = not_in(u, missing)
                 let read = missing.is_empty() && all_text(u).contains("/work") && cols >= 28 && rows >= 7
-                if read { allowed += 1 }
+                let now = app.clone()
+                now.types("y\n")?
+                std.test.assert_eq("$case, allowed", now.offline, read)
+                if read && !at_once { allowed += 1 }
                 // A choice does not outlast the size at which the call could be read.
                 if read {
                     app.types("y")?
@@ -210,19 +211,15 @@ test "a call is allowed only after all of it was on the screen, and denied at an
                     app.types("\n")?
                     std.test.assert_eq("$case, allowed after the pane shrank", app.offline, false)
                     app.resize(cols, rows)
-                    if length > 4 { continue }
-                    let _ = app.sees()?
                 }
-                app.types("y\n")?
-                std.test.assert_eq("$case, allowed", app.offline, read)
-                if read { continue }
                 let _ = app.sees()?
                 app.types("d\n")?
                 std.test.assert_eq("$case, denied", app.offline, true)
             }
         }
     }
-    assert allowed > 40
+    // These took more than one frame to read.
+    assert allowed > 20
   }
 }
 
@@ -255,6 +252,26 @@ test "a Message counts as read when it is on the screen, and not under a list" {
   }
 }
 
+test "a paste arrives whole, and only where text is typed" {
+  provide { std.sys.Host, std.os.Libc } {
+    for (cols, rows) in [(50u64, 24u64), (178, 50)] {
+        let app = chatting(cols, rows, busy_log(6))
+        app.paste("first  界👨‍👧\r\n\tsecond\nthird")
+        let u = app.sees()?
+        for line in ["› first  界👨‍👧", "      second", "    third▏"] { assert_shows("$cols x $rows", u, line) }
+        app = chatting(cols, rows, busy_log(6))
+        app.asks_to_run(4)
+        let _ = app.sees()?
+        app.paste("y\nstray")
+        app.types("d")?
+        std.test.assert_eq("$cols x $rows, a paste over a call is in its reason", all_text(app.sees()?).contains("stray"), false)
+        std.test.assert_eq("$cols x $rows, a paste answered a call", app.offline, false)
+        app.paste("reason")
+        assert_shows("$cols x $rows", app.sees()?, "› reason▏")
+    }
+  }
+}
+
 test "what is typed is in sight, wherever the caret is in a draft" {
   provide { std.sys.Host, std.os.Libc } {
     for (name, draft) in [("one line", chat_words("d", 60)), ("lines", chat_words("d", 40).replace(" ", "\n")), ("wide", "界👨‍👧 ".repeat(40)), ("blank rows", "\n".repeat(30))] {
@@ -273,7 +290,7 @@ test "what is typed is in sight, wherever the caret is in a draft" {
                     app.outdated()
                     app.resize(178, 7)
                     assert_shows("$cols x $rows, $name, $move_to, then resized", app.sees()?, "Q")
-                    assert !app.offline
+                    std.test.assert_eq("$cols x $rows, $name, $move_to, sent", app.offline, false)
                 }
             }
         }
@@ -289,7 +306,7 @@ test "a drag copies the word under it, and a click puts the caret there" {
             app.paste("界 ${chat_words("d", 40)}")
             let v = app.sees()?
             for word in heard(v) {
-                let .Some((x, y)) = spot(v, word) else { assert false; return }
+                let .Some((x, y)) = spot(v, word) else { std.test.fail_msg("$cols x $rows, $word has no place"); return }
                 app.points(terminal.MOUSE_PRESS, x, y)?
                 app.points(terminal.MOUSE_DRAG, x + 6, y)?
                 app.points(terminal.MOUSE_RELEASE, x + 6, y)?
@@ -297,9 +314,11 @@ test "a drag copies the word under it, and a click puts the caret there" {
                 std.test.assert_eq("$cols x $rows, dragged over", app.clipboard, word)
             }
             let u = app.sees()?
+            let clicked = 0u64
             for i in 0..40u64 {
                 let word = "d${i / 10}${i % 10}"
                 let .Some((x, y)) = spot(u, word) else { continue }
+                clicked += 1
                 let app = app.clone()
                 app.points(terminal.MOUSE_PRESS, x, y)?
                 app.points(terminal.MOUSE_RELEASE, x, y)?
@@ -307,6 +326,8 @@ test "a drag copies the word under it, and a click puts the caret there" {
                 app.resize(178, 24)
                 assert_shows("$cols x $rows, clicked on $word", app.sees()?, "Q$word")
             }
+            // A row or two can hold parts of words alone.
+            if rows >= 9 { std.test.assert_eq("$cols x $rows, words of the draft to click on", clicked > 0, true) }
         }
     }
   }
@@ -319,15 +340,15 @@ test "a send that failed stays in sight, with the way out" {
             for draft in ["", "next", chat_words("d", 90)] {
                 // A long draft takes the last rows of a shorter pane.
                 if rows < 10 && draft.len() > 4 { continue }
+                let case = "$cols x $rows, draft of ${draft.len()}"
                 let app = chatting(cols, rows, busy_log(8))
                 app.types("lost\n")?
-                assert app.offline
+                std.test.assert_eq("$case, sent", app.offline, true)
                 app.offline = false
                 app.asks_to_run(60)
                 // Back to the Message, with the approval waiting.
                 app.presses(terminal.KEY_TAB, 0, 1)?
                 app.paste(draft)
-                let case = "$cols x $rows, draft of ${draft.len()}"
                 let u = app.sees()?
                 assert_shows(case, u, "✗ Unsent (1)   lost")
                 assert_shows(case, u, "Esc back")
@@ -353,7 +374,7 @@ test "a question takes the composer only while the draft is empty" {
         app.resize(cols + 9, rows)
         let u = app.sees()?
         assert_shows(case, u, "Answer q1")
-        assert !all_text(u).contains("partial")
+        std.test.assert_eq("$case, the draft shows in the answer", all_text(u).contains("partial"), false)
         app.types("pear")?
         app.presses(terminal.KEY_TAB, 0, 1)?
         assert_shows(case, app.sees()?, "partial")
@@ -368,7 +389,7 @@ test "a question takes the composer only while the draft is empty" {
         app.asks("question", "q1")
         assert_shows(case, app.sees()?, "Answer q1")
         app.types("pear\n")?
-        assert app.offline
+        std.test.assert_eq("$case, answered", app.offline, true)
         app.offline = false
         // It keeps the words, and says that they may not have arrived.
         let v = app.sees()?

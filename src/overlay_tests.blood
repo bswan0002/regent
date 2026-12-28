@@ -22,7 +22,7 @@ pub fn cell_row(u: terminal.Screen, y: u64, from: u64, to: u64) -> str { std.tex
 
 pub fn all_text(u: terminal.Screen) -> str { std.text.join([cell_row(u, y, 0, u.grid.cols) for y in 0..u.grid.rows], "\n") }
 
-pub fn App.shows(mut app: App, text: str) -> bool needs { std.sys.Host } fails { std.os.Errno } { all_text(app.sees()?).contains(text) }
+priv fn App.shows(mut app: App, text: str) -> bool needs { std.sys.Host } fails { std.os.Errno } { all_text(app.sees()?).contains(text) }
 
 pub fn App.types(mut app: App, text: str) needs { std.sys.Host, std.os.Libc } fails { std.os.Errno } {
     for c in text.chars() { app.key(if c == '\n' { terminal.KEY_ENTER } else { c }, 0, false)? }
