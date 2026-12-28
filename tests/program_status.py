@@ -65,6 +65,4 @@ for sent in [signal.SIGTERM, signal.SIGHUP]:
             t.pump(.02)
         assert reports(t) == [one, "clear"], (sent, reports(t))
     finally:
-        if t.app.poll() is None:
-            t.app.kill()
-            t.app.wait()
+        t.release()

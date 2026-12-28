@@ -21,7 +21,8 @@ def parent(name, expected):
 
 
 def listed(t):
-    return [row.name for row in t.rows]
+    """The Threads in sight, from the top."""
+    return [row.name for row in t.rows if row.name not in ("team","other")]
 
 
 def drag(t, a, b):
@@ -37,8 +38,8 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     drag(left,"first","second")
     left.mouse(7,left.find("second").y,release=True)
     order("second","first","third")
-    right.check(lambda t: listed(t) == ["team","second","first","third"])
-    left.check(lambda t: listed(t)[:4] == ["team","second","first","third"])
+    right.check(lambda t: listed(t) == ["second","first","third"])
+    left.check(lambda t: listed(t)[:3] == ["second","first","third"])
     # A reorder across projects is invalid even if the other row is a root.
     drag(left,"first","cross")
     left.expect("same project")
@@ -72,7 +73,7 @@ with Tui("--all","--ascii") as left, Tui("--project","team","--ascii") as right:
     # A concurrent move while the confirmation is visible must not be undone.
     right.send("gjjMh\r","[ Cancel ]")
     run("set",ids["first"],"--parent",ids["third"])
-    right.check(lambda t: listed(t) == ["team","second","third","first"])
+    right.check(lambda t: listed(t) == ["second","third","first"])
     right.send("l\r","Tree changed")
     parent("first","third")
     assert "has moved" in run("set",ids["first"],"--from-parent="+ids["second"],"--no-parent",fail=True)

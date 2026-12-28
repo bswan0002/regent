@@ -43,7 +43,8 @@ with Tui("--ascii", rows=15, cwd=root) as t:
     t.send(" ", "+1")
     t.check(lambda s:not s.row("kid"))
     t.send("n", "kid")
-    t.check(lambda s:s.selected == "kid")
+    # The strip below the list is about the selection.
+    t.check(lambda s:s.selected == "kid" and "\n kid  " in s.text)
     t.send("\x1b[F", "row15")
     t.send("X", "Select a visible row first")
     assert not read("show",child)["archived"]
@@ -77,6 +78,7 @@ with Tui("--ascii", rows=15, cwd=root) as t:
     t.send("a")
     t.check(lambda s:"archived" not in s.text)
     t.select("lead")
+    t.check(lambda s:"\n lead  " in s.text)
     job = run("run","--timeout","10s","--","sleep","8",actor=lead)
     t.expect("1 wait ")
     t.send("c")

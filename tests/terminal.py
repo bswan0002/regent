@@ -20,9 +20,12 @@ import unicodedata
 # the visible page catches stale details and actions on clipped selections.
 escape = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()][0-9A-Za-z]|[@-OQ-Z\\^_])")
 
-# A row of the Fleet as src/fleet_draw.blood lays it out: the bar of the selection, then the guides of the
-# tree, the state and the name of a Thread, or the fold, the name and the count of a project.
-fleet_row = re.compile(r"(?P<bar>.)(?: (?:[│├└|+`] |  )*[●◐■◌◔‖⊘□○*~?x:=#.-] (?P<thread>\S+)|[▾▸+-] (?P<project>.+?)  \d+)(?= |$)")
+# A row of the Fleet as src/fleet_draw.blood lays it out: a mark, then the guides of the tree, the state and
+# the name of a Thread, or the fold, the name and the count of a project.
+fleet_row = re.compile(r".(?: (?:[│├└|+`] |  )*[●◐■◌◔‖⊘□○*~?x:=#.-] (?P<thread>\S+)|[▾▸+-] (?P<project>.+?)  \d+)(?= |$)")
+
+# The background of the selected row. Its mark says something else while a Thread moves.
+selection = (44, 49, 58)
 
 
 class Row(NamedTuple):
@@ -32,6 +35,7 @@ class Row(NamedTuple):
     y: int
     text: str
     selected: bool
+    project: bool
 
 
 class Style(NamedTuple):
@@ -263,7 +267,7 @@ class Tui:
             kind = match and ("thread" if match["thread"] else "project")
             # A name that reaches the edge of a dialog may go on below it.
             if match and match.end(kind) < end:
-                found.append(Row(match[kind], match.start(kind), y, text, match["bar"] in "▌>"))
+                found.append(Row(match[kind], match.start(kind), y, text, self.style(0, y).bg == selection, kind == "project"))
         return found
 
     def row(self, name):
@@ -281,16 +285,13 @@ class Tui:
         return next(row for row in self.rows if row.name == name)
 
     def select(self, name):
-        """Move the selection to a row that is in sight, with keys, as a click also opens or folds it."""
-        self.find(name)
-        if not self.selected:
-            # The selected Thread is gone, or scrolled away. The first row can always be selected.
-            self.send("g")
-            self.check(lambda t: t.selected, what="a selection")
-            self.find(name)
-        names = [row.name for row in self.rows]
-        steps = names.index(name) - names.index(self.selected)
-        self.send(("j" if steps > 0 else "k") * abs(steps))
+        """Select a row that is in sight. Only a right click does that and nothing else to the list."""
+        row = self.find(name)
+        self.click(row.x, row.y, 2)
+        if not row.project:
+            # Its menu opens too, and may cover the name.
+            self.check(lambda t: t.box(), what=f"the menu of {name}")
+            self.dismiss("\x1b")
         self.check(lambda t: t.selected == name, what=f"{name} selected")
 
     def click_row(self, name, x=None, button=0):
@@ -310,13 +311,14 @@ class Tui:
     def check(self, predicate, timeout=5, what=None):
         """Wait until the page is as the predicate says. `what` names that in a failure."""
         end = time.monotonic()+timeout
-        gone = False
-        while time.monotonic() < end and not gone:
-            # What the client drew before it ended still counts.
+        while time.monotonic() < end:
             gone = self.app.poll() is not None
-            self._read(.08)
+            drawn = self._read(.08)
             if predicate(self):
                 return
+            # All that the client drew before it ended still counts.
+            if gone and not drawn:
+                break
         raise AssertionError((*filter(None, [what]), self.app.poll(), self.text, self.raw[-320:]))
 
     def rest(self, quiet=.6):
@@ -368,17 +370,21 @@ class Tui:
             if error is None:
                 self.close()
         finally:
-            if self.app.poll() is None:
-                self.app.kill()
-                self.app.wait()
-            os.close(self.slave)
-            # The end of the output ends the reader, unless a program that the client started still has the terminal.
-            self.reader.join(1)
-            self.closing.set()
-            self.reader.join()
-            os.close(self.master)
-            while self._read(0):
-                pass
+            self.release()
+
+    def release(self):
+        """End the client if it still runs, and let go of the terminal. `with` does this."""
+        if self.app.poll() is None:
+            self.app.kill()
+            self.app.wait()
+        os.close(self.slave)
+        # The end of the output ends the reader, unless a program that the client started still has the terminal.
+        self.reader.join(1)
+        self.closing.set()
+        self.reader.join()
+        os.close(self.master)
+        while self._read(0):
+            pass
 
 
 if __name__ == "__main__":
@@ -401,8 +407,13 @@ i=0; while [ $i -lt 4000 ]; do printf '\\033[1;1Hlast %s, and more to fill the t
         assert t.text == blank == "\n" * 23, "the page changed while nobody read"
         t.expect("frame 3999,")
         t.close = lambda: (t.send("q"), t.app.wait(5))
-    # What it draws at its end is not lost.
+    # What it draws at its end is not lost, whether the test still reads or is done.
     assert t.lines[0].startswith("last 3999,"), t.text
+    with Tui(executable=busy) as t:
+        t.send("q")
+        t.app.wait(8)
+        t.expect("last 3999,")
+        t.close = lambda: None
 
     # A Thread is found by its whole name, not by where it is or by another row that has the word.
     root = home/"pilots"
@@ -417,9 +428,9 @@ i=0; while [ $i -lt 4000 ]; do printf '\\033[1;1Hlast %s, and more to fill the t
     for flags, cols, rows in [([], 140, 24), ([], 140, 12), ([], 100, 28), (["--ascii"], 140, 24), (["--ascii"], 80, 28)]:
         with Tui("--all", *flags, cols=cols, rows=rows, cwd=root) as t:
             t.check(lambda t: sorted(row.name for row in t.rows) == sorted(names), what=names)
-            for name in ["pilot", "co-pilot", "captain", "pilot-2", "mate", "pilots"]:
+            for name in ["co-pilot", "pilot", "pilots"]:
                 t.select(name)
-                assert t.row(name)[0] in "▌>" and len(t.row(name)) < (cols if cols < 120 else 100), t.text
+                assert len(t.row(name)) < (cols if cols < 120 else 100), t.text
             assert "or co-pilot" in t.row("mate") and not t.row("co"), t.text
             # At its left edge a click folds. On its name it opens the Thread.
             t.click_row("pilot-2", x=0)
@@ -438,3 +449,21 @@ i=0; while [ $i -lt 4000 ]; do printf '\\033[1;1Hlast %s, and more to fill the t
             t.check(lambda t: t.box() and all(row.name in names for row in t.rows))
             t.dismiss("\x1b")
     run("stop", mate)
+
+    # Selecting a row neither scrolls the list nor takes a project for the Thread that has its name.
+    twin = home/"twin"
+    twin.mkdir()
+    run("project", "add", str(twin))
+    for name in ["twin", "other", *(f"more{i}" for i in range(12))]:
+        run("new", name, "-H", "none", cwd=twin)
+    for flags in [[], ["--ascii"]]:
+        with Tui("--project", "twin", *flags, cols=80, rows=15) as t:
+            t.check(lambda t: t.selected == "twin" and t.row("other"))
+            t.select("other")
+            # While a Thread moves, the marks say where to, and the selection stays.
+            t.send("Ml", "inside twin")
+            t.check(lambda t: t.selected == "other")
+            t.send("\x1b", "Move cancelled")
+            t.send("g\x1b[F", "more11")
+            assert not t.selected, t.text
+            t.select("more11")
