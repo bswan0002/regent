@@ -24,9 +24,7 @@ def ask(name, call):
 
 def held(t, name, seconds=.7):
     """The keys already sent must not decide the call."""
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        t.pump(.05)
+    t.pump(seconds)
     assert pending(name), t.text
 
 
@@ -131,8 +129,7 @@ def seen():
         t.pump()
         assert fresh() == {ids["one"]}
         t.resize(100, 24)
-        # A frame that nobody reads fills the terminal, and the client waits to draw.
-        t.check(lambda s: not fresh())
+        until(lambda: not fresh())
         for a in items():
             run("answer", a["action"], "done")
         t.expect("Inbox clear")

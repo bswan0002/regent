@@ -27,14 +27,6 @@ def pane(t):
     return [line[line.index("│") + 1:].strip() for line in t.lines if "│" in line]
 
 
-def row(t, name):
-    return next((line for line in (each.split("│")[0] for each in t.lines[1:-1]) if f" {name}" in line), "")
-
-
-def y(t, name):
-    return next(i for i, line in enumerate(t.lines) if i and f" {name}" in line.split("│")[0])
-
-
 with Tui(cols=140, rows=30, cwd=root) as t:
     t.expect("branched")
     t.check(lambda s: any(line.startswith("lead") for line in pane(s)))
@@ -54,17 +46,17 @@ with Tui(cols=140, rows=30, cwd=root) as t:
     t.check(lambda s: pane(s))
     # The pane is not part of the list, so a click there selects nothing.
     t.send("g")
-    t.check(lambda s: any(line.startswith("lead") for line in pane(s)) or "▌" in s.lines[2])
-    t.click(130, y(t, "branched"))
+    t.check(lambda s: any(line.startswith("lead") for line in pane(s)) or s.selected == "desk")
+    t.click_row("branched", x=130)
     t.pump(.4)
     assert "branched" not in pane(t)[0], t.text
 
     # A fold counts what it hides, on the row that hides it.
     message = run("send", grandkid, "need approval\ncall: " + json.dumps({"command": "true"}), "--ask")
     t.check(lambda s: "grandkid !1" in s.text and "1 approval" in s.lines[0])
-    assert "!" not in row(t, "lead")
+    assert "!" not in t.row("lead")
     # The Fleet names the call and the way to review it, and never decides it.
-    t.click(0, y(t, "grandkid"))
+    t.click_row("grandkid", x=0)
     t.send("\x1b")
     t.check(lambda s: any(line.startswith("grandkid") for line in pane(s)))
     t.check(lambda s: '! Bash: {"command":"true"}' in pane(s) and any(line.startswith("approve approval-") for line in pane(s)))
@@ -77,12 +69,12 @@ with Tui(cols=140, rows=30, cwd=root) as t:
     t.resize(140, 30)
     t.check(pane)
     run("send", "human", "from kid", "--ask", actor=kid)
-    t.check(lambda s: "kid !1" in row(s, "kid"))
-    t.click(0, y(t, "lead"))
-    t.check(lambda s: "grandkid" not in s.text and "!2" in row(s, "lead"))
+    t.check(lambda s: "kid !1" in s.row("kid"))
+    t.click_row("lead", x=0)
+    t.check(lambda s: "grandkid" not in s.text and "!2" in s.row("lead"))
     t.expect("2 in folded Threads")
-    t.click(0, y(t, "lead"))
-    t.check(lambda s: "grandkid" in s.text and "!" not in row(s, "lead"))
+    t.click_row("lead", x=0)
+    t.check(lambda s: "grandkid" in s.text and "!" not in s.row("lead"))
     run("approve", read("show", grandkid)["approvals"][0]["id"])
     t.check(lambda s: "approval" not in s.lines[0])
 
@@ -97,13 +89,13 @@ with Tui(cols=140, rows=30, cwd=root) as t:
     tint = b"48;2;35;39;46"
     at = len(t.raw)
     assert tint not in t.raw
-    t.mouse(10, y(t, "branched"), 35)
+    t.mouse(10, t.find("branched").y, 35)
     t.check(lambda s: tint in s.raw[at:])
-    before = [line.split("│")[0] for line in t.lines if line.startswith("▌")]
+    before = t.selected
     at = len(t.raw)
-    t.mouse(130, y(t, "branched"), 35)
+    t.mouse(130, t.find("branched").y, 35)
     t.pump(.4)
     t.pump(.4)
     assert tint not in t.raw[at:], t.raw[at:]
-    assert before == [line.split("│")[0] for line in t.lines if line.startswith("▌")]
+    assert before == t.selected
 run("cancel", job, actor=lead)

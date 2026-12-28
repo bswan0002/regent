@@ -101,7 +101,7 @@ for sig in [signal.SIGTERM,signal.SIGHUP]:
         assert termios.tcgetattr(t.slave)[3]&termios.ICANON
         assert len(events()) == n+2 and events()[-1]["event"] == "leave"
     finally:
-        t.__exit__(Exception,None,None)
+        t.release()
 
 # A malformed edit cannot carry over a previously enabled command or
 # unexpectedly launch the user's native TUI.

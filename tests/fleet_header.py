@@ -11,10 +11,6 @@ kid = read("new", "kid", "--parent", lead, "-H", "none")["id"]
 bot = read("new", "bot", cwd=root)["id"]
 
 
-def row(t, name):
-    return next((line for line in (each.split("│")[0] for each in t.lines[1:-1]) if f" {name}" in line), "")
-
-
 def tab(t, label):
     """The first column of a tab, past a project that has its name."""
     return t.lines[0].index(label, t.lines[0].index("   Fleet"))
@@ -26,19 +22,19 @@ with Tui(cols=130, rows=26, cwd=root) as t:
 
     # New marks the Thread, its project, the row that hides it and the tab.
     run("send", "human", "all done here", actor=kid)
-    t.check(lambda s: "Fleet  Inbox 1 · 1 new" in s.lines[0] and "kid !1•" in row(s, "kid"))
+    t.check(lambda s: "Fleet  Inbox 1 · 1 new" in s.lines[0] and "kid !1•" in s.row("kid"))
     assert "desk  3  !1•" in t.text, t.text
     t.send("gj ", "lead +1 !1•")
-    assert not row(t, "kid")
+    assert not t.row("kid")
     t.send(" ")
-    t.check(lambda s: row(s, "kid"))
+    t.check(lambda s: s.row("kid"))
 
     # A click takes the words of a tab and their counts, and nothing beside them.
     start, end = tab(t, "Inbox"), tab(t, "Inbox") + len("Inbox 1 · 1 new")
     for x in [2, start - 1, end, end + 5, 129]:
         t.click(x, 0)
     t.pump(.4)
-    assert row(t, "kid"), t.text
+    assert t.row("kid"), t.text
     # Hover tints the same cells, in the same place.
     tint = b"48;2;35;39;46"
     at = len(t.raw)
@@ -56,7 +52,7 @@ with Tui(cols=130, rows=26, cwd=root) as t:
     t.send("x", "Inbox clear")
     t.check(lambda s: "new" not in s.lines[0])
     t.click(tab(t, "Fleet"), 0)
-    t.check(lambda s: row(s, "kid"))
+    t.check(lambda s: s.row("kid"))
 
     # Resting on a question is seeing it. Its count stays and the news goes.
     first = run("ask", "which way?", actor=lead)
@@ -71,10 +67,10 @@ with Tui(cols=130, rows=26, cwd=root) as t:
     t.pump(.3)
     assert "which way?" in t.text, t.text
     t.click(tab(t, "Fleet"), 0)
-    t.check(lambda s: "lead !1" in row(s, "lead") and "•" not in s.text)
+    t.check(lambda s: "lead !1" in s.row("lead") and "•" not in s.text)
     # Another arrives, and one new among two is news again.
     second = run("ask", "and then?", actor=lead)
-    t.check(lambda s: "Inbox 2 · 1 new" in s.lines[0] and "lead !2•" in row(s, "lead"))
+    t.check(lambda s: "Inbox 2 · 1 new" in s.lines[0] and "lead !2•" in s.row("lead"))
     run("answer", first, "left")
     run("answer", second, "stop")
     t.check(lambda s: "Inbox 2" not in s.lines[0] and "Inbox 1" not in s.lines[0])

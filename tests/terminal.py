@@ -4,12 +4,14 @@ import errno
 import fcntl
 import os
 import pty
+import queue
 import re
 import select
 import signal
 import struct
 import subprocess
 import termios
+import threading
 import time
 from typing import NamedTuple
 import unicodedata
@@ -17,6 +19,23 @@ import unicodedata
 # Reconstruct the subset of VT operations emitted by terminal.Screen. Testing
 # the visible page catches stale details and actions on clipped selections.
 escape = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()][0-9A-Za-z]|[@-OQ-Z\\^_])")
+
+# A row of the Fleet as src/fleet_draw.blood lays it out: a mark, then the guides of the tree, the state and
+# the name of a Thread, or the fold, the name and the count of a project.
+fleet_row = re.compile(r".(?: (?:[│├└|+`] |  )*[●◐■◌◔‖⊘□○*~?x:=#.-] (?P<thread>\S+)|[▾▸+-] (?P<project>.+?)  \d+)(?= |$)")
+
+# The background of the selected row. Its mark says something else while a Thread moves.
+selection = (44, 49, 58)
+
+
+class Row(NamedTuple):
+    """A Thread or a project in the list of the Fleet: where its name is, and its words without the pane beside it."""
+    name: str
+    x: int
+    y: int
+    text: str
+    selected: bool
+    project: bool
 
 
 class Style(NamedTuple):
@@ -72,8 +91,41 @@ class Tui:
         self.decode = codecs.getincrementaldecoder("utf8")("replace")
         self.partial = ""
         self.raw = b""
+        self.arrived = queue.SimpleQueue()
+        self.closing = threading.Event()
+        self.reader = threading.Thread(target=self._drain, daemon=True)
+        self.reader.start()
+
+    def _drain(self):
+        """Take what the client draws as it comes. It would wait, in the middle of a frame, for a test that does
+        something else. The page changes only when the test reads, so that it holds still in between."""
+        while not self.closing.is_set():
+            if select.select([self.master], [], [], .1)[0]:
+                try:
+                    data = os.read(self.master, 65536)
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    return
+                if not data:
+                    return
+                self.arrived.put(data)
+
+    def _read(self, wait):
+        """Bring the page up to date, once something is drawn or the wait is over. Whether anything was."""
+        drawn, end = False, time.monotonic()+wait+.25
+        try:
+            # The parts of one frame come close together. A client that never pauses must not hold the test.
+            while not drawn or time.monotonic() < end:
+                self.parse(self.arrived.get(timeout=wait) if wait else self.arrived.get_nowait())
+                drawn, wait = True, .005
+        except queue.Empty:
+            pass
+        return drawn
 
     def resize(self, cols, rows):
+        if hasattr(self,"app"):
+            self._read(0)
         self.w, self.h = cols, rows
         self.x = self.y = 0
         self.top, self.bottom = 0, rows
@@ -194,36 +246,90 @@ class Tui:
         x, y, end, bottom = self.edges()
         return ["".join(row[x+2:end-1]).rstrip() for row in self.cells[y+1:bottom]]
 
-    def pump(self, wait=.05):
-        if select.select([self.master], [], [], wait)[0]:
-            try:
-                self.parse(os.read(self.master, 65536))
-            except OSError as exc:
-                if exc.errno != errno.EIO:
-                    raise
+    @property
+    def rows(self):
+        """The rows of the Fleet's list whose names are in sight, from the top."""
+        lines = self.lines
+        left, top, _, bottom = self.edges() or (self.w, self.h, 0, 0)
+        # The divider is a line from the top of the list to its end, but for a dialog. So can a guide of the
+        # tree be, but the pane takes less than half of the screen.
+        body = [row for y,row in enumerate(self.cells[2:-2], 2) if not top <= y <= bottom]
+        split = next((x for x in range(self.w-1, self.w//2, -1) if body and all(row[x] in "│|" for row in body)), self.w)
+        found = []
+        for y,line in enumerate(lines[1:-1], 1):
+            if len(line) == self.w and not line.strip("─-┬┴+"):
+                if y > 1:
+                    # The details of the selection come below this rule.
+                    break
+                continue
+            end = min(split, left) if top <= y <= bottom else split
+            text = line[:end].rstrip()
+            match = fleet_row.match(text)
+            kind = match and ("thread" if match["thread"] else "project")
+            # A name that reaches the edge of a dialog may go on below it.
+            if match and match.end(kind) < end:
+                found.append(Row(match[kind], match.start(kind), y, text, self.style(0, y).bg == selection, kind == "project"))
+        return found
 
-    def check(self, predicate, timeout=5):
+    def row(self, name):
+        """The words of the row with this name. Empty when it is not in sight."""
+        return next((row.text for row in self.rows if row.name == name), "")
+
+    @property
+    def selected(self):
+        """The name on the selected row. None when it is not in sight."""
+        return next((row.name for row in self.rows if row.selected), None)
+
+    def find(self, name):
+        """Wait until exactly one row in sight has this name, and give that row."""
+        self.check(lambda t: [row.name for row in t.rows].count(name) == 1, what=f"one row named {name}")
+        return next(row for row in self.rows if row.name == name)
+
+    def select(self, name):
+        """Select a row that is in sight. Only a right click does that and nothing else to the list."""
+        row = self.find(name)
+        self.click(row.x, row.y, 2)
+        if not row.project:
+            # Its menu opens too, and may cover the name.
+            self.check(lambda t: t.box(), what=f"the menu of {name}")
+            self.dismiss("\x1b")
+        self.check(lambda t: t.selected == name, what=f"{name} selected")
+
+    def click_row(self, name, x=None, button=0):
+        """Click a row on its name, or at a column. At column 0 that folds a Thread with others below it."""
+        row = self.find(name)
+        self.click(row.x if x is None else x, row.y, button)
+
+    def pump(self, wait=.05):
+        """Read what is drawn for as long as this."""
+        end = time.monotonic()+wait
+        while True:
+            left = end-time.monotonic()
+            self._read(max(0, left))
+            if left <= 0:
+                return
+
+    def check(self, predicate, timeout=5, what=None):
+        """Wait until the page is as the predicate says. `what` names that in a failure."""
         end = time.monotonic()+timeout
         while time.monotonic() < end:
-            self.pump(.08)
+            gone = self.app.poll() is not None
+            drawn = self._read(.08)
             if predicate(self):
                 return
-            if self.app.poll() is not None:
+            # All that the client drew before it ended still counts.
+            if gone and not drawn:
                 break
-        raise AssertionError((self.app.poll(), self.text, self.raw[-320:]))
+        raise AssertionError((*filter(None, [what]), self.app.poll(), self.text, self.raw[-320:]))
 
     def rest(self, quiet=.6):
         """Read until nothing is drawn for a while. The client looks for changes four times a second."""
         end = time.monotonic()+10
-        while select.select([self.master], [], [], quiet)[0]:
-            self.pump()
+        while self._read(quiet):
             assert self.app.poll() is None and time.monotonic() < end, (self.app.poll(), self.text)
 
     def expect(self, word, timeout=5):
-        try:
-            self.check(lambda t: word in t.text, timeout)
-        except AssertionError as error:
-            raise AssertionError((word, *error.args)) from None
+        self.check(lambda t: word in t.text, timeout, word)
 
     def send(self, data, expect=None):
         os.write(self.master, data.encode() if isinstance(data, str) else data)
@@ -249,11 +355,8 @@ class Tui:
 
     def close(self):
         self.send("q")
-        # A frame that nobody reads fills the terminal, and the client waits to finish it.
-        end = time.monotonic()+4
-        while self.app.poll() is None and time.monotonic() < end:
-            self.pump()
-        assert self.app.wait(1) == 0
+        self.check(lambda t: t.app.poll() is not None, what="the end of the client")
+        assert self.app.returncode == 0, (self.app.returncode, self.text)
         after = termios.tcgetattr(self.slave)
         # Darwin sets PENDIN when switching back to cooked mode.
         for flags in [self.original, after]:
@@ -268,13 +371,109 @@ class Tui:
             if error is None:
                 self.close()
         finally:
-            if self.app.poll() is None:
-                self.app.kill()
-                self.app.wait()
-            os.close(self.slave)
-            os.close(self.master)
+            self.release()
+
+    def release(self):
+        """End the client if it still runs, and let go of the terminal. `with` does this."""
+        if self.app.poll() is None:
+            self.app.kill()
+            self.app.wait()
+        os.close(self.slave)
+        # The end of the output ends the reader, unless a program that the client started still has the terminal.
+        self.reader.join(1)
+        self.closing.set()
+        self.reader.join()
+        os.close(self.master)
+        while self._read(0):
+            pass
 
 
 if __name__ == "__main__":
-    with Tui() as t:
-        t.expect("pilot")
+    from scratch import home, read, run, until
+
+    # A client that draws more than a terminal holds goes on, although the test reads nothing.
+    busy = home/"busy"
+    busy.write_text("""#!/bin/sh
+stty raw -echo
+i=0; while [ $i -lt 4000 ]; do printf '\\033[1;1Hframe %s, and more to fill the terminal with' $i; i=$((i+1)); done
+touch "$REGENT_HOME/drew"
+while [ "$(dd bs=1 count=1 2>/dev/null)" != q ]; do :; done
+stty sane
+i=0; while [ $i -lt 4000 ]; do printf '\\033[1;1Hlast %s, and more to fill the terminal with' $i; i=$((i+1)); done
+""")
+    busy.chmod(0o700)
+    with Tui(executable=busy) as t:
+        blank = t.text
+        until(lambda: (home/"drew").exists())
+        assert t.text == blank == "\n" * 23, "the page changed while nobody read"
+        t.expect("frame 3999,")
+        t.close = lambda: (t.send("q"), t.app.wait(5))
+    # What it draws at its end is not lost, whether the test still reads or is done.
+    assert t.lines[0].startswith("last 3999,"), t.text
+    with Tui(executable=busy) as t:
+        t.send("q")
+        t.app.wait(8)
+        t.expect("last 3999,")
+        t.close = lambda: None
+
+    # A Thread is found by its whole name, not by where it is or by another row that has the word.
+    root = home/"pilots"
+    root.mkdir()
+    run("project", "add", str(root))
+    pilot = read("new", "captain", "-H", "none", cwd=root)["id"]
+    child = read("new", "pilot-2", "-H", "none", "--parent", pilot)["id"]
+    read("new", "co-pilot", "-H", "none", "--parent", child)
+    mate = read("new", "mate", "--parent", pilot)["id"]
+    run("send", mate, "sh: sleep 60 # for pilot-2 or co-pilot")
+    names = ["pilots", "captain", "pilot-2", "co-pilot", "mate", "Unscoped", "pilot"]
+    for flags, cols, rows in [([], 140, 24), ([], 140, 12), ([], 100, 28), (["--ascii"], 140, 24), (["--ascii"], 80, 28)]:
+        with Tui("--all", *flags, cols=cols, rows=rows, cwd=root) as t:
+            t.check(lambda t: sorted(row.name for row in t.rows) == sorted(names), what=names)
+            for name in ["co-pilot", "pilot", "pilots"]:
+                t.select(name)
+                assert len(t.row(name)) < (cols if cols < 120 else 100), t.text
+            assert "or co-pilot" in t.row("mate") and not t.row("co"), t.text
+            # At its left edge a click folds. On its name it opens the Thread.
+            t.click_row("pilot-2", x=0)
+            t.check(lambda t: "+1" in t.row("pilot-2") and not t.row("co-pilot"))
+            t.click_row("pilots")
+            t.check(lambda t: not t.row("captain"))
+            t.click_row("pilots")
+            t.click_row("mate")
+            t.check(lambda t: "mate" in t.lines[0] and "Message" in t.text)
+            t.send("\x1b", "Fleet  Inbox")
+            t.click_row("pilot-2", button=2)
+            t.check(lambda t: t.box())
+            t.dismiss("\x1b")
+            # A dialog hides rows, and has none of its own.
+            t.send("\x10", "Find a Thread")
+            t.check(lambda t: t.box() and all(row.name in names for row in t.rows))
+            t.dismiss("\x1b")
+    run("stop", mate)
+
+    # The guide of a sibling further down is a line over the whole list, and no divider.
+    for i in range(4):
+        run("new", f"deep{i}", "-H", "none", "--parent", child)
+    with Tui("--project", "pilots", "--ascii", cols=80, rows=7) as t:
+        t.expect("captain")
+        t.send("g" + "j" * 7)
+        t.check(lambda t: [row.name for row in t.rows] == ["deep0", "deep1", "deep2", "deep3"])
+        t.select("deep1")
+
+    # Selecting a row neither scrolls the list nor takes a project for the Thread that has its name.
+    twin = home/"twin"
+    twin.mkdir()
+    run("project", "add", str(twin))
+    for name in ["twin", "other", *(f"more{i}" for i in range(12))]:
+        run("new", name, "-H", "none", cwd=twin)
+    for flags in [[], ["--ascii"]]:
+        with Tui("--project", "twin", *flags, cols=80, rows=15) as t:
+            t.check(lambda t: t.selected == "twin" and t.row("other"))
+            t.select("other")
+            # While a Thread moves, the marks say where to, and the selection stays.
+            t.send("Ml", "inside twin")
+            t.check(lambda t: t.selected == "other")
+            t.send("\x1b", "Move cancelled")
+            t.send("g\x1b[F", "more11")
+            assert not t.selected, t.text
+            t.select("more11")
