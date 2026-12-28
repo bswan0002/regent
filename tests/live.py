@@ -3,7 +3,13 @@
 REGENT_CLAUDE_SDK may name the installed SDK module. No credential, Regent state,
 project file, or settings are copied from the user's profile. The scripted tool
 only writes a marker in the disposable project.
+
+    python3 tests/live.py [claude] [pi] [codex] [opencode] [--tools] [--attach] [--FLAG...]
+
+Several harnesses run side by side, each in a process of its own, and all of them finish.
+Exits 77 when one could not run here, such as Codex inside another sandbox, and none failed.
 """
+from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import http.server
 import itertools
@@ -21,6 +27,7 @@ import time
 from terminal import Tui
 
 ROOT = Path(__file__).resolve().parents[1]
+BLOCKED = 77
 REGENT = Path(os.environ.get("REGENT_TEST_BINARY", ROOT / "build/regent")).resolve()
 seq = itertools.count()
 trace = []
@@ -377,11 +384,11 @@ trust_level = "trusted"
 
 
 def codex_sandbox(project, env):
-    """Exit 77 when Codex cannot start its own sandbox here, such as inside another one."""
+    """Exit as blocked when Codex cannot start its own sandbox here, such as inside another one."""
     probe = subprocess.run(["codex", "sandbox", "--", "/usr/bin/true"], cwd=project, env=env, capture_output=True, text=True, timeout=12)
     if "sandbox_apply" in probe.stderr:
         print("BLOCKED: Codex sandbox cannot start here:", probe.stderr.strip()[-300:], flush=True)
-        raise SystemExit(77)
+        raise SystemExit(BLOCKED)
     assert not probe.returncode, probe.stderr[-600:]
 
 
@@ -671,10 +678,7 @@ def check_warm(harness):
             r("daemon", "restart")
             assert approval()[0]["id"] == item["id"]
             with Tui(cwd=project, executable=REGENT, variables=env) as t:
-                # The tree's row says which call waits. The details and the header say that one does.
-                t.check(lambda ui: re.search(r"■ +pilot +!1•? +Write: +(\S*/)?parity-proof\.txt(?!\S)", ui.text)
-                        and re.search(r"^ *pilot +■ +needs approval\b", ui.text, re.M)
-                        and re.search(r"■ +1 approval\b", ui.lines[0]))
+                t.expect_approval("pilot", "Write", "parity-proof.txt")
             r("send", "pilot", "PARITY_STEER", "--mode", "steer")
             until(lambda: not show()["pending"])
             time.sleep(.3)
@@ -735,11 +739,24 @@ def check_warm(harness):
             print(harness, "received in private Rex pane and resumed", flush=True)
 
 
+def main(args):
+    flags = [arg for arg in args if arg.startswith("--")]
+    names = [arg for arg in args if arg not in flags] or ["claude"]
+    if len(names) == 1:
+        check_warm(names[0])
+        return 0
+
+    def one(name):
+        done = subprocess.run([sys.executable, __file__, name, *flags], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace")
+        verdict = {0: "passed", BLOCKED: "BLOCKED"}.get(done.returncode, f"FAILED with exit code {done.returncode}")
+        print(f"{done.stdout}{name} {verdict}\n", flush=True)
+        return done.returncode
+
+    with ThreadPoolExecutor(len(names)) as pool:
+        codes = set(pool.map(one, names)) - {0}
+    return 0 if not codes else BLOCKED if codes == {BLOCKED} else 1
+
+
 if __name__ == "__main__":
-    blocked = 0
-    for harness in [arg for arg in sys.argv[1:] if not arg.startswith("--")] or ["claude"]:
-        try:
-            check_warm(harness)
-        except SystemExit as stop:
-            blocked = stop.code
-    sys.exit(blocked)
+    sys.exit(main(sys.argv[1:]))
