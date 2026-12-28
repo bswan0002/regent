@@ -6,7 +6,7 @@ import subprocess
 from scratch import home, until
 
 source = (Path(__file__).parent / "e2e.sh").read_text()
-start = "\nfailures=0\n"
+start = "\nfailures=0 skipped=\n"
 assert source.count(start) == 1
 flows = """
 test_passes() { mkdir "$REGENT_HOME"; }

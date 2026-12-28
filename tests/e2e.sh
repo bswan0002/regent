@@ -1,18 +1,65 @@
 #!/bin/sh
 # Drives a built regent through whole workflows, in a store of its own.
-#   tests/e2e.sh [PATH_TO_REGENT [TEST...]]
+#   tests/e2e.sh [PATH_TO_REGENT [NAME...]]
+#   tests/e2e.sh --find NAME...                prints the tests that the names stand for, and runs none
 #   E2E_JOBS=4 tests/e2e.sh                    runs fewer at once
+#   E2E_REPEAT=30 tests/e2e.sh REGENT NAME     runs 30 copies of each, and says how many failed
+# A NAME is a test, a file in tests/, for the tests that use it, or tui:all, for those that drive a screen.
 set -u
 # Regent gives its environment to every harness, and a failed test leaves its store behind.
 # So a test sees nothing of the caller's but this.
 if [ -z "${REGENT_E2E:-}" ]; then
   exec env -i REGENT_E2E=1 PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" LANG=en_US.UTF-8 \
     TERM="${TERM:-dumb}" TEST_SLOW="${TEST_SLOW:-}" TEST_REX="${TEST_REX:-}" TEST_WT="${TEST_WT:-}" \
-    ${E2E_JOBS:+"E2E_JOBS=$E2E_JOBS"} \
+    ${E2E_JOBS:+"E2E_JOBS=$E2E_JOBS"} ${E2E_REPEAT:+"E2E_REPEAT=$E2E_REPEAT"} \
     ${SHOTS_OUT:+"SHOTS_OUT=$SHOTS_OUT" "PYTHONPATH=$SHOTS_LIB" "SHOTS=$SHOTS"} \
     ${REGENT_ASSETS:+"REGENT_ASSETS=$REGENT_ASSETS"} /bin/sh "$0" "$@"
 fi
 here=$(cd "$(dirname "$0")" && pwd)
+
+all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
+# The tests that a name stands for, or nothing.
+tests_of() {
+  name=${1#./}
+  case $name in *[!a-z_]*) ;; *) if printf '%s\n' "$all" | grep -qxF -e "$name"; then echo "$name"; return; fi ;; esac
+  file=${name#tests/}
+  [ "$file" != tui:all ] || file=terminal.py
+  [ -f "$here/$file" ] || file=$file.py
+  [ -f "$here/$file" ] || return 0
+  users=${file%.*}
+  case $users in *[!a-z_]*) return 0 ;; esac
+  # What imports or starts the file, and what does so with that.
+  while more=$({ printf '%s\n' "$users" | tr '|' '\n'
+      cd "$here" && grep -lE "^ *(from|import) ($users)( |\$)|\"($users)\.py\"" ./*.py | sed 's/^..//; s/\.py$//'
+    } | sort -u | paste -sd '|' -) && [ "$more" != "$users" ]; do users=$more; done
+  # A test uses a file when it runs it, or has its name.
+  awk -v files="$users" 'BEGIN { n = split(files, file, "|") }
+    /^test_[a-z_]*\(\)/ { name = $0; sub(/^test_/, "", name); sub(/\(.*/, "", name) }
+    { for (i = 1; i <= n; i++) if (name == file[i] || index($0, "$here/" file[i] ".py\"")) { if (!seen[name]++) print name } }' "$0"
+}
+# The tests with the name in their first line or, when there are none, with one of its words in their name.
+like() {
+  NAME=$1 awk 'BEGIN { n = split(ENVIRON["NAME"], word, /[^a-z]+/) }
+    /^test_[a-z_]*\(\)/ {
+      name = $0; sub(/^test_/, "", name); sub(/\(.*/, "", name)
+      if (index($0, ENVIRON["NAME"])) whole = whole ", " name
+      for (i = 1; i <= n; i++) if (length(word[i]) > 2 && index(name, word[i])) { part = part ", " name; break }
+    }
+    END { print substr(whole ? whole : part, 3) }' "$0"
+}
+# Every name is looked up before anything runs, so that a wrong one costs nothing.
+find_tests() {
+  unknown=0
+  for t in "$@"; do
+    found=$(tests_of "$t")
+    if [ -n "$found" ]; then printf '%s\n' "$found"; continue; fi
+    near=$(like "$t") unknown=1
+    echo "unknown e2e test: $t${near:+. Like it: $near}" >&2
+  done
+  return $unknown
+}
+if [ "${1:-}" = --find ]; then shift; find_tests "$@"; exit; fi
+
 R=${1:-$here/../build/regent}; [ $# -gt 0 ] && shift
 R=$(cd "$(dirname "$R")" && pwd)/$(basename "$R")
 [ -f "$R" ] && [ -x "$R" ] || { echo "no regent at $R" >&2; exit 1; }
@@ -35,6 +82,10 @@ $(ls -t "$(dirname "$root")"/regent-e2e.*/.checkout)
 END
 }
 if [ -z "${REGENT_E2E_ROOT:-}" ]; then
+  if [ $# -gt 0 ]; then
+    chosen=$(find_tests "$@") || exit 1
+    set -- $(printf '%s\n' "$chosen" | awk '!seen[$0]++')
+  fi
   # Resolve version-manager shims once, before changing HOME to each fixture.
   node=$(node -p process.execPath) || exit 1
   export PATH="$here/bin:$(dirname "$node"):$PATH"
@@ -49,12 +100,14 @@ else
 fi
 export R SHELL="$here/bin/login-shell" REGENT_CLAUDE_SDK="$here/claude.mjs" REGENT_DAEMON_IDLE_SECONDS=5
 unset CLAUDE_CODE_SESSION_ID REGENT_AGENT REGENT_RUN REGENT_MESSAGE REGENT_THREAD_ID REGENT_HOOK_CREDENTIAL REX_BLOCK REX_SERVER REGENT_REX
-failures=0
+failures=0 skipped=
 
 fail() { echo "  FAILED: $*"; failures=$((failures + 1)); }
 is() { [ "$2" = "$3" ] || fail "$1: expected [$3], got [$2]"; }
 has() { case $2 in *"$3"*) ;; *) fail "$1: expected [$3] in [$2]" ;; esac; }
 hasnt() { case $2 in *"$3"*) fail "$1: did not expect [$3] in [$2]" ;; esac; }
+# needs VARIABLE: a test that runs only when it is asked for, with VARIABLE=1.
+needs() { eval "[ \"\${$1:-}\" = 1 ]" || { skipped="$1=1"; return 1; }; }
 # until_ok SECONDS COMMAND...: waits for the command to succeed.
 until_ok() {
   n=$(($1 * 10)); shift
@@ -207,11 +260,13 @@ test_branches() { python3 "$here/workspaces.py" branches || fail "branch safegua
 test_multi_repo() { python3 "$here/workspaces.py" multi || fail "multi-repository creation"; }
 test_workspace_commands() { python3 "$here/workspaces.py" commands || fail "workspace commands"; }
 test_worktrunk() {
-  [ "${TEST_WT:-0}" != 1 ] || python3 "$here/workspaces.py" wt || fail "Worktrunk"
+  needs TEST_WT || return 0
+  python3 "$here/workspaces.py" wt || fail "Worktrunk"
 }
 
 test_hook_timeouts() {
-  [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/hooks.py" timeouts || fail "hook timeouts"
+  needs TEST_SLOW || return 0
+  python3 "$here/hooks.py" timeouts || fail "hook timeouts"
 }
 test_hook_layers() { python3 "$here/hooks.py" layers || fail "hook layers"; }
 test_hook_permissions() { python3 "$here/hooks.py" permissions || fail "hook permissions"; }
@@ -232,18 +287,21 @@ test_rex_bundle() { python3 "$here/layouts.py" bundle || fail "the rex CLI in an
 test_layout_old_rex() { python3 "$here/layouts.py" old_rex || fail "layouts with an old Rex"; }
 test_pane_first() { python3 "$here/layouts.py" pane || fail pane; }
 test_layout_timeout() {
-  [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/layouts.py" timeout || fail "layout timeout"
+  needs TEST_SLOW || return 0
+  python3 "$here/layouts.py" timeout || fail "layout timeout"
 }
 
 test_rex() {
-  [ "${TEST_REX:-0}" != 1 ] || python3 "$here/rex_live.py" --layouts || fail "private Rex layouts"
+  needs TEST_REX || return 0
+  python3 "$here/rex_live.py" --layouts || fail "private Rex layouts"
 }
 
 test_example_create_in() { python3 "$here/examples_integrations.py" create_in || fail "create-in example"; }
 test_example_nudge() { python3 "$here/examples_integrations.py" nudge || fail "nudge example"; }
 test_example_summary() { python3 "$here/examples_integrations.py" summary || fail "summary example"; }
 test_example_rex() {
-  [ "${TEST_REX:-0}" != 1 ] || python3 "$here/examples_integrations.py" rex || fail "layout and chat-zoom examples"
+  needs TEST_REX || return 0
+  python3 "$here/examples_integrations.py" rex || fail "layout and chat-zoom examples"
 }
 
 test_relocate() { python3 "$here/relocate.py" || fail "tree drag and move"; }
@@ -307,7 +365,8 @@ test_delegation_ensemble() { python3 "$here/delegation.py" ensemble || fail "del
 test_delegation_advisor() { python3 "$here/delegation.py" advisor || fail "delegation example: advisor"; }
 test_delegation_shared() { python3 "$here/delegation.py" shared || fail "delegation example: shared"; }
 test_delegation_rex() {
-  [ "${TEST_REX:-0}" != 1 ] || python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
+  needs TEST_REX || return 0
+  python3 "$here/delegation.py" rex || fail "delegation examples in Rex"
 }
 test_failed_runs() { python3 "$here/failed_runs.py" || fail "what a failed run leaves"; }
 test_tooling() { python3 "$here/tooling.py" || fail "developer scripts"; }
@@ -353,7 +412,10 @@ test_handoff_closed() { python3 "$here/handoff.py" closed || fail "closed TUI"; 
 test_handoff_stopped() { python3 "$here/handoff.py" stopped || fail "stopped turn"; }
 test_fleet_details() { python3 "$here/fleet_details.py" || fail "Fleet details"; }
 test_fleet_header() { python3 "$here/fleet_header.py" || fail "Fleet header"; }
-test_fleet_rex() { [ "${TEST_REX:-0}" != 1 ] || python3 "$here/rex_live.py" --fleet || fail "Fleet in private Rex"; }
+test_fleet_rex() {
+  needs TEST_REX || return 0
+  python3 "$here/rex_live.py" --fleet || fail "Fleet in private Rex"
+}
 test_inbox_groups() { python3 "$here/inbox_groups.py" || fail "Inbox groups"; }
 test_program_status() { python3 "$here/program_status.py" || fail "Rex program status"; }
 test_wait_lifecycle() { python3 "$here/waits.py" || fail "wait lifecycle"; }
@@ -575,7 +637,7 @@ test_upgrade() { python3 "$here/upgrade.py" || fail "managed build and rollback"
 test_cli() { python3 "$here/cli.py" || fail "CLI and custom commands"; }
 test_init() { python3 "$here/doctor.py" --init || fail "init and doctor"; }
 test_doctor_stuck() {
-  [ "${TEST_SLOW:-}" = 1 ] || return 0
+  needs TEST_SLOW || return 0
   python3 "$here/doctor.py" --stuck || fail "attached delivery fix"
 }
 test_plugin() { python3 "$here/plugin.py" || fail "Claude plugin"; }
@@ -587,7 +649,8 @@ test_plugin_unsaid() { python3 "$here/plugin.py" plugin_unsaid || fail "Claude p
 test_plugin_queued() { python3 "$here/plugin.py" plugin_queued || fail "Claude plugin: queued"; }
 test_plugin_lost() { python3 "$here/plugin.py" plugin_lost || fail "Claude plugin: lost"; }
 test_plugin_fix() {
-  [ "${TEST_SLOW:-0}" != 1 ] || python3 "$here/plugin_fix.py" || fail "doctor --fix after a channel restart"
+  needs TEST_SLOW || return 0
+  python3 "$here/plugin_fix.py" || fail "doctor --fix after a channel restart"
 }
 
 test_attach() {
@@ -711,10 +774,10 @@ test_refusals() {
   chmod 700 "$REGENT_HOME"
 }
 
-# One test, as the pool below runs it.
+# One test, as the pool below runs it. A copy of a repeated one has its number after a dot.
 if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   t=$1
-  unset REGENT_E2E_ROOT E2E_JOBS
+  unset REGENT_E2E_ROOT E2E_JOBS E2E_REPEAT
   began=$(date +%s)
   export REGENT_HOME="$root/$t" HOME="$root/profile-$t"
   mkdir -m 700 "$HOME" || exit 1
@@ -726,10 +789,20 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
   # looks for Rex unsets this and gives it a fake in its own HOME.
   export REGENT_REX="$HOME/no-rex"
   trap '"$R" daemon stop > /dev/null 2>&1 || :' EXIT
-  "test_$t" > "$root/$t.out" 2>&1
+  # In a shell of its own, so that a test that ends the shell has no outcome, and fails.
+  ("test_${t%.*}"; echo "$failures $skipped" > "$root/$t.end") > "$root/$t.out" 2>&1
   took=$(($(date +%s) - began))s
-  if [ $failures -ne 0 ]; then echo "not ok $t $took (store: $REGENT_HOME)"; cat "$root/$t.out"; exit 1; fi
-  echo "ok $t $took"
+  outcome=$(cat "$root/$t.end" 2> /dev/null)
+  case $outcome in
+    "0 ") result="ok $t $took" ;;
+    "0 "*) result="skipped $t: it needs ${outcome#0 }" ;;
+    *) result="not ok $t $took (store: $REGENT_HOME)" ;;
+  esac
+  echo "$result"
+  # The summary of a repeated test shows one log.
+  if [ "$t" != "${t%.*}" ]; then echo "$result" >> "$root/results"
+  else case $result in "not ok"*) cat "$root/$t.out" ;; esac; fi
+  case $result in "not ok"*) exit 1 ;; esac
   # Another test may fail, and then only its store is worth keeping.
   trap - EXIT
   "$R" daemon stop > /dev/null 2>&1
@@ -740,18 +813,30 @@ fi
 # The longest go first, so that none of them starts last. Each line of the output has its time.
 long='codex_driver package land plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
-all=$(sed -n 's/^test_\([a-z_]*\)().*/\1/p' "$0") && [ -n "$all" ] || exit 1
 if [ $# -eq 0 ]; then
   first=$(printf '%s\n' $long $all | awk '!seen[$0]++') && [ -n "$first" ] || exit 1
   set -- $first
 fi
-for t in "$@"; do
-  case $t in *[!a-z_]*) false ;; *) printf '%s\n' "$all" | grep -qxF -e "$t" ;; esac ||
-    { echo "unknown e2e test: $t" >&2; exit 1; }
-done
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
-printf '%s\n' "$@" | xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
+printf '%s\n' "$@" |
+  awk -v copies="${E2E_REPEAT:-0}" '{ name[NR] = $0 } !copies
+    END { for (i = 1; i <= copies; i++) for (j = 1; j <= NR; j++) print name[j] "." i }' |
+  xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
 status=$?
+# A copy without a result failed too, and one that was skipped shows nothing.
+if [ -n "${E2E_REPEAT:-}" ]; then
+  touch "$root/results"
+  for t in "$@"; do
+    skips=$(grep "^skipped $t\." "$root/results" | head -n 1)
+    if [ -n "$skips" ]; then echo "$t: did not run, ${skips#*: }"; status=1; continue; fi
+    bad=$((E2E_REPEAT - $(grep -c "^ok $t\." "$root/results")))
+    echo "$t: $bad of $E2E_REPEAT failed"
+    [ $bad -eq 0 ] || status=1
+  done
+  first=$(sed -n 's/^not ok \([^ ]*\) .*/\1/p' "$root/results" | head -n 1)
+  [ -z "$first" ] || { echo "the first to fail was $first:"; cat "$root/$first.out"; }
+  [ $status -eq 0 ] || echo "the logs of all copies: $root/NAME.COPY.out"
+fi
 if [ $status -eq 0 ]; then rm -rf "$root"; else echo "kept $root" >&2; fi
 exit $status

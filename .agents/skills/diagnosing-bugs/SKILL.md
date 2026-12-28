@@ -13,7 +13,7 @@ Before any theory, find **one command that goes red on this bug**, and run it. I
 4. The same input to an old build and a new one, or `git bisect run`.
 5. A real harness in a scratch home, as `tests/live.py` starts it.
 
-If the bug is intermittent, raise its rate: repeat it, add load, widen the window with a sleep. One failure in two is enough to work with, and one in a hundred is not.
+If the bug is intermittent, raise its rate: run copies of its test side by side with `scripts/test.sh --repeat 30 NAME`, widen the window with a sleep. One failure in two is enough to work with, and one in a hundred is not.
 
 If you cannot get one, say what you tried and ask for the smallest thing that is missing, such as one log. The owner's state is private: read it only when you are allowed to, work on a copy, and keep secrets and message text out of what you show.
 
