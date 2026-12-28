@@ -16,12 +16,14 @@ This Mac also runs its owner's agents, sessions and Regent.
 - **Deep modules**: much behaviour behind a small interface. The interface is everything a caller must know, so it includes order, errors and limits, not only the signature.
 - **Locality**: one decision lives in one place, so that a change or a bug does too.
 - **Test at the seam** where callers meet the module, not past it. The two main seams are `src/inbox.blood`, which decides what happens to a message and has no processes in it (`src/inbox_tests.blood`), and the built binary, for anything that starts or stops a process (`tests/e2e.sh`).
+- **Test a view's layout at every width and height**, in busy and long cases too. Assert what always holds: no row is wider than the pane, a failure and a way out are in sight, and the reader keeps their place.
 - **One word for one thing**: use the terms of [docs/glossary.md](docs/glossary.md) in code, tests, output and prose. When a term is missing or wrong, fix the glossary in the same change. It is the only design document that a change must keep current.
 
 ## Work
 
 - Start with a conversation. Settle what is wanted, then build it: no spec, decision record or ticket is needed first.
-- Split a plan that is too large for one pull request into workstreams that run in parallel. Each lands in one integration branch, and the integration pull request stays open for the owner to merge.
+- Split a plan that is too large for one pull request into workstreams that run in parallel. **Shared base first**: one owner lands what they share, such as a style, a layout or a test helper, and the others branch from that commit. Each lands in one integration branch, and the integration pull request stays open for the owner to merge.
+- Compare with a commit's hash and not with `origin/main`: worktrees share their refs, so another Thread's `git fetch` moves it under you.
 - While you work, run only the tests that your change touches: `scripts/test.sh NAME`, where NAME is an end-to-end test, a source file or part of a unit test's name. Before you commit, run `scripts/check.sh quick`.
 - Load the `blood` skill before you write Blood. It is Blood's own, copied for the version in `.blood-version`; update the two together. Paths it names outside its folder, such as `compiler/`, are in Blood's repository at that tag.
 - `src/prompt.blood` holds every word that agents read. Try a change to it on a real harness.
