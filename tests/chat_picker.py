@@ -80,9 +80,8 @@ def sent(t, name, n):
 
 
 def chat(t, name):
-    line = next(i for i,line in enumerate(t.lines) if i and f" {name} " in line)
-    # The first row of the tree is under the header and its rule.
-    t.send("g"+"j"*(line-2)+"C","Message")
+    t.select(name)
+    t.send("C","Message")
     assert name+" " in t.lines[0], t.text
 
 
@@ -143,7 +142,7 @@ os.execv({shutil.which("git")!r}, ["git", *sys.argv[1:]])
         t.check(lambda t: chosen(t).endswith(last[-5:]))
         t.send(DOWN)
         t.check(lambda t: chosen(t) == first)
-        t.click(6,next(i for i,line in enumerate(t.lines) if "@README.md" in line))
+        t.click(*t.at("@README.md"))
         is_draft(t,"@README.md")
         # Pasted and typed names are text, as is a selection that was edited.
         t.send(paste("not @src/tui/Chat.ts"),"not @src")
@@ -309,7 +308,7 @@ sys.exit(3)
         t.dismiss(ESC)
         is_draft(t,"")
         t.send("/","Keyboard shortcuts")
-        t.click(4,next(i for i,line in enumerate(t.lines) if "/keys" in line))
+        t.click(*t.at("/keys"))
         t.expect("Chat keys")
         t.dismiss(ESC)
         is_draft(t,"")

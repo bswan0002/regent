@@ -12,12 +12,8 @@ def sent(name):
     return [e["text"] for e in read("history",name,"--limit","100")["rows"] if e["event"] == "in"]
 
 
-def row(t, name):
-    return next(i for i,line in enumerate(t.lines) if i and name in line and "none" in line)
-
-
 def visit(t, name):
-    t.click(9,row(t,name))
+    t.click_row(name)
     t.check(lambda v: name in v.lines[0] and "Message" in v.text)
 
 
@@ -30,7 +26,7 @@ with Tui(rows=16,cwd=home) as t:
     t.expect("Result details")
     assert "**Result**" not in t.text and b"https://example.org/test" in t.raw
     until(lambda: read("show",mid)["state"] == "Done")
-    y = next(i for i,line in enumerate(t.lines) if "Result details" in line)
+    _, y = t.at("Result details")
     t.mouse(2,y)
     t.mouse(8,y,32)
     t.mouse(8,y,release=True)
@@ -97,7 +93,8 @@ capture.chmod(0o700)
 run("new","bot")
 with Tui(cwd=home) as t:
     t.expect("bot")
-    t.click(10,row(t,"coauthor"))
+    t.click_row("coauthor")
+    t.check(lambda t: t.selected == "coauthor")
     t.send("C","Message")
     assert "coauthor" in t.lines[0]
     t.send(ESC,"Fleet  Inbox")
