@@ -218,7 +218,7 @@ found, lines, said = tests("--repeat", "4", "styles", "desk", code=1)
 assert [line for line in lines if "build" in line] == ["blood build --dev -o build/regent"]
 assert "styles: 2 of 4 failed\ndesk: 0 of 4 failed\nthe first to fail was styles.4:\n" in said, said
 assert "copy 4 broke" in said and "copy 2 broke" not in said, said
-store, = (copy / "build/e2e").iterdir()
+store = Path(said.split("\nkept ")[1].split(", with ")[0])
 assert "copy 2 broke" in (store / "styles.2.out").read_text()
 for wrong, code in ((["0", "desk"], 2), (["x", "desk"], 2), (["3"], 2), (["3", "a name"], 1)):
     assert "build" not in "".join(tests("--repeat", *wrong, code=code)[1])
