@@ -43,8 +43,8 @@ def marked(place):
 
 def users(run):
     """The pids that lsof sees there, without this process, or None when it cannot tell.
-    This process opens the mark, so lsof must name it. With +w it warns of a place that it cannot read, and then
-    the answer has "?" too. Its status says nothing, as it is 1 when any file there is not open."""
+    This process opens the mark, so lsof must name it, and say nothing but pids: with +w it warns of a place
+    that it cannot read. Its status says nothing, as it is 1 when any file there is not open."""
     left = deadline - time.monotonic()
     if left <= 0:
         return None
@@ -57,12 +57,12 @@ def users(run):
         except subprocess.TimeoutExpired:
             os.killpg(look.pid, signal.SIGKILL)
             return None
-    seen = {int(line) if line.isdigit() else "?" for line in lines}
-    return seen - {os.getpid()} if os.getpid() in seen else None
+    seen = {int(line) if line.isdigit() else None for line in lines}
+    return seen - {os.getpid()} if os.getpid() in seen and None not in seen else None
 
 
 def unlock(run):
-    """A directory that a test closed would stop the removal of the run, and of the whole worktree."""
+    """A directory that a test made read-only would stop the removal of the run, and of the whole worktree."""
     for path, folders, _ in os.walk(run):
         for folder in (os.path.join(path, name) for name in folders):
             with contextlib.suppress(OSError):
@@ -72,12 +72,12 @@ def unlock(run):
 
 
 def keep(run):
-    # One level at a time, as a checkout that was removed must not come back.
-    for folder in (build, kept):
-        folder.mkdir(exist_ok=True)
     place = kept / run.name
     if linked() or os.path.lexists(place):
         raise FileExistsError(place)
+    # One level at a time, as a checkout that was removed must not come back.
+    for folder in (build, kept):
+        folder.mkdir(exist_ok=True)
     return run.rename(place)
 
 
@@ -103,11 +103,10 @@ def end(run):
         # A daemon may still be on its way out.
         while time.monotonic() < deadline:
             others = users(run)
-            if others is not None and others <= {os.getppid(), "?"}:
+            if others is not None and others <= {os.getppid()}:
                 unlock(run)
-                if "?" not in others:
-                    place = keep(run)
-                    break
+                place = keep(run)
+                break
             time.sleep(.2)
     print(f"kept {place}, with the store NAME and the log NAME.out of each test that failed", file=sys.stderr)
 

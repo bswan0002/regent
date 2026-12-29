@@ -803,7 +803,6 @@ printf '%s\n' "$@" |
     END { for (i = 1; i <= copies; i++) for (j = 1; j <= NR; j++) print name[j] "." i }' |
   xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
 status=$?
-[ -z "$stopped" ] || status=1
 # A copy without a result failed too, and one that was skipped shows nothing.
 if [ -n "${E2E_REPEAT:-}" ]; then
   touch "$root/results"
@@ -817,6 +816,7 @@ if [ -n "${E2E_REPEAT:-}" ]; then
   first=$(sed -n 's/^not ok \([^ ]*\) .*/\1/p' "$root/results" | head -n 1)
   [ -z "$first" ] || { echo "the first to fail was $first:"; cat "$root/$first.out"; }
 fi
+[ -z "$stopped" ] || status=1
 if [ $status -eq 0 ]; then rm -rf "$root"; exit 0; fi
 # Only the store of what failed is worth keeping. This waits until now, as a large one slows the tests beside it.
 for end in "$root"/*.end; do

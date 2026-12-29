@@ -14,7 +14,7 @@ assert source.count(start) == 1
 flows = """
 test_passes() { mkdir "$REGENT_HOME"; }
 test_breaks() { mkdir "$REGENT_HOME"; echo evidence > "$REGENT_HOME/log"; fail forced; }
-test_closes() { mkdir -p "$REGENT_HOME/closed/in"; ln -s "$TMPDIR/../outside" "$REGENT_HOME/link"; chmod 0 "$REGENT_HOME/closed"; fail forced; }
+test_closes() { mkdir -p "$REGENT_HOME/closed/in"; ln -s "$TMPDIR/../outside" "$REGENT_HOME/link"; chmod 500 "$REGENT_HOME/closed"; fail forced; }
 test_lingers() { (cd "$HOME" && exec sleep 2 > /dev/null 2>&1) & fail forced; }
 test_holds() { touch "$TMPDIR/holding"; until_ok 60 test -e "$TMPDIR/release"; fail released; }
 """
@@ -75,7 +75,7 @@ assert failed.parent == mine and "FAILED: forced" in said, said
 assert (failed / "breaks/log").read_text() == "evidence\n" and "forced" in (failed / "breaks.out").read_text()
 assert not (failed / "passes").exists() and not (failed / "profile-passes").exists()
 
-# It goes with a worktree that Git removes, also when a test closed a directory. What a link names stays as it was.
+# It goes with a worktree that Git removes, also when a test made a directory read-only. What a link names stays as it was.
 outside = home / "outside"
 outside.mkdir(0o500)
 main = fill(home / "main")
@@ -117,7 +117,13 @@ assert stopped.wait(20) and not runs(tmp)
 (tmp / "holding").unlink()
 
 # A build/e2e that is a link, or taken, gets nothing and loses nothing.
-away = fill(home / "away")
+away, bare = fill(home / "away"), home / "bare"
+bare.mkdir()
+(away / "build").symlink_to(bare)
+unmoved, _ = left(away, "breaks")
+assert unmoved.parent == tmp and not any(bare.iterdir())
+shutil.rmtree(unmoved)
+(away / "build").unlink()
 for at in ("build", "build/e2e"):
     target = home / at.replace("/", "-")
     (target / "e2e").mkdir(parents=True)
@@ -139,11 +145,11 @@ def end(run, **more):
                             stderr=subprocess.PIPE, text=True)
 
 
-def ended(name):
+def ended(name, mode=0o500):
     run = tmp / name
     (run / "shut").mkdir(parents=True)
     (run / ".run").write_text(f"{ours / 'tests'}\n")
-    (run / "shut").chmod(0o500)
+    (run / "shut").chmod(mode)
     return run
 
 
@@ -153,26 +159,27 @@ assert f"kept {taken}, " in end(taken).communicate(timeout=20)[1] and not any((m
 shutil.rmtree(taken)
 (mine / taken.name).rmdir()
 
-# While another process is there, nothing in it changes. A signal while lsof hangs leaves no lsof behind.
-busy, bound = ended("regent-e2e.busy"), ended("regent-e2e.bound")
+# While another process is there, or nobody can say who is, nothing in it changes. A signal while lsof hangs leaves no lsof behind.
+busy, bound, blind = ended("regent-e2e.busy"), ended("regent-e2e.bound"), ended("regent-e2e.blind", 0)
 visitor = subprocess.Popen(["sleep", "60"], cwd=busy)
 slow = home / "slow"
 slow.mkdir()
 (slow / "lsof").write_text(f"#!/bin/sh\necho $$ > '{home}/slow.pid'\nexec sleep 300\n")
 (slow / "lsof").chmod(0o755)
 try:
-    ends = {busy: end(busy), bound: end(bound, PATH=f"{slow}:{env['PATH']}")}
+    ends = {busy: end(busy), blind: end(blind), bound: end(bound, PATH=f"{slow}:{env['PATH']}")}
     until(lambda: (home / "slow.pid").exists() and (home / "slow.pid").read_text())
     ends[bound].terminate()
     for run, ending in ends.items():
         assert f"kept {run}, " in ending.communicate(timeout=20)[1]
-        assert (run / "shut").stat().st_mode & 0o777 == 0o500
+        assert (run / "shut").stat().st_mode & 0o777 == (0 if run == blind else 0o500)
 finally:
     visitor.kill()
     visitor.wait()
 until(lambda: gone((home / "slow.pid").read_text().strip()))
-shutil.rmtree(busy)
-shutil.rmtree(bound)
+(blind / "shut").chmod(0o700)
+for run in (busy, bound, blind):
+    shutil.rmtree(run)
 
 # A run that starts as another one ends leaves that to put itself away, and to say where.
 paused = ours / "tests/bin/python3"
