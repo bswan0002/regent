@@ -58,6 +58,12 @@ def left(root, *tests, code=1, **more):
     return (new[0] if new else None), done.stdout
 
 
+def gone(pid):
+    """A container may have nobody to reap an orphan."""
+    state = subprocess.run(["ps", "-o", "stat=", "-p", pid], stdout=subprocess.PIPE, text=True).stdout.strip()
+    return not state or state.startswith("Z")
+
+
 ours, theirs = fill(home / "a checkout"), fill(home / "a checkout\n")
 mine = ours / "build/e2e"
 
@@ -97,11 +103,104 @@ os.killpg(stopped.pid, signal.SIGTERM)
 assert stopped.wait(20) and (mine / name / "holds.out").exists() and not runs(tmp)
 (tmp / "holding").unlink()
 
+# One that only the run's shell gets makes it fail, also when its tests pass.
+waiting = home / "waiting"
+waiting.write_text('#!/bin/sh\ntouch "$TMPDIR/holding"\nuntil [ -e "$TMPDIR/go" ]; do sleep .1; done\n')
+waiting.chmod(0o755)
+stopped = subprocess.Popen([*script(ours)[:2], str(waiting), "passes"], **quiet)
+try:
+    until(lambda: (tmp / "holding").exists())
+    stopped.terminate()
+finally:
+    (tmp / "go").touch()
+assert stopped.wait(20) and not runs(tmp)
+(tmp / "holding").unlink()
+
+# A build/e2e that is a link, or taken, gets nothing and loses nothing.
+away = fill(home / "away")
+for at in ("build", "build/e2e"):
+    target = home / at.replace("/", "-")
+    (target / "e2e").mkdir(parents=True)
+    theirs_too = [target / inner / f"regent-e2e.{i:02}" for inner in ("", "e2e") for i in range(12)]
+    for run in theirs_too:
+        run.mkdir()
+        (run / ".run").write_text(f"{away / 'tests'}\n")
+    (away / at).parent.mkdir(exist_ok=True)
+    (away / at).symlink_to(target)
+    before = runs(target, target / "e2e")
+    unmoved, _ = left(away, "breaks")
+    assert unmoved.parent == tmp and runs(target, target / "e2e") == before
+    shutil.rmtree(unmoved)
+    (away / at).unlink()
+
+
+def end(run, **more):
+    return subprocess.Popen(["python3", str(ours / "tests/runs.py"), "end", str(run)], env=dict(env, **more),
+                            stderr=subprocess.PIPE, text=True)
+
+
+def ended(name):
+    run = tmp / name
+    (run / "shut").mkdir(parents=True)
+    (run / ".run").write_text(f"{ours / 'tests'}\n")
+    (run / "shut").chmod(0o500)
+    return run
+
+
+taken = ended("regent-e2e.taken")
+(mine / taken.name).mkdir()
+assert f"kept {taken}, " in end(taken).communicate(timeout=20)[1] and not any((mine / taken.name).iterdir())
+shutil.rmtree(taken)
+(mine / taken.name).rmdir()
+
+# While another process is there, nothing in it changes. A signal while lsof hangs leaves no lsof behind.
+busy, bound = ended("regent-e2e.busy"), ended("regent-e2e.bound")
+visitor = subprocess.Popen(["sleep", "60"], cwd=busy)
+slow = home / "slow"
+slow.mkdir()
+(slow / "lsof").write_text(f"#!/bin/sh\necho $$ > '{home}/slow.pid'\nexec sleep 300\n")
+(slow / "lsof").chmod(0o755)
+try:
+    ends = {busy: end(busy), bound: end(bound, PATH=f"{slow}:{env['PATH']}")}
+    until(lambda: (home / "slow.pid").exists() and (home / "slow.pid").read_text())
+    ends[bound].terminate()
+    for run, ending in ends.items():
+        assert f"kept {run}, " in ending.communicate(timeout=20)[1]
+        assert (run / "shut").stat().st_mode & 0o777 == 0o500
+finally:
+    visitor.kill()
+    visitor.wait()
+until(lambda: gone((home / "slow.pid").read_text().strip()))
+shutil.rmtree(busy)
+shutil.rmtree(bound)
+
+# A run that starts as another one ends leaves that to put itself away, and to say where.
+paused = ours / "tests/bin/python3"
+paused.parent.mkdir()
+paused.write_text(f"""#!/bin/sh
+[ "$2" != end ] || {{ touch "$TMPDIR/ending"; until [ -e "$TMPDIR/end" ]; do sleep .1; done; }}
+exec '{shutil.which("python3")}' "$@"
+""")
+paused.chmod(0o755)
+ending = subprocess.Popen([*script(ours), "breaks"], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+try:
+    until(lambda: (tmp / "ending").exists())
+    held, = runs(tmp)
+    left(ours, "passes", code=0)
+    assert held.exists()
+finally:
+    (tmp / "end").touch()
+assert f"kept {mine / held.name}, " in ending.communicate(timeout=20)[0] and (mine / held.name).exists()
+paused.unlink()
+
 # These are older than the newest ten, and yet not this checkout's to remove, or in use.
 foreign, _ = left(theirs, "breaks")
 assert foreign.parent == theirs / "build/e2e"
 unmarked = tmp / "regent-e2e.before"
 (unmarked / "breaks").mkdir(parents=True)
+earlier = tmp / "regent-e2e.earlier"
+earlier.mkdir()
+(earlier / ".checkout").write_text(f"{ours / 'tests'}\n")
 abroad = tmp / "regent-e2e.abroad"
 shutil.copytree(foreign, abroad)
 elsewhere = home / "elsewhere"
@@ -110,7 +209,7 @@ link = tmp / "regent-e2e.linked"
 link.symlink_to(elsewhere)
 borrowed = tmp / "regent-e2e.borrowed"
 borrowed.mkdir()
-(borrowed / ".checkout").symlink_to(elsewhere / ".checkout")
+(borrowed / ".run").symlink_to(elsewhere / ".run")
 visited, _ = left(ours, "breaks")
 visitors = [subprocess.Popen(["sleep", "300"], cwd=path) for path in (visited / "breaks", borrowed)]
 # Nobody can say who is in here.
@@ -142,7 +241,7 @@ try:
     path = f"{broken}:{env['PATH']}"
     many = [left(ours, "breaks")[0] for _ in range(10)]
     before = runs()
-    assert {foreign, abroad, unmarked, link, borrowed, closed, visited, live, killed, *many} == before
+    assert {foreign, abroad, earlier, unmarked, link, borrowed, closed, visited, live, killed, *many} == before
     for does in ("echo 1; exit 1", f"echo $$ >> '{home}/hung'; sleep 300 & echo $! >> '{home}/hung'; wait"):
         lsof.write_text(f"#!/bin/sh\n{does}\n")
         lsof.chmod(0o755)
@@ -152,12 +251,11 @@ try:
         before.add(unmoved)
         many.append(mine / unmoved.name)
     for pid in (home / "hung").read_text().split():
-        until(lambda: not Path(f"/proc/{pid}").exists() if Path("/proc").exists() else
-              subprocess.run(["ps", "-p", pid], stdout=subprocess.DEVNULL).returncode)
+        until(lambda: gone(pid))
     assert shutil.which("lsof"), "e2e.sh keeps and removes runs only where there is an lsof"
     # The next run puts those two in the checkout, and removes what is too old.
     last, _ = left(ours, "breaks")
-    assert runs() == {foreign, abroad, unmarked, link, borrowed, closed, visited, live, killed, *many[3:], last}
+    assert runs() == {foreign, abroad, earlier, unmarked, link, borrowed, closed, visited, live, killed, *many[3:], last}
 finally:
     (tmp / "release").touch()
     (closed / "breaks").chmod(0o700)
@@ -169,5 +267,5 @@ finally:
 # Once nobody is there, the next run removes them. What was never ours is as it was.
 until(lambda: "released" in (killed / "holds.out").read_text())
 until(lambda: left(ours, "passes", code=0) and not {closed, visited, live, killed} & runs())
-assert runs() == {foreign, abroad, unmarked, link, borrowed, *many[4:], last}
+assert runs() == {foreign, abroad, earlier, unmarked, link, borrowed, *many[4:], last}
 assert (elsewhere / "breaks/log").exists() and (foreign / "breaks/log").exists() and (unmarked / "breaks").exists()

@@ -75,7 +75,7 @@ if [ -z "${REGENT_E2E_ROOT:-}" ]; then
   root=$(mktemp -d "${TMPDIR:-/tmp}/regent-e2e.XXXXXX") || exit 1
   root=$(cd "$root" && pwd -P)
   # The run and its tests hold its mark open, so that another run sees that this one is in use.
-  exec 9> "$root/.checkout" && python3 "$here/runs.py" start "$root" || exit 1
+  exec 9> "$root/.run" && python3 "$here/runs.py" start "$root" || exit 1
 else
   root=$REGENT_E2E_ROOT
 fi
@@ -787,7 +787,7 @@ if [ -n "${REGENT_E2E_ROOT:-}" ]; then
 fi
 
 # The longest go first, so that none of them starts last. Each line of the output has its time.
-long='codex_driver package land plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
+long='codex_driver package failed_runs land plugin_unsaid plugin_channel host_crash answer_that_crashes_fails_its_request layouts plugin_slow plugin_lost lost_host
   shots plugin_queued expiry_killed example_nudge codex_stall_early workspace_scripts visits codex_closing skills_claude delegation_follow'
 if [ $# -eq 0 ]; then
   first=$(printf '%s\n' $long $all | awk '!seen[$0]++') && [ -n "$first" ] || exit 1
@@ -795,13 +795,15 @@ if [ $# -eq 0 ]; then
 fi
 # Each has a store of its own, so they run side by side. Most of them wait more than they work.
 export REGENT_E2E_ROOT="$root"
-# A signal ends the tests, and this shell then keeps what they left.
-trap : HUP INT TERM
+# After a signal this shell waits for its tests, and then keeps what they left.
+stopped=
+trap 'stopped=1' HUP INT TERM
 printf '%s\n' "$@" |
   awk -v copies="${E2E_REPEAT:-0}" '{ name[NR] = $0 } !copies
     END { for (i = 1; i <= copies; i++) for (j = 1; j <= NR; j++) print name[j] "." i }' |
   xargs -n 1 -P "${E2E_JOBS:-16}" /bin/sh "$0" "$R"
 status=$?
+[ -z "$stopped" ] || status=1
 # A copy without a result failed too, and one that was skipped shows nothing.
 if [ -n "${E2E_REPEAT:-}" ]; then
   touch "$root/results"
@@ -821,7 +823,5 @@ for end in "$root"/*.end; do
   t=${end##*/} t=${t%.end}
   case $(cat "$end" 2> /dev/null) in "0 "*) rm -rf "$root/$t" "$root/profile-$t" ;; esac
 done
-exec 9>&-
-kept=$(python3 "$here/runs.py" end "$root") || kept=$root
-echo "kept $kept, with the store NAME and the log NAME.out of each test that failed" >&2
+python3 "$here/runs.py" end "$root" || echo "kept $root" >&2
 exit $status
